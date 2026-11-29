@@ -2096,11 +2096,32 @@ def render_folder(
     log_file.close()
     watching.set()
     stopped = stopped or (cancel is not None and cancel())
+    try:
+        frames = json.loads((folder / "scene.json").read_text(encoding="utf-8"))["frames"]
+    except (OSError, ValueError, KeyError):
+        frames = []
+    images = [folder / f["image"] for f in frames]
     if code != 0 and not stopped:
-        raise RuntimeError("Blender failed:\n" + "\n".join(tail))
-    scene = json.loads((folder / "scene.json").read_text(encoding="utf-8"))
-    images = [folder / f["image"] for f in scene["frames"]]
+        if not _all_rendered(folder, frames):
+            raise RuntimeError("Blender failed:\n" + "\n".join(tail))
+        # every frame rendered and stamped: Blender failed on its way out (quitting),
+        # the film is there
+        log.warning("Blender ended with exit code %s after rendering every frame", code)
     return [p for p in images if p.exists()]
+
+
+def _all_rendered(folder: Path, frames: list[dict]) -> bool:
+    """Every frame's image there, with the key of its data and settings beside it
+    (written by Blender once the image is)."""
+    for frame in frames:
+        image = folder / frame["image"]
+        stamp = image.with_suffix(".key")
+        try:
+            if not image.is_file() or stamp.read_text(encoding="utf-8").strip() != frame.get("key"):
+                return False
+        except OSError:
+            return False
+    return bool(frames)
 
 
 def blender_progress(line: str) -> str | None:
@@ -2160,7 +2181,13 @@ def encode_images(images: list[Path], path: Path, fps: float) -> Path:
         str(path),
     ]
     path.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(command, check=True, capture_output=True)
+    result = subprocess.run(command, capture_output=True, text=True, errors="replace")
+    if result.returncode != 0:
+        said = [line for line in (result.stderr or "").splitlines() if line.strip()][-12:]
+        raise RuntimeError(
+            f"the frames (in {folder}) could not be made into the film {path.name}: "
+            f"ffmpeg ended with exit code {result.returncode}\n" + "\n".join(said)
+        )
     return path
 
 

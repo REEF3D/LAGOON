@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### A film path traced is not lost at its very end
+
+- Hans: a film rendered every frame with Blender, then stopped with an error.
+  Blender ending with an error after every frame is rendered (and stamped with
+  its key) - failing as it quits - no longer fails the film: the frames are
+  made into it, the log says how Blender ended. Before the last frame it is an
+  error, as before.
+- When ffmpeg cannot make the frames into the film, the error says what ffmpeg
+  said and where the frames are (it said only that a command failed).
+
 ### A crash leaves its trace; white water never stops a film
 
 - LAGOON's log goes to a file by default (macOS: `~/Library/Logs/LAGOON/lagoon.log`;

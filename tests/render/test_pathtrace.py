@@ -1250,3 +1250,43 @@ def test_cfd_water_is_cut_once_with_its_velocity(tmp_path):
     free = next(i for i in session.scene if i.kind == "iso_surface")
     session.scene.update(free.id, properties={"variable": "none"})
     assert "velocity" in session.data.frame_key(free.id).arrays
+
+
+def test_blender_failing_on_its_way_out_keeps_the_film(reef3d_run, tmp_path, fake_blender):
+    """Hans: a film rendered every frame, then stopped with an error. Blender ending
+    with an error after every frame is rendered and stamped (failing as it quits)
+    keeps the frames; before the last one it is an error."""
+    session = Session()
+    session.open_case(reef3d_run)
+    folder = tmp_path / "film.cycles"
+    export_scene(session, folder, [0.0, 1.0], (64, 36), "wave_flume", 4, foam=False)
+    failing = tmp_path / "failing-blender"
+    failing.write_text(f"#!/bin/sh\n{fake_blender} \"$@\"\necho 'Segmentation fault'\nexit 139\n")
+    failing.chmod(0o755)
+    images = render_folder(folder, str(failing))
+    assert [p.name for p in images] == ["frame_00000.png", "frame_00001.png"]
+    (folder / "frame_00001.key").unlink()  # the last frame not done: Blender failed
+    broken = tmp_path / "broken-blender"
+    broken.write_text("#!/bin/sh\necho 'Error: out of GPU memory'\nexit 1\n")
+    broken.chmod(0o755)
+    with pytest.raises(RuntimeError, match="out of GPU memory"):
+        render_folder(folder, str(broken), resume=True)
+
+
+def test_ffmpeg_failing_says_why(tmp_path, monkeypatch):
+    """The film not made from the frames: ffmpeg's own words in the error, and where
+    the frames are."""
+    import imageio_ffmpeg
+
+    from lagoonviz.render.pathtrace import encode_images
+
+    ffmpeg = tmp_path / "ffmpeg"
+    ffmpeg.write_text("#!/bin/sh\necho 'frame_00000.png: Invalid data found' >&2\nexit 1\n")
+    ffmpeg.chmod(0o755)
+    monkeypatch.setattr(imageio_ffmpeg, "get_ffmpeg_exe", lambda: str(ffmpeg))
+    image = tmp_path / "frames" / "frame_00000.png"
+    image.parent.mkdir()
+    image.write_bytes(b"")
+    with pytest.raises(RuntimeError, match="Invalid data found") as error:
+        encode_images([image], tmp_path / "film.mp4", 25.0)
+    assert "exit code 1" in str(error.value) and str(image.parent) in str(error.value)
