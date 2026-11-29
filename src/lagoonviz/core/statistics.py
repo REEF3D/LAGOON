@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -232,13 +233,18 @@ def save(path: Path, mesh: SurfaceMesh, facts: dict, recipe: Recipe) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     arrays = {f"data_{k}": v for k, v in mesh.point_data.items()}
-    np.savez_compressed(
-        path,
-        points=mesh.points,
-        triangles=mesh.triangles,
-        facts=np.array(json.dumps({**facts, "recipe": asdict(recipe)})),
-        **arrays,
-    )
+    # written beside, then put in place: a map read while it is written (the item
+    # shown meanwhile) was half a file
+    part = path.with_name(path.name + ".part")
+    with open(part, "wb") as handle:
+        np.savez_compressed(
+            handle,
+            points=mesh.points,
+            triangles=mesh.triangles,
+            facts=np.array(json.dumps({**facts, "recipe": asdict(recipe)})),
+            **arrays,
+        )
+    os.replace(part, path)
     return path
 
 

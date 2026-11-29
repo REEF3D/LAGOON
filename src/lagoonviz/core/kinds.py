@@ -557,7 +557,10 @@ KINDS: dict[str, KindSpec] = {
         {
             **_data_source("volume"),
             "streamlines_of": PropertySpec(
-                "velocity", "Streamlines of", provider="vectors", tip="The vector field to follow"
+                "velocity",
+                "Streamlines of",
+                provider="vector_fields",
+                tip="The vector field to follow",
             ),
             "lines_in": PropertySpec(
                 "volume",

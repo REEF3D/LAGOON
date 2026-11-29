@@ -1,4 +1,5 @@
 QWidget
+  label '' (hidden)
   Name: text 'Ice floes'
   Kind: label 'Ice floes'
   Visible: checkbox '' on

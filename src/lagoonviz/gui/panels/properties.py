@@ -39,6 +39,7 @@ class PropertiesPanel(QWidget):
         self.item_id = ""
         self.editors: dict[str, QWidget] = {}
         self.info = QLabel()
+        self.problem = QLabel()
 
         self._scroll = QScrollArea(self)
         self._scroll.setWidgetResizable(True)
@@ -66,6 +67,13 @@ class PropertiesPanel(QWidget):
         item = self.session.scene.get(self.item_id)
         spec = kind_spec(item.kind)
 
+        # why the item is not shown (the 3D view could not read or draw it)
+        self.problem = QLabel()
+        self.problem.setWordWrap(True)
+        self.problem.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.problem.setStyleSheet("color: #e5484d;")
+        form.addRow(self.problem)
+        self.show_problem(self.item_id)
         name = QLineEdit(item.name)
         name.editingFinished.connect(lambda: self._rename(name.text()))
         form.addRow("Name", name)
@@ -146,7 +154,10 @@ class PropertiesPanel(QWidget):
             box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             box.setMinimumContentsLength(10)
             self._fill(box, self._choices(prop, value), value)
-            box.currentIndexChanged.connect(lambda _i, b=box: self._set(key, b.currentData()))
+            # (an index of -1 - the list emptied - is no choice: nothing set)
+            box.currentIndexChanged.connect(
+                lambda i, b=box: self._set(key, b.currentData()) if i >= 0 else None
+            )
             return box
         if isinstance(default, bool):
             check = QCheckBox()
@@ -510,6 +521,17 @@ class PropertiesPanel(QWidget):
             text = "Scales heights about the still water level, for this item only"
         editor.slider.setToolTip(text)
         editor.spin.setToolTip(text)
+
+    def show_problem(self, item_id: str) -> None:
+        """The item's problem (why the 3D view does not show it), if it is the one shown."""
+        if item_id != self.item_id:
+            return
+        text = self.session.data.problems.get(item_id, "")
+        try:
+            self.problem.setText(f"Not shown: {text}" if text else "")
+            self.problem.setVisible(bool(text))
+        except RuntimeError:  # the panel was built again meanwhile
+            pass
 
     def frame_shown(self, item_id: str) -> None:
         """A frame of an item was drawn: with an automatic range, the min and max boxes

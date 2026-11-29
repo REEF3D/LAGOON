@@ -1,4 +1,5 @@
 QWidget
+  label '' (hidden)
   Name: text 'DEM elements'
   Kind: label 'DEM elements'
   Visible: checkbox '' on

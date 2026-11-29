@@ -1,4 +1,5 @@
 QWidget
+  label '' (hidden)
   Name: text 'Free Surface AMR'
   Kind: label 'Free Surface AMR'
   Visible: checkbox '' on

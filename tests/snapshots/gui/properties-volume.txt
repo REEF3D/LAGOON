@@ -1,4 +1,5 @@
 QWidget
+  label '' (hidden)
   Name: text 'Volume'
   Kind: label 'Volume'
   Visible: checkbox '' on

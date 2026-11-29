@@ -1,4 +1,5 @@
 QWidget
+  label '' (hidden)
   Name: text 'Free surface line'
   Kind: label 'Free surface line'
   Visible: checkbox '' on

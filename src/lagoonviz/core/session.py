@@ -14,6 +14,7 @@ a script, and the GUI's history can be saved as a script::
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 from collections.abc import Callable
@@ -42,6 +43,8 @@ from lagoonviz.core.data.reef3d import ROLES, plic_marker_phi
 from lagoonviz.core.data.setup import has_inputs, reads_geo_dat
 from lagoonviz.core.kinds import KINDS
 from lagoonviz.core.scene import MODES, Scene
+
+log = logging.getLogger(__name__)
 
 #: Suggested file extension for saved sessions.
 SESSION_EXTENSION = ".lagoon-session"
@@ -2000,7 +2003,14 @@ class Session:
     def inputs_modified(self, case: str | None = None) -> list[str]:
         """The input files of a case with edits not saved yet."""
         case_id = self._case_id(case)
-        return [n for n in ("control.txt", "ctrl.txt") if self.input_file(n, case_id).modified]
+        modified = []
+        for name in ("control.txt", "ctrl.txt"):
+            try:
+                if self.input_file(name, case_id).modified:
+                    modified.append(name)
+            except (OSError, ValueError):  # no case folder (its path changed): none
+                continue
+        return modified
 
     def run_divemesh(
         self,
@@ -2939,9 +2949,55 @@ class Session:
         if key == "case" and self.scene.get(item_id).kind in ("slice", "streamlines"):
             moved = self._cut_moved_to_case(item_id, str(value))
             if moved:
-                self.stack.execute(SetProperties(self.scene, item_id, moved))
+                self.stack.execute(
+                    SetProperties(self.scene, item_id, {**moved, **self._fitted(item_id, moved)})
+                )
+                return
+        if key in ("dataset", "case"):
+            fitted = self._fitted(item_id, {key: value})
+            if fitted:  # what the item is coloured or cut by, made to exist in the new one
+                self.stack.execute(SetProperties(self.scene, item_id, {key: value, **fitted}))
                 return
         self.stack.execute(SetProperty(self.scene, item_id, key, value), merge=merge)
+
+    def _fitted(self, item_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        """An item shown from another dataset or case: its variables (colour, contour
+        lines, iso-surface, arrows, streamlines) that the new one lacks, as it has them
+        (a variable it has none of made the item fail at every frame: "no variable
+        'phi'")."""
+        from lagoonviz.core.vectors import split_vectors
+
+        item = self.scene.get(item_id)
+        props = {**item.properties, **changes}
+        try:
+            dataset = self.data.dataset_for(item.kind, props)
+        except Exception:  # noqa: BLE001 - the change itself goes through
+            log.warning("%s: its variables not fitted to the new output", item_id, exc_info=True)
+            return {}
+        if dataset is None:
+            return {}
+        from lagoonviz.core.calculator import usable
+        from lagoonviz.core.data.mesh import variable_names
+
+        made = variable_names(usable(self.data.calculated(item_id), dataset.components))
+        names = set(dataset.variables()) | set(made) | {"none"}
+        fields = {n.partition(".")[0] for n in names}
+        vectors = [n for n, c in dataset.components.items() if c == 3]
+        scalars = [n for n in [*dataset.variables(), *made] if n != "none"]
+        fitted: dict[str, Any] = {}
+        for key, value in item.properties.items():
+            value = str(value)
+            if key == "variable" and value not in names and value.partition(".")[0] not in fields:
+                fitted[key] = dataset.default_variable()
+            elif key == "contour_by" and value not in names:
+                fitted[key] = "none"
+            elif key == "iso_by" and value != "none" and value.partition(".")[0] not in fields:
+                fitted[key] = scalars[0] if scalars else "none"
+            elif key == "vectors_of" and value != "none" and split_vectors(value)[0] not in vectors:
+                fitted[key] = "none"
+            elif key == "streamlines_of" and value != "none" and value not in vectors:
+                fitted[key] = vectors[0] if vectors else "none"
+        return fitted
 
     def _cut_moved_to_case(self, item_id: str, case_id: str) -> dict[str, Any] | None:
         """A slice (or streamlines' seed plane) put on another case: its new properties,

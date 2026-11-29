@@ -1,4 +1,5 @@
 QWidget
+  label '' (hidden)
   Name: text 'Structures'
   Kind: label 'Structures'
   Visible: checkbox '' on

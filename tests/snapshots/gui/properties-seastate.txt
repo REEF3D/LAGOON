@@ -1,4 +1,5 @@
 QWidget
+  label '' (hidden)
   Name: text 'Sea state'
   Kind: label 'Sea state'
   Visible: checkbox '' on

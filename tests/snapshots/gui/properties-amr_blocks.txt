@@ -1,4 +1,5 @@
 QWidget
+  label '' (hidden)
   Name: text 'AMR blocks'
   Kind: label 'AMR blocks'
   Visible: checkbox '' on

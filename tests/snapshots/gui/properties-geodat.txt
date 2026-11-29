@@ -1,4 +1,5 @@
 QWidget
+  label '' (hidden)
   Name: text 'geo.dat points'
   Kind: label 'geo.dat points'
   Visible: checkbox '' on

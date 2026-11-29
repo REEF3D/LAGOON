@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+### The results: hardened, clearer
+
+Every item kind was added to runs of NHFLOW, CFD (with and without mesh
+refinement), FNPF and NHFLOW AMR, every control of its Properties used as a person
+might (at its least and most, text that is no number), the item read and drawn
+after each change as the 3D view does; the timeline's controls and every menu
+action too. What broke is fixed; a test does the same from now on.
+
+- **Streamlines of** offered the arrows' choices (`velocity (white)`, ...), which
+  are no fields: chosen, every frame failed. It lists the vector fields.
+- **Another dataset** (or case) for an item fitted what it is coloured, cut and
+  drawn by to the new output: an iso-surface of `phi` moved to a CFD run's bed
+  failed at every frame ("no variable 'phi'"). Its variable, iso-surface, contour
+  lines, arrows and streamlines are now the new output's where it lacks them (one
+  undo step).
+- Streamlines on the free surface with a volume chosen (the list's only kind) used
+  the volume as the surface; they use its run's free surface.
+- A Free Surface AMR item shown without its patches, of an output with no levels,
+  failed at every frame.
+- A statistics map is written beside and put in place: read meanwhile it was half
+  a file; a broken one is no map, not an error.
+- A choice list emptied set its property to nothing.
+- *Add* in the menu: what cannot be added (a river corridor with no domain) is
+  said in the status bar, not raised.
+- The Set-up panel with a case whose folder is gone no longer raises.
+- **Properties say why an item is not shown** (a frame that cannot be read or
+  drawn), at the top in red, until it is shown again; before, only the status bar
+  said it for a moment.
+
 ### The set-up: hardened, clearer, quicker
 
 Every button, box and field of every Set-up tab was used as a person might (at

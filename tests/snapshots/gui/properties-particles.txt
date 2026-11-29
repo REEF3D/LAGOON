@@ -1,4 +1,5 @@
 QWidget
+  label '' (hidden)
   Name: text 'Particles'
   Kind: label 'Particles'
   Visible: checkbox '' on

@@ -15,6 +15,7 @@ import math
 import os
 import threading
 import weakref
+import zipfile
 from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -497,6 +498,8 @@ class DataManager:
         #: the domain's y range of each case item (for *Mirror in y*)
         self._y_spans: dict[str, tuple[float, float]] = {}
         self._errors: dict[str, str] = {}
+        #: why an item is not shown, by item (the 3D view's; its Properties say it)
+        self.problems: dict[str, str] = {}
         self._resolved: dict[str, str] = {}
         self._auto_ranges: dict[tuple, tuple[float, float]] = {}
         #: measured files of series items: path -> (modification time, (time, columns))
@@ -696,7 +699,7 @@ class DataManager:
             return None
         try:
             found = StatisticsDataset(key, path)
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, zipfile.BadZipFile):  # not a whole map
             return None
         case.datasets[key] = found
         return found
@@ -761,11 +764,16 @@ class DataManager:
             return None
         if kind == "statistics":
             return self._statistics_dataset(case_item, case, properties)
+        on_surface = kind == "streamlines" and properties.get("lines_in") == "free surface"
         key = properties.get("dataset", "")
         if key and key in case.datasets:
-            return case.datasets[key]
+            chosen = case.datasets[key]
+            # streamlines on the free surface: the volume chosen (its only choices)
+            # stands for its run's free surface (read as a surface it was no x-y grid)
+            if not (on_surface and chosen.kind == "UnstructuredGrid"):
+                return chosen
         role = DATA_KINDS.get(kind)
-        if kind == "streamlines" and properties.get("lines_in") == "free surface":
+        if on_surface:
             role = "free_surface"  # streamlines on the free surface use its output
         return case.by_role(role) if role else None
 
@@ -851,6 +859,12 @@ class DataManager:
             dataset = self.dataset(item_id)
             names = [n for n, c in dataset.components.items() if c == 3] if dataset else []
             return vector_choices(names)
+        if provider == "vector_fields":  # streamlines: the fields themselves, no colours
+            dataset = self.dataset(item_id)
+            return [
+                "none",
+                *([n for n, c in dataset.components.items() if c == 3] if dataset else []),
+            ]
         raise ValueError(f"unknown choice provider {provider!r}")
 
     def labelled_choices(self, item_id: str, provider: str) -> list[tuple[str, str]]:
@@ -1118,7 +1132,11 @@ class DataManager:
                 int(props.get("seeds", 60)),
                 str(props.get("lines_in", "volume")),
             )
-        elif item.kind == "amr" and not item.properties.get("patches", True):
+        elif (
+            item.kind == "amr"
+            and not item.properties.get("patches", True)
+            and getattr(dataset, "role", "") == "amr"  # (another output has no levels)
+        ):
             extra = ("levels", 0)  # the base grid alone, without the refined patches
         if extra and extra[0] == "iso":
             detail = self._iso_detail(dataset)

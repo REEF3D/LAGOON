@@ -1,4 +1,5 @@
 QWidget
+  label '' (hidden)
   Name: text 'run'
   Kind: label 'Case'
   Visible: checkbox '' on

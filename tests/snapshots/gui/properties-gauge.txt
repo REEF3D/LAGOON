@@ -1,4 +1,5 @@
 QWidget
+  label '' (hidden)
   Name: text 'Gauge'
   Kind: label 'Gauge'
   Visible: checkbox '' on

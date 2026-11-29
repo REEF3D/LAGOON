@@ -1,4 +1,5 @@
 QWidget
+  label '' (hidden)
   Name: text 'Mooring lines'
   Kind: label 'Mooring lines'
   Visible: checkbox '' on

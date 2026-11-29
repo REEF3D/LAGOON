@@ -102,6 +102,8 @@ class ViewportPlaceholder(QWidget):
     statusMessage = Signal(str)
     #: a frame of an item was drawn (its automatic colour range is that frame's)
     frameShown = Signal(str)
+    #: an item could not be shown, or is shown again (DataManager.problems); never here
+    itemProblem = Signal(str)
     #: the domain drawn in the 2D top view (x0, x1, y0, y1); never sent here
     domainDrawn = Signal(object)
     #: another area drawn there: (purpose, (x0, x1, y0, y1)); never sent here
@@ -300,6 +302,8 @@ class Viewport3D(QWidget):
     statusMessage = Signal(str)
     #: a frame of an item was drawn (its automatic colour range is that frame's)
     frameShown = Signal(str)
+    #: an item could not be shown, or is shown again (DataManager.problems)
+    itemProblem = Signal(str)
     #: (key, mesh, error) from a loader thread, delivered on the GUI thread
     _loaded = Signal(object, object, object)
     #: the same for the frame a probe reads (every array)
@@ -827,6 +831,9 @@ class Viewport3D(QWidget):
         if error is not None:
             log.error("loading %s failed: %s", key, error)
             self.statusMessage.emit(f"Could not read frame {key.index} of {key.dataset}: {error}")
+            for item_id, wanted in list(self._wanted.items()):
+                if wanted == key and item_id in self.session.scene:
+                    self._problem(item_id, f"frame {key.index} not read: {error}")
             return
         for item_id, wanted in list(self._wanted.items()):
             if wanted == key and item_id in self.session.scene:
@@ -834,6 +841,17 @@ class Viewport3D(QWidget):
         self._update_gauges()  # the still water level may be known now
         self._update_overlays()
         self.redraw()
+
+    def _problem(self, item_id: str, text: str) -> None:
+        """Why an item is not shown ("" once it is), for its Properties."""
+        problems = self.session.data.problems
+        if problems.get(item_id, "") == text:
+            return
+        if text:
+            problems[item_id] = text
+        else:
+            problems.pop(item_id, None)
+        self.itemProblem.emit(item_id)
 
     def apply_theme_colors(self) -> None:
         """Header bar colours from the current theme (again after a theme switch)."""
@@ -867,10 +885,12 @@ class Viewport3D(QWidget):
                 self.view.update_grid_lines(item_id, data.amr_grid_lines(item_id, mesh, shown))
                 self.view.update_box(item_id, data.volume_outline(item_id, mesh, shown))
             self.frameShown.emit(item_id)
-        except Exception:  # noqa: BLE001 (a bad frame must not take the window down)
+        except Exception as error:  # noqa: BLE001 (a bad frame must not take the window down)
             log.error("showing %s failed:\n%s", item_id, traceback.format_exc())
             self.statusMessage.emit(f"Could not show {item.name}; see the log")
+            self._problem(item_id, f"not drawn: {error}")
             return
+        self._problem(item_id, "")
         self._shown_keys[item_id] = key
         if item.kind in ("free_surface", "amr"):
             self._reshow_exaggerated_beds()

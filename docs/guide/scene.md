@@ -9,7 +9,11 @@ box beside an item shows or hides it.
 
 Select an item to change it in the **Properties** panel. Each change runs as a
 command: it can be undone, it shows in the Python console, and it is in the
-script the session writes ([Scripting](../scripting.md)).
+script the session writes ([Scripting](../scripting.md)). When the 3D view cannot
+show an item (a frame that cannot be read), its Properties say why at the top, in
+red, until it is shown again. Another *Dataset* (or case) keeps what the item is
+coloured, cut and drawn by where the new output has it, and takes the output's own
+otherwise.
 
 ## Kinds of items
 

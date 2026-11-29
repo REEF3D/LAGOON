@@ -1,4 +1,5 @@
 QWidget
+  label '' (hidden)
   Name: text 'DIVEMesh grid'
   Kind: label 'DIVEMesh grid'
   Visible: checkbox '' on

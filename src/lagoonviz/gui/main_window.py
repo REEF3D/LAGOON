@@ -137,6 +137,7 @@ class MainWindow(QMainWindow):
         )
         self.viewport.statusMessage.connect(lambda text: self.statusBar().showMessage(text, 8000))
         self.viewport.frameShown.connect(lambda item_id: self.properties.frame_shown(item_id))
+        self.viewport.itemProblem.connect(lambda item_id: self.properties.show_problem(item_id))
         # the 3D views sit in a splitter: one normally, two when comparing cases
         self.viewports = QSplitter(Qt.Horizontal)
         self.viewports.setObjectName("viewports")
@@ -943,7 +944,18 @@ class MainWindow(QMainWindow):
     def add_item(self, kind: str) -> str:
         """Add an item from the menu or toolbar (slices start in the middle of the volume).
         With several cases open, slices, iso-surfaces and streamlines cut the case of
-        the selected item (or the one the active view shows), if it has a volume."""
+        the selected item (or the one the active view shows), if it has a volume. What
+        cannot be added is said in the status bar ("" returned): a river corridor
+        without a domain raised out of the menu."""
+        try:
+            return self._add_item(kind)
+        except (ValueError, KeyError, OSError) as error:
+            text = str(error).strip("'\"") or type(error).__name__
+            self.statusBar().showMessage(f"{KINDS[kind].label} not added: {text}", 10000)
+            log.info("%s not added: %s", kind, text)
+            return ""
+
+    def _add_item(self, kind: str) -> str:
         case = self._target_case() if kind in VOLUME_TOOLS else {}
         if kind in ("iso_surface", "iso_volume", "slice", "streamlines"):
             case = {**case, **self._target_dataset(kind)}
