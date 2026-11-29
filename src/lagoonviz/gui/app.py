@@ -95,12 +95,37 @@ def _quit_on_ctrl_c(app: QApplication, window: MainWindow) -> None:
     app._signal_timer.start(250)
 
 
+def log_file() -> Path:
+    """Where LAGOON's log goes when ``LAGOON_LOG`` names no file: the user's log folder
+    (macOS: ~/Library/Logs/LAGOON/lagoon.log; elsewhere ~/.cache/lagoon/lagoon.log)."""
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Logs" / "LAGOON" / "lagoon.log"
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        return base / "LAGOON" / "lagoon.log"
+    return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "lagoon" / "lagoon.log"
+
+
 def setup_logging() -> None:
-    """Log to stderr, and to the file in ``LAGOON_LOG`` if it is set."""
+    """Log to stderr, and to a file: the one in ``LAGOON_LOG``, else :func:`log_file`,
+    the run before kept beside it (``lagoon-previous.log``), so a crash leaves its
+    trace there (started from the Dock, stderr goes nowhere)."""
     handlers: list[logging.Handler] = [logging.StreamHandler()]
     target = os.environ.get("LAGOON_LOG")
+    if not target:
+        try:
+            path = log_file()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.exists():
+                path.replace(path.with_name("lagoon-previous.log"))
+            target = str(path)
+        except OSError:
+            target = None
     if target:
-        handlers.append(logging.FileHandler(target, mode="w", encoding="utf-8"))
+        try:
+            handlers.append(logging.FileHandler(target, mode="w", encoding="utf-8"))
+        except OSError:
+            target = None
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(name)s %(levelname)s: %(message)s",

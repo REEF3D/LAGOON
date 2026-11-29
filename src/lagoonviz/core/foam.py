@@ -367,7 +367,8 @@ def potentials(grid: SurfaceGrid, depth: float) -> tuple[np.ndarray, np.ndarray]
     if grid.breaking is not None:
         breaking_crest = np.maximum(breaking_crest, (np.nan_to_num(grid.breaking) > 0) * 1.0)
     divergence = np.gradient(u, xs, axis=0) + np.gradient(v, ys, axis=1)
-    reach = max(int(math.ceil(0.5 * depth / max(grid.h, 1e-12))), 2)
+    cells = 0.5 * depth / grid.h if grid.h > 0 and math.isfinite(depth) else 2.0
+    reach = int(min(max(math.ceil(cells), 2), 50)) if math.isfinite(cells) else 2
     near = maximum_filter(breaking_crest, size=2 * reach + 1, mode="nearest")
     trapped = _ramp(-divergence * math.sqrt(depth / G), 0.05, 0.5) * energy * near
     dry = ~np.isfinite(grid.z)

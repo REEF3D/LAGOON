@@ -1035,6 +1035,10 @@ class DataManager:
         if item.kind in WATER_KINDS:
             # dry land is hidden: FNPF writes the depth, NHFLOW and SFLOW wetdry
             arrays.update(("eta", "depth", "wetdry"))
+        if item.kind in ("iso_surface", "iso_volume") and is_water(item):
+            # CFD's water: its velocity for the white water of a path traced film,
+            # also when it is coloured by nothing - read with it, not cut a second time
+            arrays.add("velocity")
         if item.kind == "slice":
             line = str(item.properties.get("iso_line_of", "none"))
             if line != "none":  # the line of an iso-surface on the slice

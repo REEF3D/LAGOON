@@ -1775,13 +1775,21 @@ def export_scene(
     moving = getattr(session.data, "moving", False)
     session.data.moving = False
     fars: list[float] = []  # how far each frame's world reaches beyond the domain
+    said_why = False  # why there is no white water: said once
     low = high = None
     try:
         for number, time in enumerate(times):
             if status is not None:
                 status(f"frame {number + 1} of {len(times)}: the data")
-            particles = white.at(time, status) if white is not None else {}
-            if white is not None and not white.ok and white.reason and number == 0:
+            particles = {}
+            if white is not None and not white.reason.startswith("it failed"):
+                try:
+                    particles = white.at(time, status)
+                except Exception as error:  # noqa: BLE001 - the film goes on without it
+                    log.error("white water failed", exc_info=True)
+                    white.ok, white.reason = False, f"it failed ({type(error).__name__}: {error})"
+            if white is not None and not white.ok and white.reason and not said_why:
+                said_why = True
                 log.warning("no white water: %s", white.reason)
                 if status is not None:
                     status(f"no white water: {white.reason}")

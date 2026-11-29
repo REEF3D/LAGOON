@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### A crash leaves its trace; white water never stops a film
+
+- LAGOON's log goes to a file by default (macOS: `~/Library/Logs/LAGOON/lagoon.log`;
+  `LAGOON_LOG` names another), the run before kept as `lagoon-previous.log`: a
+  crash of LAGOON started from the Dock left no trace (its stderr goes nowhere).
+- A film or still path traced goes on without white water when making it fails
+  (the export says why), not stopped by it.
+- CFD's free surface coloured by nothing is read with its velocity: the view and
+  the white water share one cut of the volume, not a second one at every frame.
+
 ### White water: none on CFD's waves before they break
 
 - A CFD flume rendered with Cycles (white water Heavy) had much foam where the

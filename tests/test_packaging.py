@@ -133,3 +133,25 @@ def test_the_mac_app_recipe(tmp_path, monkeypatch):
     assert ours.shape == (512, 512, 4) and np.abs(ours.astype(int) - again).max() <= 1
     assert ours[0, 0, 3] == 0 and ours[60, 60, 3] == 0  # the corners clear
     assert ours[256, 256, 3] == 255
+
+
+def test_the_log_goes_to_a_file_the_run_before_kept(tmp_path, monkeypatch):
+    """Started from the Dock, LAGOON's stderr goes nowhere: its log (and the trace of
+    a crash) goes to the user's log folder, the run before kept beside it."""
+    import logging
+
+    from lagoonviz.gui import app
+
+    target = tmp_path / "logs" / "lagoon.log"
+    monkeypatch.delenv("LAGOON_LOG", raising=False)
+    monkeypatch.setattr(app, "log_file", lambda: target)
+    monkeypatch.setattr(app, "trace_crashes", lambda target: None)
+    app.setup_logging()
+    logging.getLogger("lagoon").info("first run")
+    app.setup_logging()
+    logging.getLogger("lagoon").info("second run")
+    for handler in logging.getLogger().handlers:
+        handler.flush()
+    assert "first run" in (target.parent / "lagoon-previous.log").read_text()
+    assert "second run" in target.read_text() and "first run" not in target.read_text()
+    logging.basicConfig(handlers=[logging.StreamHandler()], force=True)

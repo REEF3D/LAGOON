@@ -1211,3 +1211,42 @@ def test_cfd_water_without_its_body(tmp_path):
         if o["name"].startswith(free.id) and scene["materials"][o["material"]].get("water")
     ]
     assert water and scene["materials"][water[0]["material"]]["transmission"] == 1.0
+
+
+def test_white_water_failing_does_not_stop_the_film(tmp_path, monkeypatch):
+    """A film goes on without white water when making it fails, and says why."""
+    from reef3d_fixtures import make_run
+
+    from lagoonviz.render.pathtrace import WhiteWater
+
+    run = make_run(tmp_path / "run", frames=4, print_interval=0.5)
+    session = Session()
+    session.open_case(run)
+
+    def fails(self, time, status=None):
+        raise MemoryError("no room")
+
+    monkeypatch.setattr(WhiteWater, "at", fails)
+    said = []
+    path = export_scene(session, tmp_path / "w", [0.5, 1.0], (64, 36), status=said.append)
+    scene = json.loads(path.read_text())
+    assert len(scene["frames"]) == 2
+    assert said.count("no white water: it failed (MemoryError: no room)") == 1
+
+
+def test_cfd_water_is_cut_once_with_its_velocity(tmp_path):
+    """CFD's free surface coloured by nothing is read with its velocity: the view and
+    the white water share one cut (a second one of a large volume, every frame and
+    the warm-up before the first, took the memory of another)."""
+    import shutil
+
+    from reef3d_fixtures import make_run
+
+    run = make_run(tmp_path / "cfd", solver="CFD", frames=2, print_interval=0.5)
+    for name in ("REEF3D_CFD_VTP_FSF", "REEF3D_CFD_VTP_BED"):
+        shutil.rmtree(run / name)
+    session = Session()
+    session.open_case(run)
+    free = next(i for i in session.scene if i.kind == "iso_surface")
+    session.scene.update(free.id, properties={"variable": "none"})
+    assert "velocity" in session.data.frame_key(free.id).arrays
