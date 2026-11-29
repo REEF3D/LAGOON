@@ -60,6 +60,10 @@ FILE = "blocks.json"
 GRID_FILE = "blocks.dat"
 #: the faces of a block in its index frame: -i, +i, -j, +j (DIVEMesh's faces 0 .. 3)
 FACES = ("i0", "i1", "j0", "j1")
+#: the most cells along an edge, in a block and in all blocks: beyond, making the
+#: grid would hold the window for minutes or take all the memory (an edge of 100 000
+#: cells, typed in, asked for 149 GiB)
+MAX_EDGE_CELLS, MAX_BLOCK_CELLS, MAX_CELLS = 20_000, 5_000_000, 20_000_000
 FACE_NAMES = {"i0": "-i", "i1": "+i", "j0": "-j", "j1": "+j"}
 CURVES = ("straight", "through", "bspline", "arc", "nodes")
 BCS = ("wall", "inflow", "outflow", "open", "tide")
@@ -403,6 +407,25 @@ class Topology:
         self.blocks = [b if isinstance(b, Block) else Block.from_dict(b) for b in self.blocks]
         if self.bed not in BEDS:
             raise ValueError(f"bed must be one of {', '.join(BEDS)}, got {self.bed!r}")
+
+    def check_size(self) -> None:
+        """A ValueError, saying what to change, for a grid too large to make here."""
+        for name, edge in self.edges.items():
+            if edge.cells > MAX_EDGE_CELLS:
+                raise ValueError(
+                    f"edge {name}: {edge.cells:,} cells, at most {MAX_EDGE_CELLS:,} along an edge"
+                )
+        total = 0
+        for number in range(len(self.blocks)):
+            ni, nj = self.size(number)
+            if ni * nj > MAX_BLOCK_CELLS:
+                raise ValueError(
+                    f"block {number}: {ni:,} x {nj:,} = {ni * nj:,} cells, at most "
+                    f"{MAX_BLOCK_CELLS:,} in a block - fewer cells, or more blocks"
+                )
+            total += ni * nj
+        if total > MAX_CELLS:
+            raise ValueError(f"{total:,} cells in all blocks: at most {MAX_CELLS:,}")
 
     # ------------------------------------------------------------- faces
     def face_edges(self, block: int, face: str) -> list[tuple[str, bool]]:
@@ -1156,9 +1179,14 @@ _GRIDS: dict = {}
 def _slider(face: str, first: int, cells: int, line: np.ndarray):
     """Moves the inner nodes first + 1 .. first + cells - 1 of a face along ``line`` to
     the points of it nearest to their neighbours inside the block."""
+    from scipy.spatial import cKDTree
+
     s = curvi.lengths(line)
     dense = curvi.resample(line, max(len(line), 8 * cells + 1))
     ds = curvi.lengths(dense)
+    # the nearest point of the line by a tree: every node against every point took
+    # cells x 8 cells numbers (an edge of 50 000 cells: 149 GiB)
+    tree = cKDTree(dense)
 
     def slide(x: np.ndarray, y: np.ndarray) -> None:
         if face in ("j0", "j1"):
@@ -1172,8 +1200,8 @@ def _slider(face: str, first: int, cells: int, line: np.ndarray):
             bx, by = x[:, col], y[:, col]
             px, py = x[:, inner], y[:, inner]
         k = np.arange(first + 1, first + cells)
-        d2 = (dense[None, :, 0] - px[k, None]) ** 2 + (dense[None, :, 1] - py[k, None]) ** 2
-        at = ds[np.argmin(d2, axis=1)]
+        _, nearest = tree.query(np.column_stack([px[k], py[k]]))
+        at = ds[np.asarray(nearest, int)].astype(float)
         # keep the order and some room between the nodes (a tenth of a mean cell)
         gap = 0.1 * s[-1] / cells
         lo, hi = 0.0, s[-1]
@@ -1318,10 +1346,12 @@ def _coarse_guess(x: np.ndarray, y: np.ndarray, sweeps: int, walls=()) -> None:
 
 def _onto(line: np.ndarray, px: np.ndarray, py: np.ndarray):
     """Points put onto a polyline (its nearest points), their order kept."""
+    from scipy.spatial import cKDTree
+
     dense = curvi.resample(line, max(len(line), 8 * len(px) + 1))
     s = curvi.lengths(dense)
-    d2 = (dense[None, :, 0] - px[:, None]) ** 2 + (dense[None, :, 1] - py[:, None]) ** 2
-    at = np.maximum.accumulate(s[np.argmin(d2, axis=1)])
+    _, nearest = cKDTree(dense).query(np.column_stack([px, py]))  # (not all against all)
+    at = np.maximum.accumulate(s[np.asarray(nearest, int)])
     return np.interp(at, s, dense[:, 0]), np.interp(at, s, dense[:, 1])
 
 

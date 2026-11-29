@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+### The set-up: hardened, clearer, quicker
+
+Every button, box and field of every Set-up tab was used as a person might (at
+its least and most, with text that is no number), in a case, without one and with
+odd input files; what broke is fixed, and a test does the same from now on.
+
+- **Blocks: Start did nothing** but raise an error: the tide's start time had taken
+  the name of the method the button calls.
+- **Blocks: Attach river made cells 1 mm long** unless a length was typed (the
+  field started at its least, not at *twice across*): over a million cells, all
+  the memory. Every length field of the tab starts where it should.
+- **Grids too large are refused, with what to change**, not made: a river corridor
+  of more than 20 000 cells along, 2 000 across or 5 million in all, a block edge
+  of more than 20 000 cells, a block of more than 5 million cells, 20 million in
+  all. Typed in, they held the window for minutes or asked for 149 GiB; the
+  fields' ranges follow. The controls show the grid in force again.
+- Blocks: the nodes put onto the edges' lines are found with a tree, not against
+  every point of the line (an edge of 20 000 cells needed 24 GiB for it); a
+  river corridor's cross-sections are found on a line of points no closer than a
+  fortieth of its width (20 000 cells along: 20 s, now 1 s).
+- River, Blocks and Map: an error of a click is said in the panel (not only
+  printed), with a wait cursor while it works; the tab shows the case's values
+  again.
+- **Input files**: a value the program could not read (no number, `nan`, `inf`, a
+  decimal comma, a decimal where a whole number is asked) is not written; the
+  field is framed in red with why. The selected line's problems are in its form,
+  the list counts them, *Next problem* goes to the next; text that is no command
+  is listed (*Not a command*) and can be removed. *Delete* removes a line, *Return*
+  goes to its values. Text typed in *Text* is kept until applied, and applied when
+  leaving it.
+- Porous and Solids: `nan` and `inf` are no numbers.
+- **Save** into a folder that cannot be written says so; closing with edits that
+  could not be saved closes nothing.
+- **Stop DIVEMesh**: the run button stops a DIVEMesh that runs; DIVEMesh's output
+  that cannot be read is said.
+- **Input check**: a finding in a line of an input file is a link to that line.
+
 ### A film path traced is not lost at its very end
 
 - Hans: a film rendered every frame with Blender, then stopped with an error.

@@ -128,13 +128,23 @@ for each, numbered as in the output files.
   (`wave gauge`, `relaxation`); it is added with its default values, after the
   other commands of its letter. *Add another* adds one more line of a command
   that may be given several times.
-- **Remove** takes the selected line out.
-- **Text** edits the whole file as text (*Apply text*).
+- **Remove** (or *Delete* / *Backspace* in the list) takes the selected line out;
+  *Return* or a double click on a line goes to its first value.
+- **Text** edits the whole file as text (*Apply text*). What is typed is kept until
+  it is applied, also when something else changes the case meanwhile, and leaving
+  *Text* applies it.
+
+A value REEF3D or DIVEMesh could not read is not written: no number, `nan` or
+`inf`, a decimal comma, a decimal where a whole number is asked. The field is
+framed in red with why, and the panel says it.
 
 Commands the program would stumble over are marked: red for what stops it or is
 misread (a missing value, text with a capital letter and no `//`), orange for what
-it ignores (an unknown command, one given twice, one the module does not use);
-the tooltip says why.
+it ignores (an unknown command, one given twice, one the module does not use).
+The selected line's form says why, the list's foot counts them (*2 errors, 1
+warning*), and *Next problem* goes from one to the next. Text that is no command
+but would be read as one is listed under *Not a command*, where *Remove* takes it
+out.
 
 Every change is an undo step and a line of the session's script
 (`session.set_input("ctrl.txt", "P 51", [3.0, 2.5], occurrence=1)`), and the 3D
@@ -657,17 +667,19 @@ Kartverket (NLOD 2.0), NOAA CO-OPS, the IOC Sea Level Station Monitoring Facilit
   and, when the last run in the folder had the same grid, the time per iteration and
   for N 41.
 
-Errors (REEF3D or DIVEMesh would stop) come first, then warnings and notes.
-`session.check_input()` gives the same in a script.
+Errors (REEF3D or DIVEMesh would stop) come first, then warnings and notes. A
+finding in a line of `ctrl.txt` or `control.txt` is a link: it opens the file's
+tab with that line selected. `session.check_input()` gives the same in a script.
 
 ## Running DIVEMesh
 
 *Run DIVEMesh* (in the Set-up panel, the toolbar in the set-up, *File → Run
 DIVEMesh*) saves `control.txt` and runs DIVEMesh in the case folder; its output
 shows in the panel's *DIVEMesh* tab and is kept in
-`DIVEMesh_Log/DIVEMesh-run.log`. When it has finished, the set-up shows what it
-made: its grid, the solids (`REEF3D_Solid.vtp`) and the bed (`REEF3D_Topo.vtp`,
-as a *Bed* item of the set-up).
+`DIVEMesh_Log/DIVEMesh-run.log`. While it runs the button is *Stop DIVEMesh*.
+When it has finished, the set-up shows what it made: its grid, the solids
+(`REEF3D_Solid.vtp`) and the bed (`REEF3D_Topo.vtp`, as a *Bed* item of the
+set-up).
 
 LAGOON looks for the program as `LAGOON_DIVEMESH`, `DiveMESH` on the PATH, then
 in a source build (`~/Codelite/DIVEMesh/bin/DiveMESH` from make,

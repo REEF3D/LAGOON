@@ -22,10 +22,11 @@ from __future__ import annotations
 
 import html
 import logging
+import math
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, QSettings, QStringListModel, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFontDatabase, QTextCursor
+from PySide6.QtGui import QBrush, QColor, QFontDatabase, QKeySequence, QShortcut, QTextCursor
 from PySide6.QtWidgets import (
     QComboBox,
     QCompleter,
@@ -65,6 +66,27 @@ log = logging.getLogger(__name__)
 FILES = ("control.txt", "ctrl.txt")
 TITLES = {"control.txt": "control.txt · DIVEMesh", "ctrl.txt": "ctrl.txt · REEF3D"}
 KEY_ROLE = Qt.UserRole
+#: the "code" of a listed line that is no command (its key: (TEXT_LINE, line number))
+TEXT_LINE = "#line"
+
+
+def _value_problem(value: str, kind: str) -> str:
+    """What is wrong with a value typed for a command ("" when nothing): empty, not a
+    number, not finite, not a whole number where one is asked for."""
+    text = value.strip()
+    if not text:
+        return "every value up to the last must be given"
+    try:
+        number = float(text)
+    except ValueError:
+        return f"{text!r} is not a number" + (
+            " (a decimal point, not a comma)" if "," in text else ""
+        )
+    if not math.isfinite(number):
+        return f"{text!r} is no finite number"
+    if kind == "int" and number != int(number):
+        return f"{text} is not a whole number"
+    return ""
 
 
 class InputEditor(QWidget):
@@ -83,6 +105,10 @@ class InputEditor(QWidget):
         #: the line whose values the form shows, and its fields
         self._shown: tuple[str, int] | None = None
         self._fields: list[QWidget] = []
+        #: the problems of the file by line number (Problem), as last listed
+        self._problems: dict[int, list] = {}
+        #: the text the Text page was filled with: typed changes are kept until applied
+        self._loaded_text = ""
 
         # ---- the row of buttons: add a command, remove a line, text
         self.find = QLineEdit()
@@ -121,10 +147,31 @@ class InputEditor(QWidget):
         self.tree.setRootIsDecorated(True)
         self.tree.setUniformRowHeights(True)
         self.tree.itemSelectionChanged.connect(self._on_select)
+        self.tree.itemActivated.connect(lambda _item, _column: self._focus_first_field())
+        # Delete or Backspace on a line: it goes (undo brings it back)
+        for keys in (QKeySequence.Delete, QKeySequence(Qt.Key_Backspace)):
+            shortcut = QShortcut(keys, self.tree)
+            shortcut.setContext(Qt.WidgetShortcut)
+            shortcut.activated.connect(self.remove_selected)
+        self.problems = QLabel()
+        self.problems.setWordWrap(True)
+        self.next_problem = QToolButton()
+        self.next_problem.setText("Next problem")
+        self.next_problem.setToolTip("Select the next line REEF3D or DIVEMesh would stumble over")
+        self.next_problem.clicked.connect(self.select_next_problem)
+        problems_row = QHBoxLayout()
+        problems_row.setContentsMargins(0, 0, 0, 0)
+        problems_row.addWidget(self.problems, 1)
+        problems_row.addWidget(self.next_problem)
+        listing = QWidget()
+        listing_layout = QVBoxLayout(listing)
+        listing_layout.setContentsMargins(0, 0, 0, 0)
+        listing_layout.addWidget(self.tree, 1)
+        listing_layout.addLayout(problems_row)
         self.details = QScrollArea()
         self.details.setWidgetResizable(True)
         split = QSplitter(Qt.Vertical)
-        split.addWidget(self.tree)
+        split.addWidget(listing)
         split.addWidget(self.details)
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 2)
@@ -134,7 +181,14 @@ class InputEditor(QWidget):
         self.text.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
         self.text.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.apply_text = QPushButton("Apply text")
+        self.apply_text.setToolTip(
+            "The text into the file (also when you leave Text); Save writes it to disk"
+        )
+        self.apply_text.setEnabled(False)
         self.apply_text.clicked.connect(self._apply_text)
+        self.text.textChanged.connect(
+            lambda: self.apply_text.setEnabled(self.text.toPlainText() != self._loaded_text)
+        )
         text_page = QWidget()
         text_layout = QVBoxLayout(text_page)
         text_layout.setContentsMargins(0, 0, 0, 0)
@@ -168,16 +222,40 @@ class InputEditor(QWidget):
         self.tree.clear()
         if control is None:
             self.tree.blockSignals(False)
+            self._problems = {}
+            self._show_problem_count()
             self._show_details(None, None)
             return
-        problems = {}
-        for problem in self.catalog.check(control, self.panel.solver()):
+        problems: dict[int, list] = {}
+        try:
+            found_problems = self.catalog.check(control, self.panel.solver())
+        except Exception:  # noqa: BLE001 - a check that fails lists nothing, the file shows
+            log.exception("%s: its check failed", self.file)
+            found_problems = []
+        for problem in found_problems:
             problems.setdefault(problem.line, []).append(problem)
+        self._problems = problems
         sections: dict[str, QTreeWidgetItem] = {}
         counts: dict[str, int] = {}
         chosen = None
         for number, line in enumerate(control.lines, start=1):
             if line.code is None:
+                if number in problems:  # text the program would stumble over: listed
+                    section = sections.get("")
+                    if section is None:
+                        section = QTreeWidgetItem(["Not a command", ""])
+                        section.setFlags(Qt.ItemIsEnabled)
+                        self.tree.addTopLevelItem(section)
+                        sections[""] = section
+                    entry = QTreeWidgetItem([f"line {number}", line.text.strip()])
+                    entry.setData(0, KEY_ROLE, (TEXT_LINE, number))
+                    entry.setData(1, KEY_ROLE, number)
+                    for column in (0, 1):
+                        entry.setForeground(column, QBrush(QColor("#e5484d")))
+                    entry.setToolTip(0, "\n".join(p.message for p in problems[number]))
+                    section.addChild(entry)
+                    if (TEXT_LINE, number) == key:
+                        chosen = entry
                 continue
             letter = line.code.split()[0]
             section = sections.get(letter)
@@ -195,6 +273,7 @@ class InputEditor(QWidget):
                 label += f"  #{occurrence + 1}"
             entry = QTreeWidgetItem([label, " ".join(line.values)])
             entry.setData(0, KEY_ROLE, (line.code, occurrence))
+            entry.setData(1, KEY_ROLE, number)  # its line in the file
             tip = info.text if info is not None else "Not a command of " + self.catalog.program
             found = problems.get(number, [])
             if found:
@@ -209,6 +288,7 @@ class InputEditor(QWidget):
                 chosen = entry
         self.tree.expandAll()
         self.tree.resizeColumnToContents(0)
+        self._show_problem_count()
         if chosen is not None:
             self.tree.setCurrentItem(chosen)
         self.tree.blockSignals(False)
@@ -220,8 +300,8 @@ class InputEditor(QWidget):
         else:
             self._key = ("", 0)
             self._show_details(None, None)
-        if self.text_button.isChecked() and not self.text.hasFocus():
-            self.text.setPlainText(control.text())
+        if self.text_button.isChecked() and not self.text.hasFocus() and not self._text_changed():
+            self._load_text(control.text())
 
     # ------------------------------------------------------------- selection
     def _on_select(self) -> None:
@@ -233,7 +313,20 @@ class InputEditor(QWidget):
         else:
             self._key = (str(key[0]), int(key[1]))
             self._show_details(*self._key)
-        self.selected.emit(*self._key)
+        self.selected.emit(*(("", 0) if self._key[0] == TEXT_LINE else self._key))
+
+    def select_line(self, number: int) -> bool:
+        """Select the listed line ``number`` of the file (1 = the first); False when
+        it is not listed (an empty line, a comment)."""
+        for top in range(self.tree.topLevelItemCount()):
+            section = self.tree.topLevelItem(top)
+            for n in range(section.childCount()):
+                entry = section.child(n)
+                if entry.data(1, KEY_ROLE) == number:
+                    self.tree.setCurrentItem(entry)
+                    self.tree.scrollToItem(entry)
+                    return True
+        return False
 
     def select(self, code: str, occurrence: int = 0) -> None:
         self._key = (code, occurrence)
@@ -256,12 +349,35 @@ class InputEditor(QWidget):
             self.remove_button.setEnabled(False)
             return
         self.remove_button.setEnabled(True)
+        if code == TEXT_LINE:  # a line that is no command: what is wrong with it
+            number = int(occurrence)
+            text = control.lines[number - 1].text.strip() if number <= len(control.lines) else ""
+            title = QLabel(f"<b>Line {number}</b>: {html.escape(text)}")
+            title.setWordWrap(True)
+            form.addRow(title)
+            for problem in self._problems.get(number, []):
+                note = QLabel(problem.message)
+                note.setWordWrap(True)
+                note.setStyleSheet("color: #e5484d;")
+                form.addRow(note)
+            hint = QLabel("Remove takes the line out; in Text, // before it makes it a comment.")
+            hint.setWordWrap(True)
+            hint.setEnabled(False)
+            form.addRow(hint)
+            self.details.setWidget(body)
+            return
         info = self.catalog.get(code)
         lines = control.entries(code)
         values = lines[occurrence].values if occurrence < len(lines) else []
         title = QLabel(f"<b>{info.label() if info else code}</b>")
         title.setWordWrap(True)
         form.addRow(title)
+        for problem in self._problems_of(code, occurrence):
+            colour = "#e5484d" if problem.level == "error" else "#d9822b"
+            note = QLabel(problem.message)
+            note.setWordWrap(True)
+            note.setStyleSheet(f"color: {colour};")
+            form.addRow(note)
         if info is None:
             note = QLabel(f"Not a command of {self.catalog.program}: it is ignored.")
             note.setWordWrap(True)
@@ -362,19 +478,20 @@ class InputEditor(QWidget):
         values = self._field_values()
         while values and not values[-1]:
             values.pop()  # trailing empty fields: not given
-        if any(not v for v in values):
-            self.panel.status(f"{code}: every value up to the last must be given", error=True)
-            return
-        try:
-            numbers = [float(v) for v in values]
-        except ValueError:
-            self.panel.status(f"{code}: the values must be numbers", error=True)
-            return
+        info = self.catalog.get(code)
+        kinds = info.kinds(len(values)) if info else ["double"] * len(values)
+        numbers = []
+        for index, (value, kind) in enumerate(zip(values, kinds, strict=False)):
+            problem = _value_problem(value, kind)
+            if problem:
+                self._mark(index, problem)
+                self.panel.status(f"{code}, {self._field_name(index)}: {problem}", error=True)
+                return
+            numbers.append(float(value))
+        self._mark(None)
         lines = control.entries(code)
         if occurrence < len(lines) and lines[occurrence].numbers() == numbers:
             return
-        info = self.catalog.get(code)
-        kinds = info.kinds(len(numbers)) if info else ["double"] * len(numbers)
         texts = [format_value(n, k) for n, k in zip(numbers, kinds, strict=False)]
         self.session.set_input(self.file, code, texts, occurrence, case=self.panel.case_id)
 
@@ -405,6 +522,17 @@ class InputEditor(QWidget):
 
     def remove_selected(self) -> None:
         code, occurrence = self._key
+        control = self.control()
+        if code == TEXT_LINE and control is not None:  # a line that is no command
+            lines = control.text().splitlines(keepends=True)
+            number = int(occurrence)
+            if 1 <= number <= len(lines):
+                del lines[number - 1]
+                self.session.set_input_text(self.file, "".join(lines), case=self.panel.case_id)
+            self._key = ("", 0)
+            self.refresh()
+            self.selected.emit("", 0)
+            return
         if code:
             self.session.remove_input(self.file, code, occurrence, case=self.panel.case_id)
             self._key = ("", 0)
@@ -412,14 +540,107 @@ class InputEditor(QWidget):
             self.selected.emit("", 0)
 
     def _show_text(self, on: bool) -> None:
-        self.pages.setCurrentIndex(1 if on else 0)
         control = self.control()
+        if not on and self.text.toPlainText() != self._loaded_text:
+            self._apply_text()  # leaving the text: what was typed goes into the file
+        self.pages.setCurrentIndex(1 if on else 0)
         if on and control is not None:
-            self.text.setPlainText(control.text())
+            self._load_text(control.text())
+
+    def _load_text(self, text: str) -> None:
+        self._loaded_text = text
+        self.text.setPlainText(text)
+        self.apply_text.setEnabled(False)
+
+    def _text_changed(self) -> bool:
+        """Typed in the Text page and not applied yet."""
+        return self.text_button.isChecked() and self.text.toPlainText() != self._loaded_text
 
     def _apply_text(self) -> None:
-        if self.control() is not None:
-            self.session.set_input_text(self.file, self.text.toPlainText(), case=self.panel.case_id)
+        if self.control() is None:
+            return
+        text = self.text.toPlainText()
+        try:
+            self.session.set_input_text(self.file, text, case=self.panel.case_id)
+        except (OSError, ValueError) as error:
+            self.panel.status(f"{self.file}: the text not taken ({error})", error=True)
+            return
+        self._loaded_text = text
+        self.apply_text.setEnabled(False)
+        self.panel.status(f"{self.file}: the text taken (Save writes it)")
+
+    # ------------------------------------------------------------- problems
+    def _problems_of(self, code: str, occurrence: int) -> list:
+        """The problems of the selected line (code, occurrence)."""
+        control = self.control()
+        if control is None:
+            return []
+        count = 0
+        for number, line in enumerate(control.lines, start=1):
+            if line.code == code:
+                if count == occurrence:
+                    return list(self._problems.get(number, []))
+                count += 1
+        return []
+
+    def _show_problem_count(self) -> None:
+        found = [p for ps in self._problems.values() for p in ps]
+        errors = sum(p.level == "error" for p in found)
+        notes = len(found) - errors
+        parts = []
+        if errors:
+            parts.append(f"{errors} error{'s' if errors != 1 else ''}")
+        if notes:
+            parts.append(f"{notes} warning{'s' if notes != 1 else ''}")
+        if parts:
+            self.problems.setText(", ".join(parts) + " (in colour above)")
+            colour = "#e5484d" if errors else "#d9822b"
+            self.problems.setStyleSheet(f"color: {colour};")
+        else:
+            self.problems.setText("No problems found" if self.control() is not None else "")
+            self.problems.setStyleSheet("")
+        self.next_problem.setEnabled(bool(found))
+
+    def select_next_problem(self) -> None:
+        """The next line with a problem after the selected one (round to the first)."""
+        entries = []
+        for top in range(self.tree.topLevelItemCount()):
+            section = self.tree.topLevelItem(top)
+            for n in range(section.childCount()):
+                entry = section.child(n)
+                number = entry.data(1, KEY_ROLE)
+                if number in self._problems:
+                    entries.append((int(number), entry))
+        if not entries:
+            return
+        entries.sort(key=lambda pair: pair[0])
+        current = self.tree.currentItem()
+        at = current.data(1, KEY_ROLE) if current is not None else None
+        after = [e for n, e in entries if at is None or n > int(at)]
+        self.tree.setCurrentItem((after or [entries[0][1]])[0])
+
+    # ------------------------------------------------------------- the form
+    def _field_name(self, index: int) -> str:
+        code = self._key[0]
+        info = self.catalog.get(code)
+        names = info.names() if info else []
+        return names[index] if index < len(names) and names[index] else f"value {index + 1}"
+
+    def _mark(self, index: int | None, problem: str = "") -> None:
+        """The field ``index`` marked as not taken (its problem as its tip), the
+        others plain; None: all plain."""
+        for number, field in enumerate(self._fields):
+            bad = number == index
+            if field.property("tip") is None:
+                field.setProperty("tip", field.toolTip())  # its own tip, kept
+            field.setStyleSheet("border: 1px solid #e5484d;" if bad else "")
+            field.setToolTip(problem if bad else str(field.property("tip")))
+
+    def _focus_first_field(self) -> None:
+        if self._fields:
+            self._fields[0].setFocus()
+            if isinstance(self._fields[0], QLineEdit):
+                self._fields[0].selectAll()
 
 
 class SetupPanel(QWidget):
@@ -448,7 +669,9 @@ class SetupPanel(QWidget):
         self.run_button.setToolTip(
             "Save control.txt and run DIVEMesh in the case folder: the grid, solids and bed"
         )
-        self.run_button.clicked.connect(lambda: self.run_divemesh())
+        self.run_button.clicked.connect(
+            lambda: self.stop_divemesh() if self.process is not None else self.run_divemesh()
+        )
         self.check_button = QPushButton("Check")
         self.check_button.setToolTip(
             "Check the input before a run: ctrl.txt and control.txt together, DIVEMesh's "
@@ -552,9 +775,14 @@ class SetupPanel(QWidget):
         if hasattr(self, "sea_tab"):
             self.sea_tab.refresh()
         running = self.process is not None
-        self.run_button.setEnabled(has_case and not running)
+        self.run_button.setEnabled(has_case or running)
         self.check_button.setEnabled(has_case)
-        self.run_button.setText("DIVEMesh running…" if running else "Run DIVEMesh")
+        self.run_button.setText("Stop DIVEMesh" if running else "Run DIVEMesh")
+        self.run_button.setToolTip(
+            "DIVEMesh is running: stop it (what it wrote so far stays)"
+            if running
+            else "Save control.txt and run DIVEMesh in the case folder: the grid, solids and bed"
+        )
         if not has_case:
             self.status("Open a case folder (File → Open case…) to edit its input files.")
         elif not self.message.text():
@@ -571,10 +799,23 @@ class SetupPanel(QWidget):
             return None
         unsaved = self.session.inputs_modified(self.case_id)
         dialog = InputCheckDialog(report, unsaved, self)
+        dialog.lineChosen.connect(self.show_line)
         self.status(f"Input check: {report.summary()}", error=not report.ok)
         dialog.show()
         self._check_dialog = dialog  # kept while it is open
         return report
+
+    def show_line(self, file: str, number: int) -> None:
+        """The editor of ``file`` with its line ``number`` selected (an input check's
+        finding clicked)."""
+        editor = self.editors.get(file)
+        if editor is None:
+            return
+        if editor.text_button.isChecked():
+            editor.text_button.setChecked(False)
+        self.tabs.setCurrentWidget(editor)
+        if not editor.select_line(number):
+            self.status(f"{file}, line {number}: not a command (see Text)")
 
     def _describe(self) -> None:
         setup = self.session.data.case_setup(self.case_id)
@@ -616,7 +857,12 @@ class SetupPanel(QWidget):
     def save(self) -> list[Path]:
         if not self.case_id:
             return []
-        written = self.session.save_inputs(self.case_id)
+        try:
+            written = self.session.save_inputs(self.case_id)
+        except OSError as error:
+            self.status(f"Not saved: {error.strerror or error} ({error.filename or ''})", True)
+            self.refresh()
+            return []
         if written:
             self.status("Saved " + ", ".join(p.name for p in written))
         self.refresh()
@@ -642,7 +888,16 @@ class SetupPanel(QWidget):
             return False
         if answer == QMessageBox.Save:
             for case_id, _ in modified:
-                self.session.save_inputs(case_id)
+                try:
+                    self.session.save_inputs(case_id)
+                except OSError as error:  # not closed: the edits would be lost
+                    QMessageBox.warning(
+                        parent or self,
+                        "Edited input files",
+                        f"{self.session.scene.get(case_id).name}: not saved "
+                        f"({error.strerror or error}). Nothing is closed.",
+                    )
+                    return False
         return True
 
     # ------------------------------------------------------------- DIVEMesh
@@ -702,7 +957,11 @@ class SetupPanel(QWidget):
             self.status("The case has no control.txt: add DIVEMesh's commands first", True)
             return False
         if control.modified:
-            control.write()  # DIVEMesh reads the file
+            try:
+                control.write()  # DIVEMesh reads the file
+            except OSError as error:
+                self.status(f"control.txt not written ({error.strerror or error}): not run", True)
+                return False
             self.session.scene.inputs_changed(self.case_id)
         program = self.divemesh_program()
         if program is None:
@@ -732,6 +991,18 @@ class SetupPanel(QWidget):
         self.refresh()
         return True
 
+    def stop_divemesh(self) -> None:
+        """Stop DIVEMesh (asked to end, then ended)."""
+        if self.process is None:
+            return
+        self._stopping = True
+        self.log.appendPlainText("Stopped.")
+        self.process.terminate()
+        if not self.process.waitForFinished(3000) and self.process is not None:
+            self.process.kill()
+
+    _stopping = False
+
     def _read_output(self) -> None:
         if self.process is None:
             return
@@ -749,9 +1020,16 @@ class SetupPanel(QWidget):
             self._log_file = None
         self.process = None
         case_id = self._running_case
-        if code == 0 and case_id in self.session.scene:
-            self.session.divemesh_done(case_id)
-            self.status("DIVEMesh finished: its grid, solids and bed are shown")
+        stopped, self._stopping = self._stopping, False
+        if stopped:
+            self.status("DIVEMesh stopped: what it wrote so far stays", True)
+        elif code == 0 and case_id in self.session.scene:
+            try:
+                self.session.divemesh_done(case_id)
+            except (OSError, ValueError) as error:
+                self.status(f"DIVEMesh finished, but its output was not read: {error}", True)
+            else:
+                self.status("DIVEMesh finished: its grid, solids and bed are shown")
         else:
             self.status(f"DIVEMesh stopped with code {code}: see its output", True)
         self.refresh()
@@ -769,7 +1047,10 @@ class SetupPanel(QWidget):
 
 
 class InputCheckDialog(QDialog):
-    """The findings of an input check, errors first, and what the run will cost."""
+    """The findings of an input check, errors first, and what the run will cost. A
+    finding in a line of an input file is a link to it (``lineChosen``)."""
+
+    lineChosen = Signal(str, int)
 
     COLOURS = {"error": "#c0392b", "warning": "#b8860b", "note": "#2b6fb6"}
 
@@ -780,12 +1061,18 @@ class InputCheckDialog(QDialog):
         self.report = report
         view = QTextBrowser()
         view.setOpenLinks(False)
+        view.anchorClicked.connect(self._chosen)
+        self.view = view
         rows = []
         for finding in report.problems:
             colour = self.COLOURS.get(finding.level, COLORS["dim"])
+            where = f"<code>{html.escape(finding.where)}</code>"
+            file, _, line = finding.where.partition(":")
+            if file in FILES and line.isdigit():
+                where = f'<a href="line:{file}:{line}">{where}</a>'
             rows.append(
                 f'<tr><td style="color:{colour}"><b>{finding.level}</b></td>'
-                f"<td><code>{html.escape(finding.where)}</code></td>"
+                f"<td>{where}</td>"
                 f"<td>{html.escape(finding.message)}</td></tr>"
             )
         facts = "".join(
@@ -807,9 +1094,22 @@ class InputCheckDialog(QDialog):
         )
         close = QPushButton("Close")
         close.clicked.connect(self.close)
+        if any(":" in f.where for f in report.problems):
+            hint = QLabel("Click a file's line to go to it.")
+            hint.setEnabled(False)
+        else:
+            hint = QLabel("")
         buttons = QHBoxLayout()
+        buttons.addWidget(hint)
         buttons.addStretch(1)
         buttons.addWidget(close)
         layout = QVBoxLayout(self)
         layout.addWidget(view)
         layout.addLayout(buttons)
+
+    def _chosen(self, url) -> None:
+        text = url.toString()
+        if text.startswith("line:"):
+            _, file, number = text.split(":", 2)
+            if number.isdigit():
+                self.lineChosen.emit(file, int(number))

@@ -43,7 +43,7 @@ Every change is an undo step; blocks.json and blocks.dat are written at once.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QDateTime, Qt, Signal
+from PySide6.QtCore import QDateTime, Qt, QTimeZone, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -67,6 +67,7 @@ from PySide6.QtWidgets import (
 )
 
 from lagoonviz.core import multiblock as mb
+from lagoonviz.gui.panels.setup_actions import run_action
 
 #: the purpose of an area drawn in the 2D view for this tab
 PURPOSE = "block"
@@ -241,7 +242,7 @@ class MultiblockTab(QWidget):
         self.depth.setSuffix(" m")
         self.depth.setToolTip("How far the new block reaches out from the edge")
         self.depth_cells = QSpinBox()
-        self.depth_cells.setRange(1, 100_000)
+        self.depth_cells.setRange(1, mb.MAX_EDGE_CELLS)
         self.depth_cells.setValue(10)
         self.depth_cells.setToolTip("Cells of the new block outwards")
         edit_box = QGroupBox("In the 2D view")
@@ -311,7 +312,7 @@ class MultiblockTab(QWidget):
         self.edge.setToolTip("The edge to change")
         self.edge.currentIndexChanged.connect(lambda _i: self._show_edge())
         self.cells = QSpinBox()
-        self.cells.setRange(1, 100_000)
+        self.cells.setRange(1, mb.MAX_EDGE_CELLS)
         self.cells.setKeyboardTracking(False)
         self.cells.setToolTip("Cells along the edge (carried on to the opposite faces)")
         self.curve = QComboBox()
@@ -337,9 +338,9 @@ class MultiblockTab(QWidget):
         self.space_end = _metres("The last cell's length, at the edge's end")
         self.space_max = _metres(
             "The largest cell (none: growing evenly from the start to the end); the cells "
-            "grow by Growth from each end up to it"
+            "grow by Growth from each end up to it",
+            low=0.0,
         )
-        self.space_max.setMinimum(0.0)
         self.space_max.setSpecialValueText("none")
         self.growth = QDoubleSpinBox()
         self.growth.setRange(1.001, 2.0)
@@ -371,13 +372,12 @@ class MultiblockTab(QWidget):
         self.level.setDecimals(3)
         self.level.setKeyboardTracking(False)
         self.level.setToolTip("The water below this level (default F 60) is the water followed")
-        self.margin = _metres("How far onto the land from the water the edge keeps")
-        self.margin.setMinimum(0.0)
+        self.margin = _metres("How far onto the land from the water the edge keeps", low=0.0)
         self.radius = _metres(
             "The edge bends no tighter than this: land spits and inlets narrower than "
-            "twice it are passed over"
+            "twice it are passed over",
+            low=0.0,
         )
-        self.radius.setMinimum(0.0)
         self.snap = QCheckBox("Its corners onto the shore")
         self.snap.setChecked(True)
         self.snap.setToolTip(
@@ -401,8 +401,9 @@ class MultiblockTab(QWidget):
         self.river_cells.setRange(0, 10_000)
         self.river_cells.setSpecialValueText("from the width")
         self.river_cells.setToolTip("Cells across the river: that many of the edge's cells")
-        self.river_step = _metres("How long the river's cells are along it (none: twice across)")
-        self.river_step.setMinimum(0.0)
+        self.river_step = _metres(
+            "How long the river's cells are along it (none: twice across)", low=0.0
+        )
         self.river_step.setSpecialValueText("twice across")
         self.discharge = QDoubleSpinBox()
         self.discharge.setRange(0.0, 1e6)
@@ -431,7 +432,7 @@ class MultiblockTab(QWidget):
         series_browse.setMaximumWidth(30)
         series_browse.clicked.connect(self._choose_series)
         self.series_start = QDateTimeEdit()
-        self.series_start.setTimeSpec(Qt.UTC)
+        self.series_start.setTimeZone(QTimeZone.utc())
         self.series_start.setDisplayFormat("yyyy-MM-dd HH:mm 'UTC'")
         self.series_start.setCalendarPopup(True)
         self.series_start.setDateTime(QDateTime.currentDateTimeUtc().addDays(-30))
@@ -480,12 +481,12 @@ class MultiblockTab(QWidget):
         browse.setMaximumWidth(30)
         browse.clicked.connect(self._choose_levels)
         self.levels_browse = browse
-        self.start = QDateTimeEdit()
-        self.start.setTimeSpec(Qt.UTC)
-        self.start.setDisplayFormat("yyyy-MM-dd HH:mm 'UTC'")
-        self.start.setCalendarPopup(True)
-        self.start.setDateTime(QDateTime.currentDateTimeUtc().addDays(-30))
-        self.start.setToolTip("When the run starts (t = 0)")
+        self.tide_start = QDateTimeEdit()
+        self.tide_start.setTimeZone(QTimeZone.utc())
+        self.tide_start.setDisplayFormat("yyyy-MM-dd HH:mm 'UTC'")
+        self.tide_start.setCalendarPopup(True)
+        self.tide_start.setDateTime(QDateTime.currentDateTimeUtc().addDays(-30))
+        self.tide_start.setToolTip("When the run starts (t = 0)")
         self.days = QDoubleSpinBox()
         self.days.setRange(0.01, 3650.0)
         self.days.setValue(3.0)
@@ -519,10 +520,10 @@ class MultiblockTab(QWidget):
         self.direction.setRange(-360.0, 360.0)
         self.direction.setSuffix(" °")
         self.direction.setToolTip("Where the tide travels, from the model's x axis (B 510)")
-        self.ref_x = _metres("Where the tide holds: x")
-        self.ref_y = _metres("Where the tide holds: y")
+        self.ref_x = _metres("Where the tide holds: x", low=-1e9)
+        self.ref_y = _metres("Where the tide holds: y", low=-1e9)
         for box in (self.ref_x, self.ref_y):
-            box.setRange(-1e9, 1e9)
+            box.setMaximum(1e9)
         self.ref_depth = _metres("The depth whose long-wave speed the tide travels at")
         self.ref_depth.setValue(100.0)
         self.tide_button = QPushButton("Write the tide")
@@ -620,7 +621,7 @@ class MultiblockTab(QWidget):
         self.file_row = QWidget()
         self.file_row.setLayout(file_row)
         tide_form.addRow("Levels", self.file_row)
-        tide_form.addRow("Start", self.start)
+        tide_form.addRow("Start", self.tide_start)
         tide_form.addRow("Length", self.days)
         tide_form.addRow("Every", self.tide_step)
         tide_form.addRow("Ramp", self.ramp)
@@ -861,14 +862,7 @@ class MultiblockTab(QWidget):
 
     # ------------------------------------------------------------- edits
     def _run(self, action, done: str = "") -> bool:
-        try:
-            action()
-        except (ValueError, KeyError, IndexError) as error:
-            self.message.emit(str(error).strip("'\""), True)
-            return False
-        if done:
-            self.message.emit(done, False)
-        return True
+        return run_action(self, action, done)
 
     @property
     def case(self) -> str:
@@ -1163,7 +1157,7 @@ class MultiblockTab(QWidget):
 
     def write_tide(self) -> None:
         source = self.tide_source.currentData()
-        start = self.start.dateTime().toUTC().toString(Qt.ISODate)
+        start = self.tide_start.dateTime().toUTC().toString(Qt.ISODate)
         options = {
             "days": self.days.value(),
             "step": self.tide_step.value(),
@@ -1274,9 +1268,13 @@ class MultiblockTab(QWidget):
             )
 
 
-def _metres(tip: str) -> QDoubleSpinBox:
+def _metres(tip: str, low: float = 0.001) -> QDoubleSpinBox:
+    """A length [m] from ``low`` up, starting at 0 if it may be 0 (or less), else at
+    ``low``. (Its least set after it was made left it at 1 mm: a river of cells 1 mm
+    long.)"""
     box = QDoubleSpinBox()
-    box.setRange(0.001, 1e7)
+    box.setRange(low, 1e7)
+    box.setValue(max(low, 0.0))
     box.setDecimals(3)
     box.setSuffix(" m")
     box.setKeyboardTracking(False)

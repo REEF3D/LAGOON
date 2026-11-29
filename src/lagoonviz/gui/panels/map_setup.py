@@ -65,6 +65,7 @@ from lagoonviz.core.geo.crs import (
 )
 from lagoonviz.core.geo.places import Place, search
 from lagoonviz.core.kinds import BASEMAP_SOURCES
+from lagoonviz.gui.panels.setup_actions import EXPECTED, run_action
 from lagoonviz.gui.theme import COLORS
 
 log = logging.getLogger(__name__)
@@ -128,9 +129,12 @@ class NumberField(QLineEdit):
 
     def value(self) -> float:
         try:
-            return min(max(float(self.text().strip() or 0.0), self.low), self.high)
+            number = float(self.text().strip() or 0.0)
         except ValueError:
             return 0.0
+        if number != number:  # nan: no value
+            return 0.0
+        return min(max(number, self.low), self.high)
 
     def setValue(self, value: float) -> None:  # noqa: N802 (as QDoubleSpinBox)
         text = f"{float(value):.{self.decimals}f}".rstrip("0").rstrip(".")
@@ -827,13 +831,8 @@ class MapTab(QWidget):
 
     # ------------------------------------------------------------- actions
     def _run(self, action, done: str = "") -> bool:
-        try:
-            action()
-        except (ValueError, OSError, CrsError) as error:
-            self.message.emit(str(error), True)
+        if not run_action(self, action, done, (*EXPECTED, CrsError)):
             return False
-        if done:
-            self.message.emit(done, False)
         self.refresh()
         return True
 

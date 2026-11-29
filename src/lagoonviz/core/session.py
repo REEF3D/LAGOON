@@ -708,6 +708,8 @@ class Session:
         from lagoonviz.core import corridor as corridors
 
         case_id = self._case_id(case)
+        if corridor is not None:
+            corridor.check_size()  # a grid too large: said, not made
         text = corridor.text() if corridor is not None else None
         current = self.corridor(case_id)
         if (current.text() if current is not None else None) == text:
@@ -1318,6 +1320,8 @@ class Session:
         from lagoonviz.core import multiblock as mb
 
         case_id = self._case_id(case)
+        if topology is not None:
+            topology.check_size()  # a grid too large: said, not made
         text = topology.text() if topology is not None else None
         current = self.multiblock(case_id)
         if (current.text() if current is not None else None) == text:

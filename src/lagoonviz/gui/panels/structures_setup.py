@@ -20,6 +20,8 @@ below. Every change is an undo step, saved with the input files.
 
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
@@ -274,10 +276,12 @@ class StructuresTab(QWidget):
 
     @staticmethod
     def _numbers(fields) -> list[float] | None:
+        """The fields' numbers; None when one is none (or not finite: nan, inf)."""
         try:
-            return [float(f.text()) for f in fields]
+            numbers = [float(f.text()) for f in fields]
         except ValueError:
             return None
+        return numbers if all(math.isfinite(n) for n in numbers) else None
 
     def _commit_shape(self) -> None:
         structure = self.selected()

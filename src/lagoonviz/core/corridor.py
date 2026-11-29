@@ -50,6 +50,14 @@ BEDS = ("slope", "geo")
 SECTIONS = ("even", "normal")
 #: points per bank: the fewest and the most
 MIN_POINTS, MAX_POINTS = 4, 60
+#: the most cells a corridor's grid may have (along x across), and the most cells x
+#: smoothing iterations: beyond, making the grid would hold the window for minutes
+#: (100 000 x 10 000 cells, typed in, never came back)
+MAX_CELLS = 5_000_000
+#: the most cells along and across (a river 100 km long in cells of 5 m): more along
+#: and the cross-sections square to the river took minutes
+MAX_ALONG, MAX_ACROSS = 20_000, 2_000
+MAX_SMOOTHING_WORK = 500_000_000
 #: samples of the dense curve per segment between two points
 DENSE = 24
 
@@ -261,6 +269,27 @@ class Corridor:
         self.cells_across = max(int(self.cells_across), 1)
         self.smoothing = max(int(self.smoothing), 0)
 
+    def check_size(self) -> None:
+        """A ValueError, saying what to change, for a grid too large to make here."""
+        for name, count, most in (
+            ("along", self.cells_along, MAX_ALONG),
+            ("across", self.cells_across, MAX_ACROSS),
+        ):
+            if count > most:
+                raise ValueError(f"{count:,} cells {name}: at most {most:,}")
+        cells = self.cells_along * self.cells_across
+        if cells > MAX_CELLS:
+            raise ValueError(
+                f"{self.cells_along:,} x {self.cells_across:,} cells is {cells:,}: at most "
+                f"{MAX_CELLS:,} - fewer cells along or across"
+            )
+        if cells * self.smoothing > MAX_SMOOTHING_WORK:
+            most = MAX_SMOOTHING_WORK // max(cells, 1)
+            raise ValueError(
+                f"{self.smoothing:,} smoothing iterations of {cells:,} cells take too long: "
+                f"at most {most:,} for this grid"
+            )
+
     # ------------------------------------------------------------- the banks
     def bank(self, side: str) -> np.ndarray:
         """The control points of a bank ("left", "right")."""
@@ -348,13 +377,16 @@ class Corridor:
         cross-sections would cross one another (the inside of a tight bend) they
         are spaced evenly there; the two ends stay the corridor's."""
         left_line, right_line = self.bank_line("left"), self.bank_line("right")
-        count = max(400, 4 * self.cells_along)
-        centre = 0.5 * (resample(left_line, count) + resample(right_line, count))
+        rough = 0.5 * (resample(left_line, 400) + resample(right_line, 400))
         width = float(
-            np.median(
-                np.linalg.norm(resample(left_line, count) - resample(right_line, count), axis=1)
-            )
+            np.median(np.linalg.norm(resample(left_line, 400) - resample(right_line, 400), axis=1))
         )
+        # points along the line halfway: four per cell, but no closer than a fortieth
+        # of the river's width (its smoothing reaches a tenth of the width: more points
+        # made it as slow as their number squared - a short flume of 20 000 cells, 20 s)
+        most = 40.0 * float(lengths(rough)[-1]) / max(width, 1e-12)
+        count = int(max(400, min(4 * self.cells_along, most)))
+        centre = 0.5 * (resample(left_line, count) + resample(right_line, count))
         for _ in range(2):  # the line halfway across, from the cross-sections
             step = lengths(centre)[-1] / max(len(centre) - 1, 1)
             centre = _smooth_line(centre, 0.1 * width / max(step, 1e-12))
@@ -466,7 +498,8 @@ def default(area, count: int = 12, along_x: bool | None = None, **options) -> Co
         length, width = y1 - y0, x1 - x0
     options.setdefault("cells_across", 20)
     step = width / options["cells_across"]
-    options.setdefault("cells_along", max(int(round(length / step)), 1) if step > 0 else 100)
+    along = max(int(round(length / step)), 1) if step > 0 else 100
+    options.setdefault("cells_along", min(along, MAX_ALONG))
     return Corridor(left, right, **options)
 
 
@@ -785,9 +818,8 @@ def from_thalweg(
     options.setdefault("bed", "geo")
     options.setdefault("sections", "normal")
     length = float(lengths(line)[-1])
-    options.setdefault(
-        "cells_along", max(int(round(length / max(mean_width / options["cells_across"], 1e-9))), 4)
-    )
+    along = max(int(round(length / max(mean_width / options["cells_across"], 1e-9))), 4)
+    options.setdefault("cells_along", min(along, MAX_ALONG))
     count = int(min(max(count, MIN_POINTS), MAX_POINTS))
     return Corridor(resample(left_bank, count), resample(right_bank, count), **options)
 

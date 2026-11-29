@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
 )
 
 from lagoonviz.core import corridor as corridors
+from lagoonviz.gui.panels.setup_actions import run_action
 
 #: the purpose of an area drawn in the 2D view for this tab
 PURPOSE = "river corridor"
@@ -298,10 +299,10 @@ class CorridorTab(QWidget):
 
         # ---- the grid
         self.along = QSpinBox()
-        self.along.setRange(4, 100_000)
+        self.along.setRange(4, corridors.MAX_ALONG)
         self.along.setToolTip("Cells along the river (i, downstream)")
         self.across = QSpinBox()
-        self.across.setRange(4, 10_000)
+        self.across.setRange(4, corridors.MAX_ACROSS)
         self.across.setToolTip("Cells across the river (j, from the right bank)")
         self.smoothing = QSpinBox()
         self.smoothing.setRange(0, 2000)
@@ -491,14 +492,7 @@ class CorridorTab(QWidget):
 
     # ------------------------------------------------------------- edits
     def _run(self, action, done: str = "") -> bool:
-        try:
-            action()
-        except ValueError as error:
-            self.message.emit(str(error), True)
-            return False
-        if done:
-            self.message.emit(done, False)
-        return True
+        return run_action(self, action, done)
 
     def _commit(self) -> None:
         corridor = self.corridor()

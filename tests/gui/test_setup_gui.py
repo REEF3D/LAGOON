@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 
 from lagoonviz.core import Session
 from lagoonviz.gui.main_window import MainWindow
@@ -280,7 +280,7 @@ def test_a_clicked_item_brings_its_properties(window):
 
     def click(item_id):
         tree.select(item_id)
-        tree.itemClicked.emit(tree._entry(item_id), 0)
+        tree.tree.itemClicked.emit(tree._entry(item_id), 0)
 
     # the set-up: the case stays with the Set-up panel, the map shows its properties
     click(case)
@@ -896,6 +896,7 @@ def test_the_blocks_tab_attaches_a_river_and_cuts_blocks_for_the_processes(windo
     tab.discharge.setValue(12.0)
     tab.attach_river()
     t = s.multiblock()
+    assert tab.river_step.value() == 0.0  # "twice across" (it was 1 mm: OOM)
     assert len(t.blocks) == 3 and t.blocks[2].bc == {"i0": {"type": "inflow", "value": 12.0}}
     assert "A river block on edge b0_e_x" in panel.message.text()
     # a block in pieces, then balanced for M 10's processes
@@ -993,3 +994,292 @@ def test_the_blocks_tab_writes_an_open_face_over_time(window, tmp_path):
     # GloFAS: hidden file row
     tab.series_source.setCurrentIndex(tab.series_source.findData("glofas"))
     assert not tab.series_form.isRowVisible(tab.series_file_row)
+
+
+# ------------------------------------------------------------------ hardening
+def test_values_that_are_no_numbers_are_marked_not_written(window, flume):
+    """A value REEF3D could not read (no number, nan, inf, a comma, a decimal where a
+    whole number is asked) stays out of the file: the field is marked with why, the
+    panel says it; a good value clears the mark."""
+    window.open_case(flume)
+    panel = window.setup_panel
+    editor = panel.editors["ctrl.txt"]
+    editor.tree.setCurrentItem(_entry(editor, "P 51", 1))
+    x, _y = editor._fields
+    ctrl = window.session.input_file("ctrl.txt")
+    for text, said in (
+        ("abc", "is not a number"),
+        ("nan", "no finite number"),
+        ("1e999", "no finite number"),
+        ("7,5", "a decimal point, not a comma"),
+    ):
+        x.setText(text)
+        x.editingFinished.emit()
+        assert ctrl.all("P 51")[1] == [6.0, 1.0]
+        assert said in panel.message.text() and said in x.toolTip()
+        assert "e5484d" in x.styleSheet()
+    x.setText("7.5")
+    x.editingFinished.emit()
+    assert ctrl.all("P 51")[1] == [7.5, 1.0] and not x.styleSheet()
+    editor._add_from("N 40")  # the time stepping scheme: a whole number
+    (scheme,) = editor._fields
+    scheme.setEditText("2.5")
+    scheme.lineEdit().editingFinished.emit()
+    assert "not a whole number" in panel.message.text()
+    assert window.session.input_file("ctrl.txt").values("N 40") != [2.5]
+
+
+def test_problems_are_counted_shown_and_found(window, tmp_path):
+    """The lines REEF3D would stumble over: counted under the list, said in the form
+    of the line selected, and Next problem goes from one to the next."""
+    case = tmp_path / "odd"
+    case.mkdir()
+    (case / "control.txt").write_text(CONTROL)
+    (case / "ctrl.txt").write_text("A 10 5\nF 60 x\nP 51 2.0 1.0\nQQ 7 1\n")
+    window.open_case(case)
+    editor = window.setup_panel.editors["ctrl.txt"]
+    assert "error" in editor.problems.text() and editor.next_problem.isEnabled()
+    editor.next_problem.click()
+    first = editor.tree.currentItem().data(0, 0x0100)
+    editor.next_problem.click()
+    second = editor.tree.currentItem().data(0, 0x0100)
+    assert {tuple(first)[0], tuple(second)[0]} == {"F 60", "#line"}  # QQ 7: no command
+    editor.tree.setCurrentItem(_entry(editor, "F 60"))
+    notes = [w.text() for w in editor.details.widget().findChildren(type(editor.problems))]
+    assert any("not a number" in text for text in notes)
+    # the line that is no command: listed, and Remove takes it out
+    editor.tree.setCurrentItem(_entry(editor, "#line", 4))
+    editor.remove_selected()
+    assert "QQ 7" not in window.session.input_file("ctrl.txt").text()
+    good = window.setup_panel.editors["control.txt"]
+    assert good.problems.text() == "No problems found" and not good.next_problem.isEnabled()
+
+
+def test_delete_removes_the_selected_line_and_return_goes_to_its_values(window, flume, qtbot):
+    window.open_case(flume)
+    editor = window.setup_panel.editors["ctrl.txt"]
+    window.setup_panel.tabs.setCurrentWidget(editor)
+    editor.tree.setCurrentItem(_entry(editor, "P 51", 1))
+    editor.tree.itemActivated.emit(editor.tree.currentItem(), 0)
+    assert editor._fields[0].hasFocus() or editor._fields[0].selectedText() == "6.0"
+    editor.tree.setFocus()
+    qtbot.keyClick(editor.tree, Qt.Key_Delete)
+    assert window.session.input_file("ctrl.txt").all("P 51") == [[2.0, 1.0]]
+    window.act_undo.trigger()
+    assert len(window.session.input_file("ctrl.txt").all("P 51")) == 2
+
+
+def test_text_typed_is_kept_until_applied_and_applied_when_leaving(window, flume):
+    """Text typed in the Text page is not lost when something else changes the case
+    (the list is shown again); leaving the Text page applies it."""
+    window.open_case(flume)
+    panel = window.setup_panel
+    editor = panel.editors["control.txt"]
+    editor.text_button.setChecked(True)
+    assert not editor.apply_text.isEnabled()
+    typed = CONTROL.replace("B 1 0.5", "B 1 0.25")
+    editor.text.setPlainText(typed)
+    assert editor.apply_text.isEnabled()
+    window.session.set_input("ctrl.txt", "F 60", ["0.7"], case=panel.case_id)  # elsewhere
+    panel.refresh()
+    assert editor.text.toPlainText() == typed  # kept
+    editor.text_button.setChecked(False)  # leaving the text: applied
+    assert window.session.input_file("control.txt").values("B 1") == [0.25]
+
+
+def test_the_blocks_tab_start_button(window, flume):
+    """Bug: the Blocks tab's Start did nothing but raise - the tide's start time had
+    taken the name of the method the button calls."""
+    window.open_case(flume)
+    tab = window.setup_panel.blocks_tab
+    tab.start_button.click()
+    assert window.session.multiblock() is not None and tab.form.isEnabled()
+
+
+def test_a_grid_too_large_is_refused_and_said(window, flume):
+    """A corridor or block grid typed far too large is refused with what to change,
+    and the controls show the grid in force (it held the window for minutes, or
+    asked for 149 GiB)."""
+    from lagoonviz.core import corridor as corridors
+    from lagoonviz.core import multiblock as mb
+
+    window.open_case(flume)
+    panel = window.setup_panel
+    river = panel.river_tab
+    river.start()
+    river.across.setValue(1000)
+    river.along.setValue(10_000)  # 10 000 000 cells
+    assert window.session.corridor().cells_along != 10_000
+    assert "at most" in panel.message.text()
+    assert river.along.value() == window.session.corridor().cells_along
+    assert river.along.maximum() == corridors.MAX_ALONG
+    river.remove()
+    blocks = panel.blocks_tab
+    blocks.start()
+    edge = next(iter(window.session.multiblock().edges))
+    with pytest.raises(ValueError, match="at most"):
+        window.session.set_block_edge(edge, cells=mb.MAX_EDGE_CELLS + 1, case=panel.case_id)
+    assert blocks.cells.maximum() == mb.MAX_EDGE_CELLS
+
+
+def test_a_file_not_saved_is_said_and_nothing_closed(window, flume, monkeypatch):
+    """Saving into a folder that cannot be written: said in the panel; before
+    closing, said and nothing closed (the edits would be lost)."""
+    from PySide6.QtWidgets import QMessageBox
+
+    window.open_case(flume)
+    panel = window.setup_panel
+    window.session.set_input("ctrl.txt", "F 60", ["0.7"], case=panel.case_id)
+
+    def refused(*args, **kwargs):
+        raise PermissionError(13, "Permission denied", str(flume / "ctrl.txt"))
+
+    monkeypatch.setattr(window.session, "save_inputs", refused)
+    assert panel.save() == []
+    assert "Not saved: Permission denied" in panel.message.text()
+    warned = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Save)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a[2]))
+    assert panel.ask_to_save() is False and "Nothing is closed" in warned[0]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in is a shell script")
+def test_divemesh_can_be_stopped(window, flume, tmp_path, qtbot, monkeypatch):
+    """A DIVEMesh that does not end: the button stops it."""
+    program = tmp_path / "DiveMESH"
+    program.write_text("#!/bin/sh\necho working\nexec sleep 600\n")
+    program.chmod(program.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("LAGOON_DIVEMESH", str(program))
+    window.open_case(flume)
+    panel = window.setup_panel
+    assert panel.run_divemesh()
+    assert panel.run_button.text() == "Stop DIVEMesh" and panel.run_button.isEnabled()
+    qtbot.waitUntil(lambda: "working" in panel.log.toPlainText(), timeout=10000)
+    panel.run_button.click()
+    qtbot.waitUntil(lambda: panel.process is None, timeout=10000)
+    assert "DIVEMesh stopped" in panel.message.text()
+    assert panel.run_button.text() == "Run DIVEMesh"
+
+
+def test_a_finding_of_the_input_check_goes_to_its_line(window, tmp_path):
+    case = tmp_path / "odd"
+    case.mkdir()
+    (case / "control.txt").write_text(CONTROL)
+    (case / "ctrl.txt").write_text("A 10 5\nF 60 x\nP 51 2.0 1.0\n")
+    window.open_case(case)
+    panel = window.setup_panel
+    panel.check_input()
+    dialog = panel._check_dialog
+    assert 'href="line:ctrl.txt:2"' in dialog.view.toHtml()
+    from PySide6.QtCore import QUrl
+
+    dialog.view.anchorClicked.emit(QUrl("line:ctrl.txt:2"))
+    editor = panel.editors["ctrl.txt"]
+    assert panel.tabs.currentWidget() is editor
+    assert tuple(editor.tree.currentItem().data(0, 0x0100)) == ("F 60", 0)
+
+
+def _every_control(tab):
+    """The buttons, boxes and fields of a tab a person could use now."""
+    from PySide6.QtWidgets import (
+        QAbstractButton,
+        QComboBox,
+        QDoubleSpinBox,
+        QLineEdit,
+        QSpinBox,
+    )
+
+    found = []
+    for kind in (QAbstractButton, QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit):
+        found += tab.findChildren(kind)
+    return found
+
+
+def _use(control, tab, qtbot) -> bool:
+    """Use a control as a person might, at its ends too: click it (and back), pick
+    its first entries, its least and most, odd text."""
+    import shiboken6
+    from PySide6.QtWidgets import QAbstractButton, QComboBox, QDoubleSpinBox, QLineEdit, QSpinBox
+
+    if not shiboken6.isValid(control) or not shiboken6.isValid(tab):
+        return False
+    if not (control.isVisibleTo(tab) and control.isEnabled()):
+        return False
+    if isinstance(control, QAbstractButton):
+        control.click()
+        if shiboken6.isValid(control) and control.isCheckable() and control.isChecked():
+            control.click()
+    elif isinstance(control, QComboBox):
+        for index in range(min(control.count(), 4)):
+            control.setCurrentIndex(index)
+            control.activated.emit(index)
+    elif isinstance(control, QSpinBox | QDoubleSpinBox):
+        for value in (control.minimum(), control.maximum(), control.value()):
+            control.setValue(value)
+            control.editingFinished.emit()
+    elif isinstance(control, QLineEdit) and not control.isReadOnly():
+        for text in ("", "abc", "1e999", "-5"):
+            control.setText(text)
+            control.editingFinished.emit()
+            control.returnPressed.emit()
+    qtbot.wait(1)
+    return True
+
+
+@pytest.mark.parametrize("state", ["no case", "a case", "odd files"])
+def test_every_control_of_the_set_up_can_be_used(window, tmp_path, qtbot, monkeypatch, state):
+    """Every button, box and field of every Set-up tab, used as a person might (at
+    its least and most, with text that is no number), in a case or without one:
+    nothing raises (an error a click raises Qt only prints, and leaves the panel
+    half done), and nothing holds the window for long (a grid of the most cells:
+    minutes, or 149 GiB). No dialog opens and nothing is fetched (stand-ins)."""
+    import time
+    import urllib.error
+    import urllib.request
+
+    from PySide6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMenu, QMessageBox
+
+    for name in ("question", "warning", "information", "critical"):
+        monkeypatch.setattr(QMessageBox, name, staticmethod(lambda *a, **k: QMessageBox.No))
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: QMessageBox.Cancel)
+    monkeypatch.setattr(QDialog, "exec", lambda self: 0)
+    monkeypatch.setattr(QMenu, "exec", lambda self, *a, **k: None)
+    for name in ("getSaveFileName", "getOpenFileName"):
+        monkeypatch.setattr(QFileDialog, name, staticmethod(lambda *a, **k: ("", "")))
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", staticmethod(lambda *a, **k: ([], "")))
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: ""))
+    for name in ("getText", "getDouble", "getInt", "getItem"):
+        monkeypatch.setattr(QInputDialog, name, staticmethod(lambda *a, **k: (None, False)))
+
+    def offline(*args, **kwargs):
+        raise urllib.error.URLError("no network in the test")
+
+    monkeypatch.setattr(urllib.request, "urlopen", offline)
+    monkeypatch.setenv("LAGOON_DIVEMESH", str(tmp_path / "no-DiveMESH"))
+    case = tmp_path / "case"
+    if state != "no case":
+        case.mkdir()
+        if state == "a case":
+            (case / "control.txt").write_text(CONTROL)
+            (case / "ctrl.txt").write_text(CTRL)
+        else:
+            (case / "control.txt").write_text("C 11\nB 1 abc\nZZ 9 1\nM 10 1 2 3 4\nS 10 x\n")
+            (case / "ctrl.txt").write_text("A 10\nF 60 nan\nQQ 1 2\nN 41 -1\n")
+        window.open_case(case)
+    window.act_mode_setup.trigger()
+    panel = window.setup_panel
+    slow = []
+    used = 0
+    with qtbot.capture_exceptions() as raised:
+        # twice: what the first round started (a corridor, blocks) is used the second
+        for index in [*range(panel.tabs.count())] * 2:
+            panel.tabs.setCurrentIndex(index)
+            tab = panel.tabs.widget(index)
+            for control in _every_control(tab):
+                started = time.monotonic()
+                used += _use(control, tab, qtbot)
+                if time.monotonic() - started > 20.0:
+                    slow.append((panel.tabs.tabText(index), control.toolTip()[:60]))
+    assert not raised, "\n".join(f"{e[0].__name__}: {e[1]}" for e in raised)
+    assert not slow
+    assert used > 40  # the tabs' controls were used, not passed by
