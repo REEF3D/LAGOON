@@ -78,6 +78,9 @@ def _draw(session, item_id) -> None:
     data.iso_line(item_id, mesh, shown)
     data.vector_arrows(item_id, mesh, shown)
     data.particle_trails(item_id, mesh)
+    item = session.scene.get(item_id)
+    if int(item.properties.get("lic_size", 0)) <= 600:  # (made beside the window: no hurry)
+        data.lic_texture(item_id, mesh, shown)
 
 
 def _use(control, top, qtbot) -> bool:

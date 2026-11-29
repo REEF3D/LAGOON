@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Flow texture (LIC)
+
+- **Flow texture of** on the free surface, the Free Surface AMR, the bed and slices:
+  the flow drawn as streaks over the whole surface (line integral convolution, as
+  ParaView's), so eddies, separation and rip currents show at once. Over a surface
+  the horizontal flow, on a slice the flow in its plane. The streaks darken and
+  lighten the item's colours (*Texture strength*), with *Streak length*, *Texture
+  size* and *Flowing streaks* (moving downstream from frame to frame, so a film
+  shows the way the water goes). Made beside the window (600 pixels: about a
+  second), coarser while the time moves; in films, stills and Blender's path
+  tracing too (`lagoonviz.core.lic`, `DataManager.lic_texture`).
+
 ### The results: hardened, clearer
 
 Every item kind was added to runs of NHFLOW, CFD (with and without mesh

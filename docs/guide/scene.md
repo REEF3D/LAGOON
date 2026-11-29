@@ -84,6 +84,18 @@ Surfaces, slices and objects share these properties:
 - **Vectors of** a vector field and the arrows' colour: `velocity (white)`,
   `velocity (black)` or `velocity (grey)`; then how many arrows, and their length. They are spread over the area the surface covers, so a river in a
   wide domain gets them all on its water; the longest reach about the next arrow.
+- **Flow texture of** a vector field (free surface, Free Surface AMR, bed, slices):
+  the flow drawn as streaks over the whole surface, line integral convolution (LIC)
+  as in ParaView. Noise is smeared along the flow, so eddies, separation and rip
+  currents show at once where arrows sample the flow and streamlines pick a few
+  lines. Over a surface it is the horizontal flow, on a slice the flow in its plane
+  (its vertical part exaggerated as the slice). The streaks darken and lighten the
+  item's own colours (*Texture strength*); *Streak length* is how far each reaches,
+  *Texture size* its pixels along the longer side (600 takes about a second a
+  frame; it is made beside the window, coarser while the time moves). *Flowing
+  streaks* move downstream from frame to frame, so a film shows which way the water
+  goes. Films and stills show it too, and path tracing with Blender lays it over
+  the item. Not on iso-surfaces (curved every which way) or the volume.
 
 Bodies, structures and the other objects have a **Material** (steel, offshore
 structure, concrete, rock, ice, wood): its colour, and how the

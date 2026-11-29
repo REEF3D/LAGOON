@@ -377,6 +377,8 @@ class SceneRenderer:
         #: background maps: a textured rectangle (or frame round the domain) per item,
         #: outside ``content`` so they do not change the framed bounds
         self._backgrounds: dict[str, tuple[gfx.Mesh, int]] = {}
+        #: flow textures (LIC) laid over items: item -> (mesh, its image's id)
+        self._lics: dict[str, tuple[gfx.Mesh, int]] = {}
         self._outline: gfx.Line | None = None
         #: the sketch over everything (a river bank being dragged): a group or None
         self._sketch: gfx.Group | None = None
@@ -1281,6 +1283,7 @@ class SceneRenderer:
             self._bed_heights = None
         self.update_contours(item_id, None)
         self.update_iso_line(item_id, None)
+        self.update_lic(item_id, None)
         self.update_vectors(item_id, None)
         self.update_trails(item_id, None)
         self.update_outlines(item_id, None)
@@ -1309,6 +1312,47 @@ class SceneRenderer:
             if arrows is not None:
                 colour = STYLES[self.style_name].get("contours", "#1e2833")
         self._update_overlay_lines(key, arrows, 1.4, colour)
+
+    def update_lic(self, item_id: str, texture) -> None:
+        """An item's flow texture (core.lic.LicTexture; None: none): a mesh over it,
+        unlit, the streaks' dark and light blended over the item's colours."""
+        current = self._lics.get(item_id)
+        if texture is None:
+            if current is not None:
+                self.scene.remove(current[0])
+                del self._lics[item_id]
+            return
+        if current is not None and current[1] == id(texture.image):
+            current[0].visible = texture.visible
+            return
+        if current is not None:
+            self.scene.remove(current[0])
+        image = np.ascontiguousarray(texture.image, np.uint8)
+        try:
+            gpu = gfx.Texture(image, dim=2, generate_mipmaps=True)
+        except TypeError:  # older pygfx
+            gpu = gfx.Texture(image, dim=2)
+        try:
+            texture_map = gfx.TextureMap(gpu, filter="linear", mipmap_filter="linear", wrap="clamp")
+        except (AttributeError, TypeError):
+            texture_map = gpu
+        material = gfx.MeshBasicMaterial(map=texture_map, side="both")
+        for name, value in (("alpha_mode", "blend"), ("depth_write", False)):
+            try:
+                setattr(material, name, value)
+            except (AttributeError, ValueError, TypeError):
+                pass
+        geometry = gfx.Geometry(
+            positions=np.ascontiguousarray(texture.positions, np.float32),
+            indices=np.ascontiguousarray(texture.triangles, np.uint32),
+            texcoords=np.ascontiguousarray(texture.texcoords, np.float32),
+        )
+        mesh = gfx.Mesh(geometry, material)
+        mesh.visible = texture.visible
+        mesh.receive_shadow = False
+        mesh.cast_shadow = False
+        self.scene.add(mesh)
+        self._lics[item_id] = (mesh, id(texture.image))
 
     def update_trails(self, item_id: str, trails: Trails | None) -> None:
         """Paths of an item's particles (None or no segments: none), thin, in its colour."""
@@ -1375,6 +1419,8 @@ class SceneRenderer:
             self.remove_setup(item_id)
         for item_id in list(self._backgrounds):
             self.remove_background(item_id)
+        for item_id in list(self._lics):
+            self.update_lic(item_id, None)
         self.set_outline(None)
         for key in list(self._contours):
             self.scene.remove(self._contours.pop(key))

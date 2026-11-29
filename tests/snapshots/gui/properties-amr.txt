@@ -26,6 +26,11 @@ QWidget
   Arrow length: _LogSlider
       slider in [0, 1000]
       number 1 in [0.1, 10] decimals 3
+  Flow texture of: choice 'none' of ['none']
+  Texture strength: number 0.7 in [0, 1] decimals 3
+  Streak length [px]: number 24 in [4, 64] decimals 0
+  Texture size [px]: number 600 in [200, 1600] decimals 0
+  Flowing streaks: checkbox '' on
   Vertical scale: _LogSlider
       slider in [0, 1000]
       number 1 in [0.1, 100] decimals 3

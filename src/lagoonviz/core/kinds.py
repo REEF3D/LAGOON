@@ -129,6 +129,44 @@ def _vectors() -> dict[str, PropertySpec]:
     }
 
 
+def _lic() -> dict[str, PropertySpec]:
+    """The flow drawn as a texture of streaks (line integral convolution, core.lic)."""
+    return {
+        "lic_of": PropertySpec(
+            "none",
+            "Flow texture of",
+            provider="vector_fields",
+            tip="Draw the flow of a vector variable as streaks over the whole surface "
+            "(line integral convolution, LIC; none: no texture). Surfaces over the bed: "
+            "the horizontal flow; slices: the flow in their plane",
+        ),
+        "lic_strength": PropertySpec(
+            0.7, "Texture strength", minimum=0.0, maximum=1.0, tip="How dark and light the streaks"
+        ),
+        "lic_length": PropertySpec(
+            24,
+            "Streak length [px]",
+            minimum=4,
+            maximum=64,
+            tip="How far each streak reaches up and down stream, in pixels of the texture",
+        ),
+        "lic_size": PropertySpec(
+            600,
+            "Texture size [px]",
+            minimum=200,
+            maximum=1600,
+            tip="Pixels along the longer side (finer: sharper streaks, slower: 600 takes "
+            "about a second a frame, made beside the window; while the time moves 400)",
+        ),
+        "lic_flowing": PropertySpec(
+            True,
+            "Flowing streaks",
+            tip="The streaks move downstream from frame to frame (films show which way the "
+            "water goes); off: still",
+        ),
+    }
+
+
 def _exaggeration(tip: str) -> dict[str, PropertySpec]:
     return {
         "exaggeration": PropertySpec(
@@ -331,6 +369,7 @@ KINDS: dict[str, KindSpec] = {
             **_grid_lines("of the surface"),
             **_contours(),
             **_vectors(),
+            **_lic(),
             **_exaggeration("Scales the surface elevation about the still water level"),
             "hide_dry": PropertySpec(
                 True,
@@ -347,6 +386,7 @@ KINDS: dict[str, KindSpec] = {
             **_colouring("eta", "reef3d"),
             **_contours(),
             **_vectors(),
+            **_lic(),
             **_exaggeration("Scales the surface elevation about the still water level"),
             "patches": PropertySpec(
                 True,
@@ -377,6 +417,7 @@ KINDS: dict[str, KindSpec] = {
             **_grid_lines("of the bed"),
             **_contours(),
             **_vectors(),
+            **_lic(),
             **_exaggeration("Scales the bed height about the still water level"),
             "hide_wet": PropertySpec(
                 False,
@@ -495,6 +536,7 @@ KINDS: dict[str, KindSpec] = {
                 "white", "Iso-line colour", choices=("white", "black", "red", "yellow")
             ),
             **_vectors(),
+            **_lic(),
             **_exaggeration("Scales heights about the still water level"),
         },
     ),

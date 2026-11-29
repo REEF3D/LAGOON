@@ -893,6 +893,33 @@ class _Collector:
             entry["shadow"] = False
         self.objects.append(entry)
 
+    def textured(self, name: str, texture) -> None:
+        """A flow texture (core.lic.LicTexture) laid over its item: a mesh whose
+        colour and see-through come from the texture's image."""
+        if texture is None or not texture.visible or not len(texture.triangles):
+            return
+        index = len(self.objects)
+        self.add(
+            name,
+            texture.positions,
+            texture.triangles,
+            {
+                "color": [0.0, 0.0, 0.0],
+                "roughness": 0.9,
+                "metallic": 0.0,
+                "ior": 1.45,
+                "transmission": 0.0,
+                "texture": True,
+                "alpha": 1.0,
+            },
+            shadow=False,
+        )
+        if len(self.objects) == index:  # nothing added
+            return
+        self.arrays[f"uv_{index}"] = np.asarray(texture.texcoords, np.float32).reshape(-1, 2)
+        self.arrays[f"image_{index}"] = np.ascontiguousarray(texture.image, np.uint8)
+        self.objects[index]["texture"] = True
+
     def points(self, name: str, positions, radius, material: dict[str, Any]) -> None:
         """Particles drawn as small spheres (Blender's point clouds): foam, spray."""
         positions = np.asarray(positions, np.float32).reshape(-1, 3)
@@ -1468,6 +1495,7 @@ def _frame_objects(
             out.surface(item.kind, shown, mesh.triangles)
         if not shown.visible:
             continue
+        out.textured(f"{item_id}#lic", data.lic_texture(item_id, mesh, shown))
         overlays = (
             ("contours", data.contour_lines(item_id, mesh, shown), CONTOUR_WIDTH, None),
             ("isoline", data.iso_line(item_id, mesh, shown), CONTOUR_WIDTH * 2, "color"),

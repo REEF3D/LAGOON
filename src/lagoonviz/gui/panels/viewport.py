@@ -306,6 +306,8 @@ class Viewport3D(QWidget):
     itemProblem = Signal(str)
     #: (key, mesh, error) from a loader thread, delivered on the GUI thread
     _loaded = Signal(object, object, object)
+    #: (item, texture or None, error) of a flow texture made in its thread
+    _lic_made = Signal(object, object, object)
     #: the same for the frame a probe reads (every array)
     _probed = Signal(object, object, object)
     #: a background map item's map was made in a worker thread
@@ -549,6 +551,11 @@ class Viewport3D(QWidget):
         self._sun_timer.timeout.connect(self._sun_rests)
 
         self._loaded.connect(self._on_loaded)
+        self._lic_made.connect(self._on_lic_made)
+        #: the flow textures (LIC) are made beside the window, one at a time: item ->
+        #: the request (mesh, shown) it was made for, the latest wins
+        self._lic_wanted: dict[str, object] = {}
+        self._lic_pool = None
         self._probed.connect(self._on_probed)
         self._background_made.connect(self._on_background_made)
         self._background_progress.connect(self._on_background_progress)
@@ -880,6 +887,7 @@ class Viewport3D(QWidget):
                 self.view.update_contours(item_id, data.contour_lines(item_id, mesh, shown))
                 self.view.update_iso_line(item_id, data.iso_line(item_id, mesh, shown))
                 self.view.update_vectors(item_id, data.vector_arrows(item_id, mesh, shown))
+                self._update_lic(item_id, mesh, shown)
                 self.view.update_trails(item_id, data.particle_trails(item_id, mesh))
                 self.view.update_outlines(item_id, data.patch_outlines(item_id, mesh, shown))
                 self.view.update_grid_lines(item_id, data.amr_grid_lines(item_id, mesh, shown))
@@ -896,6 +904,54 @@ class Viewport3D(QWidget):
             self._reshow_exaggerated_beds()
         if not self.session.scene.camera:
             self.view.frame_once(self._home_view)
+
+    def _update_lic(self, item_id: str, mesh, shown) -> None:
+        """An item's flow texture: at once when it is made already, else made in a
+        thread (a second or more) while the one before stays."""
+        data = self.session.data
+        if not data.wants_lic(item_id):
+            self._lic_wanted.pop(item_id, None)
+            self.view.update_lic(item_id, None)
+            return
+        ready = data.lic_texture(item_id, mesh, shown, compute=False)
+        if ready is not None:
+            self._lic_wanted.pop(item_id, None)
+            self.view.update_lic(item_id, ready)
+            return
+        request = object()
+        self._lic_wanted[item_id] = request
+        if self._lic_pool is None:
+            from concurrent.futures import ThreadPoolExecutor
+
+            self._lic_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lagoon-lic")
+
+        def make() -> None:
+            if self._lic_wanted.get(item_id) is not request:
+                return  # asked for again meanwhile: that one is made
+            try:
+                texture, error = data.lic_texture(item_id, mesh, shown), None
+            except Exception as failed:  # noqa: BLE001 (said, the window goes on)
+                texture, error = None, failed
+            try:
+                self._lic_made.emit((item_id, request), texture, error)
+            except RuntimeError:  # the view was closed meanwhile
+                pass
+
+        self._lic_pool.submit(make)
+
+    def _on_lic_made(self, key, texture, error) -> None:
+        item_id, request = key
+        if self._lic_wanted.get(item_id) is not request or item_id not in self.session.scene:
+            return  # an older one, or the item is gone
+        del self._lic_wanted[item_id]
+        if not self.session.data.shown(item_id) or not self.session.data.wants_lic(item_id):
+            return  # switched off meanwhile
+        if error is not None:
+            log.error("flow texture of %s failed: %s", item_id, error)
+            self._problem(item_id, f"flow texture not made: {error}")
+            return
+        self.view.update_lic(item_id, texture)
+        self.redraw()
 
     def _reshow_exaggerated_beds(self) -> None:
         """A bed without its own still water depth is exaggerated about the free

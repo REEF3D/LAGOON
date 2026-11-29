@@ -774,6 +774,48 @@ def make_points(name: str, positions, radius, material, groups: dict):
     return bpy.data.objects.new(name, mesh)
 
 
+def make_textured(name: str, positions, triangles, uv, image):
+    """A mesh laid over an item with a texture (a flow texture, LIC): its colour and
+    alpha from the image (RGBA, rows from the bottom), unlit by shadows."""
+    positions = np.ascontiguousarray(positions, np.float32).reshape(-1, 3)
+    triangles = np.ascontiguousarray(triangles, np.int64).reshape(-1, 3)
+    uv = np.ascontiguousarray(uv, np.float32).reshape(-1, 2)
+    mesh = bpy.data.meshes.new(name)
+    mesh.vertices.add(len(positions))
+    mesh.vertices.foreach_set("co", positions.ravel())
+    mesh.loops.add(3 * len(triangles))
+    mesh.loops.foreach_set("vertex_index", triangles.ravel().astype(np.int32))
+    mesh.polygons.add(len(triangles))
+    mesh.polygons.foreach_set("loop_start", np.arange(0, 3 * len(triangles), 3, dtype=np.int32))
+    mesh.polygons.foreach_set("loop_total", np.full(len(triangles), 3, np.int32))
+    layer = mesh.uv_layers.new(name="UVMap")
+    layer.data.foreach_set("uv", uv[triangles.ravel()].ravel())
+    mesh.update()
+    height, width = image.shape[:2]
+    picture = bpy.data.images.new(f"{name} image", width, height, alpha=True)
+    picture.pixels.foreach_set((np.asarray(image, np.float32) / 255.0).ravel())
+    picture.pack()
+    material = bpy.data.materials.new(f"{name} material")
+    material["lagoon_own"] = True
+    material["lagoon_image"] = picture.name
+    use_nodes(material)
+    tree = material.node_tree
+    bsdf = principled(tree)
+    node = tree.nodes.new("ShaderNodeTexImage")
+    node.image = picture
+    node.interpolation = "Linear"
+    tree.links.new(node.outputs["Color"], bsdf.inputs["Base Color"])
+    tree.links.new(node.outputs["Alpha"], bsdf.inputs["Alpha"])
+    set_input(bsdf, ("Roughness",), 0.9)
+    for attribute, value in (("blend_method", "BLEND"), ("shadow_method", "NONE")):
+        try:
+            setattr(material, attribute, value)
+        except (AttributeError, TypeError):
+            pass
+    mesh.materials.append(material)
+    return bpy.data.objects.new(name, mesh)
+
+
 class Frames:
     """The objects of the frame shown, kept for the next: a mesh whose triangles stay
     the same (the bed, the water's body) is moved in place rather than made again,
@@ -813,6 +855,20 @@ class Frames:
                 self.kept[name] = (obj, None)
                 count += len(arrays[f"points_{index}"])
                 continue
+            if entry.get("texture"):  # a flow texture over its item: its own image
+                self._drop(name)
+                obj = make_textured(
+                    name,
+                    arrays[f"positions_{index}"],
+                    arrays[f"triangles_{index}"],
+                    arrays[f"uv_{index}"],
+                    arrays[f"image_{index}"],
+                )
+                obj.visible_shadow = False
+                self.collection.objects.link(obj)
+                self.kept[name] = (obj, None)
+                count += len(arrays[f"triangles_{index}"])
+                continue
             positions = arrays[f"positions_{index}"]
             triangles = arrays[f"triangles_{index}"]
             colors = arrays[f"colors_{index}"] if entry.get("colors") else None
@@ -849,9 +905,15 @@ class Frames:
             return
         obj = known[0]
         data = obj.data
+        own = [m for m in getattr(data, "materials", []) if m is not None and m.get("lagoon_own")]
         bpy.data.objects.remove(obj, do_unlink=True)
         if data is not None and getattr(data, "users", 0) == 0:
             bpy.data.meshes.remove(data)
+        for material in own:  # a texture's own material and image go with it
+            image = material.get("lagoon_image")
+            bpy.data.materials.remove(material)
+            if image is not None and image in bpy.data.images:
+                bpy.data.images.remove(bpy.data.images[image])
 
 
 def _digest(triangles, smooth, colors: bool, attributes: list, entry: dict) -> str:

@@ -529,6 +529,9 @@ class DataManager:
         #: mode, large surfaces are read coarser meanwhile, and in every mode the
         #: iso-surfaces of large volumes (FrameKey.detail)
         self.moving = False
+        #: flow textures made lately (lic_texture), made in the 3D view's thread too
+        self._lic_cache: dict = {}
+        self._lic_lock = threading.Lock()
         #: a frame was asked for coarser while the time moved: shown at full detail
         #: once it stands still
         self.coarse = False
@@ -1040,7 +1043,7 @@ class DataManager:
     def arrays_for(item: SceneItem) -> tuple[str, ...]:
         arrays = set()
         # colours, contour lines, iso-surfaces, arrows
-        for key in ("variable", "contour_by", "iso_by", "vectors_of", "streamlines_of"):
+        for key in ("variable", "contour_by", "iso_by", "vectors_of", "streamlines_of", "lic_of"):
             variable = str(item.properties.get(key, "none"))
             if key == "vectors_of":
                 variable = split_vectors(variable)[0]  # "velocity (white)": velocity
@@ -1584,6 +1587,100 @@ class DataManager:
             base[:, 2] += 2e-3 * float(max(np.ptp(shown.positions, axis=0).max(), 1e-9))
         segments = arrow_segments(base, direction, length)
         return VectorArrows(item_id, segments, shown.visible, colour)
+
+    def wants_lic(self, item_id: str) -> bool:
+        """Whether an item draws a flow texture (its "lic_of")."""
+        item = self.scene.get(item_id) if item_id in self.scene else None
+        return item is not None and str(item.properties.get("lic_of", "none")) != "none"
+
+    def lic_texture(
+        self, item_id: str, mesh: SurfaceMesh, shown: DisplaySurface, compute: bool = True
+    ):
+        """The flow of an item's "lic_of" variable as a texture of streaks laid over it
+        (core.lic): a surface over the bed in the x-y plane (the horizontal flow), a
+        slice in its plane (the flow in it, its vertical part exaggerated as shown).
+        Flowing streaks move a sixteenth of a ripple a print interval; while the time
+        moves (playing, the slider held) the texture is coarser (400 pixels). None
+        without one (a vertical slice seen from the top in 2D: none), and with
+        ``compute`` off when it is not made yet (the 3D view makes it in a thread)."""
+        from lagoonviz.core import lic
+
+        item = self.scene.get(item_id)
+        props = item.properties
+        name = str(props.get("lic_of", "none"))
+        flow = mesh.point_data.get(name) if name != "none" else None
+        if flow is None or np.ndim(flow) != 2 or np.shape(flow)[1] != 3:
+            return None
+        if np.shape(flow)[0] != shown.positions.shape[0] or not shown.triangles.size:
+            return None
+        axes = lic.plane_axes(item.kind, props.get("normal"))
+        if axes is None:
+            return None
+        flat = self.scene.flat
+        if flat and 2 in axes:
+            return None  # a vertical slice from the top: a line
+        exaggeration = 1.0 if flat else self.exaggeration(item_id)
+        phase = None
+        if props.get("lic_flowing", True):
+            period = 16.0 * (self.print_interval() or 1.0)
+            phase = round(2.0 * math.pi * ((self.scene.time / period) % 1.0), 4)
+        key = (
+            item_id,
+            id(mesh),
+            name,
+            float(props.get("lic_strength", 0.7)),
+            int(props.get("lic_length", lic.LENGTH)),
+            self._lic_size(props),
+            phase,
+            exaggeration,
+            flat,
+            shown.positions.shape,
+            float(shown.positions[:, 2].sum()) if len(shown.positions) else 0.0,
+        )
+        cache = self._lic_cache
+        found = cache.get(key)
+        if found is not None:
+            found.visible = shown.visible
+            return found
+        if not compute:
+            return None
+        vectors = np.array(flow, dtype=np.float64)
+        vectors[:, 2] *= exaggeration
+        positions = np.asarray(shown.positions, np.float64)
+        extent = float(max(np.ptp(positions, axis=0).max(), 1e-9)) if len(positions) else 1.0
+        made = lic.make(
+            item_id,
+            positions,
+            shown.triangles,
+            vectors,
+            axes,
+            length=int(props.get("lic_length", lic.LENGTH)),
+            strength=float(props.get("lic_strength", 0.7)),
+            phase=phase,
+            resolution=self._lic_size(props),
+            visible=shown.visible,
+        )
+        if made is None:
+            return None
+        normal = 3 - axes[0] - axes[1]
+        lift = np.zeros(3, np.float32)
+        lift[normal] = (2e-3 if normal == 2 else 1e-3) * extent
+        if normal == 2:  # over the surface (lifted as arrows are)
+            made.positions = made.positions + lift
+        else:  # a slice: on both sides of its plane, seen from either
+            n = len(made.positions)
+            made.positions = np.concatenate([made.positions + lift, made.positions - lift])
+            made.triangles = np.concatenate([made.triangles, made.triangles + n]).astype(np.uint32)
+            made.texcoords = np.concatenate([made.texcoords, made.texcoords])
+        with self._lic_lock:
+            cache[key] = made
+            while len(cache) > 6:
+                cache.pop(next(iter(cache)), None)
+        return made
+
+    def _lic_size(self, props: dict) -> int:
+        size = int(props.get("lic_size", 600))
+        return min(size, 400) if getattr(self, "moving", False) else size
 
     def patch_outlines(
         self, item_id: str, mesh: SurfaceMesh, shown: DisplaySurface
