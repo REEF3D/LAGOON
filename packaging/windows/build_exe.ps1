@@ -21,7 +21,10 @@ $ErrorActionPreference = "Stop"
 function Say($text) { Write-Host "`n== $text" }
 function Run {
     # a program's failure stops the script (PowerShell only stops on its own errors)
-    $exe, $rest = $args
+    # @(...) keeps a single argument an array: splatting a lone string would pass
+    # its characters one by one ("--version" became "- - v e r s i o n")
+    $exe = $args[0]
+    $rest = @($args | Select-Object -Skip 1)
     & $exe @rest
     if ($LASTEXITCODE -ne 0) { throw "failed ($LASTEXITCODE): $exe $rest" }
 }
