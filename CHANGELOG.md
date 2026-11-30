@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### LAGOON for Windows without Python
+
+- **A Windows app**: `LAGOON.exe` and `lagoon-cli.exe` in a zip and an installer,
+  Python and everything inside, built by the workflow *Windows app* on every
+  release tag (`packaging/windows/`, RELEASING.md).
+
 ### Flow texture (LIC)
 
 - **Flow texture of** on the free surface, the Free Surface AMR, the bed and slices:
