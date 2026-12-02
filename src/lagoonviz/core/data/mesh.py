@@ -249,6 +249,33 @@ def triangulate(connectivity: np.ndarray, offsets: np.ndarray) -> np.ndarray:
     return np.concatenate(parts) if parts else np.zeros((0, 3), np.int64)
 
 
+def line_segments(connectivity: np.ndarray, offsets: np.ndarray | None) -> np.ndarray:
+    """Two-point segments of VTK line cells given as connectivity and end offsets,
+    (k, 2). A polyline (a, b, c, ...) gives (a, b), (b, c), ...: CORAL writes each
+    mooring line as one cell of all its points. Without offsets the connectivity is
+    taken as pairs already."""
+    connectivity = np.asarray(connectivity).reshape(-1)
+    if offsets is None or np.size(offsets) == 0:
+        if connectivity.size % 2:
+            raise ValueError(f"{connectivity.size} line nodes without cell offsets: not pairs")
+        return connectivity.reshape(-1, 2)
+    offsets = np.asarray(offsets, np.int64).reshape(-1)
+    if offsets[-1] != connectivity.size or np.any(np.diff(offsets) < 0) or offsets[0] < 0:
+        raise ValueError(
+            f"line cells end at {int(offsets[-1])} of {connectivity.size} nodes: offsets broken"
+        )
+    starts = np.concatenate(([0], offsets[:-1]))
+    if np.all(offsets - starts == 2):
+        return connectivity.reshape(-1, 2)
+    if connectivity.size < 2:
+        return np.zeros((0, 2), connectivity.dtype)
+    pairs = np.stack([connectivity[:-1], connectivity[1:]], axis=1)
+    keep = np.ones(len(pairs), bool)
+    ends = offsets[:-1] - 1  # the pair from a cell's last node to the next cell's first
+    keep[ends[(ends >= 0) & (ends < len(pairs))]] = False
+    return pairs[keep]
+
+
 def polygon_edges(connectivity: np.ndarray, offsets: np.ndarray) -> np.ndarray:
     """The edges of VTK polygons (each once): the grid lines of a surface, (k, 2)."""
     if offsets.size == 0:

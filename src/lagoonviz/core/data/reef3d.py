@@ -33,6 +33,7 @@ from lagoonviz.core.data.mesh import (
     PieceMerger,
     SurfaceMesh,
     VolumePlan,
+    line_segments,
     orient_by_field,
     plan_cut,
     plan_level,
@@ -433,7 +434,8 @@ class Dataset:
             piece = self._plain_piece(path, arrays, cell_data)
             points.append(piece.points)
             if piece.kind == "Lines":
-                segments.append(piece.connectivity.reshape(-1, 2) + offset)
+                # two-point segments, or polylines (CORAL: a cell per mooring line)
+                segments.append(line_segments(piece.connectivity, piece.offsets) + offset)
             elif piece.offsets.size:
                 triangles.append(triangulate(piece.connectivity, piece.offsets) + offset)
             data_parts.append(piece.point_data)

@@ -359,6 +359,8 @@ class Viewport3D(QWidget):
         self.loader = loader
         self._wanted: dict[str, FrameKey] = {}
         self._shown_keys: dict[str, FrameKey] = {}
+        #: the frame of an item that could not be read or drawn: not waited for
+        self._failed_keys: dict[str, FrameKey] = {}
         #: what each "Case set-up" item was last drawn from (see DataManager.setup_signature)
         self._setup_shown: dict[str, tuple] = {}
         #: the errors of background maps told in the status bar
@@ -572,7 +574,12 @@ class Viewport3D(QWidget):
     @property
     def busy(self) -> bool:
         """True while frames for the current time are still loading."""
-        return any(self._wanted.get(i) != self._shown_keys.get(i) for i in self._wanted)
+        # a frame that could not be read or drawn is not waited for: playing goes on
+        # with what there is (it used to wait for it for ever)
+        return any(
+            key != self._shown_keys.get(i) and key != self._failed_keys.get(i)
+            for i, key in self._wanted.items()
+        )
 
     def _draw(self) -> None:
         self._follow_camera()
@@ -653,6 +660,7 @@ class Viewport3D(QWidget):
             if item_id not in current:
                 self.view.remove(item_id)
                 self._shown_keys.pop(item_id, None)
+                self._failed_keys.pop(item_id, None)
                 self._wanted.pop(item_id, None)
                 self.loader.want((id(self), item_id), None)
         for item_id in item_ids if item_ids is not None else sorted(current):
@@ -668,6 +676,7 @@ class Viewport3D(QWidget):
                 self.view.update_box(item_id, data.outline_alone(item_id))
                 self._wanted.pop(item_id, None)
                 self._shown_keys.pop(item_id, None)
+                self._failed_keys.pop(item_id, None)
                 continue
             key = data.frame_key(item_id)
             if key is None:
@@ -675,6 +684,7 @@ class Viewport3D(QWidget):
                 self.view.remove(item_id)
                 self._wanted.pop(item_id, None)
                 self._shown_keys.pop(item_id, None)
+                self._failed_keys.pop(item_id, None)
                 error = data.error(item_id)
                 if error:
                     self.statusMessage.emit(f"{item_id}: {error}")
@@ -689,6 +699,10 @@ class Viewport3D(QWidget):
             if mesh is not None:
                 self.loader.want(owner, key)
                 self._show(item_id, key, mesh)
+            elif time_only and data.moving and data.frame_failed(key):
+                # playing: a frame that could not be read is not read again and again
+                self.loader.want(owner, key)
+                self._failed_keys[item_id] = key
             else:
                 self.loader.request(key, self._loaded.emit, owner=owner)
         self._update_gauges()
@@ -839,8 +853,10 @@ class Viewport3D(QWidget):
             log.error("loading %s failed: %s", key, error)
             self.statusMessage.emit(f"Could not read frame {key.index} of {key.dataset}: {error}")
             for item_id, wanted in list(self._wanted.items()):
-                if wanted == key and item_id in self.session.scene:
-                    self._problem(item_id, f"frame {key.index} not read: {error}")
+                if wanted == key:
+                    self._failed_keys[item_id] = key  # playing goes on without it
+                    if item_id in self.session.scene:
+                        self._problem(item_id, f"frame {key.index} not read: {error}")
             return
         for item_id, wanted in list(self._wanted.items()):
             if wanted == key and item_id in self.session.scene:
@@ -897,9 +913,11 @@ class Viewport3D(QWidget):
             log.error("showing %s failed:\n%s", item_id, traceback.format_exc())
             self.statusMessage.emit(f"Could not show {item.name}; see the log")
             self._problem(item_id, f"not drawn: {error}")
+            self._failed_keys[item_id] = key  # playing goes on without it
             return
         self._problem(item_id, "")
         self._shown_keys[item_id] = key
+        self._failed_keys.pop(item_id, None)
         if item.kind in ("free_surface", "amr"):
             self._reshow_exaggerated_beds()
         if not self.session.scene.camera:
@@ -1022,6 +1040,7 @@ class Viewport3D(QWidget):
             self.view.clear()
             self._wanted.clear()
             self._shown_keys.clear()
+            self._failed_keys.clear()
             self._setup_shown.clear()
             self._apply_2d(*self._plan_state, frame=False)  # a loaded session's
             if self.session.scene.camera:

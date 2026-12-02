@@ -93,3 +93,57 @@ def test_a_converted_case_shows_its_bodies_from_the_store(run):
     mesh = dataset.read(2)
     assert mesh.n_triangles == 12
     np.testing.assert_allclose(mesh.points.min(axis=0), body_offset(2), atol=1e-5)
+
+
+def test_line_segments_of_polylines():
+    """A polyline cell (a, b, c, ...) gives the segments between its points, none
+    across cells; cells of two points, or no offsets, are pairs already."""
+    from lagoonviz.core.data.mesh import line_segments
+
+    conn = np.array([0, 1, 2, 3, 4, 5, 6])
+    assert line_segments(conn, np.array([4, 4, 5, 7])).tolist() == [[0, 1], [1, 2], [2, 3], [5, 6]]
+    assert line_segments(np.arange(4), np.array([2, 4])).tolist() == [[0, 1], [2, 3]]
+    assert line_segments(np.arange(4), None).tolist() == [[0, 1], [2, 3]]
+    with pytest.raises(ValueError):
+        line_segments(np.arange(5), np.array([2, 4]))
+
+
+def test_coral_mooring_polylines_in_a_store(tmp_path):
+    """CORAL writes each mooring line as one cell of all its points (27 lines of 21
+    points: 540 segments). They used to be read as pairs, so every frame failed and
+    playing waited for ever."""
+    from lagoon_format.store import StoreWriter
+
+    case = tmp_path / "farm"
+    writer = StoreWriter.create(case / "REEF3D_FNPF.lagoon", "FNPF")
+    lines, per_line = 27, 21
+    mooring = writer.particle_writer(
+        "coral_mooring",
+        {
+            "point_fields": {"tension": (1, "float32")},
+            "cells": "lines",
+            "cell_fields": {"line": (1, "int32")},
+            "source": "REEF3D_CORAL",
+            "attributes": {"dataset": "coral_mooring", "role": "mooring"},
+        },
+    )
+    n = lines * per_line
+    for t in range(3):
+        points = np.zeros((n, 3), np.float32)
+        points[:, 0] = np.tile(np.arange(per_line), lines)
+        points[:, 1] = np.repeat(np.arange(lines), per_line)
+        points[:, 2] = -t
+        mooring.append(
+            5.0 * t, t, points, {"tension": np.full(n, 100.0 + t, np.float32)},
+            np.arange(n), np.arange(per_line, n + 1, per_line),
+            {"line": np.arange(lines, dtype=np.int32)},
+        )  # fmt: skip
+    writer.close()
+    dataset = open_case(case).datasets["coral_mooring"]
+    assert dataset.role == "mooring"
+    mesh = dataset.read(2, None)
+    assert mesh.points.shape == (n, 3) and mesh.segments.shape == (lines * (per_line - 1), 2)
+    # every segment joins neighbours of one line
+    ends = mesh.points[mesh.segments.astype(int)]
+    assert np.all(ends[:, 0, 1] == ends[:, 1, 1])
+    assert np.allclose(np.linalg.norm(ends[:, 1] - ends[:, 0], axis=1), 1.0)

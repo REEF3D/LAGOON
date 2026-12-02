@@ -717,16 +717,21 @@ class TimelinePanel(QWidget):
 
 def _ready_count(data, items: list[str], times, start: int, most: int) -> int:
     """How many frames from ``start`` on (indices into ``times``) are read for every
-    item, one after the other."""
+    item, one after the other (or could not be read: playing goes past those)."""
     count = 0
     for index in range(start, min(start + most, len(times))):
         when = float(times[index])
         for item_id in items:
             key = data.frame_key(item_id, when)
-            if key is not None and key not in data.cache:
-                return count
+            if key is not None and key not in data.cache and not _failed(data, key):
+                return count  # (a frame that could not be read is not waited for)
         count += 1
     return count
+
+
+def _failed(data, key) -> bool:
+    failed = getattr(data, "frame_failed", None)
+    return bool(failed is not None and failed(key))
 
 
 def _frames_ahead(fps: int, in_range: int = 0) -> int:

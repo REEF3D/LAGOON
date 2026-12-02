@@ -500,6 +500,9 @@ class DataManager:
         self._errors: dict[str, str] = {}
         #: why an item is not shown, by item (the 3D view's; its Properties say it)
         self.problems: dict[str, str] = {}
+        #: frames that could not be read, and why: playing goes past them (shows what
+        #: it has) rather than waiting for them; forgotten when their case is reloaded
+        self.failed: dict[FrameKey, str] = {}
         self._resolved: dict[str, str] = {}
         self._auto_ranges: dict[tuple, tuple[float, float]] = {}
         #: measured files of series items: path -> (modification time, (time, columns))
@@ -554,6 +557,8 @@ class DataManager:
                 self._cases.pop(key, None)
                 self._errors.pop(key, None)
             self.cache.drop_case(key)
+            for failed in [k for k in self.failed if k.case == key]:
+                self.failed.pop(failed, None)
             paths.append(key)
         self._still_water.clear()
         self._wet.clear()
@@ -1370,6 +1375,20 @@ class DataManager:
         mesh = self.cache.get(key)
         if mesh is not None:
             return mesh
+        try:
+            mesh = self._load_key(key)
+        except Exception as error:
+            # noted, so that playing goes on past this frame instead of waiting for it
+            self.failed[key] = str(error) or type(error).__name__
+            raise
+        self.failed.pop(key, None)
+        return mesh
+
+    def frame_failed(self, key: FrameKey | None) -> bool:
+        """This frame could not be read (playing shows what it has without it)."""
+        return key is not None and key in self.failed
+
+    def _load_key(self, key: FrameKey) -> SurfaceMesh:
         # read as it is (not kept: what is made of it is), without the solids in it
         # (in the model's place, before a mirror image), then with its image
         plain = replace(key, mirror=(), clip=())
@@ -3316,8 +3335,8 @@ class BackgroundLoader:
         for when in upcoming:
             for item_id in item_ids:
                 key = manager.frame_key(item_id, when)
-                if key is not None and key not in manager.cache:
-                    wanted.append(key)
+                if key is not None and key not in manager.cache and key not in manager.failed:
+                    wanted.append(key)  # (not those that could not be read: again)
         # only a few frames queued at a time (playing asks again at every frame and
         # the window moves on): the whole play range queued at once kept the frame
         # the slider or the next frame asked for waiting behind hundreds of others
