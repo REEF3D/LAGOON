@@ -273,3 +273,78 @@ def test_nhflow_porous_with_the_run(tmp_path):
     assert s.data.dataset(structures[0].id).key == "nhflow_porous"
     mesh = s.data.load(structures[0].id)
     assert set(np.unique(mesh.point_data["layer"])) == {1.0, 2.0, 3.0}
+
+
+def _harbour_moles(pieces: int = 103) -> str:
+    """A harbour's mole as the Schilksee case has it: pieces 6 m long along a bent
+    line, each a crest box (B 210) and two wedges (B 217), with an armour layer."""
+    lines = ["A 10 5", "B 201 0.40 0.20 1000.0 1.1", "B 202 1.82 0.42 0.91 1000.0 1.1"]
+    for k in range(pieces):
+        x = 800.0 + 0.6 * k + (0.02 * k * k if k > 60 else 0.0)
+        y0, y1 = 400.0 + 6.0 * k, 406.0 + 6.0 * k
+        lines.append(f"B 210 {x:.2f} {x + 3:.2f} {y0:.2f} {y1:.2f} -4.00 2.50")
+        lines.append(f"B 217 {x - 13:.2f} {x:.2f} {y0:.2f} {y1:.2f} -4.00 2.50")
+        lines.append(f"B 217 {x + 3:.2f} {x + 12.75:.2f} {y0:.2f} {y1:.2f} 2.50 -4.00")
+    return "\n".join(lines) + "\n"
+
+
+def test_a_harbour_of_hundreds_of_shapes_is_quick(tmp_path):
+    """309 shapes (Schilksee's moles): each shape against its neighbours only and the
+    depths of the layers measured only as deep as they go. Every shape against every
+    other and every face against every exposed triangle took more than 10 minutes."""
+    import time
+
+    from lagoonviz.core.data.porous import nhflow_mesh, read_nhflow_porous
+
+    ctrl = tmp_path / "ctrl.txt"
+    ctrl.write_text(_harbour_moles())
+    porous = read_nhflow_porous(ctrl)
+    assert len(porous.shapes) == 309
+    start = time.perf_counter()
+    mesh = nhflow_mesh(porous, (0, 1100, 0, 1100, -18, 6), dx=3.0)
+    assert time.perf_counter() - start < 20.0
+    assert mesh.n_triangles > 1000 and len(mesh.outlines) > 300
+    # the outside only (the pieces' shared faces are inside the body): the armour
+    assert set(np.unique(mesh.point_data["layer"])) == {1.0}
+
+
+def test_the_same_body_as_every_shape_against_every_other(tmp_path):
+    """The neighbours-only body is the one of every shape against every other."""
+    from lagoonviz.core.data import porous as module
+
+    ctrl = tmp_path / "ctrl.txt"
+    ctrl.write_text(_harbour_moles(8))
+    body = module.read_nhflow_porous(ctrl)
+    quick = module.nhflow_mesh(body, dx=3.0)
+    everyone = lambda solids, margin: [  # noqa: E731
+        np.array([j for j in range(len(solids)) if j != i]) for i in range(len(solids))
+    ]
+    original = module.neighbours
+    module.neighbours = everyone
+    try:
+        slow = module.nhflow_mesh(body, dx=3.0)
+    finally:
+        module.neighbours = original
+    assert quick.n_triangles == slow.n_triangles
+    np.testing.assert_allclose(quick.points, slow.points)
+    np.testing.assert_array_equal(quick.point_data["layer"], slow.point_data["layer"])
+
+
+def test_distances_to_triangles_up_to_a_limit():
+    from lagoonviz.core.data.porous import distance_to_triangles
+
+    rng = np.random.default_rng(4)
+    triangles = rng.uniform(0, 10, (60, 3, 3))
+    triangles[0, 1] = triangles[0, 0]  # a degenerate one: by its edges
+    points = rng.uniform(-2, 12, (400, 3))
+    every = distance_to_triangles(points, triangles)
+    # brute force, a point and a triangle at a time
+    from lagoonviz.core.data.porous import _to_triangles
+
+    for k in range(0, 400, 37):
+        each = _to_triangles(np.repeat(points[k : k + 1], 60, axis=0), triangles)
+        assert every[k] == pytest.approx(each.min())
+    near = distance_to_triangles(points, triangles, limit=1.0)
+    close = every <= 1.0
+    np.testing.assert_allclose(near[close], every[close])
+    assert np.isinf(near[~close]).all()

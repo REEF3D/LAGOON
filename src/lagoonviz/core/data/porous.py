@@ -332,11 +332,14 @@ def porous_mesh(structures: list[Porous]) -> SurfaceMesh:
     numbered = [layers.setdefault(s.material, len(layers) + 1) for s, _ in solids]
     # each layer's edges: where it meets another, a corner of it (not where two
     # structures of the same material meet, e.g. a crest's box and a slope's wedge)
-    where = Layers(list(zip(numbered, (c for _, c in solids), strict=True)), 20.0 * tol)
+    near = neighbours([c for _, c in solids], 40.0 * tol)  # (all a structure can touch)
     triangles, lines, values = [], [], []
     for number, (structure, solid) in enumerate(solids):
         layer = numbered[number]
-        later = [c for _, c in solids[number + 1 :]]
+        later = [solids[j][1] for j in near[number] if j > number]
+        # the materials round its edges: it and those it touches, in REEF3D's order
+        close = sorted([number, *near[number]])
+        where = Layers([(numbered[j], solids[j][1]) for j in close], 20.0 * tol)
         value = (structure.porosity, structure.d50, float(layer))
         for ring in solid.faces:
             pieces = [ring]
@@ -347,7 +350,8 @@ def porous_mesh(structures: list[Porous]) -> SurfaceMesh:
                     triangles.append((piece[0], piece[k], piece[k + 1]))
                     values.append(value)
         for a, b in solid.edges():
-            cuts = sorted({0.0, 1.0, *(t for _, c in solids for t in _crossings(a, b, c, tol))})
+            crossed = (t for j in close for t in _crossings(a, b, solids[j][1], tol))
+            cuts = sorted({0.0, 1.0, *crossed})
             for t0, t1 in zip(cuts[:-1], cuts[1:], strict=False):
                 if (t1 - t0) * float(np.linalg.norm(b - a)) <= 100.0 * tol:
                     continue  # (a sliver where two cuts lie a rounding apart)
@@ -529,39 +533,98 @@ def _inside(solid: Convex, point: np.ndarray, tol: float) -> bool:
     return bool((solid.normals @ point <= solid.offsets + tol).all())
 
 
-def distance_to_triangles(points: np.ndarray, triangles: np.ndarray) -> np.ndarray:
-    """The distance of each point (n, 3) to the nearest of the triangles (m, 3, 3)."""
-    points = np.asarray(points, np.float64)
+def distance_to_triangles(
+    points: np.ndarray, triangles: np.ndarray, limit: float | None = None
+) -> np.ndarray:
+    """The distance of each point (n, 3) to the nearest of the triangles (m, 3, 3).
+    ``limit``: only distances up to it are needed; a point farther from every
+    triangle gets inf (found quickly: only the pairs that close are measured)."""
+    points = np.asarray(points, np.float64).reshape(-1, 3)
+    triangles = np.asarray(triangles, np.float64).reshape(-1, 3, 3)
     best = np.full(len(points), np.inf)
-    for a, b, c in np.asarray(triangles, np.float64):
-        best = np.minimum(best, _to_triangle(points, a, b, c))
+    if not len(points) or not len(triangles):
+        return best
+    if limit is None:
+        # every pair, in blocks of about a million
+        block = max(1, 1_000_000 // len(triangles))
+        for start in range(0, len(points), block):
+            p = points[start : start + block]
+            pairs = np.repeat(np.arange(len(p)), len(triangles))
+            near = np.tile(np.arange(len(triangles)), len(p))
+            d = _to_triangles(p[pairs], triangles[near])
+            np.minimum.at(best[start : start + block], pairs, d)
+        return best
+    from scipy.spatial import cKDTree
+
+    centres = triangles.mean(axis=1)
+    radius = np.linalg.norm(triangles - centres[:, None, :], axis=2).max(axis=1) + limit
+    tree = cKDTree(points)
+    # the points round each triangle (in blocks: a fine surface has many triangles)
+    for start in range(0, len(triangles), 4096):
+        stop = min(start + 4096, len(triangles))
+        found = tree.query_ball_point(centres[start:stop], radius[start:stop])
+        sizes = np.fromiter((len(f) for f in found), np.int64, len(found))
+        if not sizes.sum():
+            continue
+        pairs = np.concatenate([np.asarray(f, np.int64) for f in found if len(f)])
+        near = np.repeat(np.arange(start, stop), sizes)
+        np.minimum.at(best, pairs, _to_triangles(points[pairs], triangles[near]))
+    best[best > limit] = np.inf
     return best
 
 
-def _to_triangle(p: np.ndarray, a, b, c) -> np.ndarray:
-    """Distances of points to one triangle (the closest point by its regions)."""
+def _to_triangles(p: np.ndarray, triangles: np.ndarray) -> np.ndarray:
+    """Distances of points (k, 3) to triangles (k, 3, 3), pair by pair (the closest
+    point by its regions; a degenerate triangle by its edges)."""
+    a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
     ab, ac = b - a, c - a
     normal = np.cross(ab, ac)
-    area = float(normal @ normal)
-    if area < 1e-30:  # degenerate: its longest edge
-        return np.min([_to_segment(p, a, b), _to_segment(p, b, c), _to_segment(p, a, c)], axis=0)
-    # the point projected onto the plane, in barycentric terms
+    area = np.einsum("ij,ij->i", normal, normal)
     w = p - a
-    d00, d01, d11 = ab @ ab, ab @ ac, ac @ ac
-    d20, d21 = w @ ab, w @ ac
+    d00 = np.einsum("ij,ij->i", ab, ab)
+    d01 = np.einsum("ij,ij->i", ab, ac)
+    d11 = np.einsum("ij,ij->i", ac, ac)
+    d20 = np.einsum("ij,ij->i", w, ab)
+    d21 = np.einsum("ij,ij->i", w, ac)
     denom = d00 * d11 - d01 * d01
-    v = (d11 * d20 - d01 * d21) / denom
-    u = (d00 * d21 - d01 * d20) / denom
-    inside = (v >= 0) & (u >= 0) & (v + u <= 1)
-    plane = np.abs(w @ normal) / math.sqrt(area)
-    edges = np.min([_to_segment(p, a, b), _to_segment(p, b, c), _to_segment(p, a, c)], axis=0)
+    flat = area < 1e-30
+    safe = np.where(flat | (denom == 0.0), 1.0, denom)
+    v = (d11 * d20 - d01 * d21) / safe
+    u = (d00 * d21 - d01 * d20) / safe
+    inside = ~flat & (v >= 0) & (u >= 0) & (v + u <= 1)
+    plane = np.abs(np.einsum("ij,ij->i", w, normal)) / np.sqrt(np.where(flat, 1.0, area))
+    edges = np.minimum(
+        np.minimum(_to_segments(p, a, b), _to_segments(p, b, c)), _to_segments(p, a, c)
+    )
     return np.where(inside, plane, edges)
+
+
+def _to_segments(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Distances of points to segments, pair by pair."""
+    d = b - a
+    length = np.einsum("ij,ij->i", d, d)
+    t = np.clip(np.einsum("ij,ij->i", p - a, d) / np.maximum(length, 1e-300), 0.0, 1.0)
+    return np.linalg.norm(p - (a + t[:, None] * d), axis=1)
 
 
 def _to_segment(p: np.ndarray, a, b) -> np.ndarray:
     d = b - a
     t = np.clip((p - a) @ d / max(float(d @ d), 1e-300), 0.0, 1.0)
     return np.linalg.norm(p - (a + t[:, None] * d), axis=1)
+
+
+def neighbours(solids: list[Convex], margin: float) -> list[np.ndarray]:
+    """For each solid, the others whose boxes come within ``margin`` of its box (in
+    order): the only ones it can touch. A harbour's moles are hundreds of shapes,
+    each touching a few; every shape against every other took minutes."""
+    low = np.array([c.low for c in solids]) - margin
+    high = np.array([c.high for c in solids]) + margin
+    found = []
+    for i in range(len(solids)):
+        touch = (low <= high[i]).all(axis=1) & (high >= low[i]).all(axis=1)
+        touch[i] = False
+        found.append(np.flatnonzero(touch))
+    return found
 
 
 def nhflow_mesh(
@@ -583,17 +646,20 @@ def nhflow_mesh(
     extent = max(float(np.ptp(np.array([low, high]), axis=0).max()), 1e-9)
     tol = 1e-7 * extent
     step = 1e-4 * extent  # off a face, to see what is beyond it
+    near = neighbours(solids, step + 2.0 * tol)  # (all a shape can touch)
     # the body's outside: each shape's faces without what a later shape covers and
     # without those between two shapes
     outside = []  # (ring, outward normal)
     for i, solid in enumerate(solids):
+        later = [solids[j] for j in near[i] if j > i]
+        others = [solids[j] for j in near[i]]
         for ring, normal in zip(solid.faces, solid.normals, strict=True):
             parts = [ring]
-            for other in solids[i + 1 :]:
+            for other in later:
                 parts = [q for part in parts for q in without(part, other, tol)]
             for part in parts:
                 beyond = part.mean(axis=0) + step * normal
-                if any(_inside(o, beyond, tol) for j, o in enumerate(solids) if j != i):
+                if any(_inside(o, beyond, tol) for o in others):
                     continue
                 outside.append((part, normal))
     bed = domain[4] if domain is not None else float(low[2])
@@ -616,10 +682,14 @@ def nhflow_mesh(
         [(r[0], r[k], r[k + 1]) for r, _ in open_ for k in range(1, len(r) - 1)], np.float64
     ).reshape(-1, 3, 3)
 
+    # only depths up to the core's boundary matter (deeper is core): measured only
+    # that far (every face against every exposed triangle took minutes)
+    reach = 2.0 * max(porous.depths(), default=0.0) + 1e3 * tol
+
     def depth(points: np.ndarray) -> np.ndarray:
         if not len(surface):  # nothing exposed: REEF3D gives the body its core
             return np.full(len(points), np.inf)
-        return distance_to_triangles(points, surface)
+        return distance_to_triangles(points, surface, limit=reach)
 
     materials = porous.materials()
     triangles, values, lines = [], [], []
@@ -638,16 +708,17 @@ def nhflow_mesh(
         and len(ye) == 1
         and not any(abs(n[1]) > 0.9 for _, n in open_)  # its ends expose nothing
     )
-    for ring, normal in outside:
-        if trunk and abs(normal[1]) > 0.9:
-            continue  # its ends: layered below
-        centre = ring.mean(axis=0)
-        add(ring, int(porous.layer_at(depth(centre[None, :] - 1e3 * tol * normal))[0]))
+    faces = [(r, n) for r, n in outside if not (trunk and abs(n[1]) > 0.9)]  # (ends: below)
+    if faces:
+        inner = np.array([r.mean(axis=0) - 1e3 * tol * n for r, n in faces])
+        for (ring, _), layer in zip(faces, porous.layer_at(depth(inner)), strict=True):
+            add(ring, int(layer))
     # the body's edges (where its outside bends, not where two shapes meet)
-    where = Layers([(1, c) for c in solids], 20.0 * tol)
-    for solid in solids:
+    for i, solid in enumerate(solids):
+        close = [solid, *(solids[j] for j in near[i])]
+        where = Layers([(1, c) for c in close], 20.0 * tol)
         for a, b in solid.edges():
-            cuts = sorted({0.0, 1.0, *(t for c in solids for t in _crossings(a, b, c, tol))})
+            cuts = sorted({0.0, 1.0, *(t for c in close for t in _crossings(a, b, c, tol))})
             for t0, t1 in zip(cuts[:-1], cuts[1:], strict=False):
                 if (t1 - t0) * float(np.linalg.norm(b - a)) <= 100.0 * tol:
                     continue
@@ -690,11 +761,11 @@ def _trunk_ends(porous, solids, low, high, depth, y0: float, y1: float):
     edges = []
     for solid in solids:
         for ring, normal in zip(solid.faces, solid.normals, strict=True):
-            if abs(normal[1]) > 0.9:
+            if normal[1] < -0.9:  # (the other end has the same outline)
                 xz = ring[:, [0, 2]]
                 edges += [(xz[k], xz[(k + 1) % len(xz)]) for k in range(len(xz))]
     flat = points[:, [0, 2]]
-    outline = np.min([_to_segment(flat, a, b) for a, b in edges], axis=0)
+    outline = _to_outline(flat, edges)
     signed = np.where(inside, outline, -outline)
     deep = depth(points)
     grid = SurfaceMesh(
@@ -726,6 +797,16 @@ def _trunk_ends(porous, solids, low, high, depth, y0: float, y1: float):
             corners[turn] = corners[turn][:, ::-1]
             for triangle in corners:
                 yield triangle, k + 1, None
+
+
+def _to_outline(flat: np.ndarray, edges: list) -> np.ndarray:
+    """The distance of points across x and z to the nearest of the edges."""
+    if not edges:
+        return np.full(len(flat), np.inf)
+    best = np.full(len(flat), np.inf)
+    for a, b in edges:
+        best = np.minimum(best, _to_segment(flat, a, b))
+    return best
 
 
 def clip_surface_of(mesh: SurfaceMesh, name: str, level: float, keep: str) -> SurfaceMesh:

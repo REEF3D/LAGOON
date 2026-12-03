@@ -1338,6 +1338,7 @@ class PorousDataset(Dataset):
         self.source = source
         self._mesh: SurfaceMesh | None = None
         self._stamp = None
+        self._making = threading.Lock()  # made once, not by each reading thread
         solver = "CFD" if read_porous(source) else "NHFLOW"
         frames = [Frame(0, source, [source])]
         super().__init__(f"{solver.lower()}_porous", solver, "porous", frames, case_dir)
@@ -1358,12 +1359,13 @@ class PorousDataset(Dataset):
             stamp = (info.st_mtime_ns, info.st_size)
         except OSError:
             stamp = None
-        if self._mesh is None or stamp != self._stamp:  # ctrl.txt changed: again
-            from lagoonviz.core.data.porous import porous_from_ctrl
+        with self._making:
+            if self._mesh is None or stamp != self._stamp:  # ctrl.txt changed: again
+                from lagoonviz.core.data.porous import porous_from_ctrl
 
-            self._mesh = porous_from_ctrl(self.source)
-            self._stamp = stamp
-        return self._mesh
+                self._mesh = porous_from_ctrl(self.source)
+                self._stamp = stamp
+            return self._mesh
 
     def written_span(self) -> tuple[float, float]:
         try:
