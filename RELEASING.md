@@ -52,8 +52,10 @@ release with the changelog's section as its notes.
    section. Release candidates (`rc`, `a`, `b`) become pre-releases on GitHub, and
    `pip install lagoon-viz` keeps installing the last final version; testers use
    `pip install --pre lagoon-viz`.
-5. **The Mac app**: build the DMG (next section) and attach it to the GitHub
-   release (*Edit release → Attach binaries*).
+5. **The Mac and Windows apps**: build the DMG (next section) and attach it to the
+   GitHub release (*Edit release → Attach binaries*), and with it the two files of
+   the tag's *Windows app* workflow run (artifact `LAGOON-windows`; section
+   "The Windows app").
 6. **Afterwards**: set the next development version (e.g. `1.0.1.dev0`) and open a
    new changelog section.
 
@@ -108,6 +110,44 @@ like any app:
    The app is signed with the hardened runtime
    (`packaging/macos/entitlements.plist`), the DMG is sent to Apple, and the
    notarization ticket is stapled to it.
+
+## The Windows app
+
+A standalone LAGOON for Windows (x64): Python, LAGOON and everything it needs in one
+folder with two programs, `LAGOON.exe` (the window) and `lagoon-cli.exe` (the same,
+with a console, for the command line tools). Two files carry it:
+`LAGOON-<version>-windows-x64.zip` (unpack anywhere, start `LAGOON.exe`) and
+`LAGOON-<version>-windows-x64-setup.exe` (an installer: Start menu, uninstall under
+Settings → Apps, no administrator needed).
+
+The workflow `.github/workflows/windows-app.yml` builds both on a Windows runner,
+for every `v*` tag and by hand (Actions → *Windows app* → *Run workflow*); they are
+the run's artifact `LAGOON-windows`. On a Windows machine, with uv
+(`winget install astral-sh.uv`) and, for the installer, Inno Setup
+(`winget install JRSoftware.InnoSetup`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\windows\build_exe.ps1
+```
+
+It builds in a clean environment (`build\windows\`), makes the icon from
+`logo/icon_dark.png`, packs the programs with PyInstaller
+(`packaging/windows/LAGOON.spec`), checks that they start, convert and render a
+small run (the render is skipped on a machine with no GPU adapter at all, as on the
+runner), and writes both files into `dist-win\`. PyInstaller builds for the system
+it runs on: the Windows app cannot be made on a Mac.
+
+```powershell
+lagoon-cli.exe render CASE view.png
+lagoon-cli.exe convert CASE
+```
+
+Started from the Start menu, the log goes to `%LOCALAPPDATA%\LAGOON\lagoon.log`.
+
+**Signing.** The programs are not signed: SmartScreen stops a downloaded copy the
+first time ("Windows protected your PC"); users click *More info* → *Run anyway*.
+A code-signing certificate (`signtool sign` on both `.exe` and the installer) would
+remove the warning.
 
 ## conda-forge
 

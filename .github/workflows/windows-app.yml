@@ -1,0 +1,45 @@
+name: Windows app
+
+# The standalone LAGOON for Windows (packaging/windows/build_exe.ps1): a zip with
+# LAGOON.exe and lagoon-cli.exe, and an installer. Run by hand (Actions > Windows app
+# > Run workflow), by a release tag, or by a pull request changing it; the files are the run's artifact
+# "LAGOON-windows", to be attached to the GitHub release like the Mac DMG
+# (RELEASING.md).
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:  # a change to the Windows packaging builds it before the merge
+    paths:
+      - "packaging/windows/**"
+      - ".github/workflows/windows-app.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: LAGOON for Windows (x64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Inno Setup (the installer)
+        run: |
+          $known = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path $known)) {
+            choco install innosetup --yes --no-progress
+          }
+
+      - name: Build and check
+        run: ./packaging/windows/build_exe.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LAGOON-windows
+          path: dist-win/*
+          if-no-files-found: error
+          compression-level: 0  # zip and installer are compressed already
