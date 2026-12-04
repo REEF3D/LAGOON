@@ -58,7 +58,8 @@ log = logging.getLogger(__name__)
 DATA_KINDS = {
     kind: role
     for role, kind in ROLES.items()
-    if role not in ("solid", "topo", "forcing", "porous", "cpm_bed", "rocks")  # theirs: by their key
+    # (solids, beds, porous structures, rocks: by their key)
+    if role not in ("solid", "topo", "forcing", "porous", "cpm_bed", "rocks")
 } | {
     "slice": "volume",
     "iso_surface": "volume",

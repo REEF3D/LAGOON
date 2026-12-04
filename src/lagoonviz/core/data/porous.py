@@ -32,6 +32,7 @@ depth below its exposed surface (nhflow_geometry_layer.cpp, vrans_nhflow.cpp)::
     B 201 n d50 α β            the core
     B 202 t n d50 α β          a layer t thick, the first the outermost (armour)
     B 203 1                    faces resting on the bed expose nothing (default)
+    B 230 1                    solid.stl a part of the body too (placed by A 591 - A 593)
 
 The exposed surface is the body's outside without its faces on the domain's sides,
 without the faces between its shapes, in 2D without the y-ends, and (B 203 1)
@@ -39,14 +40,17 @@ without the faces facing down onto the bed. A body that is the same at every y (
 breakwater's trunk: boxes, wedges and cylinders across y over one y-range, its ends
 not exposed) shows its layers on its ends; another, only its outside (the armour:
 depth 0). REEF3D blends the materials over B 209 cells at each layer's boundary;
-LAGOON draws the boundary where the blend is half way.
+LAGOON draws the boundary where the blend is half way. The STL (B 230, closed, any
+shape) joins the body: its faces without what a shape covers, the shapes' faces
+without what lies in it (a face partly in it is kept or left out whole, by its
+middle), coloured by their depth like the rest.
 """
 
 from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -457,6 +461,8 @@ class NhflowPorous:
     layers: tuple[tuple[float, float, float, float, float], ...] = ()
     on_bed: bool = True
     heaviside: float = 1.1
+    #: B 230 1: the triangles of solid.stl as REEF3D places them (n, 3, 3), or None
+    stl: np.ndarray | None = field(default=None, compare=False, repr=False)
 
     def materials(self) -> list[tuple[float, float, float]]:
         """(porosity, d50, layer) of the layers from the outside in, the core last."""
@@ -482,13 +488,13 @@ class NhflowPorous:
 
 
 def read_nhflow_porous(ctrl: str | Path) -> NhflowPorous | None:
-    """NHFLOW's porous body of a ctrl.txt (A 10 5, shapes B 210 - B 219 and B 201);
-    None for another module or without them."""
+    """NHFLOW's porous body of a ctrl.txt (A 10 5, shapes B 210 - B 219, solid.stl by
+    B 230 and B 201); None for another module or without them."""
     try:
         text = Path(ctrl).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
-    module, core, on_bed, heaviside = None, None, True, 1.1
+    module, core, on_bed, heaviside, with_stl = None, None, True, 1.1, False
     shapes: dict[int, list] = {code: [] for code in NHFLOW_COMMANDS}
     layers = []
     for line in text.splitlines():
@@ -512,14 +518,26 @@ def read_nhflow_porous(ctrl: str | Path) -> NhflowPorous | None:
             on_bed = int(values[0]) == 1
         elif code == 209:
             heaviside = values[0]
+        elif code == 230:
+            with_stl = int(values[0]) == 1
         elif code in NHFLOW_COMMANDS and len(values) >= NHFLOW_COMMANDS[code]:
             shapes[code].append(tuple(values[: NHFLOW_COMMANDS[code]]))
     ordered = tuple((code, v) for code in NHFLOW_COMMANDS for v in shapes[code])
-    if module != 5 or not ordered:
+    stl = None
+    if module == 5 and with_stl:
+        from lagoonviz.core.data.forcing import stl_placed
+
+        try:
+            stl = stl_placed(Path(ctrl))
+        except (OSError, ValueError) as error:
+            log.warning("%s: B 230 1, but solid.stl not read: %s", ctrl, error)
+        if stl is not None and not len(stl):
+            stl = None
+    if module != 5 or not (ordered or stl is not None):
         return None
     if core is None:  # REEF3D without B 201: n = 1, no porous media
         core = (1.0, 0.01, 0.0, 0.0)
-    return NhflowPorous(ordered, core, tuple(layers), on_bed, heaviside)
+    return NhflowPorous(ordered, core, tuple(layers), on_bed, heaviside, stl)
 
 
 def _nhflow_corners(code: int, values: tuple[float, ...]) -> np.ndarray:
@@ -538,38 +556,49 @@ def distance_to_triangles(
 ) -> np.ndarray:
     """The distance of each point (n, 3) to the nearest of the triangles (m, 3, 3).
     ``limit``: only distances up to it are needed; a point farther from every
-    triangle gets inf (found quickly: only the pairs that close are measured)."""
+    triangle gets inf.
+
+    Exact, and quick for many of both: a first guess from the triangles whose
+    middles are nearest, then only the triangles that could be nearer than it
+    (their middle within the guess plus their size), looked up by size class, so
+    a fine STL beside large shapes is not searched with the large ones' reach."""
+    from scipy.spatial import cKDTree
+
     points = np.asarray(points, np.float64).reshape(-1, 3)
     triangles = np.asarray(triangles, np.float64).reshape(-1, 3, 3)
     best = np.full(len(points), np.inf)
     if not len(points) or not len(triangles):
         return best
-    if limit is None:
-        # every pair, in blocks of about a million
-        block = max(1, 1_000_000 // len(triangles))
-        for start in range(0, len(points), block):
-            p = points[start : start + block]
-            pairs = np.repeat(np.arange(len(p)), len(triangles))
-            near = np.tile(np.arange(len(triangles)), len(p))
-            d = _to_triangles(p[pairs], triangles[near])
-            np.minimum.at(best[start : start + block], pairs, d)
-        return best
-    from scipy.spatial import cKDTree
-
     centres = triangles.mean(axis=1)
-    radius = np.linalg.norm(triangles - centres[:, None, :], axis=2).max(axis=1) + limit
-    tree = cKDTree(points)
-    # the points round each triangle (in blocks: a fine surface has many triangles)
-    for start in range(0, len(triangles), 4096):
-        stop = min(start + 4096, len(triangles))
-        found = tree.query_ball_point(centres[start:stop], radius[start:stop])
-        sizes = np.fromiter((len(f) for f in found), np.int64, len(found))
-        if not sizes.sum():
-            continue
-        pairs = np.concatenate([np.asarray(f, np.int64) for f in found if len(f)])
-        near = np.repeat(np.arange(start, stop), sizes)
-        np.minimum.at(best, pairs, _to_triangles(points[pairs], triangles[near]))
-    best[best > limit] = np.inf
+    size = np.linalg.norm(triangles - centres[:, None, :], axis=2).max(axis=1)
+    # the first guess: the nearest few middles
+    k = min(8, len(triangles))
+    _, guess = cKDTree(centres).query(points, k)
+    guess = np.asarray(guess).reshape(len(points), k)
+    for column in guess.T:
+        best = np.minimum(best, _to_triangles(points, triangles[column]))
+    bound = best if limit is None else np.minimum(best, limit)
+    # then the triangles that could be nearer, size class by size class
+    smallest = max(float(size.min()), 1e-12 * max(float(size.max()), 1e-300))
+    classes = np.floor(np.log2(np.maximum(size, smallest) / smallest)).astype(np.int64)
+    for number in np.unique(classes):
+        members = np.flatnonzero(classes == number)
+        tree = cKDTree(centres[members])
+        reach = bound + float(size[members].max())
+        for start in range(0, len(points), 20_000):
+            stop = min(start + 20_000, len(points))
+            found = tree.query_ball_point(points[start:stop], reach[start:stop])
+            sizes = np.fromiter((len(f) for f in found), np.int64, len(found))
+            if not sizes.sum():
+                continue
+            near = members[np.concatenate([np.asarray(f, np.int64) for f in found if len(f)])]
+            which = np.repeat(np.arange(start, stop), sizes)
+            for first in range(0, len(near), 1_000_000):
+                part = slice(first, first + 1_000_000)
+                d = _to_triangles(points[which[part]], triangles[near[part]])
+                np.minimum.at(best, which[part], d)
+    if limit is not None:
+        best[best > limit] = np.inf
     return best
 
 
@@ -636,17 +665,23 @@ def nhflow_mesh(
     """NHFLOW's porous body as a surface, coloured by its layers (module doc):
     ``domain`` (xs, xe, ys, ye, zs, ze) and ``dx`` the case's (the faces on the
     domain's sides and on the bed expose nothing), ``two_d`` a 2D case (no y-ends)."""
+    from lagoonviz.core.data.mesh import inside_mesh
+
     shapes = [(code, v, Convex.hull(_nhflow_corners(code, v))) for code, v in porous.shapes]
     shapes = [(code, v, c) for code, v, c in shapes if c is not None]
-    if not shapes:
+    stl = _closed_stl(porous.stl)
+    if not shapes and stl is None:
         return _assembled([], [], [])
     solids = [c for *_, c in shapes]
-    low = np.min([c.low for c in solids], axis=0)
-    high = np.max([c.high for c in solids], axis=0)
+    boxes = [(c.low, c.high) for c in solids]
+    if stl is not None:
+        boxes.append((stl.reshape(-1, 3).min(axis=0), stl.reshape(-1, 3).max(axis=0)))
+    low = np.min([b[0] for b in boxes], axis=0)
+    high = np.max([b[1] for b in boxes], axis=0)
     extent = max(float(np.ptp(np.array([low, high]), axis=0).max()), 1e-9)
     tol = 1e-7 * extent
     step = 1e-4 * extent  # off a face, to see what is beyond it
-    near = neighbours(solids, step + 2.0 * tol)  # (all a shape can touch)
+    near = neighbours(solids, step + 2.0 * tol) if solids else []  # (all a shape can touch)
     # the body's outside: each shape's faces without what a later shape covers and
     # without those between two shapes
     outside = []  # (ring, outward normal)
@@ -662,25 +697,50 @@ def nhflow_mesh(
                 if any(_inside(o, beyond, tol) for o in others):
                     continue
                 outside.append((part, normal))
+    # the STL's faces that no shape touches: kept as arrays (an STL has many)
+    plain, plain_normals = np.zeros((0, 3, 3)), np.zeros((0, 3))
+    if stl is not None:  # without what lies in the STL; and the STL's own faces
+        if outside:
+            beyond = np.array([r.mean(axis=0) + step * n for r, n in outside])
+            hidden = inside_mesh(beyond, stl)
+            outside = [f for f, inside in zip(outside, hidden, strict=True) if not inside]
+        cut, plain, plain_normals = _stl_outside(stl, solids, step, tol)
+        outside += cut
     bed = domain[4] if domain is not None else float(low[2])
     bed_tol = max(porous.heaviside * (dx or 0.0), 1e3 * tol)
 
-    def exposed(ring: np.ndarray, normal: np.ndarray) -> bool:
-        beyond = ring.mean(axis=0) + step * normal
+    def exposed(middle: np.ndarray, normal: np.ndarray, lowest: np.ndarray) -> np.ndarray:
+        """Which faces (their middles, normals, lowest corners) expose the body."""
+        beyond = middle + step * normal
+        found = np.ones(len(middle), bool)
         if domain is not None:
-            if beyond[0] < domain[0] or beyond[0] > domain[1]:
-                return False
-            if not two_d and (beyond[1] < domain[2] or beyond[1] > domain[3]):
-                return False
-        if two_d and abs(normal[1]) > 0.9:
-            return False
-        down = normal[2] < -math.sqrt(0.5)
-        return not (porous.on_bed and down and float(ring[:, 2].min()) <= bed + bed_tol)
+            found &= (beyond[:, 0] >= domain[0]) & (beyond[:, 0] <= domain[1])
+            if not two_d:
+                found &= (beyond[:, 1] >= domain[2]) & (beyond[:, 1] <= domain[3])
+        if two_d:
+            found &= np.abs(normal[:, 1]) <= 0.9
+        down = normal[:, 2] < -math.sqrt(0.5)
+        return found & ~(porous.on_bed & down & (lowest <= bed + bed_tol))
 
-    open_ = [(ring, normal) for ring, normal in outside if exposed(ring, normal)]
-    surface = np.array(
-        [(r[0], r[k], r[k + 1]) for r, _ in open_ for k in range(1, len(r) - 1)], np.float64
-    ).reshape(-1, 3, 3)
+    def facts(faces: list) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        if not faces:
+            return np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0)
+        middle = np.array([r.mean(axis=0) for r, _ in faces])
+        normal = np.array([n for _, n in faces])
+        return middle, normal, np.array([r[:, 2].min() for r, _ in faces])
+
+    open_mask = exposed(*facts(outside))
+    plain_open = exposed(plain.mean(axis=1), plain_normals, plain[:, :, 2].min(axis=1))
+    open_ = [face for face, shown in zip(outside, open_mask, strict=True) if shown]
+    surface = np.concatenate(
+        [
+            np.array(
+                [(r[0], r[k], r[k + 1]) for r, _ in open_ for k in range(1, len(r) - 1)],
+                np.float64,
+            ).reshape(-1, 3, 3),
+            plain[plain_open],
+        ]
+    )
 
     # only depths up to the core's boundary matter (deeper is core): measured only
     # that far (every face against every exposed triangle took minutes)
@@ -703,16 +763,34 @@ def nhflow_mesh(
     ys = {v[_ALONG_Y[code]] for code, v, _ in shapes if code in _ALONG_Y}
     ye = {v[_ALONG_Y[code] + 1] for code, v, _ in shapes if code in _ALONG_Y}
     trunk = (
-        all(code in _ALONG_Y for code, *_ in shapes)
+        stl is None
+        and all(code in _ALONG_Y for code, *_ in shapes)
         and len(ys) == 1
         and len(ye) == 1
         and not any(abs(n[1]) > 0.9 for _, n in open_)  # its ends expose nothing
     )
-    faces = [(r, n) for r, n in outside if not (trunk and abs(n[1]) > 0.9)]  # (ends: below)
+    # each face's layer by its depth: 0 on the exposed surface (the outermost layer),
+    # measured for the others (on the bed, at the domain's sides)
+    outermost = int(porous.layer_at(np.zeros(1))[0])
+
+    def layers(middle: np.ndarray, normal: np.ndarray, shown: np.ndarray) -> np.ndarray:
+        found = np.full(len(middle), outermost, np.int64)
+        hidden = np.flatnonzero(~shown)
+        if len(hidden):
+            inner = middle[hidden] - 1e3 * tol * normal[hidden]
+            found[hidden] = porous.layer_at(depth(inner))
+        return found
+
+    keep = [k for k, (_, n) in enumerate(outside) if not (trunk and abs(n[1]) > 0.9)]
+    faces = [outside[k] for k in keep]  # (a trunk's ends: below)
     if faces:
-        inner = np.array([r.mean(axis=0) - 1e3 * tol * n for r, n in faces])
-        for (ring, _), layer in zip(faces, porous.layer_at(depth(inner)), strict=True):
+        middle, normal, _ = facts(faces)
+        for (ring, _), layer in zip(faces, layers(middle, normal, open_mask[keep]), strict=True):
             add(ring, int(layer))
+    if len(plain):
+        found = layers(plain.mean(axis=1), plain_normals, plain_open)
+        triangles.extend(plain)
+        values.extend(materials[layer - 1] for layer in found)
     # the body's edges (where its outside bends, not where two shapes meet)
     for i, solid in enumerate(solids):
         close = [solid, *(solids[j] for j in near[i])]
@@ -725,6 +803,12 @@ def nhflow_mesh(
                 p, q = a + t0 * (b - a), a + t1 * (b - a)
                 if where.is_edge(0.5 * (p + q), b - a):
                     lines.append((p, q, materials[0]))
+    if stl is not None:  # the shapes' edges in the STL are none; the STL's own
+        if lines:
+            middles = np.array([0.5 * (p + q) for p, q, _ in lines])
+            hidden = inside_mesh(middles, stl)
+            lines = [line for line, inside in zip(lines, hidden, strict=True) if not inside]
+        lines += [(p, q, materials[0]) for p, q in _stl_edges(stl, solids, tol)]
     if trunk:
         y0, y1 = float(next(iter(ys))), float(next(iter(ye)))
         for ring, layer, contour in _trunk_ends(porous, solids, low, high, depth, y0, y1):
@@ -733,6 +817,82 @@ def nhflow_mesh(
             if contour is not None:
                 lines.append((*contour, materials[min(layer, len(materials)) - 1]))
     return _assembled(triangles, values, _merged(lines, tol))
+
+
+def _closed_stl(stl: np.ndarray | None) -> np.ndarray | None:
+    """The STL's triangles that have an area (None: none)."""
+    if stl is None or not len(stl):
+        return None
+    t = np.asarray(stl, np.float64).reshape(-1, 3, 3)
+    area = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
+    scale = max(float(np.ptp(t.reshape(-1, 3), axis=0).max()), 1e-9)
+    t = t[area > 1e-14 * scale * scale]
+    return t if len(t) else None
+
+
+def _touching(stl: np.ndarray, solids: list[Convex], margin: float) -> dict[int, list[int]]:
+    """For each STL triangle, the shapes whose boxes it comes within ``margin`` of."""
+    found: dict[int, list[int]] = {}
+    low, high = stl.min(axis=1) - margin, stl.max(axis=1) + margin
+    for j, solid in enumerate(solids):
+        hits = np.flatnonzero((low <= solid.high).all(axis=1) & (high >= solid.low).all(axis=1))
+        for i in hits:
+            found.setdefault(int(i), []).append(j)
+    return found
+
+
+def _stl_outside(stl: np.ndarray, solids: list[Convex], step: float, tol: float):
+    """The STL's faces without what a shape covers: turned to face out (those that
+    look into the STL), as REEF3D does not mind their turn; not those with the STL on
+    both sides. Those a shape touches as (ring, outward normal) pieces, the others as
+    triangles (k, 3, 3) and their normals (k, 3)."""
+    from lagoonviz.core.data.mesh import inside_mesh
+
+    normal = np.cross(stl[:, 1] - stl[:, 0], stl[:, 2] - stl[:, 0])
+    normal /= np.linalg.norm(normal, axis=1)[:, None]
+    centre = stl.mean(axis=1)
+    ahead = inside_mesh(centre + step * normal, stl)
+    behind = inside_mesh(centre - step * normal, stl)
+    keep = ~(ahead & behind)  # (a face with the body on both sides: two boxes meeting)
+    turn = ahead & ~behind
+    normal[turn] *= -1.0
+    stl = stl.copy()
+    stl[turn] = stl[turn][:, ::-1]
+    stl, normal = stl[keep], normal[keep]
+    touching = _touching(stl, solids, step + 2.0 * tol)
+    found = []
+    for i, near in touching.items():
+        ring, n = stl[i], normal[i]
+        parts = [ring]
+        for j in near:
+            parts = [q for part in parts for q in without(part, solids[j], tol)]
+        for part in parts:
+            beyond = part.mean(axis=0) + step * n
+            if not any(_inside(solids[j], beyond, tol) for j in near):
+                found.append((part, n))
+    alone = np.ones(len(stl), bool)
+    alone[list(touching)] = False
+    return found, stl[alone], normal[alone]
+
+
+def _stl_edges(stl: np.ndarray, solids: list[Convex], tol: float) -> list:
+    """The STL's creases and borders, without their parts inside a shape."""
+    from lagoonviz.core.data.mesh import crease_edges
+
+    edges = crease_edges(stl, SMOOTH_DEGREES)
+    if not len(edges) or not solids:
+        return [(a, b) for a, b in edges]
+    touching = _touching(edges, solids, 2.0 * tol)
+    found = []
+    for i, (a, b) in enumerate(edges):
+        near = [solids[j] for j in touching.get(i, [])]
+        cuts = sorted({0.0, 1.0, *(t for c in near for t in _crossings(a, b, c, tol))})
+        for t0, t1 in zip(cuts[:-1], cuts[1:], strict=False):
+            p, q = a + t0 * (b - a), a + t1 * (b - a)
+            middle = 0.5 * (p + q)
+            if not any(((c.normals @ middle) < c.offsets - tol).all() for c in near):
+                found.append((p, q))
+    return found
 
 
 #: points across a trunk's end at most (its layers drawn on a grid this fine)

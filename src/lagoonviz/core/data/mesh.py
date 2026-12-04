@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import threading
 import weakref
@@ -274,6 +275,88 @@ def line_segments(connectivity: np.ndarray, offsets: np.ndarray | None) -> np.nd
     ends = offsets[:-1] - 1  # the pair from a cell's last node to the next cell's first
     keep[ends[(ends >= 0) & (ends < len(pairs))]] = False
     return pairs[keep]
+
+
+def crease_edges(triangles: np.ndarray, angle: float = 20.0) -> np.ndarray:
+    """The edges of a triangle soup (n, 3, 3) where its faces meet at a crease of more
+    than ``angle`` degrees, or at a border (an edge of one face, or of more than two):
+    a solid's outline without the lines across its flat faces. (k, 2, 3)."""
+    t = np.asarray(triangles, np.float64).reshape(-1, 3, 3)
+    if not len(t):
+        return np.zeros((0, 2, 3))
+    scale = max(float(np.ptp(t.reshape(-1, 3), axis=0).max()), 1e-9)
+    keys = np.round(t / (1e-6 * scale)).astype(np.int64)  # (corners that meet: equal)
+    normal = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    size = np.linalg.norm(normal, axis=1)
+    normal = normal / np.where(size > 0, size, 1.0)[:, None]
+    first = np.array([0, 1, 2])
+    second = np.array([1, 2, 0])
+    a = keys[:, first].reshape(-1, 3)  # every face's three edges, (3n, 3) each end
+    b = keys[:, second].reshape(-1, 3)
+    lower = (a[:, 0] < b[:, 0]) | (
+        (a[:, 0] == b[:, 0]) & ((a[:, 1] < b[:, 1]) | ((a[:, 1] == b[:, 1]) & (a[:, 2] <= b[:, 2])))
+    )
+    ends = np.where(lower[:, None], np.concatenate([a, b], axis=1), np.concatenate([b, a], axis=1))
+    _, edge, count = np.unique(ends, axis=0, return_inverse=True, return_counts=True)
+    edge = edge.reshape(-1)
+    face = np.repeat(np.arange(len(t)), 3)
+    keep = count[edge] != 2  # borders and edges of more than two faces
+    pair = np.flatnonzero(count[edge] == 2)
+    if len(pair):
+        order = pair[np.argsort(edge[pair], kind="stable")]
+        one, other = order[0::2], order[1::2]
+        crease = np.einsum("ij,ij->i", normal[face[one]], normal[face[other]]) <= math.cos(
+            math.radians(angle)
+        )
+        keep[one[crease]] = True  # each crease once (from its first face)
+    corner = np.repeat(np.arange(len(t)), 3)
+    starts = t[corner, np.tile(first, len(t))]
+    stops = t[corner, np.tile(second, len(t))]
+    return np.stack([starts[keep], stops[keep]], axis=1)
+
+
+def inside_mesh(points: np.ndarray, triangles: np.ndarray) -> np.ndarray:
+    """Whether points (n, 3) lie inside a closed triangle mesh (m, 3, 3): an upward
+    ray from each crosses it an odd number of times (only the triangles above a
+    point are looked at). The rays pass a hair off the mesh's corners and edges."""
+    from scipy.spatial import cKDTree
+
+    points = np.asarray(points, np.float64).reshape(-1, 3)
+    t = np.asarray(triangles, np.float64).reshape(-1, 3, 3)
+    crossed = np.zeros(len(points), np.int64)
+    if not len(points) or not len(t):
+        return crossed.astype(bool)
+    scale = max(float(np.ptp(t.reshape(-1, 3), axis=0).max()), 1e-9)
+    xy = points[:, :2] + scale * np.array([1.234567e-7, 2.345671e-7])
+    centres = t[:, :, :2].mean(axis=1)
+    radius = np.linalg.norm(t[:, :, :2] - centres[:, None, :], axis=2).max(axis=1) * (1 + 1e-9)
+    tree = cKDTree(xy)
+    for start in range(0, len(t), 4096):
+        stop = min(start + 4096, len(t))
+        found = tree.query_ball_point(centres[start:stop], radius[start:stop])
+        sizes = np.fromiter((len(f) for f in found), np.int64, len(found))
+        if not sizes.sum():
+            continue
+        p = np.concatenate([np.asarray(f, np.int64) for f in found if len(f)])
+        k = np.repeat(np.arange(start, stop), sizes)
+        a, b, c = t[k, 0], t[k, 1], t[k, 2]
+        q = xy[p]
+        d = _turn(a, b, c)  # (barycentric coordinates, seen from above)
+        flat = np.abs(d) < 1e-300
+        d = np.where(flat, 1.0, d)
+        u = _turn(q, b, c) / d
+        v = _turn(q, c, a) / d
+        w = 1.0 - u - v
+        hit = ~flat & (u >= 0) & (v >= 0) & (w >= 0)
+        z = u * a[:, 2] + v * b[:, 2] + w * c[:, 2]
+        hit &= z > points[p, 2]
+        np.add.at(crossed, p[hit], 1)
+    return crossed % 2 == 1
+
+
+def _turn(p: np.ndarray, q: np.ndarray, r: np.ndarray) -> np.ndarray:
+    """Twice the signed area of triangles p, q, r seen from above (x and y)."""
+    return (q[:, 0] - p[:, 0]) * (r[:, 1] - p[:, 1]) - (r[:, 0] - p[:, 0]) * (q[:, 1] - p[:, 1])
 
 
 def polygon_edges(connectivity: np.ndarray, offsets: np.ndarray) -> np.ndarray:

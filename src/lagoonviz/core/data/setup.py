@@ -339,30 +339,9 @@ def _hull_edges(corners) -> np.ndarray:
 def _feature_edges(triangles: np.ndarray, angle: float = 20.0) -> np.ndarray:
     """The edges of a triangle soup where the faces meet at a crease (or at a border):
     the outline of a solid without the lines across its flat faces."""
-    t = np.asarray(triangles, float).reshape(-1, 3, 3)
-    if not len(t):
-        return np.zeros((0, 2, 3))
-    scale = max(float(np.ptp(t.reshape(-1, 3), axis=0).max()), 1e-9)
-    keys = np.round(t / (1e-6 * scale)).astype(np.int64)
-    normal = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
-    size = np.linalg.norm(normal, axis=1)
-    normal = normal / np.where(size > 0, size, 1.0)[:, None]
-    edges: dict[tuple, list[int]] = {}
-    for index in range(len(t)):
-        for a, b in ((0, 1), (1, 2), (2, 0)):
-            ka, kb = tuple(keys[index, a]), tuple(keys[index, b])
-            key = (ka, kb) if ka <= kb else (kb, ka)
-            edges.setdefault(key, []).append(index)
-    cos_limit = math.cos(math.radians(angle))
-    out = []
-    for (ka, kb), faces in edges.items():
-        if len(faces) == 2 and float(normal[faces[0]] @ normal[faces[1]]) > cos_limit:
-            continue
-        index = faces[0]
-        pa = t[index][[tuple(k) for k in keys[index]].index(ka)]
-        pb = t[index][[tuple(k) for k in keys[index]].index(kb)]
-        out.append((pa, pb))
-    return _segments(out) if out else np.zeros((0, 2, 3))
+    from lagoonviz.core.data.mesh import crease_edges
+
+    return crease_edges(triangles, angle)
 
 
 # ======================================================================== the set-up
@@ -1385,6 +1364,9 @@ def _marks(setup: CaseSetup) -> list[Mark]:
                     faces=faces,
                 )
             )
+    # ---- NHFLOW's solid.stl: direct forcing (A 590) and porous (B 230), its creases
+    if setup.solver == "NHFLOW":
+        marks.extend(_stl_marks(setup, skipped))
     # ---- control.txt: solids and the bed's topo objects
     from lagoonviz.core.data.divemesh import BUILDERS
 
@@ -1422,6 +1404,40 @@ def _marks(setup: CaseSetup) -> list[Mark]:
     if skipped:
         setup.notes.append("not drawn: " + ", ".join(sorted(set(skipped))))
     return marks
+
+
+def _stl_marks(setup: CaseSetup, skipped: list[str]) -> list[Mark]:
+    """solid.stl as NHFLOW places it (A 591 - A 593), once for each command that reads
+    it (A 590 direct forcing, B 230 porous): its creases and borders."""
+    from lagoonviz.core.data.divemesh import read_stl
+    from lagoonviz.core.data.forcing import STL_FILE, place_stl
+
+    wanted = [
+        (code, legend)
+        for code, legend in (("A 590", "direct forcing STL"), ("B 230", "porous STL (VRANS)"))
+        if (setup.ctrl.values(code) or [0])[0] == 1
+    ]
+    if not wanted:
+        return []
+    try:
+        corners = read_stl(setup.path / STL_FILE)
+    except (OSError, ValueError):
+        corners = np.zeros((0, 3, 3))
+    if not len(corners):
+        skipped.extend(code for code, _ in wanted)  # (no solid.stl, or nothing in it)
+        return []
+    commands = {code: list(setup.ctrl.values(code) or []) for code in ("A 591", "A 592", "A 593")}
+    edges = _feature_edges(place_stl(corners, {k: v for k, v in commands.items() if v}))
+    return [
+        Mark(
+            "structures",
+            f"{legend} ({code})",
+            COLORS["structures"],
+            segments=edges,
+            code=code,
+        )
+        for code, legend in wanted
+    ]
 
 
 #: the groups of marks the "River corridor" item draws (not the "Case set-up" item)
