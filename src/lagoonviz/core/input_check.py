@@ -154,6 +154,8 @@ def check_case(case_dir: str | Path) -> InputReport:
         oldest = min(g.stat().st_mtime for g in used) if used and not missing else 0.0
         for name in (CONTROL, "geo.dat", "solid.stl"):
             path = case_dir / name
+            if name == "solid.stl" and not _divemesh_stl(control):
+                continue  # (only REEF3D reads it: A 590, B 230; no new grid needed)
             if oldest and path.is_file() and path.stat().st_mtime > oldest + 1.0:
                 add(
                     Finding(
@@ -164,11 +166,51 @@ def check_case(case_dir: str | Path) -> InputReport:
                 )
 
     if has_ctrl:
+        _stl(report, ctrl, case_dir)
         _output_and_end(report, ctrl)
     _cost(report, setup, ranks)
     order = {level: k for k, level in enumerate(LEVELS)}
     report.problems.sort(key=lambda p: order.get(p.level, 9))
     return report
+
+
+def _divemesh_stl(control) -> bool:
+    """Whether DIVEMesh reads solid.stl (S 1 1)."""
+    return bool(control) and (control.values("S 1") or [0])[0] == 1
+
+
+def _stl(report: InputReport, ctrl, case_dir: Path) -> None:
+    """NHFLOW's solid.stl (A 590 direct forcing, B 230 porous): there, and ASCII."""
+    from lagoonviz.core.data.forcing import STL_FILE, stl_binary
+
+    readers = [code for code in ("A 590", "B 230") if (ctrl.values(code) or [0])[0] == 1]
+    if not readers or report.solver != "NHFLOW":
+        return
+    add = report.problems.append
+    path = case_dir / STL_FILE
+    which = " and ".join(readers)
+    if not path.is_file():
+        add(Finding("error", STL_FILE, f"missing: {which} 1 reads it"))
+        return
+    if stl_binary(path):
+        add(
+            Finding(
+                "error",
+                STL_FILE,
+                f"binary: REEF3D reads only ASCII STL ({which}); convert it, e.g. in "
+                "ParaView (Save Data, File type STL, ASCII)",
+            )
+        )
+    turn = ctrl.values("A 593") or []
+    if len(readers) == 2 and len(turn) >= 6 and any(turn[3:6]):
+        add(
+            Finding(
+                "warning",
+                "A 593",
+                "A 590 and B 230 both read solid.stl, and REEF3D turns the angles of "
+                "A 593 into radians each time it reads it: the second is turned wrongly",
+            )
+        )
 
 
 def _output_and_end(report: InputReport, ctrl) -> None:

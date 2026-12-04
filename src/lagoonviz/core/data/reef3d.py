@@ -1447,13 +1447,10 @@ class PorousDataset(Dataset):
         return "d50"  # the layers of a rubble mound: armour, filter, core
 
     def read(self, index: int = 0, variables: list[str] | None = None) -> SurfaceMesh:
-        try:
-            info = self.source.stat()
-            stamp = (info.st_mtime_ns, info.st_size)
-        except OSError:
-            stamp = None
+        stamp = tuple(_stamp(p) for p in (self.source, self.source.parent / "solid.stl"))
         with self._making:
-            if self._mesh is None or stamp != self._stamp:  # ctrl.txt changed: again
+            # ctrl.txt or solid.stl (B 230) changed: again
+            if self._mesh is None or stamp != self._stamp:
                 from lagoonviz.core.data.porous import porous_from_ctrl
 
                 self._mesh = porous_from_ctrl(self.source)
@@ -1586,6 +1583,15 @@ class GeoDatDataset(Dataset):
         except OSError:
             written = 0.0
         return written, written
+
+
+def _stamp(path: Path) -> tuple[int, int] | None:
+    """When a file was written, and its size (None: not there)."""
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return info.st_mtime_ns, info.st_size
 
 
 def _without_vrans_file(chosen: dict) -> dict:

@@ -41,7 +41,8 @@ def test_rocks_mesh_places_each_rock(tmp_path):
     assert np.allclose(mesh.points[:8].mean(axis=0), [10, 20, -1])
     p = mesh.points.astype(float)
     a, b, c = p[mesh.triangles[:12, 0]], p[mesh.triangles[:12, 1]], p[mesh.triangles[:12, 2]]
-    volume = np.einsum("ij,ij->i", a - [10, 20, -1], np.cross(b - [10, 20, -1], c - [10, 20, -1])).sum() / 6
+    o = np.array([10, 20, -1])
+    volume = np.einsum("ij,ij->i", a - o, np.cross(b - o, c - o)).sum() / 6
     assert np.isclose(volume, 1.0)  # facing out after the turn too
     assert mesh.normals is not None
 
