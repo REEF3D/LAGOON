@@ -83,9 +83,10 @@ ROLES = {
     "geodat": "geodat",  # the points of geo.dat, as DIVEMesh reads them
     "seastate": "seastate",  # SEASTATE's maps of the sea state (Hs, Tp, dir, ...)
     "cpm_bed": "bathymetry",  # the bed of CFD's CPM sediment model (its bedload layer)
+    "rocks": "dem",  # rocks for the eye on porous (VRANS) structures: LAGOON_rocks.npz
 }
 #: roles of the case, not of a run: DIVEMesh's solids and bed, geo.dat's points
-CASE_ROLES = ("solid", "topo", "geodat", "forcing", "porous")
+CASE_ROLES = ("solid", "topo", "geodat", "forcing", "porous", "rocks")
 
 _FOLDER = re.compile(r"^REEF3D_(?P<solver>[A-Z0-9]+)_(?P<what>VTU|VTP(?:_(?P<tag>[A-Z0-9_]+))?)$")
 _SUFFIXES = (".pvtu", ".pvtp", ".vtu", ".vtp", ".vtk")
@@ -174,6 +175,7 @@ ROLE_LABELS = {
     "topo": "bed",
     "geodat": "geo.dat points",
     "seastate": "sea state",
+    "rocks": "rocks (static)",
 }
 
 
@@ -1061,7 +1063,7 @@ class Case:
             volumes = [d for d in pool if d.role == "volume"]
             if not volumes:  # not run yet: DIVEMesh's bed and solids, if any
                 found = {}
-                for role in ("topo", "solid", "forcing", "porous"):
+                for role in ("topo", "solid", "forcing", "porous", "rocks"):
                     matches = [d for d in pool if d.role == role]
                     if matches:
                         found[role] = matches[0]
@@ -1096,6 +1098,9 @@ class Case:
             porous = self.by_role("porous")
             if porous is not None:
                 chosen = {"porous": porous, **chosen}
+            rocks = self.by_role("rocks")
+            if rocks is not None:
+                chosen["rocks"] = rocks
             # objects of the same run (CFD's floating bodies, structures, AMR blocks)
             for role in (*OBJECT_SHOWN, "amr_blocks"):
                 options = [d for d in pool if d.role == role and d.same_run_as(lead)]
@@ -1137,6 +1142,9 @@ class Case:
         porous = self.by_role("porous")
         if porous is not None:
             chosen["porous"] = porous
+        rocks = self.by_role("rocks")
+        if rocks is not None:
+            chosen["rocks"] = rocks
         chosen = _without_vrans_file(chosen)
         # beds are drawn first, so a transparent free surface shows them
         order = (
@@ -1147,6 +1155,7 @@ class Case:
             "porous",
             "structure",
             "body",
+            "rocks",
             "dem",
             "ice",
             "rods",
@@ -1280,6 +1289,84 @@ class SolidDataset(Dataset):
         except OSError:
             written = 0.0
         return written, written
+
+
+class RocksDataset(Dataset):
+    """Rocks for the eye (``LAGOON_rocks.npz`` in the case folder): rock shapes and
+    where each lies, laid on structures the run models as porous (VRANS), so that a
+    breakwater looks like rock where only part of it is DEM. One frame, shown at any
+    time; not part of the simulation.
+
+    The file: ``points`` and ``triangles`` of the shapes one after the other
+    (``shape_point_start``, ``shape_triangle_start``: where each begins, one more at
+    the end; triangles count from the shape's first point, facing out), and per rock
+    its ``shape``, ``centre`` (n, 3) and ``rotation`` (n, 3, 3: body to case
+    coordinates)."""
+
+    FILE = "LAGOON_rocks.npz"
+
+    def __init__(self, source: Path, case_dir: Path) -> None:
+        self.source = source
+        self._mesh: SurfaceMesh | None = None
+        self._stamp = None
+        self._making = threading.Lock()  # made once, not by each reading thread
+        super().__init__("lagoon_rocks", "LAGOON", "rocks", [Frame(0, source, [source])], case_dir)
+
+    def _describe(self, first: Frame) -> tuple[str, dict[str, int]]:
+        return "PolyData", {}
+
+    @property
+    def label(self) -> str:
+        return "Rocks (static, LAGOON_rocks.npz)"
+
+    def read(self, index: int = 0, variables: list[str] | None = None) -> SurfaceMesh:
+        try:
+            info = self.source.stat()
+            stamp = (info.st_mtime_ns, info.st_size)
+        except OSError:
+            stamp = None
+        with self._making:
+            if self._mesh is None or stamp != self._stamp:  # the file changed: again
+                self._mesh = rocks_mesh(self.source)
+                self._stamp = stamp
+            return self._mesh
+
+    def written_span(self) -> tuple[float, float]:
+        try:
+            written = self.source.stat().st_mtime
+        except OSError:
+            written = 0.0
+        return written, written
+
+
+def rocks_mesh(path: str | Path) -> SurfaceMesh:
+    """The rocks of a ``LAGOON_rocks.npz`` (:class:`RocksDataset`) as one surface."""
+    with np.load(path) as z:
+        shape_points, shape_triangles = z["points"], z["triangles"]
+        ps, ts = z["shape_point_start"], z["shape_triangle_start"]
+        shape, centre, rotation = z["shape"], z["centre"], z["rotation"]
+    points, triangles, offset = [], [], 0
+    for k in range(len(ps) - 1):
+        chosen = np.flatnonzero(shape == k)
+        if not len(chosen):
+            continue
+        body = shape_points[ps[k] : ps[k + 1]].astype(np.float64)
+        faces = shape_triangles[ts[k] : ts[k + 1]].astype(np.int64)
+        placed = np.einsum("nij,vj->nvi", rotation[chosen].astype(np.float64), body)
+        placed += centre[chosen][:, None, :]
+        points.append(placed.reshape(-1, 3))
+        starts = offset + len(body) * np.arange(len(chosen))
+        triangles.append((faces[None, :, :] + starts[:, None, None]).reshape(-1, 3))
+        offset += len(body) * len(chosen)
+    if not points:
+        return SurfaceMesh(
+            points=np.zeros((0, 3), np.float32), triangles=np.zeros((0, 3), np.uint32)
+        )
+    return SurfaceMesh(
+        points=np.ascontiguousarray(np.vstack(points), dtype=np.float32),
+        triangles=np.ascontiguousarray(np.vstack(triangles), dtype=np.uint32),
+        point_data={},
+    ).with_normals()
 
 
 class ForcingDataset(Dataset):
@@ -1537,6 +1624,9 @@ def solid_datasets(case_dir: Path, stores: list[Path] | None = None) -> list[Dat
     porous = find_porous(case_dir)
     if porous is not None:
         found.append(PorousDataset(porous, case_dir))
+    rocks = case_dir / RocksDataset.FILE
+    if rocks.is_file():
+        found.append(RocksDataset(rocks, case_dir))
     topo = case_dir / TOPO
     if topo.is_file() and not left_over(topo, case_dir):
         found.append(TopoDataset(topo, case_dir))
