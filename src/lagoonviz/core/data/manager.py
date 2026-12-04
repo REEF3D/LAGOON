@@ -1142,6 +1142,15 @@ class DataManager:
                 str(props.get("lines_in", "volume")),
             )
         elif (
+            item.kind == "dem"
+            and str(item.properties.get("variable", "none")) == "displacement"
+            and float(item.properties.get("displacement_from", 0.0) or 0.0) > 0.0
+            and "id" in dataset.components
+        ):
+            # displacement since a later output than the first (made in _load_key)
+            extra = ("moved", float(item.properties.get("displacement_from", 0.0)))
+            arrays = tuple(sorted({*arrays, "id"}))
+        elif (
             item.kind == "amr"
             and not item.properties.get("patches", True)
             and getattr(dataset, "role", "") == "amr"  # (another output has no levels)
@@ -1400,6 +1409,8 @@ class DataManager:
             )
         if key.extra and key.extra[0] == "slice" and len(key.extra) > 4:
             mesh = _within(mesh, *key.extra[4])  # inside an iso-volume's range
+        if key.extra and key.extra[0] == "moved":
+            mesh = self._moved_since(key, mesh)
         if key.clip:
             from lagoonviz.core.data.solidclip import without_films, without_solids
 
@@ -2113,6 +2124,26 @@ class DataManager:
         segments = np.concatenate(parts).reshape(-1, 3)
         segments = self.placed(item_id, segments).reshape(-1, 2, 3)
         return Trails(item_id, segments, visible, self._plain_color(item))
+
+    def _moved_since(self, key: FrameKey, mesh: SurfaceMesh) -> SurfaceMesh:
+        """The mesh with "displacement" from the output at (or before) the time in
+        ``key.extra`` (DEM elements, by the centre of each id's points)."""
+        case = self._cases.get(key.case) or self.open(key.case)
+        dataset = case.datasets[key.dataset]
+        ref = dataset.index_at_time(float(key.extra[1]))
+        ref = 0 if ref is None else int(ref)
+        ref_key = replace(key, index=ref, arrays=("id",), extra=(), mirror=(), clip=(), fields=())
+        older = self._centres(ref_key)
+        newer = self._centres(key, mesh)
+        ids = mesh.point_data.get("id")
+        if older is None or newer is None or ids is None or not len(newer[0]):
+            return mesh
+        moved = np.zeros(len(newer[0]), np.float64)
+        _, a, b = np.intersect1d(older[0], newer[0], assume_unique=True, return_indices=True)
+        moved[b] = np.linalg.norm(newer[1][b] - older[1][a], axis=1)
+        where = np.searchsorted(newer[0], np.asarray(ids).astype(np.int64).ravel())
+        values = moved[np.clip(where, 0, len(moved) - 1)].astype(np.float32)
+        return replace(mesh, point_data={**mesh.point_data, "displacement": values})
 
     def _centres(self, key: FrameKey, mesh: SurfaceMesh | None = None):
         """(ids, centre of each id's points) of an output, kept for the next frames."""

@@ -913,6 +913,37 @@ class StoreParticleDataset(Dataset):
         self.times = np.asarray(particles.times, np.float64)
         self.run_id = store.run_id
         self.run_started = str(store.run.get("started", "")) if store.run else ""
+        #: each element's centre at the first output, by its id (for "displacement")
+        self._start: np.ndarray | None = None
+
+    @property
+    def _moves(self) -> bool:
+        """DEM elements, ice floes and bodies with an id per point: they get the
+        derived field "displacement", how far each element's centre has moved since the
+        first output [m] (a stone that has moved shows in another colour)."""
+        return self.role in ("dem", "ice", "rods") and "id" in self.particles.point_fields
+
+    def _centres(self, t: int) -> tuple[np.ndarray, np.ndarray]:
+        """Each element's centre (mean of its points) at output t, by id: (ids of the
+        points, centres indexed by id; NaN for ids without points)."""
+        ids = np.asarray(self.particles.point_field("id", t)).astype(np.int64).ravel()
+        points = np.asarray(self.particles.positions(t), np.float64)
+        n = int(ids.max()) + 1 if ids.size else 0
+        count = np.bincount(ids, minlength=n).astype(np.float64)
+        centres = np.stack([np.bincount(ids, points[:, k], minlength=n) for k in range(3)], 1)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            centres /= count[:, None]
+        return ids, centres
+
+    def _displacement(self, t: int) -> np.ndarray:
+        if self._start is None:
+            self._start = self._centres(0)[1]
+        ids, now = self._centres(t)
+        start = self._start
+        if len(start) < len(now):  # elements that came later: from where they are now
+            start = np.vstack([start, now[len(start) :]])
+        moved = np.linalg.norm(now - start[: len(now)], axis=1)
+        return np.nan_to_num(moved[ids], nan=0.0).astype(np.float32)
 
     @staticmethod
     def _solver(key: str, solver: str) -> str:
@@ -932,6 +963,8 @@ class StoreParticleDataset(Dataset):
 
     def _describe(self, first: Frame) -> tuple[str, dict[str, int]]:
         components = {n: c for n, (c, _d) in self.particles.point_fields.items()}
+        if self._moves:
+            components["displacement"] = 1
         if self.role in CELL_DATA_ROLES:
             for name, (c, _d) in self.particles.cell_fields.items():
                 components.setdefault(name, c)
@@ -962,7 +995,9 @@ class StoreParticleDataset(Dataset):
         connectivity, offsets = particles.cell_set(t)
         data = {}
         for name in names:
-            if name in point_fields:
+            if name == "displacement" and self._moves:
+                data[name] = self._displacement(t)
+            elif name in point_fields:
                 data[name] = particles.point_field(name, t)
             elif name in cell_fields and offsets.size:
                 values = particles.cell_field(name, t)
