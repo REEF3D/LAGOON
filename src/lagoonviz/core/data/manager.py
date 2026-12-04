@@ -2131,6 +2131,9 @@ class DataManager:
         dataset = case.datasets[key.dataset]
         ref = dataset.index_at_time(float(key.extra[1]))
         ref = 0 if ref is None else int(ref)
+        if key.index <= ref:  # before the time it is counted from: nothing has moved yet
+            values = np.zeros(len(mesh.points), np.float32)
+            return replace(mesh, point_data={**mesh.point_data, "displacement": values})
         ref_key = replace(key, index=ref, arrays=("id",), extra=(), mirror=(), clip=(), fields=())
         older = self._centres(ref_key)
         newer = self._centres(key, mesh)

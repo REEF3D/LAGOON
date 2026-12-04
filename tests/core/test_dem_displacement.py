@@ -76,3 +76,5 @@ def test_displacement_since_a_later_time(tmp_path):
     np.testing.assert_allclose(mesh.point_data["displacement"][4:], 2.0, rtol=1e-6)
     s.set_time(1.0)
     np.testing.assert_allclose(s.data.load(item.id).point_data["displacement"], 0.0, atol=1e-6)
+    s.set_time(0.0)  # before the time it is counted from: nothing has moved yet
+    np.testing.assert_allclose(s.data.load(item.id).point_data["displacement"], 0.0, atol=1e-6)
