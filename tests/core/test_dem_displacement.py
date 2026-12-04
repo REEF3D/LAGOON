@@ -55,3 +55,24 @@ def test_session_colours_dem_by_displacement(tmp_path):
     s.set_time(2.0)
     mesh = s.data.load(item.id)
     assert mesh is not None and np.isclose(mesh.point_data["displacement"].max(), 4.0)
+
+
+def test_displacement_since_a_later_time(tmp_path):
+    """Only what moved after the stones settled: since t = 1 s, element 1 has moved 2 m."""
+    from lagoonviz.core import Session
+
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "ctrl.txt").write_text("A 10 5\n")
+    _store(run / "REEF3D_NHFLOW.lagoon")
+    s = Session()
+    s.open_case(run)
+    item = next(i for i in s.scene if i.kind == "dem")
+    s.set_property(item.id, "variable", "displacement")
+    s.set_property(item.id, "displacement_from", 1.0)
+    s.set_time(2.0)
+    mesh = s.data.load(item.id)
+    np.testing.assert_allclose(mesh.point_data["displacement"][:4], 0.0)
+    np.testing.assert_allclose(mesh.point_data["displacement"][4:], 2.0, rtol=1e-6)
+    s.set_time(1.0)
+    np.testing.assert_allclose(s.data.load(item.id).point_data["displacement"], 0.0, atol=1e-6)

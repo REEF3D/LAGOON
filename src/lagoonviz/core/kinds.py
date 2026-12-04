@@ -718,6 +718,14 @@ KINDS: dict[str, KindSpec] = {
                 maximum=500,
                 tip="Path of each element's centre (by its id) over this many outputs before",
             ),
+            "displacement_from": PropertySpec(
+                0.0,
+                "Displacement since [s]",
+                minimum=0.0,
+                tip="Colour by displacement: how far each element has moved since this time "
+                "(the output at or before it), e.g. once the stones have settled and before "
+                "the waves arrive; 0: since the first output",
+            ),
         },
     ),
     "ice": KindSpec(
