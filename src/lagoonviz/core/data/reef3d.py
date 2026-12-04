@@ -969,8 +969,9 @@ class Case:
     def _pool(self) -> list[Dataset]:
         """The datasets the case opens with: those of the solver ctrl.txt sets up
         (A 10), when that solver wrote any (a folder holding an older NHFLOW or FNPF
-        run next to the CFD run going on shows the CFD run); and the case's own
-        (DIVEMesh's solids and bed, geo.dat, forcing solids). All datasets when
+        run next to the CFD run going on shows the CFD run), with the DEM elements
+        coupled to it; and the case's own (DIVEMesh's solids and bed, geo.dat,
+        forcing solids). All datasets when
         ctrl.txt names none or its solver wrote nothing yet."""
         every = list(self.datasets.values())
         if not self.ctrl_solver:
@@ -978,7 +979,12 @@ class Case:
         own = [d for d in every if d.solver == self.ctrl_solver and d.role not in CASE_ROLES]
         if not own:
             return every
-        return [d for d in every if d.solver == self.ctrl_solver or d.role in CASE_ROLES]
+        # DEM output belongs to whichever solver it is coupled to (as in Dataset.same_run_as)
+        return [
+            d
+            for d in every
+            if d.solver == self.ctrl_solver or d.solver in ("DEM", "REEF3D") or d.role in CASE_ROLES
+        ]
 
     def main_volume(self) -> Dataset | None:
         """The volume of the run :meth:`main_datasets` shows (None: it shows the
