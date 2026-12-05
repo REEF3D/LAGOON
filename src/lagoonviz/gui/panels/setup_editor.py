@@ -1,6 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Architect: Hans Bihs
-"""Set-up panel: a case's input files edited command by command, and DIVEMesh run.
+"""Set-up panel: a case's input files, by task or line by line, and DIVEMesh run.
+
+The *Guided* tab (``setup_guided``) shows the commands of both files by task (Model,
+Domain and grid, Bed and terrain, ... Numerics) as forms, at a level (Basic,
+Standard, Expert) and for the case's solver; the set-up's tools sit in its nodes:
+*Map* places the case on the Earth (georeference, the domain on a background map,
+geo.dat from a bathymetry file; ``map_setup``), *Porous* and *Solids* add, draw and
+change porous structures and solids (``structures_setup``), *River* lays a river
+corridor and its curvilinear grid (``corridor_setup``), *Blocks* a multi-block grid
+(``multiblock_setup``), *Sea* reads the sea at the case (``sea_setup``).
 
 Two tabs, ``control.txt`` (DIVEMesh) and ``ctrl.txt`` (REEF3D), list the commands
 of each file by section (B · Boundary, P · Printer, ...). Selecting one shows what
@@ -10,12 +19,6 @@ in the 3D view. *Add* finds any command of the program by number or by words
 Every change is a command of the session (undo, script); the files are written
 with *Save*. *Run DIVEMesh* saves control.txt and runs DIVEMesh in the case folder,
 its output in the last tab; its grid, solids and bed then show in the set-up.
-The *Map* tab places the case on the Earth: its georeference, the domain drawn on
-a background map, and geo.dat from a bathymetry file (``map_setup``). The *Porous*
-and *Solids* tabs add, draw and change porous structures and solids
-(``structures_setup``), the *River* tab lays a river corridor and its curvilinear
-grid (``corridor_setup``), the *Blocks* tab a multi-block grid (``multiblock_setup``),
-the *Sea* tab reads the sea at the case (``sea_setup``).
 """
 
 from __future__ import annotations
@@ -58,6 +61,7 @@ from lagoonviz.gui.panels.corridor_setup import CorridorTab
 from lagoonviz.gui.panels.map_setup import MapTab
 from lagoonviz.gui.panels.multiblock_setup import MultiblockTab
 from lagoonviz.gui.panels.sea_setup import SeaTab
+from lagoonviz.gui.panels.setup_guided import TOOLS, GuidedSetup
 from lagoonviz.gui.panels.structures_setup import StructuresTab
 from lagoonviz.gui.theme import COLORS
 
@@ -687,31 +691,27 @@ class SetupPanel(QWidget):
         top.addWidget(self.check_button)
 
         self.tabs = QTabWidget()
-        # ten tabs: arrows when the panel is narrow (macOS would make it as wide as
-        # all of them)
+        # arrows when the panel is narrow (macOS would make it as wide as all tabs)
         self.tabs.setUsesScrollButtons(True)
         self.tabs.tabBar().setExpanding(False)
         self.editors = {name: InputEditor(self, name) for name in FILES}
         for name, editor in self.editors.items():
-            self.tabs.addTab(editor, TITLES[name])
             editor.selected.connect(lambda code, n, f=name: self._highlight(f, code, n))
+        # the tools: shown in the Guided tab's nodes (TOOLS)
         self.porous_tab = StructuresTab(self, "porous")
         self.solids_tab = StructuresTab(self, "solid")
-        for tab, title in ((self.porous_tab, "Porous"), (self.solids_tab, "Solids")):
-            tab.message.connect(self.status)
-            self.tabs.addTab(tab, title)
         self.river_tab = CorridorTab(self)
-        self.river_tab.message.connect(self.status)
-        self.tabs.addTab(self.river_tab, "River")
         self.blocks_tab = MultiblockTab(self)
-        self.blocks_tab.message.connect(self.status)
-        self.tabs.addTab(self.blocks_tab, "Blocks")
         self.map_tab = MapTab(self)
-        self.map_tab.message.connect(self.status)
-        self.tabs.addTab(self.map_tab, "Map")
         self.sea_tab = SeaTab(self)
-        self.sea_tab.message.connect(self.status)
-        self.tabs.addTab(self.sea_tab, "Sea")
+        for tab in self.tools():
+            tab.message.connect(self.status)
+        self.guided = GuidedSetup(self)
+        for node, name in TOOLS.items():
+            self.guided.add_tool(node, getattr(self, name))
+        self.tabs.addTab(self.guided, "Guided")
+        for name, editor in self.editors.items():
+            self.tabs.addTab(editor, TITLES[name])
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
@@ -760,8 +760,10 @@ class SetupPanel(QWidget):
             editor.setEnabled(has_case)
             editor.refresh()
         modified = self.session.inputs_modified(self.case_id) if has_case else []
-        for index, name in enumerate(FILES):
-            self.tabs.setTabText(index, TITLES[name] + (" *" if name in modified else ""))
+        for name, editor in self.editors.items():
+            self.tabs.setTabText(
+                self.tabs.indexOf(editor), TITLES[name] + (" *" if name in modified else "")
+            )
         self.save_button.setEnabled(bool(modified))
         if hasattr(self, "solids_tab"):
             self.porous_tab.refresh()
@@ -774,6 +776,8 @@ class SetupPanel(QWidget):
             self.map_tab.refresh()
         if hasattr(self, "sea_tab"):
             self.sea_tab.refresh()
+        if hasattr(self, "guided"):
+            self.guided.refresh()
         running = self.process is not None
         self.run_button.setEnabled(has_case or running)
         self.check_button.setEnabled(has_case)
@@ -785,7 +789,7 @@ class SetupPanel(QWidget):
         )
         if not has_case:
             self.status("Open a case folder (File → Open case…) to edit its input files.")
-        elif not self.message.text():
+        elif not self.message.text() or self.message.text().startswith("Open a case folder"):
             self._describe()
 
     def check_input(self):
@@ -845,13 +849,48 @@ class SetupPanel(QWidget):
         if self.case_id:
             self.session.data.set_highlight(self.case_id, file, code, occurrence)
 
-    def _tab_changed(self, index: int) -> None:
-        if self.tabs.widget(index) in (self.porous_tab, self.solids_tab):
-            self.tabs.widget(index).highlight()  # its selected structure
-        elif index >= len(FILES) and self.case_id:
+    def tools(self) -> list[QWidget]:
+        """The set-up's tools (Porous, Solids, River, Blocks, Map, Sea)."""
+        return [
+            self.porous_tab,
+            self.solids_tab,
+            self.river_tab,
+            self.blocks_tab,
+            self.map_tab,
+            self.sea_tab,
+        ]
+
+    def show_tool(self, tool: QWidget) -> None:
+        """The Guided tab at the node of a tool (``self.map_tab`` ...)."""
+        self.tabs.setCurrentWidget(self.guided)
+        node = self.guided.node_of_tool(tool)
+        if node:
+            self.guided.select(node)
+
+    def tool_shown(self, tool: QWidget) -> None:
+        """A tool came into sight in the Guided tab."""
+        if tool in (self.porous_tab, self.solids_tab):
+            tool.highlight()  # its selected structure
+        elif self.case_id:
             self.session.data.set_highlight(self.case_id, "", "")
-        if self.tabs.widget(index) is self.map_tab and not self.case_id:
+        if tool is self.map_tab and not self.case_id:
             self.map_tab.start_default()  # no case: start at Trondheim, on the map
+
+    def current_tool(self) -> QWidget | None:
+        """The tool in sight (None: another page, another tab)."""
+        if self.tabs.currentWidget() is not self.guided:
+            return None
+        node = self.guided.current_node()
+        return next((getattr(self, n) for k, n in TOOLS.items() if k == node), None)
+
+    def _tab_changed(self, index: int) -> None:
+        widget = self.tabs.widget(index)
+        if widget is self.guided:
+            tool = self.current_tool()
+            if tool is not None:
+                self.tool_shown(tool)
+        elif widget not in self.editors.values() and self.case_id:
+            self.session.data.set_highlight(self.case_id, "", "")
 
     # ------------------------------------------------------------- saving
     def save(self) -> list[Path]:

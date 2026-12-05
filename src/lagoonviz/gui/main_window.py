@@ -837,7 +837,7 @@ class MainWindow(QMainWindow):
             return
         if self.session.mode == "setup" and kind in ("corridor", "multiblock"):
             panel = self.setup_panel  # edited in the River or the Blocks tab
-            panel.tabs.setCurrentWidget(panel.river_tab if kind == "corridor" else panel.blocks_tab)
+            panel.show_tool(panel.river_tab if kind == "corridor" else panel.blocks_tab)
             if "setup" in self.docks:
                 self.docks["setup"].show()
                 self.docks["setup"].raise_()
@@ -1428,7 +1428,7 @@ class MainWindow(QMainWindow):
         dock = self.docks["setup"]
         dock.show()
         dock.raise_()
-        self.setup_panel.tabs.setCurrentWidget(self.setup_panel.map_tab)
+        self.setup_panel.show_tool(self.setup_panel.map_tab)
         self.statusBar().showMessage(
             "A draft case on the map: Draw on the map (the domain), Bathymetry (geo.dat), "
             "then Create case… puts it in a folder",

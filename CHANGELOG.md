@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### The set-up by task: the Guided tab
+
+- The Set-up panel opens at **Guided**: ctrl.txt and control.txt by task, not by
+  key - *Model*, *Domain and grid*, *Bed and terrain*, *Structures*, *Water and
+  physics*, *Boundaries*, *Waves*, *Initial state*, *Modules*, *Output*,
+  *Numerics (expert)* - each node a form of its settings in words, with their
+  values, defaults, choices, and tables for gauges and solids. *Level* (Basic,
+  Standard, Expert) and the case's solver (A 10) choose what shows; a module that
+  is off shows its switch; *Find a setting* goes to any key by words or number.
+  A line in a file is always shown; each page lists the lines it writes.
+- The Map, Sea, Porous, Solids, River and Blocks tabs are tools in their nodes now
+  (`SetupPanel.show_tool`); the `control.txt` and `ctrl.txt` tabs edit the files
+  line by line as before.
+- Where each of the 1476 keys goes: `catalog/gui_schema.json`
+  (`lagoonviz.core.data.gui_schema`), drafted and rebuilt from a reviewed workbook
+  with `tools/gui_schema.py`. The files stay what REEF3D and DIVEMesh read.
+
 ### Flow texture (LIC)
 
 - **Flow texture of** on the free surface, the Free Surface AMR, the bed and slices:

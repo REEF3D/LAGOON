@@ -88,7 +88,8 @@ def test_editing_a_command_in_the_panel(window, flume):
     x.editingFinished.emit()
     ctrl = window.session.input_file("ctrl.txt")
     assert ctrl.all("P 51") == [[2.0, 1.0], [7.5, 1.0]]
-    assert panel.tabs.tabText(1).endswith("*") and panel.save_button.isEnabled()
+    ctrl_tab = panel.tabs.indexOf(panel.editors["ctrl.txt"])
+    assert panel.tabs.tabText(ctrl_tab).endswith("*") and panel.save_button.isEnabled()
     assert _entry(editor, "P 51", 1).text(1) == "7.5 1.0"
     window.act_undo.trigger()
     assert ctrl.all("P 51")[1] == [6.0, 1.0]
@@ -161,9 +162,7 @@ def test_the_map_tab_places_the_case(window, flume, monkeypatch):
     window.open_case(flume)
     panel = window.setup_panel
     tab = panel.map_tab
-    assert (
-        panel.tabs.tabText(panel.tabs.indexOf(tab)) == "Map" and not tab.remove_button.isEnabled()
-    )
+    assert panel.guided.node_of_tool(tab) == "bed.bathymetry" and not tab.remove_button.isEnabled()
     assert tab.place_button.isEnabled() and "Find the place" in tab.hint.text()
     assert not tab.session.is_draft()
     # the domain's centre at Trondheim: the UTM zone is chosen
@@ -208,7 +207,7 @@ def test_a_case_from_the_map(window, tmp_path, monkeypatch):
     session = window.session
     assert case_id and session.is_draft(case_id) and session.mode == "setup"
     tab = window.setup_panel.map_tab
-    assert window.setup_panel.tabs.currentWidget() is tab
+    assert window.setup_panel.current_tool() is tab
     assert session.georef(case_id).crs == "EPSG:25832"
     assert tab.create_button.isEnabled() and "draft" in tab.draft.text()
     target = tmp_path / "nidelva"
@@ -297,7 +296,7 @@ def test_a_clicked_item_brings_its_properties(window):
 
 def test_the_map_tab_starts_at_trondheim(window):
     panel = window.setup_panel
-    panel.tabs.setCurrentWidget(panel.map_tab)
+    panel.show_tool(panel.map_tab)
     session = window.session
     case = next(i.id for i in session.scene if i.kind == "case")
     assert session.is_draft(case) and session.georef(case).crs == "EPSG:25832"
@@ -507,7 +506,7 @@ def test_the_porous_tab_adds_draws_and_changes_structures(window, flume):
     window.open_case(flume)
     panel = window.setup_panel
     tab = panel.porous_tab
-    assert panel.tabs.tabText(panel.tabs.indexOf(tab)) == "Porous"
+    assert panel.guided.node_of_tool(tab) == "structures.porous"
     # NHFLOW (A 10 5): its shapes, one material for all (B 201)
     assert tab.kind_box.count() == 6 and tab.kind_box.currentData() == "B 210"
     assert "B 201" in tab.note.text() and not tab.remove_button.isEnabled()
@@ -547,7 +546,7 @@ def test_the_solids_tab_adds_divemesh_and_direct_forcing_solids(window, flume):
     window.open_case(flume)
     panel = window.setup_panel
     tab = panel.solids_tab
-    assert panel.tabs.tabText(panel.tabs.indexOf(tab)) == "Solids"
+    assert panel.guided.node_of_tool(tab) == "structures.solids"
     # NHFLOW: its direct forcing first, then DIVEMesh's
     assert tab.kind_box.currentData() == "A 581" and tab.kind_box.findData("S 33") > 0
     assert "A 580" in tab.note.text() and not tab.material_box.isVisibleTo(tab)
@@ -575,7 +574,7 @@ def test_the_river_tab_lays_a_corridor_and_makes_its_grid(window, flume):
     window.open_case(flume)
     panel = window.setup_panel
     tab = panel.river_tab
-    assert panel.tabs.tabText(panel.tabs.indexOf(tab)) == "River"
+    assert panel.guided.node_of_tool(tab) == "bed.river"
     assert not tab.form.isEnabled() and tab.start_button.isEnabled()
     tab.start()
     corridor = window.session.corridor()
@@ -609,7 +608,7 @@ def test_the_blocks_tab_lays_blocks_and_makes_their_grid(window, flume):
     window.open_case(flume)
     panel = window.setup_panel
     tab = panel.blocks_tab
-    assert panel.tabs.tabText(panel.tabs.indexOf(tab)) == "Blocks"
+    assert panel.guided.node_of_tool(tab) == "grid.multiblock"
     assert not tab.form.isEnabled() and tab.start_button.isEnabled()
     tab.start()
     topology = window.session.multiblock()
@@ -1272,14 +1271,28 @@ def test_every_control_of_the_set_up_can_be_used(window, tmp_path, qtbot, monkey
     used = 0
     with qtbot.capture_exceptions() as raised:
         # twice: what the first round started (a corridor, blocks) is used the second
-        for index in [*range(panel.tabs.count())] * 2:
+        for round_, index in [(r, i) for r in (1, 2) for i in range(panel.tabs.count())]:
             panel.tabs.setCurrentIndex(index)
             tab = panel.tabs.widget(index)
-            for control in _every_control(tab):
-                started = time.monotonic()
-                used += _use(control, tab, qtbot)
-                if time.monotonic() - started > 20.0:
-                    slow.append((panel.tabs.tabText(index), control.toolTip()[:60]))
+            # the Guided tab: every node of its tree, the tools in theirs (the second
+            # time the tools only)
+            nodes = [""]
+            if tab is panel.guided:
+                nodes = panel.guided.node_ids()
+                if round_ == 2:
+                    nodes = [n for n in nodes if panel.guided._tool_pages.get(n) is not None]
+            for node in nodes:
+                if node:
+                    panel.guided.select(node)
+                for control in _every_control(tab):
+                    if control is panel.guided.level_box and node != nodes[0]:
+                        continue  # the level: used at the first node, then Basic
+                    started = time.monotonic()
+                    used += _use(control, tab, qtbot)
+                    if time.monotonic() - started > 20.0:
+                        slow.append((panel.tabs.tabText(index), node, control.toolTip()[:60]))
+                if node and node == nodes[0]:
+                    panel.guided.set_level("Basic")  # every node at Basic (Expert: below)
     assert not raised, "\n".join(f"{e[0].__name__}: {e[1]}" for e in raised)
     assert not slow
     assert used > 40  # the tabs' controls were used, not passed by

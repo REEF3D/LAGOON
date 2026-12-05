@@ -40,7 +40,7 @@ then REEF3D's in the `ctrl.txt` tab, and *Save*. In a script:
 draft with a domain and a background map, which you move and turn on the map, give
 a bathymetry from the web and then put in its folder with *Create case…*
 ([Starting a case on the map](maps.md#starting-a-case-on-the-map)). With no case
-open, the *Map* tab of the Set-up panel starts one at Trondheim.
+open, the *Map* tool of the Set-up panel starts one at Trondheim.
 
 ## A case that has not run yet
 
@@ -111,11 +111,48 @@ heights. Like the other set-up items it has a check box of its own in each mode:
 on in the set-up, off over the results until ticked. *Make geo.dat* adds it and
 draws it again whenever it writes the file.
 
-## Editing the input files
+## The Guided tab
 
-The **Set-up** panel (beside *Properties*; it comes forward in the set-up) edits a
-case's input files: one tab for `control.txt` (DIVEMesh), one for `ctrl.txt`
-(REEF3D). Each lists the commands of its file by section (*B · Boundary*,
+The **Set-up** panel (beside *Properties*; it comes forward in the set-up) opens at
+its **Guided** tab: both input files by task rather than by key. On the left a
+tree - *1 Model*, *2 Domain and grid*, *3 Bed and terrain*, *4 Structures*,
+*5 Water and physics*, *6 Boundaries*, *7 Waves*, *8 Initial state*, *9 Modules*,
+*10 Output*, *11 Numerics (expert)* -, on the right the selected node's settings
+as a form: each with its title in words, its values with their names and
+defaults, a choice from its list, and a table for what is given several times
+(wave gauges, probes, solids: *Add*, *Remove*). The key it writes stands small
+beside it (`B 92`), and *×* takes the line out again (its default applies). The
+foot of the page lists the lines the node writes.
+
+- **Level**: *Basic* shows what a first run needs (the solver, the end time, the
+  domain and cell size, the waves, the gauges, ...), *Standard* the physics and
+  the options most cases change, *Expert* everything, the numerical details too.
+  The level is remembered.
+- **The solver** of the case (A 10, in *Model › Solver*) leaves out what it does
+  not use: a NHFLOW case shows no CFD turbulence model.
+- **Modules that are off** show their switch only: *Wave generation* shows
+  *Enable ioWave* (B 90) until it is on, *Floating bodies* X 10, *Sediment
+  transport* S 10, ...; then their settings follow.
+- **Find a setting** searches by words (`wave height`) or by key (`P 51`) and goes
+  to its node, the level raised if it is above the one shown.
+
+A line already in a file is always shown, whatever the level or the solver (one
+the solver does not use in orange), so nothing in the files is hidden. The tree
+counts each node's lines in the files and colours a node whose lines the program
+would stumble over. Narrow, the tree stands above the page; wide, beside it.
+
+The set-up's tools sit in their nodes: *Map* in *Bed and terrain › Bathymetry
+from data*, *River* in *River corridor*, *Blocks* in *Domain and grid ›
+Multi-block and curvilinear grids*, *Porous* and *Solids* in *Structures*, *Sea*
+in *Waves › Sea from hindcasts*. Where each key goes is LAGOON's
+`catalog/gui_schema.json`, made with `tools/gui_schema.py` (a workbook to review
+every key's node, level and solvers); `ctrl.txt` and `control.txt` stay what
+REEF3D and DIVEMesh read.
+
+## Editing the input files line by line
+
+The panel's `control.txt` (DIVEMesh) and `ctrl.txt` (REEF3D) tabs edit the files
+line by line. Each lists the commands of its file by section (*B · Boundary*,
 *P · Printer*, ...); a command given several times (gauges, solids) has a line
 for each, numbered as in the output files.
 
@@ -155,7 +192,7 @@ the lines that changed are rewritten.
 
 ## Porous structures
 
-The panel's *Porous* tab holds the porous structures of a case (VRANS:
+The *Porous* tool (Guided tab, *Structures › Porous structures*) holds the porous structures of a case (VRANS:
 breakwaters, rubble mounds, porous cylinders), as the `ctrl.txt` lines that make
 them:
 
@@ -184,7 +221,7 @@ values: the default place and material).
 
 ## Solids
 
-The *Solids* tab works the same way for solids:
+The *Solids* tool (*Structures › Solids*) works the same way for solids:
 
 | Module | Solids | File |
 | --- | --- | --- |
@@ -198,7 +235,7 @@ the bed, 1: immersed). In a script: `session.add_structure("S 33", [12.0, 2.5, 0
 
 ## A river corridor
 
-The panel's *River* tab lays a river corridor: two banks shaped by points you drag,
+The *River* tool (Guided tab, *Bed and terrain › River corridor*) lays a river corridor: two banks shaped by points you drag,
 and the curvilinear grid between them that REEF3D's SFLOW and NHFLOW read with
 `G 50 2` (`curvgrid.dat`).
 
@@ -319,7 +356,8 @@ session.make_corridor_grid()
 
 ## A multi-block grid
 
-The panel's *Blocks* tab lays a multi-block grid: blocks of curvilinear cells that
+The *Blocks* tool (Guided tab, *Domain and grid › Multi-block and curvilinear
+grids*) lays a multi-block grid: blocks of curvilinear cells that
 meet along their faces, node on node, for REEF3D's SFLOW and NHFLOW (`G 50 1`,
 DIVEMesh `R 20 1`, `blocks.dat`). Block 0 is the grid of the run (DIVEMesh's
 logical box); the blocks 1.. lie beside it, a river reach and the harbour it runs
@@ -549,13 +587,15 @@ session.make_multiblock_grid()
 
 ## On the map
 
-The panel's *Map* tab places the case on the Earth: its georeference
+The *Map* tool (Guided tab, *Bed and terrain › Bathymetry from data*) places the
+case on the Earth: its georeference
 (`georef.json`), the domain drawn on a background map, and `geo.dat` made from a
 bathymetry survey ([Maps and the place of a case](maps.md)).
 
 ## The sea at the case
 
-The panel's *Sea* tab reads the sea at a georeferenced case, for its waves and its
+The *Sea* tool (Guided tab, *Waves › Sea from hindcasts*) reads the sea at a
+georeferenced case, for its waves and its
 boundaries, and the water measured nearby, to compare a run with. *Source* chooses
 where the sea comes from (*Automatic*: MET Norway in its waters, Open-Meteo
 elsewhere):
