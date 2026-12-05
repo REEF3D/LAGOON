@@ -1290,3 +1290,16 @@ def test_ffmpeg_failing_says_why(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="Invalid data found") as error:
         encode_images([image], tmp_path / "film.mp4", 25.0)
     assert "exit code 1" in str(error.value) and str(image.parent) in str(error.value)
+
+
+def test_a_solid_colour_is_kept_by_the_looks(reef3d_run, tmp_path):
+    """A colour chosen for an item (Solid colour) is drawn: the bed not dressed as
+    land, no look colour in its place."""
+    session = Session()
+    session.open_case(reef3d_run)
+    bed_id = next(i.id for i in session.scene if i.kind == "bathymetry")
+    session.set_solid_color(bed_id, "#6e6250")
+    scene, _, by_name = _export(session, tmp_path / "out", "open_ocean")
+    bed = scene["materials"][by_name[bed_id][1]["material"]]
+    assert bed.get("terrain") is None
+    assert bed["color"] == pytest.approx(linear_hex("#6e6250"))

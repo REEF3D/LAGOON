@@ -8,7 +8,8 @@ QWidget
   Iso-volume of: choice 'none' of ['none', 'velocity', 'velocity.x', 'velocity.y', 'velocity.z', 'pressure']
   From: number 0 in [-1e+09, 1e+09] decimals 3
   To: number 1 in [-1e+09, 1e+09] decimals 3
-  Colour by: choice 'none' of ['none', 'velocity', 'velocity.x', 'velocity.y', 'velocity.z', 'pressure']
+  Colour by: choice 'Solid colour' of ['Solid colour', 'velocity', 'velocity.x', 'velocity.y', 'velocity.z', 'pressure']
+  Colour: button 'automatic (#4f8fcf)' tip="The solid colour (Colour by: Solid colour); automatic: the material's or the kind's own (a bed sand, the water blue)"
   Colour map: choice 'reef3d' of ['reef3d', 'ocean', 'tension', 'lagoon_blue', 'balance', 'viridis', 'rainbow', 'sand', 'seabed', 'greys', 'white']
   Automatic range: checkbox '' on (disabled)
   Range from: choice '1st - 99th percentile' of ['1st - 99th percentile', 'lowest to highest'] (disabled)

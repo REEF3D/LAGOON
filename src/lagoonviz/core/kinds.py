@@ -63,6 +63,8 @@ class PropertySpec:
     slider: str | None = None
     #: a file name, chosen with "…" (the file dialog's filter, e.g. "Text (*.txt *.dat)")
     file: str | None = None
+    #: a colour ("#rrggbb"; "" automatic), chosen from swatches
+    colour: bool = False
 
 
 #: whether an object casts a shadow (the bed, the water and other objects below it
@@ -203,7 +205,20 @@ def _grid_lines(what: str) -> dict[str, PropertySpec]:
 
 def _colouring(variable: str, colormap: str) -> dict[str, PropertySpec]:
     return {
-        "variable": PropertySpec(variable, "Colour by", provider="variables"),
+        "variable": PropertySpec(
+            variable,
+            "Colour by",
+            provider="variables",
+            tip="A variable to colour by with a colour map, or Solid colour: one colour, "
+            "chosen below",
+        ),
+        "solid_color": PropertySpec(
+            "",
+            "Colour",
+            colour=True,
+            tip="The solid colour (Colour by: Solid colour); automatic: the material's or "
+            "the kind's own (a bed sand, the water blue)",
+        ),
         "colormap": PropertySpec(colormap, "Colour map", choices=COLORMAPS),
         "auto_range": PropertySpec(
             True,
@@ -980,6 +995,21 @@ def default_properties(kind: str) -> dict[str, Any]:
     return {key: spec.default for key, spec in kind_spec(kind).properties.items()}
 
 
+def _colour(key: str, value: str) -> str:
+    """A colour as "#rrggbb" (lower case; "#rgb" widened), or "" (automatic)."""
+    text = value.strip().lower()
+    if not text:
+        return ""
+    if not text.startswith("#"):
+        text = "#" + text
+    digits = text[1:]
+    if len(digits) == 3:
+        digits = "".join(c * 2 for c in digits)
+    if len(digits) != 6 or any(c not in "0123456789abcdef" for c in digits):
+        raise ValueError(f"{key!r} expects a colour as #rrggbb (or empty), got {value!r}")
+    return "#" + digits
+
+
 def validate(kind: str, key: str, value: Any) -> Any:
     """Check and coerce one property value; raise ``ValueError`` if it is not allowed."""
     specs = kind_spec(kind).properties
@@ -1001,6 +1031,8 @@ def validate(kind: str, key: str, value: Any) -> Any:
             raise ValueError(f"{key!r} must be <= {spec.maximum}, got {value}")
         return value
     value = str(value)
+    if spec.colour:
+        return _colour(key, value)
     if key == "colormap":
         value = COLORMAP_ALIASES.get(value, value)
     elif key == "source" and kind == "basemap":

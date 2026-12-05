@@ -439,7 +439,7 @@ class SceneRenderer:
         for an item in its kind's default colour (ÆgirFrames' red; the bed keeps its
         light sand in the 3D view), else its own."""
         given = look_colour(self.preset, kind, shown.color, shown.material, view=True)
-        if given is not None and shown.values is None:
+        if given is not None and shown.values is None and not getattr(shown, "solid", False):
             return given
         if not shown.material and _is_water(kind, shown):  # CFD's free surface too
             return shown.color, "water"

@@ -5,7 +5,8 @@ QWidget
   Visible: checkbox '' on
   Case: choice 'run [case-1]' of ['first case', 'run [case-1]']
   Dataset: choice 'automatic (NHFLOW bed)' of ['automatic (NHFLOW bed)', 'NHFLOW bed [nhflow_bed]', 'NHFLOW free surface [nhflow_free_surface]', 'NHFLOW volume [nhflow_volume]']
-  Colour by: choice 'none' of ['none', 'elevation', 'depth']
+  Colour by: choice 'Solid colour' of ['Solid colour', 'elevation', 'depth']
+  Colour: button 'automatic (#c4ae86)' tip="The solid colour (Colour by: Solid colour); automatic: the material's or the kind's own (a bed sand, the water blue)"
   Colour map: choice 'seabed' of ['reef3d', 'ocean', 'tension', 'lagoon_blue', 'balance', 'viridis', 'rainbow', 'sand', 'seabed', 'greys', 'white']
   Automatic range: checkbox '' on (disabled)
   Range from: choice '1st - 99th percentile' of ['1st - 99th percentile', 'lowest to highest'] (disabled)

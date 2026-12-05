@@ -1016,10 +1016,11 @@ class _Collector:
         }
         finite = shown.positions[np.isfinite(shown.positions).all(axis=1)]
         span = float(np.ptp(finite[:, :2], axis=0).max()) if len(finite) else 0.0
-        land = kind == "bathymetry" and rgb is None and self.dressed and len(finite)
+        solid = getattr(shown, "solid", False)  # a colour chosen for it: kept
+        land = kind == "bathymetry" and rgb is None and self.dressed and len(finite) and not solid
         # a look's own colours (ÆgirFrames' dark rock bed, red solids) for an item in
         # its kind's default colour
-        given = look_colour(self.preset, kind, shown.color, shown.material)
+        given = None if solid else look_colour(self.preset, kind, shown.color, shown.material)
         if given is not None and rgb is None and not land:
             color, surface = given
             s = SURFACES[surface]

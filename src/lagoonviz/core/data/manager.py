@@ -167,6 +167,9 @@ class DisplaySurface:
     frame: int
     #: colour without a colour map (material or kind)
     color: str = "#cccccc"
+    #: drawn in a solid colour chosen for it (not its automatic one): the looks keep
+    #: it (no look colour, no dressed terrain for a bed)
+    solid: bool = False
     #: (k, 2) uint32 line segments for line items (mooring lines)
     segments: np.ndarray | None = None
     line_width: float = 3.0
@@ -2274,6 +2277,7 @@ class DataManager:
             variable=variable if values is not None else "none",
             frame=index if index is not None else 0,
             color=self._plain_color(item),
+            solid=values is None and bool(props.get("solid_color", "")),
             segments=mesh.segments,
             line_width=float(props.get("line_width", 3.0)),
             point_size=float(props.get("point_size", 4.0)) if point_kind else None,
@@ -2511,7 +2515,15 @@ class DataManager:
             props.get("material"),
             props.get("colormap"),
             default.default if default is not None else None,
+            str(props.get("solid_color", "") or ""),
         )
+
+    def automatic_color(self, item_id: str) -> str:
+        """The colour an item takes without a solid colour of its own (its material's
+        or its kind's)."""
+        item = self.scene.get(item_id)
+        props = {**item.properties, "solid_color": ""}
+        return self._plain_color(replace(item, properties=props))
 
     def _wet_triangles(self, item_id: str, mesh: SurfaceMesh) -> np.ndarray:
         """:func:`_wet_triangles`, reusing the last array while the shoreline stays put

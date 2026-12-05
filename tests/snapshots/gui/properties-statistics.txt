@@ -9,7 +9,8 @@ QWidget
   To [s]: number 0 in [0, 1e+09] decimals 3
   Variables: text ''
   Wet from [m]: number 0.01 in [0, 1e+09] decimals 3
-  Colour by: choice 'Hs' of ['none', 'Hs']
+  Colour by: choice 'Hs' of ['Solid colour', 'Hs']
+  Colour: button 'automatic (#4f8fcf)' tip="The solid colour (Colour by: Solid colour); automatic: the material's or the kind's own (a bed sand, the water blue)" (hidden)
   Colour map: choice 'rainbow' of ['reef3d', 'ocean', 'tension', 'lagoon_blue', 'balance', 'viridis', 'rainbow', 'sand', 'seabed', 'greys', 'white']
   Automatic range: checkbox '' on
   Range from: choice '1st - 99th percentile' of ['1st - 99th percentile', 'lowest to highest']

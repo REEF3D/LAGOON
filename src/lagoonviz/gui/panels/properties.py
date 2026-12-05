@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 from lagoonviz.core.kinds import PropertySpec, kind_spec
 from lagoonviz.core.plotting import number_text, parse_number, partial_number, range_step
 from lagoonviz.gui.bridge import SessionBridge
+from lagoonviz.gui.panels.colour_button import ColourButton
 from lagoonviz.gui.panels.timeline import ClickSlider
 
 
@@ -57,6 +58,7 @@ class PropertiesPanel(QWidget):
         self.sync_button: QToolButton | None = None
         body = QWidget()
         form = QFormLayout(body)
+        self._form = form
         if not self.item_id:
             hint = QLabel("Select an item in the scene tree.")
             hint.setEnabled(False)
@@ -126,15 +128,19 @@ class PropertiesPanel(QWidget):
         self._scroll.setWidget(body)
         self._show_range()
         self._show_synced()
+        self._show_solid()
 
-    def _choices(self, prop: PropertySpec, value: Any) -> list[tuple[str, str]]:
-        """(label, value) pairs for a choice property; the current value is always listed."""
+    def _choices(self, prop: PropertySpec, value: Any, key: str = "") -> list[tuple[str, str]]:
+        """(label, value) pairs for a choice property; the current value is always listed.
+        Colour by: "none" is *Solid colour*."""
         if prop.provider is None:
             choices = [(c, c) for c in prop.choices or ()]
         else:
             choices = self.session.data.labelled_choices(self.item_id, prop.provider)
         if str(value) not in [v for _, v in choices]:
             choices.append((str(value), str(value)))
+        if key == "variable":
+            choices = [("Solid colour" if v == "none" else label, v) for label, v in choices]
         return choices
 
     @staticmethod
@@ -148,12 +154,20 @@ class PropertiesPanel(QWidget):
 
     def _editor(self, key: str, prop: PropertySpec, value: Any) -> QWidget:
         default = prop.default
+        if prop.colour:
+            item_id = self.item_id
+            kind = kind_spec(self.session.scene.get(item_id).kind).label
+            button = ColourButton(lambda: self.session.data.automatic_color(item_id), kind)
+            button.set_colour(str(value or ""))
+            button.colourChosen.connect(self._set_solid)
+            button.everyKind.connect(self._solid_for_kind)
+            return button
         if prop.choices is not None or prop.provider is not None:
             box = QComboBox()
             # long file and dataset names must not widen the panel
             box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             box.setMinimumContentsLength(10)
-            self._fill(box, self._choices(prop, value), value)
+            self._fill(box, self._choices(prop, value, key), value)
             # (an index of -1 - the list emptied - is no choice: nothing set)
             box.currentIndexChanged.connect(
                 lambda i, b=box: self._set(key, b.currentData()) if i >= 0 else None
@@ -260,6 +274,26 @@ class PropertiesPanel(QWidget):
         if self.session.scene.get(self.item_id).properties[key] == value:
             return
         self.session.set_property(self.item_id, key, value, merge=merge)
+
+    def _set_solid(self, colour: str) -> None:
+        """A solid colour chosen: the item drawn in it (Colour by: Solid colour)."""
+        if self.item_id:
+            self.session.set_solid_color(self.item_id, colour)
+
+    def _solid_for_kind(self) -> None:
+        """The item's solid colour for every item of its kind."""
+        if self.item_id:
+            props = self.session.scene.get(self.item_id).properties
+            colour = str(props.get("solid_color", "") or "")
+            self.session.set_solid_color(self.item_id, colour, same_kind=True)
+
+    def _show_solid(self) -> None:
+        """The Colour row only for a solid colour (Colour by: Solid colour)."""
+        editor = self.editors.get("solid_color")
+        if editor is None or self.item_id not in self.session.scene:
+            return
+        props = self.session.scene.get(self.item_id).properties
+        self._form.setRowVisible(editor, str(props.get("variable", "none")) == "none")
 
     def _set_bound(self, key: str, value: float) -> None:
         """Range min or max typed: with the automatic range on, it is switched off and
@@ -468,10 +502,12 @@ class PropertiesPanel(QWidget):
         for key, editor in self.editors.items():
             value = values[key]
             editor.blockSignals(True)
-            if isinstance(editor, QComboBox):
+            if isinstance(editor, ColourButton):
+                editor.set_colour(str(value or ""))
+            elif isinstance(editor, QComboBox):
                 prop = spec.properties.get(key)
                 if prop is not None:
-                    self._fill(editor, self._choices(prop, value), value)
+                    self._fill(editor, self._choices(prop, value, key), value)
             elif isinstance(editor, QCheckBox):
                 editor.setChecked(bool(value))
             elif isinstance(editor, QDoubleSpinBox) and editor.hasFocus():
@@ -484,6 +520,7 @@ class PropertiesPanel(QWidget):
         self.info.setText(self._data_info(self.item_id))
         self._show_range()
         self._show_synced()
+        self._show_solid()
 
     def _case_synced(self) -> bool | None:
         """Whether the item's case has one exaggeration for all items (None: no case)."""
@@ -541,14 +578,14 @@ class PropertiesPanel(QWidget):
 
     def _show_range(self, read: bool = True) -> None:
         """With an automatic range, the min and max boxes show it; typing in them fixes
-        the range. Coloured by nothing (a plain colour), the colour map and range are
+        the range. In a solid colour (Colour by: Solid colour), the colour map and range are
         greyed out."""
         low_box, high_box = self.editors.get("vmin"), self.editors.get("vmax")
         if low_box is None or high_box is None or self.item_id not in self.session.scene:
             return
         props = self.session.scene.get(self.item_id).properties
         coloured = str(props.get("variable", "none")) != "none"
-        hint = 'Coloured by nothing: choose "Colour by" to use a colour range'
+        hint = 'Solid colour: choose a variable in "Colour by" to use a colour range'
         auto_box = self.editors.get("auto_range")
         if auto_box is not None:
             auto_box.setEnabled(coloured)
@@ -562,10 +599,10 @@ class PropertiesPanel(QWidget):
             colormap_box.setToolTip(
                 ""
                 if coloured
-                else 'Coloured by nothing: the material sets the colour; choose "Colour by"'
+                else 'Solid colour: the material sets the colour; choose a variable in "Colour by"'
                 " to use a colour map"
                 if uses_material
-                else "Coloured by nothing: the surface takes one colour of this map"
+                else "Solid colour (automatic): the surface takes one colour of this map"
             )
         if getattr(self, "fit_button", None) is not None:
             self.fit_button.setEnabled(coloured)

@@ -8,7 +8,8 @@ QWidget
   Material: choice 'concrete' of ['steel', 'offshore structure', 'concrete', 'rock', 'ice', 'wood']
   Shadow: checkbox '' on
   Outlines: choice 'off' of ['off', 'dark', 'white']
-  Colour by: choice 'none' of ['none']
+  Colour by: choice 'Solid colour' of ['Solid colour']
+  Colour: button 'automatic (#b4afa6)' tip="The solid colour (Colour by: Solid colour); automatic: the material's or the kind's own (a bed sand, the water blue)"
   Colour map: choice 'greys' of ['reef3d', 'ocean', 'tension', 'lagoon_blue', 'balance', 'viridis', 'rainbow', 'sand', 'seabed', 'greys', 'white'] (disabled)
   Automatic range: checkbox '' on (disabled)
   Range from: choice '1st - 99th percentile' of ['1st - 99th percentile', 'lowest to highest'] (disabled)

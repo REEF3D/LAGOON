@@ -7,7 +7,8 @@ QWidget
   Dataset: choice 'automatic (NHFLOW volume)' of ['automatic (NHFLOW volume)', 'NHFLOW bed [nhflow_bed]', 'NHFLOW free surface [nhflow_free_surface]', 'NHFLOW volume [nhflow_volume]']
   Iso-surface of: choice 'none' of ['none', 'velocity', 'velocity.x', 'velocity.y', 'velocity.z', 'pressure']
   Value: number 0 in [-1e+09, 1e+09] decimals 3
-  Colour by: choice 'none' of ['none', 'velocity', 'velocity.x', 'velocity.y', 'velocity.z', 'pressure']
+  Colour by: choice 'Solid colour' of ['Solid colour', 'velocity', 'velocity.x', 'velocity.y', 'velocity.z', 'pressure']
+  Colour: button 'automatic (#8fb3d1)' tip="The solid colour (Colour by: Solid colour); automatic: the material's or the kind's own (a bed sand, the water blue)"
   Colour map: choice 'reef3d' of ['reef3d', 'ocean', 'tension', 'lagoon_blue', 'balance', 'viridis', 'rainbow', 'sand', 'seabed', 'greys', 'white']
   Automatic range: checkbox '' on (disabled)
   Range from: choice '1st - 99th percentile' of ['1st - 99th percentile', 'lowest to highest'] (disabled)

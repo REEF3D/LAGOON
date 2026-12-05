@@ -3058,6 +3058,27 @@ class Session:
             )
         )
 
+    def set_solid_color(self, item_id: str, colour: str, same_kind: bool = False) -> None:
+        """Colour an item in one solid colour ("#rrggbb"; "" automatic): Colour by
+        set to Solid colour. ``same_kind``: every item of its kind alike (all DEM
+        elements, all moles); one undo step."""
+        kind = self.scene.get(item_id).kind
+        ids = [i.id for i in self.scene if i.kind == kind] if same_kind else [item_id]
+        changes = {
+            i: {"solid_color": colour, "variable": "none"}
+            for i in ids
+            if "solid_color" in self.scene.get(i).properties
+        }
+        self.stack.execute(
+            SetMany(
+                self.scene,
+                changes,
+                "Solid colour" + (f" of every {kind}" if same_kind else ""),
+                f"session.set_solid_color({item_id!r}, {colour!r}"
+                + (", same_kind=True)" if same_kind else ")"),
+            )
+        )
+
     def set_properties(self, item_id: str, **values: Any) -> None:
         """Set several properties of one item as one undo step."""
         self.stack.execute(SetProperties(self.scene, item_id, values))

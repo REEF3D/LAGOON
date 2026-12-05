@@ -46,7 +46,17 @@ otherwise.
 Surfaces, slices and objects share these properties:
 
 - **Colour by**: a variable of the output (a vector's magnitude, or one of its
-  components, `velocity.x`), or `none` for a plain colour.
+  components, `velocity.x`), or **Solid colour**: the item in one colour (stored as
+  `none`).
+- **Colour** (shown with Solid colour): *automatic* (the material's colour, else the
+  kind's own: a bed sand, the water blue), or one from the swatch menu: the paper
+  palette (a set-up figure's colours: stone blue, rock grey, mole brown, sand, core,
+  deep sea, light water, accent orange, ...), the materials' colours, the colours
+  chosen lately, or *More…* (any colour, with a hex field). *Use for every <kind>*
+  gives every item of the kind the same colour, as one undo step (all moles brown).
+  A colour chosen is drawn by every look as it is (path tracing and Blender too: a
+  bed in a solid colour is not dressed as land). In a script:
+  `session.set_solid_color(item_id, "#6e6250", same_kind=True)`.
 - **Colour map**: `reef3d`, `ocean`, `tension`, `lagoon_blue`, `balance`,
   `viridis`, `rainbow` (Google's Turbo), `sand`, `seabed`, `greys`, `white`. The free
   surface, volume, slices, iso-surfaces, iso-volumes and streamlines start with

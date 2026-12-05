@@ -283,15 +283,39 @@ def map_plain_color(name: str) -> str:
     return f"#{round(r * 255):02x}{round(g * 255):02x}{round(b * 255):02x}"
 
 
+#: the solid colours offered first: a set-up figure's (the Schilksee harbour), named
+PAPER_PALETTE: list[tuple[str, str]] = [
+    ("stone blue", "#4f8fcf"),
+    ("rock grey", "#b8bdc5"),
+    ("mole brown", "#6e6250"),
+    ("sand", "#e7ddc7"),
+    ("core", "#e9e4da"),
+    ("wet sand", "#d8cbb3"),
+    ("deep sea", "#284971"),
+    ("light water", "#cfe0f1"),
+    ("REEF3D blue", "#2a5aa0"),
+    ("accent orange", "#e07b39"),
+    ("crest red", "#c4302b"),
+    ("kelp green", "#3a9a5b"),
+    ("white", "#ffffff"),
+    ("light grey", "#d4d7db"),
+    ("dark grey", "#4a4a4a"),
+    ("black", "#000000"),
+]
+
+
 def plain_color(
     kind: str,
     material: str | None = None,
     colormap: str | None = None,
     default_colormap: str | None = None,
+    solid: str | None = None,
 ) -> str:
-    """The colour of an item drawn without a variable: its material's, else the
-    kind's own while the colour map is the kind's default, else the colour map's
-    (a bed with the "white" map is white)."""
+    """The colour of an item drawn without a variable: the solid colour chosen,
+    else its material's, else the kind's own while the colour map is the kind's
+    default, else the colour map's (a bed with the "white" map is white)."""
+    if solid:
+        return solid
     if material in MATERIAL_COLORS:
         return MATERIAL_COLORS[material]
     if colormap is not None and colormap != default_colormap:
