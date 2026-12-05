@@ -154,6 +154,17 @@ def plain(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _symbol(name: str) -> bool:
+    """Whether the first word of a value is a symbol that names it (``$H_s$``, ``N1``,
+    ``x_start``, ``Q``, ``ID``) rather than the first word of a title or of a name
+    in words (``Ice``, ``wave``)."""
+    if name.startswith("$"):
+        return True
+    if any(c.isdigit() for c in name) or "_" in name:
+        return True
+    return len(name) <= 2 or (len(name) <= 3 and name.isupper())
+
+
 def _params(head: str) -> tuple[list[dict], str]:
     """The values and the title of a command head: ``{int} N1, {double} x1 Title``
     (REEF3D, a type before each value) or ``{double} title; $x_{start}, x_{end}$``
@@ -187,24 +198,45 @@ def _params(head: str) -> tuple[list[dict], str]:
             params.extend({"name": n, "type": match.group(1)} for n in names)
             title = group.group(2)
             break
-        name_match = re.match(r"(\$[^$]*\$|[^\s,]+)\s*,?\s*(.*)", rest, re.S)
+        name_match = re.match(r"(\$[^$]*\$|[^\s,]+)(\s*,)?\s*(.*)", rest, re.S)
         if name_match is None:
             params.append({"name": "", "type": match.group(1)})
             break
-        name, title = name_match.group(1), name_match.group(2)
-        # a lone type before the title (``{int} Number of ...``): the value has no name
-        if (
-            not name.startswith("$")
-            and len(types) == 1
-            and not re.match(r"^[a-zA-Z0-9_]{1,3}$", name)
-        ):
-            params.append({"name": "", "type": match.group(1)})
-            title = rest
-        elif not title.strip() and not name.startswith("$") and len(types) == 1:
-            params.append({"name": "", "type": match.group(1)})  # ``{int} DEM``: a title
-            title = name
-        else:
-            params.append({"name": plain(name), "type": match.group(1)})
+        name, comma, title = name_match.group(1), name_match.group(2), name_match.group(3)
+        kind = match.group(1)
+        listed = [plain(n) for n in rest.split(",")]
+        if len(types) == 1 and len(listed) > 1 and all(0 < len(n) <= 6 for n in listed):
+            # one type for a short list: ``{double} $\\Delta$x, $\\Delta$y, $\\Delta$z``
+            params.extend({"name": n, "type": match.group(1)} for n in listed)
+            title = ""
+            break
+        if len(types) == 1:
+            # one value: ``{int} N1 Number of ...`` names it (a symbol, then a title
+            # with a capital); ``{int} Ice floes``, ``{double} $t/T$ before ...``,
+            # ``{double} KC number for ...`` are titles that start with a word or a
+            # symbol, the value unnamed
+            if not title.strip() and not name.startswith("$"):
+                params.append({"name": "", "type": kind})  # ``{int} DEM``: a title
+                title = name
+            elif _symbol(name) and (comma or plain(title)[:1].isupper()):
+                params.append({"name": plain(name), "type": kind})
+            else:
+                params.append({"name": "", "type": kind})
+                title = rest
+            break
+        # the last of several values: a symbol names it (``{double} Q patchBC
+        # discharge``); words name it up to the title's first capital (``{double}
+        # wave height, {double} wave period``: no title, the names say it)
+        if _symbol(name):
+            params.append({"name": plain(name), "type": kind})
+            break
+        words = rest.split()
+        capital = next((i for i, w in enumerate(words) if i and w[:1].isupper()), None)
+        if capital is not None:
+            name, title = " ".join(words[:capital]), " ".join(words[capital:])
+        elif len(words) <= 3:
+            name, title = rest, ""
+        params.append({"name": plain(name), "type": kind})
     return params, plain(title)
 
 

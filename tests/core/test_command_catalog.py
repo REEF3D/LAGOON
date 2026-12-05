@@ -56,3 +56,46 @@ def test_the_bedload_layer_commands_are_in_the_catalogue():
     )["commands"]
     for code in ("Q 68", "Q 69", "Q 70", "Q 72", "Q 74", "Q 75", "Q 76", "Q 77", "Q 78", "Q 79"):
         assert commands[code]["title"] and commands[code]["values"] == 1, code
+
+
+def test_titles_and_value_names_from_the_heads():
+    """The head of a command names its values and gives its title; a title may start
+    with a short word or a symbol (``Ice floes``, ``$t/T$ before ...``), and values
+    named in words have no title (``wave height, wave period``)."""
+    blue = r"{\color{blue} {%s}}"
+    d, i = blue % "double", blue % "int"
+    heads = {
+        "B 93": f"{d} wave height, {d} wave period",
+        "B 71": f"{d} value, {d} distance, {d} line angle",
+        "A 380": f"{i} Ice floes",
+        "A 317": f"{i} Bed metrics",
+        "S 47": f"{d} $t/T$ before sediment transport starts",
+        "B 264": f"{d} KC number for the VRANS porous media resistance",
+        "B 230": f"{i} VRANS, read STL file and generate porous solid",
+        "P 51": f"{d} $x$, {d} $y$ Wave gauge",
+        "B 411": f"{i} ID, {d} Q patchBC discharge",
+        "X 502": f"{d} $B$ \\quad PTO linear damper",
+        "G 1": f"{i} Mesh refinement: number of refined levels",
+        "N 41": f"{d} Maximum simulated time",
+        "D 11": f"{d} $\\Delta$x, $\\Delta$y, $\\Delta$z",
+    }
+    body = "\n".join(f"\\item[{code}] {head} \\\\\n Text.\n" for code, head in heads.items())
+    commands = _tool().parse(f"START\n{body}\nEND", "START", "END")["commands"]
+
+    def got(code):
+        entry = commands[code]
+        return entry["title"], [p["name"] for p in entry["params"]]
+
+    assert got("B 93") == ("wave height, wave period", ["wave height", "wave period"])
+    assert got("B 71") == ("value, distance, line angle", ["value", "distance", "line angle"])
+    assert got("A 380") == ("Ice floes", [""])
+    assert got("A 317") == ("Bed metrics", [""])
+    assert got("S 47") == ("t/T before sediment transport starts", [""])
+    assert got("B 264") == ("KC number for the VRANS porous media resistance", [""])
+    assert got("B 230") == ("VRANS, read STL file and generate porous solid", [""])
+    assert got("P 51") == ("Wave gauge", ["x", "y"])
+    assert got("B 411") == ("patchBC discharge", ["ID", "Q"])
+    assert got("X 502") == ("PTO linear damper", ["B"])
+    assert got("G 1") == ("Mesh refinement: number of refined levels", [""])
+    assert got("N 41") == ("Maximum simulated time", [""])
+    assert got("D 11") == ("Δx, Δy, Δz", ["Δx", "Δy", "Δz"])

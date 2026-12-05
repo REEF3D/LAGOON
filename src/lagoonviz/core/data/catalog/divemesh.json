@@ -880,11 +880,19 @@
    "text": ""
   },
   "D 11": {
-   "title": "x, Δy, Δx",
+   "title": "Δx, Δy, Δx",
    "repeat": false,
    "params": [
     {
-     "name": "Δ",
+     "name": "Δx",
+     "type": "double"
+    },
+    {
+     "name": "Δy",
+     "type": "double"
+    },
+    {
+     "name": "Δx",
      "type": "double"
     }
    ],
@@ -1133,11 +1141,19 @@
    "text": ""
   },
   "G 11": {
-   "title": "x, Δy, Δz",
+   "title": "Δx, Δy, Δz",
    "repeat": false,
    "params": [
     {
-     "name": "Δ",
+     "name": "Δx",
+     "type": "double"
+    },
+    {
+     "name": "Δy",
+     "type": "double"
+    },
+    {
+     "name": "Δz",
      "type": "double"
     }
    ],
@@ -1214,7 +1230,8 @@
    "options": {
     "1": "global inverse distance interpolation",
     "2": "local inverse distance interpolation",
-    "3": "kriging"
+    "3": "kriging",
+    "4": "local kriging"
    },
    "default": [
     "2"
@@ -1239,11 +1256,11 @@
    "documented": false
   },
   "G 17": {
-   "title": "lower limit for local inverse distance interpolation",
+   "title": "d_ij lower limit for local inverse distance interpolation",
    "repeat": false,
    "params": [
     {
-     "name": "d_ij",
+     "name": "",
      "type": "int"
     }
    ],
@@ -1290,11 +1307,11 @@
    "text": ""
   },
   "G 20": {
-   "title": "automatic grid size",
+   "title": "use automatic grid size",
    "repeat": false,
    "params": [
     {
-     "name": "use",
+     "name": "",
      "type": "int"
     }
    ],
@@ -1651,11 +1668,11 @@
    "text": ""
   },
   "G 61": {
-   "title": "the geo_patch points to the geo points",
+   "title": "add the geo_patch points to the geo points",
    "repeat": false,
    "params": [
     {
-     "name": "add",
+     "name": "",
      "type": "int"
     }
    ],
@@ -1771,11 +1788,11 @@
    "default_text": "-10.0^19"
   },
   "H 32": {
-   "title": "time coupling time series",
+   "title": "end time coupling time series",
    "repeat": false,
    "params": [
     {
-     "name": "end",
+     "name": "",
      "type": "double"
     }
    ],
@@ -1801,11 +1818,11 @@
    "default_text": "-21^8"
   },
   "H 34": {
-   "title": "iteration coupling time series",
+   "title": "end iteration coupling time series",
    "repeat": false,
    "params": [
     {
-     "name": "end",
+     "name": "",
      "type": "int"
     }
    ],
@@ -1907,23 +1924,6 @@
    ],
    "text": ""
   },
-  "M 21": {
-   "title": "M 20 5: weight of a cell that is not active (solid)",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "double"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [
-    "0.0"
-   ],
-   "text": "M 20 5: weight of a cell that is not active (solid). Not in the user guide yet.",
-   "documented": false
-  },
   "M 30": {
    "title": "Manual partition distribution",
    "repeat": false,
@@ -1982,67 +1982,6 @@
     "0"
    ],
    "text": "Manual partition z-dir. Not in the user guide yet.",
-   "documented": false
-  },
-  "M 34": {
-   "title": "M 20 5: number of weight boxes (M 34 xs xe ys ye zs ze factor)",
-   "repeat": false,
-   "params": [],
-   "values": 7,
-   "options": {},
-   "default": [],
-   "text": "M 20 5: number of weight boxes (M 34 xs xe ys ye zs ze factor). Not in the user guide yet.",
-   "documented": false
-  },
-  "M 35": {
-   "title": "M 20 5",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "int"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [
-    "0"
-   ],
-   "text": "M 20 5: 1 reads the load map of a REEF3D run (loadmap.dat, or REEF3D_<M>_AMR/REEF3D_<M>_AMR_loadmap.dat). Not in the user guide yet.",
-   "documented": false
-  },
-  "M 41": {
-   "title": "Variance percentage parameter",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "double"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [
-    "0.1"
-   ],
-   "text": "Variance percentage parameter. Not in the user guide yet.",
-   "documented": false
-  },
-  "M 45": {
-   "title": "Xvar factor",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "double"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [
-    "5.0"
-   ],
-   "text": "Xvar factor. Not in the user guide yet.",
    "documented": false
   },
   "M 50": {
@@ -4983,8 +4922,8 @@
    "text": "Jacket rotation. Not in the user guide yet.",
    "documented": false
   },
-  "V 131": {
-   "title": "Half cone weir in y-dir",
+  "W 10": {
+   "title": "Catchment preprocessing for REEF3D::HYDRO from catchment_dem.asc",
    "repeat": false,
    "params": [
     {
@@ -4997,7 +4936,156 @@
    "default": [
     "0"
    ],
-   "text": "Half cone weir in y-dir. Not in the user guide yet.",
+   "text": "Catchment preprocessing for REEF3D::HYDRO from catchment_dem.asc: 0 off, 1 on -> hydro_grid.dat. Not in the user guide yet.",
+   "documented": false
+  },
+  "W 11": {
+   "title": "Size of the hydrology cells [m]",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0.0"
+   ],
+   "text": "Size of the hydrology cells [m], at least the DEM pixel size. Not in the user guide yet.",
+   "documented": false
+  },
+  "W 12": {
+   "title": "Elevation bands of equal area per hydrology cell",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "5"
+   ],
+   "text": "Elevation bands of equal area per hydrology cell. Not in the user guide yet.",
+   "documented": false
+  },
+  "W 20": {
+   "title": "Outlet of the catchment given (W 20 x y)",
+   "repeat": false,
+   "params": [],
+   "values": 2,
+   "options": {},
+   "default": [],
+   "text": "Outlet of the catchment given (W 20 x y), otherwise every pixel of the DEM. Not in the user guide yet.",
+   "documented": false
+  },
+  "W 21": {
+   "title": "",
+   "repeat": false,
+   "params": [],
+   "values": 3,
+   "options": {},
+   "default": [],
+   "text": "Not in the user guide yet.",
+   "documented": false
+  },
+  "W 23": {
+   "title": "Snapping radius of the outlet and gauges to the pixel with the ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0.0"
+   ],
+   "text": "Snapping radius of the outlet and gauges to the pixel with the largest upstream area [m]. Not in the user guide yet.",
+   "documented": false
+  },
+  "W 24": {
+   "title": "Smallest channel slope [-]",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "1.0e-4"
+   ],
+   "text": "Smallest channel slope [-]. Not in the user guide yet.",
+   "documented": false
+  },
+  "W 30": {
+   "title": "Glacier fraction from catchment_glacier.asc",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "Glacier fraction from catchment_glacier.asc. Not in the user guide yet.",
+   "documented": false
+  },
+  "W 31": {
+   "title": "Lake fraction from catchment_lake.asc",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "Lake fraction from catchment_lake.asc. Not in the user guide yet.",
+   "documented": false
+  },
+  "W 32": {
+   "title": "Parameter zones from catchment_zone.asc (integer",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "Parameter zones from catchment_zone.asc (integer, majority per cell). Not in the user guide yet.",
+   "documented": false
+  },
+  "W 40": {
+   "title": "Fine raster output DIVEMesh_Hydro/catchment_fine.vtk",
+   "repeat": false,
+   "params": [],
+   "values": 2,
+   "options": {},
+   "default": [],
+   "text": "Fine raster output DIVEMesh_Hydro/catchment_fine.vtk. Not in the user guide yet.",
    "documented": false
   }
  }
