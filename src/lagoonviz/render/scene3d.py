@@ -398,6 +398,8 @@ class SceneRenderer:
         """
         key = (colormap, tuple(round(b, 6) for b in bands))
         if key not in self._textures:
+            if "@" in colormap and len(self._textures) > 64:  # hinges move with a range
+                self._textures = {k: v for k, v in self._textures.items() if "@" not in k[0]}
             if bands:
                 if len(self._textures) > 64:  # bands move with an automatic range
                     self._textures = {k: v for k, v in self._textures.items() if not k[1]}

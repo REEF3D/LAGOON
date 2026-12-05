@@ -735,7 +735,7 @@ def test_automatic_range_of_a_bed_that_scours():
 
     data = DataManager(Scene())
     data.dataset = lambda item_id: Volume()
-    data._range_mode = lambda item_id: "lowest to highest"  # as ParaView
+    data.range_mode = lambda item_id: "lowest to highest"  # as ParaView
 
     def mesh(z):
         z = np.asarray(z, np.float32)

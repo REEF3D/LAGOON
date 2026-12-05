@@ -8,7 +8,7 @@ QWidget
   Material: choice 'ice' of ['steel', 'offshore structure', 'concrete', 'rock', 'ice', 'wood']
   Shadow: checkbox '' on
   Colour by: choice 'none' of ['none']
-  Colour map: choice 'viridis' of ['reef3d', 'ocean', 'tension', 'lagoon_blue', 'balance', 'viridis', 'rainbow', 'sand', 'greys', 'white'] (disabled)
+  Colour map: choice 'viridis' of ['reef3d', 'ocean', 'tension', 'lagoon_blue', 'balance', 'viridis', 'rainbow', 'sand', 'seabed', 'greys', 'white'] (disabled)
   Automatic range: checkbox '' on (disabled)
   Range from: choice '1st - 99th percentile' of ['1st - 99th percentile', 'lowest to highest'] (disabled)
   Range min: number 0 in [-1e+30, 1e+30] decimals 30 (disabled)

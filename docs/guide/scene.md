@@ -48,9 +48,15 @@ Surfaces, slices and objects share these properties:
 - **Colour by**: a variable of the output (a vector's magnitude, or one of its
   components, `velocity.x`), or `none` for a plain colour.
 - **Colour map**: `reef3d`, `ocean`, `tension`, `lagoon_blue`, `balance`,
-  `viridis`, `rainbow` (Google's Turbo), `sand`, `greys`, `white`. The free
+  `viridis`, `rainbow` (Google's Turbo), `sand`, `seabed`, `greys`, `white`. The free
   surface, volume, slices, iso-surfaces, iso-volumes and streamlines start with
-  `reef3d`.
+  `reef3d`; the bed and geo.dat's points with `seabed`, a chart's colours: blues
+  below the still water level (the deep water darkest), sand above it (the shore
+  lightest). Its two halves meet at the still water level wherever that lies in
+  the range (the run's, or ctrl.txt's F 60 before a run), also on the colour bar;
+  coloured by the depth they meet at 0 m (water the positive side), by anything
+  else at 0 (a bed's change: erosion blue, deposition sand). Its automatic range
+  is not made symmetric around zero.
 - **Automatic range** is fitted to every frame shown, as *Fit range to this frame*
   would be: playing, the colours follow the values of each output, and *Range min*
   and *Range max* show the frame's range. For the same colours at every time (a

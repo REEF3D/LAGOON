@@ -27,3 +27,54 @@ def test_rainbow_is_turbo():
     along = np.interp(np.linspace(0, 1, 256), knots[:, 0], knots[:, 1])
     reference = colormaps["turbo"](along)[:, :3]
     assert np.abs(table - reference).max() < 6 / 255
+
+
+def test_seabed_meets_at_the_still_water_level():
+    """ "seabed": blues below the still water level (the deepest darkest), sand above
+    (the shore lightest), wherever the level lies in the range; a depth the other
+    way up."""
+    from lagoonviz.core.colormaps import hinged, split_hinge
+
+    name = hinged("seabed", 1.95, -18.0, 3.0)
+    assert split_hinge(name) == ("seabed", 0.95, False)
+    table = lut(name, 2101)[:, :3]  # (a value every 1 cm)
+    below, above = table[1994], table[1996]  # 1.94 and 1.96 m
+    assert below[2] > below[0] and above[0] > above[2]  # blue, then sand
+    assert table[0].sum() < below.sum() and table[-1].sum() < above.sum()  # darker away
+    # a level above the range: all water; below it: all land
+    water = lut(hinged("seabed", 5.0, -18.0, 3.0), 8)[:, :3]
+    assert np.all(water[:, 2] > water[:, 0])
+    land = lut(hinged("seabed", -30.0, -18.0, 3.0), 8)[:, :3]
+    assert np.all(land[:, 0] > land[:, 2])
+    # a depth: water where it is positive
+    depth = lut(hinged("seabed", 0.0, -3.0, 18.0, water_above=True), 2101)[:, :3]
+    assert depth[-1][2] > depth[-1][0] and depth[0][0] > depth[0][2]
+    assert hinged("viridis", 1.0, 0.0, 2.0) == "viridis"
+
+
+def test_the_bed_in_seabed_colours(tmp_path):
+    """A bed coloured by its elevation: its halves meet at the run's still water
+    level, in the 3D view and on its colour bar alike; by its depth at 0, water the
+    positive side; the automatic range as the values are (not symmetric)."""
+    from reef3d_fixtures import make_run
+
+    from lagoonviz.core import Session
+    from lagoonviz.core.colormaps import split_hinge
+    from lagoonviz.core.data.manager import PERCENTILES
+    from lagoonviz.core.legend import colour_bars
+
+    s = Session()
+    s.open_case(make_run(tmp_path / "run", frames=2, volume=False))
+    bed = next(i for i in s.scene if i.kind == "bathymetry")
+    assert bed.properties["colormap"] == "seabed" and bed.properties["variable"] == "none"
+    s.set_property(bed.id, "variable", "elevation")
+    mesh = s.data.load(bed.id)
+    shown = s.data.display(bed.id, mesh)
+    level = s.data.still_water_level(bed.id, mesh)
+    _, at, above = split_hinge(shown.colormap)
+    assert not above and at == np.clip((level - shown.vmin) / (shown.vmax - shown.vmin), 0, 1)
+    bar = next(b for b in colour_bars(s) if b.item_id == bed.id)
+    assert bar.colormap == shown.colormap
+    assert s.data.range_mode(bed.id) == PERCENTILES
+    s.set_property(bed.id, "variable", "depth")
+    assert split_hinge(s.data.display(bed.id, mesh).colormap)[2]

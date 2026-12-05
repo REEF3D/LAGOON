@@ -229,7 +229,7 @@ def colour_bars(session, loaded: dict | None = None) -> list[ColourBar]:
         bars.append(
             ColourBar(
                 bar_title(item),
-                str(props.get("colormap", "viridis")),
+                data.shown_colormap(item_id, mesh, variable, float(vmin), float(vmax)),
                 float(vmin),
                 float(vmax),
                 item_id=item_id,

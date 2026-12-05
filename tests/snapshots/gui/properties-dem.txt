@@ -8,7 +8,7 @@ QWidget
   Material: choice 'rock' of ['steel', 'offshore structure', 'concrete', 'rock', 'ice', 'wood']
   Shadow: checkbox '' on
   Colour by: choice 'none' of ['none']
-  Colour map: choice 'viridis' of ['reef3d', 'ocean', 'tension', 'lagoon_blue', 'balance', 'viridis', 'rainbow', 'sand', 'greys', 'white'] (disabled)
+  Colour map: choice 'viridis' of ['reef3d', 'ocean', 'tension', 'lagoon_blue', 'balance', 'viridis', 'rainbow', 'sand', 'seabed', 'greys', 'white'] (disabled)
   Automatic range: checkbox '' on (disabled)
   Range from: choice '1st - 99th percentile' of ['1st - 99th percentile', 'lowest to highest'] (disabled)
   Range min: number 0 in [-1e+30, 1e+30] decimals 30 (disabled)
@@ -21,4 +21,5 @@ QWidget
   Bar numbers: choice 'auto' of ['auto', 'integer', '1 decimal', '2 decimals', '3 decimals', 'scientific']
   Bar ticks: number 0 in [0, 11] decimals 0
   Trail [outputs]: number 0 in [0, 500] decimals 0
+  Displacement since [s]: number 0 in [0, 1e+09] decimals 3
   label '' (disabled)

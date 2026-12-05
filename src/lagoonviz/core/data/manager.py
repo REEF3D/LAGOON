@@ -131,6 +131,10 @@ def _within(mesh: SurfaceMesh, variable: str, low: float, high: float) -> Surfac
 #: dataset roles of solids a volume is cut by ("Without solids"; floating bodies by
 #: their items)
 SOLID_ROLES = ("solid", "forcing")
+#: variables that are heights (a hinged colour map meets at the still water level)
+HEIGHT_VARIABLES = frozenset({"elevation", "z", "bed", "topo", "bedlevel", "zb"})
+#: variables that are depths below the still water level (positive in water)
+DEPTH_VARIABLES = frozenset({"depth", "water_depth", "still_depth"})
 #: the colours of a slice's iso-line ("iso_line_colour")
 ISO_LINE_COLOURS = {"white": "#ffffff", "black": "#000000", "red": "#e0302a", "yellow": "#ffd000"}
 #: while the time moves, the iso-surface of a volume of more points than this is cut
@@ -1531,7 +1535,7 @@ class DataManager:
 
     def _frame_range(self, item_id: str, variable: str, mesh: SurfaceMesh) -> tuple[float, float]:
         """The automatic range of a variable in one frame (found once per frame)."""
-        mode = self._range_mode(item_id)
+        mode = self.range_mode(item_id)
         kept = self._frame_ranges.get(item_id)
         if kept is not None and kept[0]() is mesh and kept[1:3] == (variable, mode):
             return kept[3]
@@ -1543,11 +1547,17 @@ class DataManager:
         self._frame_ranges[item_id] = (ref, variable, mode, found)
         return found
 
-    def _range_mode(self, item_id: str) -> str:
+    def range_mode(self, item_id: str) -> str:
         """How an item's automatic range is found (RANGE_FROM)."""
         if item_id not in self.scene:
             return RANGE_FROM[0]
-        return str(self.scene.get(item_id).properties.get("range_from", RANGE_FROM[0]))
+        props = self.scene.get(item_id).properties
+        mode = str(props.get("range_from", RANGE_FROM[0]))
+        from lagoonviz.core.colormaps import HINGED, split_hinge
+
+        if mode == RANGE_FROM[0] and split_hinge(str(props.get("colormap", "")))[0] in HINGED:
+            return PERCENTILES  # its halves meet at the water level: not symmetric
+        return mode
 
     def _range_of(self, item_id: str, variable: str, mesh: SurfaceMesh) -> tuple[float, float]:
         """The automatic range of a variable of an item, found once and kept.
@@ -1557,7 +1567,7 @@ class DataManager:
         too costly to sample over the run) widen their range to the values of each
         frame shown, so a bed that scours later does not run out of colours."""
         dataset = self.dataset(item_id)
-        mode = self._range_mode(item_id)
+        mode = self.range_mode(item_id)
         key = (item_id, dataset.key if dataset else "", variable, mode)
         kept = self._auto_ranges.get(key)
         if kept is None:
@@ -2026,7 +2036,7 @@ class DataManager:
         variable = str(item.properties.get("variable", "none"))
         if variable == "none":
             return None
-        mode = self._range_mode(item_id)
+        mode = self.range_mode(item_id)
         kept = self._frame_ranges.get(item_id)
         key = self.frame_key(item_id)
         current = self.cache.get(key) if key is not None else None
@@ -2258,7 +2268,7 @@ class DataManager:
             values=values,
             vmin=vmin,
             vmax=vmax,
-            colormap=str(props.get("colormap", "viridis")),
+            colormap=self.shown_colormap(item_id, mesh, variable, vmin, vmax),
             opacity=float(props.get("opacity", 1.0)),
             visible=item.visible and (case_item is None or case_item.visible),
             variable=variable if values is not None else "none",
@@ -2461,6 +2471,36 @@ class DataManager:
             colors,
             visible,
         )
+
+    def shown_colormap(
+        self, item_id: str, mesh: SurfaceMesh, variable: str, vmin: float, vmax: float
+    ) -> str:
+        """The item's colour map as drawn: a hinged one ("seabed") with its halves
+        meeting at the still water level for heights (a bed's elevation, z), at 0 m
+        for a depth (water the positive side) and at 0 for anything else (a bed's
+        change: erosion blue, deposition sand)."""
+        from lagoonviz.core.colormaps import HINGED, hinged, split_hinge
+
+        name = str(self.scene.get(item_id).properties.get("colormap", "viridis"))
+        if split_hinge(name)[0] not in HINGED or variable in ("", "none"):
+            return name
+        base = variable.partition(".")[0]
+        if base in HEIGHT_VARIABLES:
+            return hinged(name, self._hinge_level(item_id, mesh), vmin, vmax)
+        return hinged(name, 0.0, vmin, vmax, water_above=base in DEPTH_VARIABLES)
+
+    def _hinge_level(self, item_id: str, mesh: SurfaceMesh) -> float:
+        """The still water level for a hinged colour map: the frame's own (z - eta,
+        z + depth), else the run's, else ctrl.txt's (F 60) before a run."""
+        if "eta" in mesh.point_data or "depth" in mesh.point_data:
+            return self.still_water_level(item_id, mesh)
+        try:
+            setup = self.case_setup(item_id)
+        except (OSError, ValueError, KeyError):
+            setup = None
+        if setup is not None:
+            return self._setup_water_level(item_id, setup)
+        return self.case_water_level(item_id)
 
     @staticmethod
     def _plain_color(item: SceneItem) -> str:
@@ -3229,6 +3269,8 @@ def scaled_range(low: float, high: float, props: dict) -> tuple[float, float]:
 #: around zero when the values change sign: still water white in the diverging maps,
 #: the colours strong), or the lowest to the highest value (as ParaView)
 RANGE_FROM = ("1st - 99th percentile", "lowest to highest")
+#: the 1st to the 99th percentile as they are (a hinged colour map: "seabed")
+PERCENTILES = "1st - 99th percentile, as they are"
 
 
 def auto_range(values: np.ndarray | None, mode: str = RANGE_FROM[1]) -> tuple[float, float]:
@@ -3239,10 +3281,10 @@ def auto_range(values: np.ndarray | None, mode: str = RANGE_FROM[1]) -> tuple[fl
     finite = values[np.isfinite(values)]
     if finite.size == 0:
         return 0.0, 1.0
-    if mode == RANGE_FROM[0]:
+    if mode in (RANGE_FROM[0], PERCENTILES):
         sample = finite if finite.size <= 200_000 else finite[:: finite.size // 200_000 + 1]
         low, high = (float(v) for v in np.percentile(sample, [1.0, 99.0]))
-        if low < 0.0 < high:
+        if mode == RANGE_FROM[0] and low < 0.0 < high:
             bound = max(-low, high)
             low, high = -bound, bound
     else:

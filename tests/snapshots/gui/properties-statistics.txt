@@ -10,7 +10,7 @@ QWidget
   Variables: text ''
   Wet from [m]: number 0.01 in [0, 1e+09] decimals 3
   Colour by: choice 'Hs' of ['none', 'Hs']
-  Colour map: choice 'rainbow' of ['reef3d', 'ocean', 'tension', 'lagoon_blue', 'balance', 'viridis', 'rainbow', 'sand', 'greys', 'white']
+  Colour map: choice 'rainbow' of ['reef3d', 'ocean', 'tension', 'lagoon_blue', 'balance', 'viridis', 'rainbow', 'sand', 'seabed', 'greys', 'white']
   Automatic range: checkbox '' on
   Range from: choice '1st - 99th percentile' of ['1st - 99th percentile', 'lowest to highest']
   Range min: number 0 in [-1e+30, 1e+30] decimals 30

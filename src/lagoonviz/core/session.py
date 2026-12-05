@@ -3065,16 +3065,14 @@ class Session:
     def fit_range(self, item_id: str) -> tuple[float, float]:
         """Fix the colour range of an item to the values of the current frame (their
         min and max times the item's "range_percent")."""
-        from lagoonviz.core.data.manager import RANGE_FROM, auto_range, scaled_range
+        from lagoonviz.core.data.manager import auto_range, scaled_range
 
         mesh = self.data.load(item_id)
         if mesh is None:
             raise ValueError(f"{item_id}: no data loaded")
         props = self.scene.get(item_id).properties
         values = mesh.scalar(str(props.get("variable", "none")))
-        low, high = scaled_range(
-            *auto_range(values, str(props.get("range_from", RANGE_FROM[0]))), props
-        )
+        low, high = scaled_range(*auto_range(values, self.data.range_mode(item_id)), props)
         # rounded to significant digits, not decimals: k (1e-6) or epsilon (1e-10) of a
         # free surface must not become 0 to 0
         self.set_properties(

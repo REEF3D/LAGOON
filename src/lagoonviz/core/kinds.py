@@ -28,6 +28,7 @@ COLORMAPS = (
     "viridis",
     "rainbow",
     "sand",
+    "seabed",
     "greys",
     "white",
 )
@@ -413,7 +414,7 @@ KINDS: dict[str, KindSpec] = {
         "Bed",
         {
             **_data_source("bed"),
-            **_colouring("none", "sand"),
+            **_colouring("none", "seabed"),
             **_grid_lines("of the bed"),
             **_contours(),
             **_vectors(),
@@ -860,7 +861,7 @@ KINDS: dict[str, KindSpec] = {
         "geo.dat points",
         {
             **_data_source("geo.dat"),
-            **_colouring("elevation", "viridis"),
+            **_colouring("elevation", "seabed"),
             "point_size": PropertySpec(
                 5.0,
                 "Point size [px]",

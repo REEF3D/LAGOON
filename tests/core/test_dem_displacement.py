@@ -25,8 +25,14 @@ def _store(path):
         moved = TETRA + [2.0 * t, 0, 0]  # element 1 moves 2 m per output, element 0 stays
         points = np.vstack([TETRA + [10, 0, 0], moved])
         ids = np.repeat([0, 1], 4).astype(np.int32)
-        dem.append(float(t), t, points, {"id": ids, "velocity": np.zeros((8, 3), np.float32)},
-                   connectivity, offsets)
+        dem.append(
+            float(t),
+            t,
+            points,
+            {"id": ids, "velocity": np.zeros((8, 3), np.float32)},
+            connectivity,
+            offsets,
+        )
     writer.close()
     return path
 

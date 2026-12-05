@@ -18,6 +18,14 @@ SERIES_PALETTES: dict[str, list[str]] = {
     "dark": ["#5aa2e6", "#ef8a4b", "#56b870", "#e0c04a", "#c27ad1", "#7fc4cc", "#a7b1bc"],
 }
 
+#: the water and the land halves of "seabed", deep to shallow and shore to high land
+_SEABED_WATER = ["#1f3553", "#284971", "#3a6ea8", "#4f8fcf", "#8fbbe3", "#c5daee"]
+_SEABED_LAND = ["#efe7d6", "#e4d9c2", "#d8c9ab", "#c8b48f"]
+#: colour maps of two halves that meet at a level of the range (the still water
+#: level): written "seabed@0.42" (the level at 42 % of the range, the first half
+#: below it) or "seabed@0.42r" (the first half above it: a depth, positive in water)
+HINGED: dict[str, tuple[list[str], list[str]]] = {"seabed": (_SEABED_WATER, _SEABED_LAND)}
+
 _STOPS: dict[str, list[str]] = {
     # REEF3D's look: troughs in REEF3D blue, still water white, crests in warm red
     "reef3d": [
@@ -112,6 +120,10 @@ _STOPS: dict[str, list[str]] = {
     ],
     # sediment: deep bed dark, shallow bed light sand
     "sand": ["#2f2418", "#5a4630", "#87704f", "#b39c72", "#d9c59a", "#f3e7c9"],
+    # the sea bed as a chart: blues below the still water level (deep dark), sand
+    # above (the shore light, higher land darker); its two halves meet at the still
+    # water level wherever that lies in the range (HINGED)
+    "seabed": [*_SEABED_WATER, *_SEABED_LAND],
     # dark to mid-light grey: never paper white, so a grey bed stands out on white
     "greys": ["#1c1c1c", "#4a4a4a", "#7a7a7a", "#a6a6a6", "#c8c8c8"],
     # grey to white: low values a mid grey, high values white; plain (coloured by
@@ -127,16 +139,58 @@ def _rgb(color: str) -> tuple[float, float, float]:
     return tuple(int(color[i : i + 2], 16) / 255.0 for i in (0, 2, 4))  # type: ignore[return-value]
 
 
-def lut(name: str, n: int = 256) -> np.ndarray:
-    """An ``(n, 4)`` float32 RGBA table for a colour map."""
-    name = COLORMAP_ALIASES.get(name, name)
+def hinged(name: str, level: float, vmin: float, vmax: float, water_above=False) -> str:
+    """A hinged colour map (:data:`HINGED`) with its halves meeting at ``level`` in
+    the range ``vmin`` - ``vmax`` ("seabed@0.42"); other colour maps as they are.
+    ``water_above``: the first half (water) above the level (a depth)."""
+    base = split_hinge(name)[0]
+    if base not in HINGED:
+        return name
+    span = vmax - vmin
+    at = 0.5 if not span or not np.isfinite(span) else (level - vmin) / span
+    at = min(max(float(at), 0.0), 1.0) if np.isfinite(at) else 0.5
+    return f"{base}@{at:.4f}{'r' if water_above else ''}"
+
+
+def split_hinge(name: str) -> tuple[str, float | None, bool]:
+    """A colour map's name, where its halves meet (None: not given) and whether the
+    first half lies above it ("seabed@0.42r")."""
+    base, at, hinge = name.partition("@")
+    if not at:
+        return base, None, False
+    above = hinge.endswith("r")
     try:
-        stops = np.array([_rgb(c) for c in _STOPS[name]], dtype=np.float64)
-    except KeyError:
-        raise ValueError(f"unknown colour map {name!r}; known: {', '.join(_STOPS)}") from None
-    x = np.linspace(0.0, 1.0, len(stops))
+        return base, min(max(float(hinge.rstrip("r")), 0.0), 1.0), above
+    except ValueError:
+        return base, None, False
+
+
+def _table(stops: list[str], t: np.ndarray) -> np.ndarray:
+    rgb = np.array([_rgb(c) for c in stops], dtype=np.float64)
+    x = np.linspace(0.0, 1.0, len(rgb))
+    return np.stack([np.interp(t, x, rgb[:, c]) for c in range(3)], axis=1)
+
+
+def lut(name: str, n: int = 256) -> np.ndarray:
+    """An ``(n, 4)`` float32 RGBA table for a colour map; a hinged one
+    (:func:`hinged`) with its halves meeting where its name says."""
+    name, at, above = split_hinge(name)
+    name = COLORMAP_ALIASES.get(name, name)
+    if name not in _STOPS:
+        raise ValueError(f"unknown colour map {name!r}; known: {', '.join(_STOPS)}")
     t = np.linspace(0.0, 1.0, n)
-    rgb = np.stack([np.interp(t, x, stops[:, c]) for c in range(3)], axis=1)
+    if name in HINGED and at is not None:
+        first, second = HINGED[name]
+        # below the level (fraction 0 at the level, 1 at the range's low end) and above
+        down = np.clip((at - t) / at, 0.0, 1.0) if at > 0 else np.zeros(n)
+        up = np.clip((t - at) / (1.0 - at), 0.0, 1.0) if at < 1 else np.zeros(n)
+        lower = (t < at) if 0.0 < at < 1.0 else np.full(n, at >= 1.0)
+        if above:  # the first half (water) above the level: a depth
+            rgb = np.where(lower[:, None], _table(second, down), _table(first, 1.0 - up))
+        else:
+            rgb = np.where(lower[:, None], _table(first, 1.0 - down), _table(second, up))
+    else:
+        rgb = _table(_STOPS[name], t)
     return np.concatenate([rgb, np.ones((n, 1))], axis=1).astype(np.float32)
 
 
@@ -212,12 +266,17 @@ MATERIAL_COLORS = {
 
 
 #: the one colour of a colour map for a surface coloured by nothing
-MAP_PLAIN_COLORS = {"sand": "#c4ae86", "greys": "#9a9a9a", "white": "#ffffff"}
+MAP_PLAIN_COLORS = {
+    "sand": "#c4ae86",
+    "seabed": "#d8cbb3",
+    "greys": "#9a9a9a",
+    "white": "#ffffff",
+}
 
 
 def map_plain_color(name: str) -> str:
     """One colour standing for a colour map (its middle, unless set above)."""
-    name = COLORMAP_ALIASES.get(name, name)
+    name = COLORMAP_ALIASES.get(split_hinge(name)[0], split_hinge(name)[0])
     if name in MAP_PLAIN_COLORS:
         return MAP_PLAIN_COLORS[name]
     r, g, b, _ = lut(name, 3)[1]
