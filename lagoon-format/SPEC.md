@@ -544,16 +544,21 @@ points of all outputs one after another:
 
 A cell set is stored only when an output's cells differ from those of the output
 before; objects that keep their shape (DEM elements, rods, mooring lines) have
-one. The growing arrays are sharded: shards of 1,048,576 rows, inner chunks of
-65,536 rows, codecs as for fields. Writers keep rows and write them in large
-pieces; `time` is extended last.
+one. The growing arrays are sharded: shards of 16 inner chunks, inner chunks of
+65,536 rows (shards of 1,048,576 rows), codecs as for fields. A writer may use
+smaller inner chunks for a small set written often; readers take the shard and
+inner chunk shapes from each array's `zarr.json`. Writers keep rows and write them
+in large pieces; `time` is extended last.
 
 REEF3D writes particle sets itself with `P 18` (rank 0, `lagoon_particles`):
 NHFLOW's particles (`nhflow_particles`), DEM elements (`dem_dem`), FNPF's ice
 floes (`fnpf_ice`), the nets of CFD and NHFLOW (`cfd_net`, `nhflow_net`), the
 mooring lines (`cfd_mooring`, `nhflow_mooring`, `fnpf_mooring`) and CORAL's
 mooring lines (`coral_mooring`). It writes every output at once, the inner chunk
-being filled again with each output, so a store can be read during a run;
+being filled again with each output, so a store can be read during a run. The ice
+floes use inner chunks sized to the set (1,024 to 65,536 rows, about 16 outputs
+each, from the first output), as re-encoding a padded 65,536-row chunk with every
+output costs milliseconds however few the floes;
 `P 18 1` leaves out their VTP and .vtk files.
 
 A net set (role `net`) holds the bar nets (`X 320`) of a run: the knots of every
