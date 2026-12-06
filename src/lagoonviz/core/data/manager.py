@@ -131,6 +131,13 @@ def _within(mesh: SurfaceMesh, variable: str, low: float, high: float) -> Surfac
 #: dataset roles of solids a volume is cut by ("Without solids"; floating bodies by
 #: their items)
 SOLID_ROLES = ("solid", "forcing")
+#: what a 2D case's *2D width* does: as wide as the 3D cases open beside it, its own
+#: (a strip one cell wide), or a y range given
+WIDTH_2D = ("as the 3D cases", "own", "given")
+#: datasets a 2D case does not stretch across y: its own geometry, with its own extent
+UNWIDENED_ROLES = frozenset(
+    {"solid", "topo", "forcing", "porous", "geodat", "rocks", "boats", "marina"}
+)
 #: variables that are heights (a hinged colour map meets at the still water level)
 HEIGHT_VARIABLES = frozenset({"elevation", "z", "bed", "topo", "bedlevel", "zb"})
 #: variables that are depths below the still water level (positive in water)
@@ -382,6 +389,10 @@ class FrameKey:
     clip: tuple = ()
     #: the case's calculated fields the item needs (calculator.Field), in order
     fields: tuple = ()
+    #: a 2D case shown as wide as the 3D cases beside it: () no, (low, high, to_low,
+    #: to_high[, x_from, x_to]) its y range stretched to the wider one, and left out
+    #: over the 3D cases' x range (x_from - x_to) when given
+    widen: tuple = ()
 
 
 def _kind_of(key) -> tuple:
@@ -505,6 +516,8 @@ class DataManager:
         self._cases: dict[str, Case] = {}
         #: the domain's y range of each case item (for *Mirror in y*)
         self._y_spans: dict[str, tuple[float, float]] = {}
+        #: whether a case is 2D, by case item
+        self._two_d: dict[str, bool] = {}
         self._errors: dict[str, str] = {}
         #: why an item is not shown, by item (the 3D view's; its Properties say it)
         self.problems: dict[str, str] = {}
@@ -571,6 +584,7 @@ class DataManager:
         self._still_water.clear()
         self._wet.clear()
         self._y_spans.clear()
+        self._two_d.clear()
         self._logged = None
         self.__dict__.pop("_volume_boxes", None)  # (a new run: another domain)
         with self._samples_lock:
@@ -1180,6 +1194,7 @@ class DataManager:
             mirror,
             clip,
             tuple(fields),
+            self.widening(item_id) or (),
         )
 
     def calculated(self, item_id: str) -> list:
@@ -1276,6 +1291,105 @@ class DataManager:
         from lagoonviz.core.data.reef3d import _interface_cells
 
         return _interface_cells(dataset.folder) * height
+
+    def widening(self, item_id: str) -> tuple[float, ...] | None:
+        """How an item of a 2D case is stretched across y (its case's *2D width*):
+        (its y range, the wider one), or None. Not the case's own geometry (solids,
+        geo.dat, porous structures, rocks), which has its own extent."""
+        case_item = self.case_item(item_id)
+        if case_item is None:
+            return None
+        dataset = self.dataset(item_id)
+        if dataset is None or getattr(dataset, "role", "") in UNWIDENED_ROLES:
+            return None
+        return self.case_widening(case_item.id)
+
+    def case_widening(self, case_id: str) -> tuple[float, ...] | None:
+        """A 2D case's y range and the one it is shown across (*2D width*: as wide as
+        the 3D cases open beside it, as a coupled FNPF-CFD run's CFD; or a range
+        given), and with *Not under 3D cases* the x range left out (where the 3D
+        cases are: the FNPF of a coupled run under its CFD); None: not 2D, own width,
+        nothing wider."""
+        if case_id not in self.scene:
+            return None
+        props = self.scene.get(case_id).properties
+        mode = str(props.get("width_2d", WIDTH_2D[0]))
+        if mode == WIDTH_2D[1] or not self.two_d_case(case_id):
+            return None
+        own = self._y_span(case_id)
+        if own is None:
+            return None
+        if mode == WIDTH_2D[2]:
+            target = (float(props.get("width_2d_from", 0.0)), float(props.get("width_2d_to", 0.0)))
+        else:
+            others = [
+                other.id
+                for other in self.scene
+                if other.kind == "case" and other.id != case_id and not self.two_d_case(other.id)
+            ]
+            spans = [span for span in (self._y_span(o) for o in others) if span is not None]
+            if not spans:
+                return None
+            target = (min(a for a, _ in spans), max(b for _, b in spans))
+        if target[1] - target[0] <= own[1] - own[0]:
+            return None
+        found = (float(own[0]), float(own[1]), float(target[0]), float(target[1]))
+        if mode == WIDTH_2D[0] and props.get("width_2d_gap", True):
+            lengths = [x for x in (self._x_span(o) for o in others) if x is not None]
+            if lengths:
+                found += (min(a for a, _ in lengths), max(b for _, b in lengths))
+        return found
+
+    def _x_span(self, case_id: str) -> tuple[float, float] | None:
+        """A case's x range: control.txt's B 10, else its results'."""
+        case = self._cases.get(self._case_key(case_id)) if case_id in self.scene else None
+        if case is None:
+            return None
+        from lagoonviz.core.data.divemesh import read_commands
+
+        control = Path(case.path) / "control.txt"
+        domain = read_commands(control)[0] if control.is_file() else None
+        if domain is not None and domain[1] > domain[0]:
+            return float(domain[0]), float(domain[1])
+        return _results_span(case, 0)
+
+    def two_d_case(self, case_id: str) -> bool:
+        """Whether a case is 2D (one cell across y: control.txt's B 2 ... 1 ...; without
+        it, results a strip far narrower than long)."""
+        found = self._two_d.get(case_id)
+        if found is not None:
+            return found
+        found = False
+        try:
+            setup = self.case_setup(case_id)
+        except (OSError, ValueError, KeyError):
+            setup = None
+        if setup is not None and setup.cells is not None:
+            found = bool(setup.two_d)
+        else:
+            case = self._cases.get(self._case_key(case_id)) if case_id in self.scene else None
+            if case is not None:
+                x, y = _results_span(case, 0), _results_span(case, 1)
+                found = bool(x and y and (y[1] - y[0]) < 0.02 * (x[1] - x[0]))
+        self._two_d[case_id] = found
+        return found
+
+    def in_case_frame(self, item_id: str, mesh: SurfaceMesh) -> SurfaceMesh:
+        """A frame read straight from the dataset placed as the item shows it: a 2D
+        case widened (*2D width*), with its mirror image (*Mirror in y*)."""
+        widen = self.widening(item_id)
+        if widen is not None:
+            from lagoonviz.core.data.mesh import widened_y, without_x_range
+
+            mesh = widened_y(mesh, *widen[:4])
+            if len(widen) > 4:
+                mesh = without_x_range(mesh, *widen[4:6])
+        plane = self.mirror_plane(item_id)
+        if plane is not None:
+            from lagoonviz.core.data.mesh import mirrored_y
+
+            mesh = mirrored_y(mesh, plane)
+        return mesh
 
     def mirror_plane(self, item_id: str) -> float | None:
         """The plane y = value its case is mirrored about (the case's *Mirror in y*:
@@ -1408,8 +1522,20 @@ class DataManager:
     def _load_key(self, key: FrameKey) -> SurfaceMesh:
         # read as it is (not kept: what is made of it is), without the solids in it
         # (in the model's place, before a mirror image), then with its image
-        plain = replace(key, mirror=(), clip=())
+        plain = replace(key, mirror=(), clip=(), widen=())
+        if key.widen and key.extra and key.extra[0] == "slice" and int(key.extra[1]) == 1:
+            # a cut across y of a widened 2D case: where it lies in the case's own y
+            low, high, to_low, to_high = key.widen
+            at = low + (float(key.extra[2]) - to_low) * (high - low) / (to_high - to_low)
+            at = min(max(at, low + 0.25 * (high - low)), high - 0.25 * (high - low))
+            plain = replace(plain, extra=(*key.extra[:2], at, *key.extra[3:]))
         mesh = (self.cache.get(plain) if plain != key else None) or self._read_key(plain)
+        if key.widen:
+            from lagoonviz.core.data.mesh import widened_y, without_x_range
+
+            mesh = widened_y(mesh, *key.widen[:4])
+            if len(key.widen) > 4:  # the 3D cases' part: theirs shows there
+                mesh = without_x_range(mesh, *key.widen[4:6])
         if key.fields:  # the case's calculated fields the item shows
             mesh = replace(
                 mesh, point_data=add_fields(mesh.point_data, list(key.fields), self._constants(key))
@@ -1794,6 +1920,12 @@ class DataManager:
         if exaggeration != 1.0:
             level = self.case_water_level(item_id)
             low[2], high[2] = (level + exaggeration * (z - level) for z in (low[2], high[2]))
+        widen = self.widening(item_id)
+        if widen is not None:  # a 2D case as wide as the 3D cases
+            low[1], high[1] = (
+                widen[2] + (y - widen[0]) * (widen[3] - widen[2]) / (widen[1] - widen[0])
+                for y in (low[1], high[1])
+            )
         plane = self.mirror_plane(item_id)
         if plane is not None:  # with the mirror image: the box of both
             images = (2.0 * plane - low[1], 2.0 * plane - high[1])
@@ -3163,6 +3295,11 @@ def _results_extent(case: Case) -> tuple[np.ndarray, np.ndarray] | None:
 def _results_y_span(case: Case) -> tuple[float, float] | None:
     """The y range of the shown results (free surface, bed, volume, AMR): of their
     first output, else their last (a store's first output may be gone)."""
+    return _results_span(case, 1)
+
+
+def _results_span(case: Case, axis: int) -> tuple[float, float] | None:
+    """The range along an axis of the shown results (see :func:`_results_y_span`)."""
     lows, highs = [], []
     for role, dataset in case.main_datasets().items():
         if role not in ("free_surface", "bed", "volume", "amr"):
@@ -3175,9 +3312,9 @@ def _results_y_span(case: Case) -> tuple[float, float] | None:
                     low, high = dataset.read(index, []).bounds()
                 except (OSError, ValueError, KeyError, IndexError, AttributeError):
                     continue
-            if np.isfinite(low[1]) and np.isfinite(high[1]) and high[1] > low[1]:
-                lows.append(float(low[1]))
-                highs.append(float(high[1]))
+            if np.isfinite(low[axis]) and np.isfinite(high[axis]) and high[axis] > low[axis]:
+                lows.append(float(low[axis]))
+                highs.append(float(high[axis]))
                 break
     return (min(lows), max(highs)) if lows else None
 

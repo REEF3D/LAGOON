@@ -1671,12 +1671,8 @@ class WhiteWater:
                 return None, None
         else:
             wanted = [n for n in ("velocity", "breaking", "WL", "depth") if n in dataset.components]
-            raw = dataset.read(index, wanted)
-            plane = data.mirror_plane(self.item)
-            if plane is not None:  # the case shown with its mirror image
-                from lagoonviz.core.data.mesh import mirrored_y
-
-                raw = mirrored_y(raw, plane)
+            # placed as shown: a 2D case widened, the case with its mirror image
+            raw = data.in_case_frame(self.item, dataset.read(index, wanted))
         points = data.placed(self.item, raw.points)  # exaggerated as drawn
         velocity = raw.point_data["velocity"]
         grid = None

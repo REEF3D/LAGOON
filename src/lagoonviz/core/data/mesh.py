@@ -104,6 +104,46 @@ PSEUDO_XZ = frozenset({"vorticity x", "vorticity z", "omega_x", "omega_z"})
 PSEUDO_VECTORS = frozenset({"vorticity"})
 
 
+def widened_y(mesh: SurfaceMesh, low: float, high: float, to_low: float, to_high: float):
+    """A 2D case's output (a strip one cell wide in y, the same at every y) stretched
+    across y from ``low`` - ``high`` to ``to_low`` - ``to_high`` (a coupled 3D case's
+    width). Normals follow the stretch (those of a surface the same along y stay)."""
+    if high <= low or to_high <= to_low:
+        return mesh
+    scale = (to_high - to_low) / (high - low)
+    points = np.array(mesh.points, dtype=np.float32, copy=True)
+    points[:, 1] = to_low + (points[:, 1].astype(np.float64) - low) * scale
+    normals = None
+    if mesh.normals is not None:
+        normals = np.array(mesh.normals, dtype=np.float32, copy=True)
+        normals[:, 1] /= scale
+        size = np.linalg.norm(normals, axis=1)
+        normals /= np.where(size > 0, size, 1.0)[:, None]
+    return replace(mesh, points=points, normals=normals)
+
+
+def without_x_range(mesh: SurfaceMesh, low: float, high: float) -> SurfaceMesh:
+    """The mesh without its triangles (and lines) whose middle lies between x = low
+    and x = high: a widened 2D case where the 3D cases beside it show theirs."""
+    if high <= low:
+        return mesh
+    x = np.asarray(mesh.points[:, 0], np.float64)
+
+    def outside(cells):
+        if cells is None or not len(cells):
+            return cells
+        cells = np.asarray(cells)
+        middle = x[cells.astype(np.int64)].mean(axis=1)
+        return cells[(middle < low) | (middle > high)]
+
+    return replace(
+        mesh,
+        triangles=np.ascontiguousarray(outside(mesh.triangles)),
+        segments=outside(mesh.segments),
+        outlines=outside(mesh.outlines),
+    )
+
+
 def mirrored_y(mesh: SurfaceMesh, plane: float) -> SurfaceMesh:
     """The mesh and its mirror image about the plane y = ``plane`` (a run of half a
     symmetric domain shown whole): the image's triangles wound the other way (its

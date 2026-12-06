@@ -2,7 +2,13 @@
 
 import numpy as np
 
-from lagoonviz.core.data.reef3d import BoatsDataset, MarinaDataset, RocksDataset, open_case, rocks_mesh
+from lagoonviz.core.data.reef3d import (
+    BoatsDataset,
+    MarinaDataset,
+    RocksDataset,
+    open_case,
+    rocks_mesh,
+)
 
 CUBE = np.array([[x, y, z] for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (-0.5, 0.5)], float)
 

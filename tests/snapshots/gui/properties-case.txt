@@ -10,5 +10,9 @@ QWidget
       number 1 in [0.1, 100] decimals 3
       button 'Sync' [x] tip='On: one vertical scale for the whole case (every item follows this slider). Off: each item has its own.'
   Mirror in y: choice 'off' of ['off', 'lower side', 'upper side']
+  2D width: choice 'as the 3D cases' of ['as the 3D cases', 'own', 'given']
+  2D not under 3D: checkbox '' on
+  2D y from: number 0 in [-1e+09, 1e+09] decimals 3
+  2D y to: number 0 in [-1e+09, 1e+09] decimals 3
   Calculated fields: text ''
   label 'NHFLOW bed: 3 frames / NHFLOW free surface: 3 frames / NHFLOW volume: 3 frames' (disabled)

@@ -175,6 +175,19 @@ and the y components of vectors (`velocity.y`) change sign, vorticity's x and z
 components too (a pseudo-vector); probes read the image as well, and white water
 in path traced films covers it. The case set-up and the grid stay as computed.
 
+## 2D width
+
+A 2D case (one cell across y: control.txt's `B 2 nx 1 nz`) writes its output as a
+strip one cell wide. Opened beside 3D cases, as the FNPF and the CFD of a
+runtime-coupled FNPF-CFD run (two cases, the folders `fnpf/` and `cfd/`), the
+case's *2D width* (*as the 3D cases*, the default) shows it as wide as they are:
+its free surface, bed, volume and slices stretched across their y range (exact, as
+the 2D solution is the same at every y), and with *2D not under 3D* (on) left out
+over their x range, so the CFD shows there and the two do not lie on each other.
+*own* shows the strip as written, *given* stretches it from *2D y from* to *2D y
+to*. Its solids, geo.dat and porous structures keep their own extent; the case
+set-up stays as computed.
+
 ## Calculated fields
 
 The case's *Calculated fields* make new variables of the ones REEF3D wrote, as

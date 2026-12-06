@@ -365,6 +365,24 @@ KINDS: dict[str, KindSpec] = {
                 "case with its mirror image about the domain's lower or upper side in y "
                 "(v and the y components of vectors turned)",
             ),
+            "width_2d": PropertySpec(
+                "as the 3D cases",
+                "2D width",
+                choices=("as the 3D cases", "own", "given"),
+                tip="A 2D case (one cell across y: FNPF coupled to a 3D CFD) shown as wide "
+                "as the 3D cases open beside it, its output the same at every y; own: the "
+                "strip one cell wide it is; given: from 2D y from to 2D y to. Its solids, "
+                "geo.dat, porous structures, rocks, boats and marina keep their own extent",
+            ),
+            "width_2d_gap": PropertySpec(
+                True,
+                "2D not under 3D",
+                tip="2D width as the 3D cases: the 2D case left out over the 3D cases' x "
+                "range (a coupled run's FNPF where its CFD is), so that the two do not "
+                "lie on each other",
+            ),
+            "width_2d_from": PropertySpec(0.0, "2D y from", tip="2D width given: from y [m]"),
+            "width_2d_to": PropertySpec(0.0, "2D y to", tip="2D width given: to y [m]"),
             "calculated": PropertySpec(
                 "",
                 "Calculated fields",
