@@ -75,15 +75,15 @@ def test_full_screen_keys(window):
 
 
 def test_defaults_of_a_new_case(window, reef3d_run):
-    """Free surface in the REEF3D colours by eta with dry land hidden; plain sand bed
-    with wet land shown; one vertical scale for the whole case."""
+    """Free surface in the REEF3D colours by eta with dry land hidden; the bed by its
+    depth in seabed colours, wet land shown; one vertical scale for the whole case."""
     window.open_case(reef3d_run)
     scene = window.session.scene
     surface = scene.get("free_surface-1").properties
     assert (surface["variable"], surface["colormap"]) == ("eta", "reef3d")
     assert surface["auto_range"] is True and surface["hide_dry"] is True
     bed = next(i for i in scene if i.kind == "bathymetry").properties
-    assert (bed["variable"], bed["colormap"], bed["hide_wet"]) == ("none", "sand", False)
+    assert (bed["variable"], bed["colormap"], bed["hide_wet"]) == ("depth", "seabed", False)
     case = scene.get("case-1").properties
     assert case["sync_exaggeration"] is True and case["exaggeration"] == 1.0
 

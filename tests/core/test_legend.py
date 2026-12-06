@@ -24,6 +24,8 @@ def session(tmp_path):
     run = make_run(tmp_path / "run", frames=4, print_interval=0.5, series=True, profiles=True)
     s = Session()
     s.open_case(run)
+    bed = next(i.id for i in s.scene if i.kind == "bathymetry")
+    s.set_property(bed, "variable", "none")  # one coloured item: the free surface
     show_plots(s)
     s.set_time(1.0)
     return s

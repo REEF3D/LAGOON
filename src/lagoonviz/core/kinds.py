@@ -447,7 +447,7 @@ KINDS: dict[str, KindSpec] = {
         "Bed",
         {
             **_data_source("bed"),
-            **_colouring("none", "seabed"),
+            **_colouring("depth", "seabed"),
             **_grid_lines("of the bed"),
             **_contours(),
             **_vectors(),

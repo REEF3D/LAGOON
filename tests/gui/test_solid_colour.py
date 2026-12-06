@@ -74,8 +74,10 @@ def test_the_properties_panel(qtbot, session):
     assert box.itemText(box.findData("none")) == "Solid colour"
     button = panel.editors["solid_color"]
     assert isinstance(button, ColourButton) and button.text().startswith("automatic")
+    # coloured by a variable (a bed opens by its depth): no Colour row
+    assert box.currentData() == "depth" and not panel._form.isRowVisible(button)
+    box.setCurrentIndex(box.findData("none"))
     assert panel._form.isRowVisible(button)
-    # coloured by a variable: no Colour row
     box.setCurrentIndex(box.findData("elevation"))
     assert not panel._form.isRowVisible(button)
     # a swatch chosen from the menu: Solid colour, the row back, the colour shown

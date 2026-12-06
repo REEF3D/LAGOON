@@ -131,6 +131,8 @@ def _within(mesh: SurfaceMesh, variable: str, low: float, high: float) -> Surfac
 #: dataset roles of solids a volume is cut by ("Without solids"; floating bodies by
 #: their items)
 SOLID_ROLES = ("solid", "forcing")
+#: a bed's arrays: made (still water depth, height) when its output has none
+BED_ARRAYS = frozenset({"depth", "elevation"})
 #: what a 2D case's *2D width* does: as wide as the 3D cases open beside it, its own
 #: (a strip one cell wide), or a y range given
 WIDTH_2D = ("as the 3D cases", "own", "given")
@@ -177,6 +179,9 @@ class DisplaySurface:
     #: drawn in a solid colour chosen for it (not its automatic one): the looks keep
     #: it (no look colour, no dressed terrain for a bed)
     solid: bool = False
+    #: coloured as its kind is by default (a bed: by depth in "seabed"): the looks of
+    #: films may dress it their way (a bed as land and rock)
+    default_colours: bool = False
     #: (k, 2) uint32 line segments for line items (mooring lines)
     segments: np.ndarray | None = None
     line_width: float = 3.0
@@ -389,6 +394,9 @@ class FrameKey:
     clip: tuple = ()
     #: the case's calculated fields the item needs (calculator.Field), in order
     fields: tuple = ()
+    #: a bed without depth or elevation of its own (SFLOW, CFD's bed from the
+    #: volume, DIVEMesh's): the still water level they are made with (None: not)
+    bed_level: float | None = None
     #: a 2D case shown as wide as the 3D cases beside it: () no, (low, high, to_low,
     #: to_high[, x_from, x_to]) its y range stretched to the wider one, and left out
     #: over the 3D cases' x range (x_from - x_to) when given
@@ -864,7 +872,10 @@ class DataManager:
         if dataset is None:
             return ["none"]
         fields = usable(self.calculated(item_id), dataset.components)
-        return ["none", *dataset.variables(), *variable_names(fields)]
+        own = list(dataset.variables())
+        if self.scene.get(item_id).kind == "bathymetry":  # made where the output has none
+            own += [name for name in sorted(BED_ARRAYS) if name not in own]
+        return ["none", *own, *variable_names(fields)]
 
     def choices(self, item_id: str, provider: str) -> list[str]:
         if provider == "variables":
@@ -1194,6 +1205,7 @@ class DataManager:
             mirror,
             clip,
             tuple(fields),
+            self._made_bed_level(item, dataset),
             self.widening(item_id) or (),
         )
 
@@ -1209,6 +1221,33 @@ class DataManager:
         if found is None:
             found = cache[text] = parse_quietly(text)
         return found
+
+    def _made_bed_level(self, item: SceneItem, dataset) -> float | None:
+        """For a bed item whose output has no depth or elevation of its own (SFLOW's
+        bed, CFD's bed from the volume, DIVEMesh's): the still water level its depth
+        is made with; None for the others."""
+        if item.kind != "bathymetry" or not BED_ARRAYS - set(dataset.components):
+            return None
+        return self.bed_water_level(item.id)
+
+    def bed_water_level(self, item_id: str) -> float:
+        """The still water level a bed's depth is measured from: the run's (z - eta,
+        z + depth of its outputs), else ctrl.txt's (F 60) - a CFD run's outputs have
+        neither eta nor depth."""
+        case = self.case(item_id)
+        known = case is not None and any(
+            d.role in ("free_surface", "amr", "bed") and {"eta", "depth"} & set(d.components)
+            for d in case.datasets.values()
+        )
+        if known:
+            return self.case_water_level(item_id)
+        try:
+            setup = self.case_setup(item_id)
+        except (OSError, ValueError, KeyError):
+            setup = None
+        if setup is not None and setup.water_level is not None:
+            return float(setup.water_level)
+        return self.case_water_level(item_id)
 
     def _constants(self, key: FrameKey) -> dict:
         """The constants of a frame key's case for its calculated fields (ctrl.txt's)."""
@@ -1522,7 +1561,7 @@ class DataManager:
     def _load_key(self, key: FrameKey) -> SurfaceMesh:
         # read as it is (not kept: what is made of it is), without the solids in it
         # (in the model's place, before a mirror image), then with its image
-        plain = replace(key, mirror=(), clip=(), widen=())
+        plain = replace(key, mirror=(), clip=(), widen=(), bed_level=None)
         if key.widen and key.extra and key.extra[0] == "slice" and int(key.extra[1]) == 1:
             # a cut across y of a widened 2D case: where it lies in the case's own y
             low, high, to_low, to_high = key.widen
@@ -1530,6 +1569,8 @@ class DataManager:
             at = min(max(at, low + 0.25 * (high - low)), high - 0.25 * (high - low))
             plain = replace(plain, extra=(*key.extra[:2], at, *key.extra[3:]))
         mesh = (self.cache.get(plain) if plain != key else None) or self._read_key(plain)
+        if key.bed_level is not None:  # a bed's depth and elevation made
+            mesh = _with_bed_arrays(mesh, key.bed_level)
         if key.widen:
             from lagoonviz.core.data.mesh import widened_y, without_x_range
 
@@ -2410,6 +2451,7 @@ class DataManager:
             frame=index if index is not None else 0,
             color=self._plain_color(item),
             solid=values is None and bool(props.get("solid_color", "")),
+            default_colours=_default_colours(item),
             segments=mesh.segments,
             line_width=float(props.get("line_width", 3.0)),
             point_size=float(props.get("point_size", 4.0)) if point_kind else None,
@@ -3290,6 +3332,28 @@ def _results_extent(case: Case) -> tuple[np.ndarray, np.ndarray] | None:
         high = high.copy()
         high[2] = low[2] + 1e-3 * max(high[0] - low[0], high[1] - low[1])
     return low, high
+
+
+def _default_colours(item: SceneItem) -> bool:
+    """Whether an item is coloured as its kind is by default (variable and colour
+    map, no solid colour of its own)."""
+    specs = kind_spec(item.kind).properties
+    props = item.properties
+    if "variable" not in specs or props.get("solid_color"):
+        return False
+    return props.get("variable") == specs["variable"].default and props.get("colormap") == getattr(
+        specs.get("colormap"), "default", None
+    )
+
+
+def _with_bed_arrays(mesh: SurfaceMesh, level: float) -> SurfaceMesh:
+    """A bed with its still water depth (level - z) and elevation (z) where its output
+    has none."""
+    z = np.asarray(mesh.points[:, 2], np.float32)
+    data = dict(mesh.point_data)
+    data.setdefault("elevation", z.copy())
+    data.setdefault("depth", (np.float32(level) - z).astype(np.float32))
+    return replace(mesh, point_data=data)
 
 
 def _results_y_span(case: Case) -> tuple[float, float] | None:

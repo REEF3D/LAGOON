@@ -265,14 +265,16 @@ class Dataset:
     def default_variable(self) -> str:
         preferred = {
             "free_surface": ("eta", "elevation", "WL"),
-            "bed": (),  # plain sand; elevation and sediment fields stay one click away
+            "bed": (),  # by depth (made where the output has none): blues and sand
             "volume": ("velocity", "pressure", "elevation"),
             "particles": ("velocity", "age"),
             "cpm_bed": ("bed_change",),
             "seastate": ("Hs",),
         }.get(self.role, ())
-        if self.role in ("bed", "body", "structure", "dem", "ice", "rods", "membrane"):
-            return "none"  # drawn in their material colour, like sand or steel
+        if self.role in ("bed", "topo"):
+            return "depth"  # a chart's colours ("seabed"); made where the output has none
+        if self.role in ("body", "structure", "dem", "ice", "rods", "membrane"):
+            return "none"  # drawn in their material colour, like steel
         for name in preferred:
             if name in self.components:
                 return name

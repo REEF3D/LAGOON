@@ -60,8 +60,8 @@ above the view counts its tiles while they come.
   and, under water, fog. Open ocean, Wave flume and Diorama show what Blender
   renders: ÆgirFrames' sky picture around the model (lighting it and reflected by
   the water, its sun where the look's sun is) and structures in ÆgirFrames' red
-  (in their default colour); the bed stays LAGOON's light sand (path traced: dark
-  rock). Diorama classic keeps the earlier Diorama: a blue backdrop. See
+  (in their default colour); the bed keeps its colours (path traced, a bed in its
+  default colours, by depth in `seabed`: dark rock, or land by height). Diorama classic keeps the earlier Diorama: a blue backdrop. See
   [Cinematic looks and path tracing](cinematic.md).
 
 ## The sun

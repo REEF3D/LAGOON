@@ -54,7 +54,7 @@ def test_wave_profile_figure(session, tmp_path):
 
 def test_view_figure_with_colour_bars_and_axes(session, tmp_path):
     bars = colour_bars(session)
-    assert bars and bars[0].label.endswith("eta")
+    assert bars and any(bar.label.endswith("eta") for bar in bars)
     image = np.full((90, 160, 4), 200, np.uint8)
     spec = FigureSpec(width_mm=90, dpi=200)
     figure = view_figure(session, spec, image=image, extent=(0.0, 8.0, 0.0, 4.0))

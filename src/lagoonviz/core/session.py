@@ -161,6 +161,8 @@ class Session:
             ):
                 props["dataset"] = dataset.key  # (solids: a structure; DIVEMesh's bed: a bed)
             variable = dataset.default_variable()
+            if kind == "bathymetry" and variable == "none":
+                variable = "depth"  # a bed by its depth, of every solver (made if not there)
             if variable != KINDS[kind].properties["variable"].default:
                 props["variable"] = variable
             if dataset.solver == "SEASTATE":  # Hs on Turbo, arrows where the waves go

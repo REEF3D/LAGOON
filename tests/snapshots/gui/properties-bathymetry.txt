@@ -5,15 +5,15 @@ QWidget
   Visible: checkbox '' on
   Case: choice 'run [case-1]' of ['first case', 'run [case-1]']
   Dataset: choice 'automatic (NHFLOW bed)' of ['automatic (NHFLOW bed)', 'NHFLOW bed [nhflow_bed]', 'NHFLOW free surface [nhflow_free_surface]', 'NHFLOW volume [nhflow_volume]']
-  Colour by: choice 'Solid colour' of ['Solid colour', 'elevation', 'depth']
-  Colour: button 'automatic (#c4ae86)' tip="The solid colour (Colour by: Solid colour); automatic: the material's or the kind's own (a bed sand, the water blue)"
+  Colour by: choice 'depth' of ['Solid colour', 'elevation', 'depth']
+  Colour: button 'automatic (#c4ae86)' tip="The solid colour (Colour by: Solid colour); automatic: the material's or the kind's own (a bed sand, the water blue)" (hidden)
   Colour map: choice 'seabed' of ['reef3d', 'ocean', 'tension', 'lagoon_blue', 'balance', 'viridis', 'rainbow', 'sand', 'seabed', 'greys', 'white']
-  Automatic range: checkbox '' on (disabled)
-  Range from: choice '1st - 99th percentile' of ['1st - 99th percentile', 'lowest to highest'] (disabled)
-  Range min: number 0 in [-1e+30, 1e+30] decimals 30 (disabled)
-  Range max: number 1 in [-1e+30, 1e+30] decimals 30 (disabled)
-  button 'Fit range to this frame' tip='Fix the colour range to the values of the current frame (Ctrl+F)' (disabled)
-  Range [%]: number 100 in [1, 500] decimals 3 (disabled)
+  Automatic range: checkbox '' on
+  Range from: choice '1st - 99th percentile' of ['1st - 99th percentile', 'lowest to highest']
+  Range min: number 1.2 in [-1e+30, 1e+30] decimals 30
+  Range max: number 2 in [-1e+30, 1e+30] decimals 30
+  button 'Fit range to this frame' tip='Fix the colour range to the values of the current frame (Ctrl+F)'
+  Range [%]: number 100 in [1, 500] decimals 3
   Opacity: number 1 in [0, 1] decimals 3
   Colour bar: checkbox '' on
   Bar title: text ''

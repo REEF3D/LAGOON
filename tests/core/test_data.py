@@ -231,7 +231,7 @@ def test_session_open_case_items_and_replay(reef3d_run):
     kinds = [item.kind for item in s.scene]
     assert kinds == ["case", "bathymetry", "free_surface", "volume"]
     assert s.scene.get("free_surface-1").properties["case"] == case_id
-    assert s.scene.get("bathymetry-1").properties["variable"] == "none"  # plain sand
+    assert s.scene.get("bathymetry-1").properties["variable"] == "depth"  # seabed colours
     assert not s.scene.get("volume-1").visible  # there, switched off
     assert s.stack.undo_label == "Open run"
     s.undo()
@@ -671,7 +671,8 @@ def test_colour_map_and_colour_by_are_independent(reef3d_run):
     s = Session()
     s.open_case(reef3d_run)
     bed = next(i.id for i in s.scene if i.kind == "bathymetry")
-    assert s.scene.get(bed).properties["variable"] == "none"  # plain sand at first
+    assert s.scene.get(bed).properties["variable"] == "depth"  # by depth at first
+    s.set_property(bed, "variable", "none")
     s.set_property(bed, "colormap", "rainbow")
     props = s.scene.get(bed).properties
     assert (props["colormap"], props["variable"]) == ("rainbow", "none")
@@ -814,6 +815,7 @@ def test_plain_colour_follows_the_colour_map(reef3d_run):
     s = Session()
     s.open_case(reef3d_run)
     bed = next(i.id for i in s.scene if i.kind == "bathymetry")
+    s.set_property(bed, "variable", "none")  # (a solid colour: automatic)
     mesh = s.data.load(bed)
     assert s.data.display(bed, mesh).color == "#c4ae86"  # sand, as before
     for colormap, color in (("white", "#ffffff"), ("greys", "#9a9a9a")):

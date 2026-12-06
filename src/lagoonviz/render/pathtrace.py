@@ -966,6 +966,8 @@ class _Collector:
         if not shown.visible or shown.opacity <= 0:
             return
         values = shown.values
+        if self.preset is not None and kind == "bathymetry" and shown.default_colours:
+            values = None  # a bed in its default chart colours: the look dresses it
         rgb = None
         if values is not None:
             rgb = linear(

@@ -236,7 +236,7 @@ def test_another_dataset_keeps_what_the_item_is_coloured_by_valid(tmp_path):
     assert free.properties["iso_by"] == "phi"
     session.set_property(free.id, "dataset", "cfd_volume_bed")
     props = session.scene.get(free.id).properties
-    assert props["iso_by"] == "elevation" and props["variable"] in ("none", "elevation")
+    assert props["iso_by"] == "elevation" and props["variable"] in ("none", "elevation", "depth")
     _draw(session, free.id)
     session.stack.undo()
     props = session.scene.get(free.id).properties

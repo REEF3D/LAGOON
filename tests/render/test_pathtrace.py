@@ -1303,3 +1303,19 @@ def test_a_solid_colour_is_kept_by_the_looks(reef3d_run, tmp_path):
     bed = scene["materials"][by_name[bed_id][1]["material"]]
     assert bed.get("terrain") is None
     assert bed["color"] == pytest.approx(linear_hex("#6e6250"))
+
+
+def test_a_bed_in_its_default_colours_is_dressed(reef3d_run, tmp_path):
+    """A bed as it opens (by depth, "seabed": a chart's colours) is dressed by a
+    film's look as before (land and rock); coloured by a choice of its own, it keeps
+    its colours."""
+    session = Session()
+    session.open_case(reef3d_run)
+    bed_id = next(i.id for i in session.scene if i.kind == "bathymetry")
+    assert session.scene.get(bed_id).properties["variable"] == "depth"
+    scene, _, by_name = _export(session, tmp_path / "a", "open_ocean")
+    assert by_name[bed_id][1].get("colors") is not True
+    assert scene["materials"][by_name[bed_id][1]["material"]].get("terrain") is not None
+    session.set_property(bed_id, "colormap", "ocean")
+    scene, _, by_name = _export(session, tmp_path / "b", "open_ocean")
+    assert scene["materials"][by_name[bed_id][1]["material"]].get("terrain") is None

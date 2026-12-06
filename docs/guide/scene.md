@@ -26,7 +26,7 @@ otherwise.
 | Background map | a map or satellite image round a georeferenced case, under the set-up and the results ([Maps](maps.md#background-maps)) |
 | Free surface | the water surface, coloured by a variable or plain |
 | Free Surface AMR | the free surface of an adaptive-mesh run, finer patches over coarser ones, with the patch outlines; *AMR patches* off shows the base grid (level 0) alone, *Grid lines* draws the cells of every level |
-| Bed | the bathymetry (sand coloured by default); of a CFD run, which writes none, the floor of its volume (or the zero level of `topo`) |
+| Bed | the bathymetry, coloured by its still water depth in `seabed` (blues under water, sand above), of every solver: where the output has no depth (SFLOW, CFD, DIVEMesh's bed) LAGOON makes it from the still water level; of a CFD run, which writes none, the floor of its volume (or the zero level of `topo`) |
 | Statistics | a map of an output over a time window: max, min, mean, time of the maximum, Hs, arrival and duration of the water, maximum inundation ([Statistics over time](#statistics-over-time)) |
 | Volume | the outside of the volume output; *Outline* draws the edges of its box (dark or white), also while the volume is switched off (then nothing of it is read); *Outside* off draws the outline alone |
 | Slice | the volume cut by an x, y or z plane |
@@ -60,7 +60,7 @@ Surfaces, slices and objects share these properties:
 - **Colour map**: `reef3d`, `ocean`, `tension`, `lagoon_blue`, `balance`,
   `viridis`, `rainbow` (Google's Turbo), `sand`, `seabed`, `greys`, `white`. The free
   surface, volume, slices, iso-surfaces, iso-volumes and streamlines start with
-  `reef3d`; the bed and geo.dat's points with `seabed`, a chart's colours: blues
+  `reef3d`; the bed (coloured by its depth) and geo.dat's points with `seabed`, a chart's colours: blues
   below the still water level (the deep water darkest), sand above it (the shore
   lightest). Its two halves meet at the still water level wherever that lies in
   the range (the run's, or ctrl.txt's F 60 before a run), also on the colour bar;

@@ -3,6 +3,7 @@
 yellow and orange wider)."""
 
 import numpy as np
+import pytest
 
 from lagoonviz.core.colormaps import lut
 
@@ -66,7 +67,7 @@ def test_the_bed_in_seabed_colours(tmp_path):
     s = Session()
     s.open_case(make_run(tmp_path / "run", frames=2, volume=False))
     bed = next(i for i in s.scene if i.kind == "bathymetry")
-    assert bed.properties["colormap"] == "seabed" and bed.properties["variable"] == "none"
+    assert bed.properties["colormap"] == "seabed" and bed.properties["variable"] == "depth"
     s.set_property(bed.id, "variable", "elevation")
     mesh = s.data.load(bed.id)
     shown = s.data.display(bed.id, mesh)
@@ -78,3 +79,30 @@ def test_the_bed_in_seabed_colours(tmp_path):
     assert s.data.range_mode(bed.id) == PERCENTILES
     s.set_property(bed.id, "variable", "depth")
     assert split_hinge(s.data.display(bed.id, mesh).colormap)[2]
+
+
+def test_a_bed_without_a_depth_of_its_own(tmp_path):
+    """A bed whose output has no depth or elevation (SFLOW's, CFD's bed from the
+    volume, DIVEMesh's): made as LAGOON shows it, the depth from the still water
+    level of the run (or ctrl.txt's F 60), so every solver's bed opens by depth."""
+    from reef3d_fixtures import DEPTH, make_run
+
+    from lagoonviz.core import Session
+
+    s = Session()
+    s.open_case(make_run(tmp_path / "run", frames=2, volume=False))
+    bed = next(i for i in s.scene if i.kind == "bathymetry")
+    dataset = s.data.dataset(bed.id)
+    dataset.components = {
+        k: v for k, v in dataset.components.items() if k not in ("depth", "elevation")
+    }
+    assert {"depth", "elevation"} <= set(s.data.variable_choices(bed.id))
+    key = s.data.frame_key(bed.id)
+    assert key.bed_level == s.data.bed_water_level(bed.id) == pytest.approx(DEPTH)
+    mesh = s.data.load(bed.id)
+    z = mesh.points[:, 2]
+    np.testing.assert_allclose(mesh.point_data["depth"], DEPTH - z, atol=1e-6)
+    np.testing.assert_allclose(mesh.point_data["elevation"], z)
+    shown = s.data.display(bed.id, mesh)
+    assert shown.values is not None and shown.colormap.startswith("seabed@")
+    assert shown.default_colours
