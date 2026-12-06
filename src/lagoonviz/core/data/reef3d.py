@@ -85,9 +85,10 @@ ROLES = {
     "cpm_bed": "bathymetry",  # the bed of CFD's CPM sediment model (its bedload layer)
     "rocks": "dem",  # rocks for the eye on porous (VRANS) structures: LAGOON_rocks.npz
     "boats": "dem",  # boats for the eye in a harbour: LAGOON_boats.npz (as the rocks)
+    "marina": "dem",  # pontoons, jetties and piles for the eye: LAGOON_marina.npz (as the rocks)
 }
 #: roles of the case, not of a run: DIVEMesh's solids and bed, geo.dat's points
-CASE_ROLES = ("solid", "topo", "geodat", "forcing", "porous", "rocks", "boats")
+CASE_ROLES = ("solid", "topo", "geodat", "forcing", "porous", "rocks", "boats", "marina")
 
 _FOLDER = re.compile(r"^REEF3D_(?P<solver>[A-Z0-9]+)_(?P<what>VTU|VTP(?:_(?P<tag>[A-Z0-9_]+))?)$")
 _SUFFIXES = (".pvtu", ".pvtp", ".vtu", ".vtp", ".vtk")
@@ -178,6 +179,7 @@ ROLE_LABELS = {
     "seastate": "sea state",
     "rocks": "rocks (static)",
     "boats": "boats (static)",
+    "marina": "marina (static)",
 }
 
 
@@ -1065,7 +1067,7 @@ class Case:
             volumes = [d for d in pool if d.role == "volume"]
             if not volumes:  # not run yet: DIVEMesh's bed and solids, if any
                 found = {}
-                for role in ("topo", "solid", "forcing", "porous", "rocks", "boats"):
+                for role in ("topo", "solid", "forcing", "porous", "rocks", "boats", "marina"):
                     matches = [d for d in pool if d.role == role]
                     if matches:
                         found[role] = matches[0]
@@ -1100,7 +1102,7 @@ class Case:
             porous = self.by_role("porous")
             if porous is not None:
                 chosen = {"porous": porous, **chosen}
-            for role in ("rocks", "boats"):
+            for role in ("rocks", "boats", "marina"):
                 shown = self.by_role(role)
                 if shown is not None:
                     chosen[role] = shown
@@ -1145,7 +1147,7 @@ class Case:
         porous = self.by_role("porous")
         if porous is not None:
             chosen["porous"] = porous
-        for role in ("rocks", "boats"):
+        for role in ("rocks", "boats", "marina"):
             shown = self.by_role(role)
             if shown is not None:
                 chosen[role] = shown
@@ -1160,6 +1162,7 @@ class Case:
             "structure",
             "body",
             "rocks",
+            "marina",
             "boats",
             "dem",
             "ice",
@@ -1352,6 +1355,15 @@ class BoatsDataset(RocksDataset):
 
     FILE = "LAGOON_boats.npz"
     KEY, ROLE, LABEL = "lagoon_boats", "boats", "Boats (static, LAGOON_boats.npz)"
+
+
+class MarinaDataset(RocksDataset):
+    """The berthing structures of a harbour for the eye (``LAGOON_marina.npz`` in the case folder):
+    pontoons, jetties and piles, in the format of :class:`RocksDataset`. One frame, shown at any
+    time; not part of the simulation."""
+
+    FILE = "LAGOON_marina.npz"
+    KEY, ROLE, LABEL = "lagoon_marina", "marina", "Marina (static, LAGOON_marina.npz)"
 
 
 def rocks_mesh(path: str | Path) -> SurfaceMesh:
@@ -1645,7 +1657,7 @@ def solid_datasets(case_dir: Path, stores: list[Path] | None = None) -> list[Dat
     porous = find_porous(case_dir)
     if porous is not None:
         found.append(PorousDataset(porous, case_dir))
-    for kind in (RocksDataset, BoatsDataset):
+    for kind in (RocksDataset, BoatsDataset, MarinaDataset):
         shown = case_dir / kind.FILE
         if shown.is_file():
             found.append(kind(shown, case_dir))

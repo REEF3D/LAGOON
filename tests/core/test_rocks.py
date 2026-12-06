@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from lagoonviz.core.data.reef3d import BoatsDataset, RocksDataset, open_case, rocks_mesh
+from lagoonviz.core.data.reef3d import BoatsDataset, MarinaDataset, RocksDataset, open_case, rocks_mesh
 
 CUBE = np.array([[x, y, z] for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (-0.5, 0.5)], float)
 
@@ -86,3 +86,21 @@ def test_case_opens_with_rocks_and_boats(tmp_path):
     assert set(items) >= {"lagoon_rocks", "lagoon_boats"}
     mesh = session.data.load(items["lagoon_boats"].id)
     assert mesh is not None and len(mesh.points) == 16
+
+
+def test_case_opens_with_its_marina(tmp_path):
+    from lagoonviz.core.session import Session
+
+    (tmp_path / "ctrl.txt").write_text("A 10 5\n")
+    _write(tmp_path / BoatsDataset.FILE, [[5, 0, 0]], [np.eye(3)])
+    _write(tmp_path / MarinaDataset.FILE, [[0, 0, 0], [2, 0, 0], [4, 0, 0]], [np.eye(3)] * 3)
+    case = open_case(tmp_path)
+    shown = case.main_datasets()
+    assert shown.get("marina") is not None and shown["marina"].key == "lagoon_marina"
+    assert shown.get("boats") is not None
+    session = Session()
+    session.open_case(tmp_path)
+    items = {i.properties.get("dataset"): i for i in session.scene if i.kind == "dem"}
+    assert items["lagoon_marina"].properties.get("material") == "wood"
+    mesh = session.data.load(items["lagoon_marina"].id)
+    assert mesh is not None and len(mesh.points) == 24
