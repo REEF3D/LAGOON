@@ -156,6 +156,7 @@ class Session:
                 "porous",
                 "cpm_bed",
                 "rocks",
+                "boats",
             ):
                 props["dataset"] = dataset.key  # (solids: a structure; DIVEMesh's bed: a bed)
             variable = dataset.default_variable()
@@ -203,7 +204,9 @@ class Session:
                 children.append(AddItem("iso_surface", "Free surface", free))
                 continue
             # beside the CFD's bed, the DEM
-            label = {"cpm_bed": "CPM bed", "rocks": "Rocks (static)"}.get(role)
+            label = {"cpm_bed": "CPM bed", "rocks": "Rocks (static)", "boats": "Boats (static)"}.get(role)
+            if role == "boats":
+                props["material"] = "concrete"  # light hulls, not rock
             children.append(AddItem(kind, label, props))
         volume = case.main_volume()
         if volume is not None:  # in the scene, switched off: a tick shows it

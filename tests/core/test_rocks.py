@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from lagoonviz.core.data.reef3d import RocksDataset, open_case, rocks_mesh
+from lagoonviz.core.data.reef3d import BoatsDataset, RocksDataset, open_case, rocks_mesh
 
 CUBE = np.array([[x, y, z] for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (-0.5, 0.5)], float)
 
@@ -66,4 +66,23 @@ def test_session_shows_the_rocks_as_rock(tmp_path):
     [item] = [i for i in session.scene if i.kind == "dem"]
     assert item.properties.get("dataset") == "lagoon_rocks"
     mesh = session.data.load(item.id)
+    assert mesh is not None and len(mesh.points) == 16
+
+
+def test_case_opens_with_rocks_and_boats(tmp_path):
+    from lagoonviz.core.session import Session
+
+    (tmp_path / "ctrl.txt").write_text("A 10 5\n")
+    _write(tmp_path / RocksDataset.FILE, [[0, 0, 0]], [np.eye(3)])
+    _write(tmp_path / BoatsDataset.FILE, [[5, 0, 0], [9, 0, 0]], [np.eye(3), np.eye(3)])
+    case = open_case(tmp_path)
+    boats = [d for d in case.datasets.values() if d.role == "boats"]
+    assert len(boats) == 1 and boats[0].key == "lagoon_boats"
+    shown = case.main_datasets()
+    assert shown.get("boats") is boats[0] and shown.get("rocks") is not None
+    session = Session()
+    session.open_case(tmp_path)
+    items = {i.properties.get("dataset"): i for i in session.scene if i.kind == "dem"}
+    assert set(items) >= {"lagoon_rocks", "lagoon_boats"}
+    mesh = session.data.load(items["lagoon_boats"].id)
     assert mesh is not None and len(mesh.points) == 16

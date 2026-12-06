@@ -84,9 +84,10 @@ ROLES = {
     "seastate": "seastate",  # SEASTATE's maps of the sea state (Hs, Tp, dir, ...)
     "cpm_bed": "bathymetry",  # the bed of CFD's CPM sediment model (its bedload layer)
     "rocks": "dem",  # rocks for the eye on porous (VRANS) structures: LAGOON_rocks.npz
+    "boats": "dem",  # boats for the eye in a harbour: LAGOON_boats.npz (as the rocks)
 }
 #: roles of the case, not of a run: DIVEMesh's solids and bed, geo.dat's points
-CASE_ROLES = ("solid", "topo", "geodat", "forcing", "porous", "rocks")
+CASE_ROLES = ("solid", "topo", "geodat", "forcing", "porous", "rocks", "boats")
 
 _FOLDER = re.compile(r"^REEF3D_(?P<solver>[A-Z0-9]+)_(?P<what>VTU|VTP(?:_(?P<tag>[A-Z0-9_]+))?)$")
 _SUFFIXES = (".pvtu", ".pvtp", ".vtu", ".vtp", ".vtk")
@@ -176,6 +177,7 @@ ROLE_LABELS = {
     "geodat": "geo.dat points",
     "seastate": "sea state",
     "rocks": "rocks (static)",
+    "boats": "boats (static)",
 }
 
 
@@ -1063,7 +1065,7 @@ class Case:
             volumes = [d for d in pool if d.role == "volume"]
             if not volumes:  # not run yet: DIVEMesh's bed and solids, if any
                 found = {}
-                for role in ("topo", "solid", "forcing", "porous", "rocks"):
+                for role in ("topo", "solid", "forcing", "porous", "rocks", "boats"):
                     matches = [d for d in pool if d.role == role]
                     if matches:
                         found[role] = matches[0]
@@ -1098,9 +1100,10 @@ class Case:
             porous = self.by_role("porous")
             if porous is not None:
                 chosen = {"porous": porous, **chosen}
-            rocks = self.by_role("rocks")
-            if rocks is not None:
-                chosen["rocks"] = rocks
+            for role in ("rocks", "boats"):
+                shown = self.by_role(role)
+                if shown is not None:
+                    chosen[role] = shown
             # objects of the same run (CFD's floating bodies, structures, AMR blocks)
             for role in (*OBJECT_SHOWN, "amr_blocks"):
                 options = [d for d in pool if d.role == role and d.same_run_as(lead)]
@@ -1142,9 +1145,10 @@ class Case:
         porous = self.by_role("porous")
         if porous is not None:
             chosen["porous"] = porous
-        rocks = self.by_role("rocks")
-        if rocks is not None:
-            chosen["rocks"] = rocks
+        for role in ("rocks", "boats"):
+            shown = self.by_role(role)
+            if shown is not None:
+                chosen[role] = shown
         chosen = _without_vrans_file(chosen)
         # beds are drawn first, so a transparent free surface shows them
         order = (
@@ -1156,6 +1160,7 @@ class Case:
             "structure",
             "body",
             "rocks",
+            "boats",
             "dem",
             "ice",
             "rods",
@@ -1304,20 +1309,21 @@ class RocksDataset(Dataset):
     coordinates)."""
 
     FILE = "LAGOON_rocks.npz"
+    KEY, ROLE, LABEL = "lagoon_rocks", "rocks", "Rocks (static, LAGOON_rocks.npz)"
 
     def __init__(self, source: Path, case_dir: Path) -> None:
         self.source = source
         self._mesh: SurfaceMesh | None = None
         self._stamp = None
         self._making = threading.Lock()  # made once, not by each reading thread
-        super().__init__("lagoon_rocks", "LAGOON", "rocks", [Frame(0, source, [source])], case_dir)
+        super().__init__(self.KEY, "LAGOON", self.ROLE, [Frame(0, source, [source])], case_dir)
 
     def _describe(self, first: Frame) -> tuple[str, dict[str, int]]:
         return "PolyData", {}
 
     @property
     def label(self) -> str:
-        return "Rocks (static, LAGOON_rocks.npz)"
+        return self.LABEL
 
     def read(self, index: int = 0, variables: list[str] | None = None) -> SurfaceMesh:
         try:
@@ -1337,6 +1343,15 @@ class RocksDataset(Dataset):
         except OSError:
             written = 0.0
         return written, written
+
+
+class BoatsDataset(RocksDataset):
+    """Boats for the eye (``LAGOON_boats.npz`` in the case folder): moored boats in a
+    harbour, in the format of :class:`RocksDataset` (hull shapes and where each lies).
+    One frame, shown at any time; not part of the simulation."""
+
+    FILE = "LAGOON_boats.npz"
+    KEY, ROLE, LABEL = "lagoon_boats", "boats", "Boats (static, LAGOON_boats.npz)"
 
 
 def rocks_mesh(path: str | Path) -> SurfaceMesh:
@@ -1630,9 +1645,10 @@ def solid_datasets(case_dir: Path, stores: list[Path] | None = None) -> list[Dat
     porous = find_porous(case_dir)
     if porous is not None:
         found.append(PorousDataset(porous, case_dir))
-    rocks = case_dir / RocksDataset.FILE
-    if rocks.is_file():
-        found.append(RocksDataset(rocks, case_dir))
+    for kind in (RocksDataset, BoatsDataset):
+        shown = case_dir / kind.FILE
+        if shown.is_file():
+            found.append(kind(shown, case_dir))
     topo = case_dir / TOPO
     if topo.is_file() and not left_over(topo, case_dir):
         found.append(TopoDataset(topo, case_dir))

@@ -96,7 +96,7 @@ def inventory(case_dir: str | Path, case=None) -> list[Group]:
     main = list(case.main_datasets().values())
     shown_solvers = {d.solver for d in main}
     leads = [
-        d for d in main if d.role not in ("solid", "topo", "geodat", "forcing", "porous", "rocks")
+        d for d in main if d.role not in ("solid", "topo", "geodat", "forcing", "porous", "rocks", "boats")
     ]
     groups: list[Group] = []
     # the files: as REEF3D wrote them (a store's output stands for its VTK files when
@@ -107,7 +107,7 @@ def inventory(case_dir: str | Path, case=None) -> list[Group]:
         else case
     )
     for dataset in files_case.datasets.values():
-        if dataset.role in ("solid", "topo", "geodat", "forcing", "porous", "rocks"):
+        if dataset.role in ("solid", "topo", "geodat", "forcing", "porous", "rocks", "boats"):
             continue  # the case's own: DIVEMesh, geo.dat, forcing solids
         if dataset in main or any(dataset.same_run_as(lead) for lead in leads):
             continue
