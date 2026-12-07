@@ -1581,6 +1581,55 @@ class SceneRenderer:
             },
         }
 
+    def point_under(self, renderer, position: tuple[float, float]) -> np.ndarray | None:
+        """The point of a surface under a position on the screen (logical pixels),
+        in the scene's coordinates; None: no surface there (sky, lines)."""
+        info = renderer.get_pick_info(tuple(position))
+        target = info.get("world_object")
+        face, weights = info.get("face_index"), info.get("face_coord")
+        if target is None or face is None or weights is None:
+            return None
+        geometry = getattr(target, "geometry", None)
+        indices = getattr(getattr(geometry, "indices", None), "data", None)
+        positions = getattr(getattr(geometry, "positions", None), "data", None)
+        if indices is None or positions is None:
+            return None
+        corners = np.asarray(indices).reshape(-1, 3)[int(face)]
+        weights = np.asarray(weights, float)[:3]
+        point = weights @ np.asarray(positions, float)[corners]
+        matrix = np.asarray(target.world.matrix, float)
+        point = matrix[:3, :3] @ point + matrix[:3, 3]
+        return point if np.isfinite(point).all() else None
+
+    def zoom_towards(self, factor: float, point, controller, screen, rect) -> None:
+        """Zoom by ``factor`` (> 1 in) towards ``point`` (a surface point under the
+        cursor): in perspective the camera moves towards it (the distance divided by
+        the factor) and the view turns and zooms about it from then on (its depth on
+        the view's axis), the near clip plane following; without a point, or
+        orthographic, the view zooms about the point under the cursor in the plane
+        of its middle (pygfx's zoom to point)."""
+        import math
+
+        camera = self.camera
+        if point is not None and float(camera.fov) > 0 and factor > 0:
+            from pygfx.cameras._perspective import fov_distance_factor
+
+            position = np.asarray(camera.world.position, float)
+            point = np.asarray(point, float)
+            forward = np.asarray(camera.world.forward, float)
+            moved = point + (position - point) / factor
+            along = float((point - moved) @ forward)
+            distance = fov_distance_factor(float(camera.fov))
+            if along > 1e-9 and distance > 0:
+                extent = along / distance
+                aspect = float(camera.width) / max(float(camera.height), 1e-12)
+                camera.world.position = tuple(moved)
+                camera.height = 2.0 * extent / (1.0 + aspect)
+                camera.width = aspect * camera.height
+                camera.depth = extent
+                return
+        controller.zoom_to_point(math.log2(factor), tuple(screen), tuple(rect))
+
     def pan(self, right: float, up: float) -> None:
         """Move the view sideways and up/down by fractions of what it shows."""
         state = self.camera.get_state()

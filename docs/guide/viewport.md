@@ -8,8 +8,12 @@
 | Move | right drag | ++shift++ + middle drag |
 | Zoom | wheel or pinch | ++ctrl++ + middle drag |
 
-The view turns about the middle of what it shows, all the way round. Keys (with
-the mouse over the view):
+The wheel zooms towards what is under the cursor: in 3D the camera moves towards
+that point of the surface, which becomes the point the view turns and zooms about,
+so it comes as close as wanted to any detail (a boat in a harbour, a pile in a
+flume); over the sky, and in 2D, it zooms about the cursor. The view turns about
+the middle of what it shows, all the way round. Keys (with the mouse over the
+view):
 
 | Key | View |
 | --- | --- |
@@ -20,6 +24,7 @@ the mouse over the view):
 | ++2++ | the 2D view (see below) |
 | ++home++ or ++period++ | frame everything |
 | arrow keys | move the view (with ++shift++: further) |
+| ++cmd++ / ++ctrl++ + left, right | one output back, forth (as in the rest of the window) |
 | ++space++ | play or pause |
 
 ![The flume from the side, in perspective](../images/view-studio.png)

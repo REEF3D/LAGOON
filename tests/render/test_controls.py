@@ -473,3 +473,62 @@ def test_a_camera_restored_zoomed_in_sees_its_detail():
     view.set_camera_state(state)
     assert view.camera.depth == pytest.approx(1.5625)
     assert view.camera.near < 0.05
+
+
+def test_the_wheel_zooms_towards_the_point_under_the_cursor():
+    """Zooming in perspective moves the camera towards the surface point under the
+    cursor, which becomes the point the view turns about: as close as wanted to a
+    detail anywhere on the screen (it used to close in only on the middle of the
+    model, never past it)."""
+    from lagoonviz.render.scene3d import SceneRenderer
+
+    view = SceneRenderer()
+    view.camera.show_object((500.0, 0.0, 0.0, 600.0), view_dir=(0.0, 1.0, -0.5))
+    controller = FreeOrbitController(view.camera)
+    pile = np.array([150.0, 20.0, 2.0])  # off the middle of the view
+    for _ in range(40):
+        view.zoom_towards(2.0, pile, controller, (10, 10), (0, 0, 400, 300))
+    position = np.asarray(view.camera.world.position)
+    assert np.linalg.norm(position - pile) < 1e-6 * 1200  # right at it
+    state = view.camera.get_state()
+    target = position + controller._get_target_vec(state)
+    forward = np.asarray(view.camera.world.forward)
+    # the view turns about the pile's depth; the near plane is ahead of it
+    assert float((target - position) @ forward) == pytest.approx(float((pile - position) @ forward))
+    assert view.camera.near < float((pile - position) @ forward)
+
+
+def test_without_a_point_the_wheel_zooms_about_the_cursor_in_the_view_plane():
+    from lagoonviz.render.scene3d import SceneRenderer
+
+    view = SceneRenderer()
+    view.camera.show_object((0.0, 0.0, 0.0, 10.0))
+    controller = FreeOrbitController(view.camera)
+    width = view.camera.width
+    view.zoom_towards(2.0, None, controller, (200, 150), (0, 0, 400, 300))
+    assert view.camera.width == pytest.approx(width / 2)
+
+
+def test_the_point_under_the_cursor():
+    from lagoonviz.render.scene3d import SceneRenderer
+
+    view = SceneRenderer()
+    mesh = gfx.Mesh(
+        gfx.Geometry(
+            positions=np.array([[0, 0, 0], [10, 0, 0], [0, 10, 0]], np.float32),
+            indices=np.array([[0, 1, 2]], np.int32),
+        ),
+        gfx.MeshBasicMaterial(),
+    )
+    mesh.local.position = (5.0, 0.0, 1.0)
+
+    class Picker:
+        def __init__(self, info):
+            self.info = info
+
+        def get_pick_info(self, position):
+            return self.info
+
+    hit = {"world_object": mesh, "face_index": 0, "face_coord": (0.5, 0.25, 0.25)}
+    np.testing.assert_allclose(view.point_under(Picker(hit), (1, 2)), [7.5, 2.5, 1.0])
+    assert view.point_under(Picker({}), (1, 2)) is None

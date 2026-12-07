@@ -136,6 +136,7 @@ class MainWindow(QMainWindow):
             self.bridge, self.loader, self, str(self.settings.value("view/look", "studio"))
         )
         self.viewport.statusMessage.connect(lambda text: self.statusBar().showMessage(text, 8000))
+        self.viewport.frameStep.connect(lambda step: self.timeline.step(step))
         self.viewport.frameShown.connect(lambda item_id: self.properties.frame_shown(item_id))
         self.viewport.itemProblem.connect(lambda item_id: self.properties.show_problem(item_id))
         # the 3D views sit in a splitter: one normally, two when comparing cases
@@ -1095,6 +1096,7 @@ class MainWindow(QMainWindow):
                 lambda text: self.statusBar().showMessage(text, 8000)
             )
             self.viewport2.frameShown.connect(lambda item_id: self.properties.frame_shown(item_id))
+            self.viewport2.frameStep.connect(lambda step: self.timeline.step(step))
             self.viewports.addWidget(self.viewport2)
             self.viewport.partner = self.viewport2
             self.viewport2.partner = self.viewport

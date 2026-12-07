@@ -88,3 +88,31 @@ def test_the_view_does_not_wait_for_a_frame_that_failed():
     # the next frame is waited for again
     view._wanted["mooring-1"] = FrameKey("case", "coral_mooring", 4, ("Tension",))
     assert busy(view)
+
+
+def test_cmd_arrow_in_the_view_steps_the_time():
+    """The 3D view has the keys while it has the focus (after a click or a zoom in
+    it): Cmd (Ctrl) + left or right went to it and moved the view a tenth of it -
+    nothing to see zoomed in - instead of one output back or forth."""
+    from types import SimpleNamespace
+
+    from lagoonviz.gui.panels.viewport import Viewport3D
+
+    steps, pans = [], []
+    view = SimpleNamespace(
+        _drawing=None,
+        _tracing=None,
+        _corridor_edit=None,
+        _blocks_edit=None,
+        probing=False,
+        frameStep=SimpleNamespace(emit=steps.append),
+        view=SimpleNamespace(pan=lambda dx, dy: pans.append((dx, dy))),
+        _store_camera=lambda: None,
+        redraw=lambda: None,
+    )
+    Viewport3D._on_key(view, {"key": "ArrowRight", "modifiers": ("Control",)})
+    Viewport3D._on_key(view, {"key": "ArrowLeft", "modifiers": ("Meta",)})
+    Viewport3D._on_key(view, {"key": "ArrowUp", "modifiers": ("Control",)})
+    assert steps == [1, -1] and not pans
+    Viewport3D._on_key(view, {"key": "ArrowLeft", "modifiers": ()})
+    assert pans == [(0.1, 0)]

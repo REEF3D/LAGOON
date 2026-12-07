@@ -6,7 +6,7 @@ Navigation (mouse and trackpad):
 * rotate: left drag, or middle drag (Blender), all the way round, about the centre
   of the view
 * pan: right drag, or Shift + middle drag (Blender)
-* zoom: wheel or pinch; Ctrl + middle drag
+* zoom: wheel or pinch, towards what is under the cursor; Ctrl + middle drag
 * views: 1 front, 3 right, 7 top (Ctrl for the opposite side), 5 perspective or
   orthographic, Home or . to frame everything, 2 the 2D view (orthographic, no
   rotation: any drag pans; from the top everything is drawn flat, front and side
@@ -100,6 +100,8 @@ class ViewportPlaceholder(QWidget):
     """Shown when no GPU canvas is available (tests, remote sessions without GPU)."""
 
     statusMessage = Signal(str)
+    #: Cmd (Ctrl) + arrow in the view: one output back (-1) or forth (1); never here
+    frameStep = Signal(int)
     #: a frame of an item was drawn (its automatic colour range is that frame's)
     frameShown = Signal(str)
     #: an item could not be shown, or is shown again (DataManager.problems); never here
@@ -275,7 +277,6 @@ BLENDER_CONTROLS = {
     # click, which pans too
     "control+mouse1": ("pan", "drag", (1.0, 1.0)),
     "control+mouse3": ("zoom", "drag", (0.005, 0.005)),
-    "wheel": ("zoom", "push", -0.001),
 }
 
 #: 2D view: from above, no rotation; every drag pans
@@ -287,8 +288,10 @@ CONTROLS_2D = {
     "shift+mouse3": ("pan", "drag", (1.0, 1.0)),
     "control+mouse1": ("pan", "drag", (1.0, 1.0)),
     "control+mouse3": ("zoom", "drag", (0.005, 0.005)),
-    "wheel": ("zoom", "push", -0.001),
 }
+
+#: zoom per unit of the wheel (a notch of a mouse wheel: 120 units, about 9 %)
+WHEEL_ZOOM = 0.001
 
 KEY_VIEWS = {"1": "front", "3": "right", "7": "top"}
 #: arrow keys move the view (a tenth of it; with Shift a third)
@@ -300,6 +303,9 @@ class Viewport3D(QWidget):
     """pygfx canvas plus a small view toolbar and the colour bars."""
 
     statusMessage = Signal(str)
+    #: Cmd (Ctrl) + arrow in the view: one output back (-1) or forth (1) (the view
+    #: has the keys while it has the focus: the window's shortcuts do not see them)
+    frameStep = Signal(int)
     #: a frame of an item was drawn (its automatic colour range is that frame's)
     frameShown = Signal(str)
     #: an item could not be shown, or is shown again (DataManager.problems)
@@ -385,6 +391,7 @@ class Viewport3D(QWidget):
         self.canvas.request_draw(self._draw)
         self.renderer.add_event_handler(self._on_key, "key_down")
         self.renderer.add_event_handler(self._on_interaction, "pointer_up", "wheel")
+        self.renderer.add_event_handler(self._on_wheel, "wheel")
         self.renderer.add_event_handler(self._on_pointer, "pointer_down", "pointer_up")
         self._press: tuple[float, float, object, dict] | None = None
         #: drawing the domain (start_domain_drawing): where the drag began, or None
@@ -1260,6 +1267,11 @@ class Viewport3D(QWidget):
                 self.ortho_button.toggle()
         elif key in ("Home", "."):
             self.frame(self._home_view)
+        elif key in ("ArrowLeft", "ArrowRight") and {"Control", "Meta"} & set(modifiers):
+            # Cmd (Ctrl) + arrow: one output back or forth, as in the rest of the window
+            self.frameStep.emit(-1 if key == "ArrowLeft" else 1)
+        elif key in KEY_PANS and {"Control", "Meta"} & set(modifiers):
+            pass  # (Cmd + up or down: nothing; not a pan)
         elif key in KEY_PANS:
             step = 0.33 if "Shift" in modifiers else 0.1
             dx, dy = KEY_PANS[key]
@@ -2158,6 +2170,29 @@ class Viewport3D(QWidget):
 
     def _on_interaction(self, _event) -> None:
         self._save_camera.start()
+
+    def _on_wheel(self, event) -> None:
+        """The wheel (or a pinch) zooms towards what is under the cursor: in 3D the
+        camera moves towards the surface point there, which becomes the point the
+        view turns and zooms about, so it can come as close as wanted to anything;
+        nothing there (sky), or in 2D, towards the point under the cursor in the
+        plane of the view's middle."""
+        if not self.controller.enabled:
+            return
+        dy = float(getattr(event, "dy", 0.0) or 0.0)
+        if not dy:
+            return
+        x, y = float(getattr(event, "x", 0.0)), float(getattr(event, "y", 0.0))
+        factor = 2.0 ** (-WHEEL_ZOOM * dy)  # (> 1: in)
+        point = None
+        if float(self.view.camera.fov) > 0 and not self.two_d:
+            try:
+                point = self.view.point_under(self.renderer, (x, y))
+            except Exception:  # noqa: BLE001 (no pick: towards the view's middle plane)
+                point = None
+        width, height = self.renderer.logical_size
+        self.view.zoom_towards(factor, point, self.controller, (x, y), (0, 0, width, height))
+        self.redraw()
 
     def point_north(self) -> None:
         """North up (the button, N): the view turns so north points up the screen, from
