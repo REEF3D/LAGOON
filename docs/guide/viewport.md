@@ -6,14 +6,15 @@
 | --- | --- | --- |
 | Turn | left drag | middle drag |
 | Move | right drag | ++shift++ + middle drag |
-| Zoom | wheel or pinch | ++ctrl++ + middle drag |
+| Zoom | wheel, two fingers or pinch | ++ctrl++ + middle drag |
 
-The wheel zooms towards what is under the cursor: in 3D the camera moves towards
-that point of the surface, which becomes the point the view turns and zooms about,
-so it comes as close as wanted to any detail (a boat in a harbour, a pile in a
-flume); over the sky, and in 2D, it zooms about the cursor. The view turns about
-the middle of what it shows, all the way round. Keys (with the mouse over the
-view):
+The view turns, moves and zooms about the surface in the middle of it: as a turn,
+a move or a zoom begins, the point it is about is put onto what the view shows
+there (it used to stay at the middle of the whole model, often far beyond the
+detail looked at: turning swung the detail away and zooming stopped short of it).
+So zooming closes in on the middle of the view as far as wanted, without the
+scene sliding sideways; to zoom onto a detail, move it to the middle first. It
+turns all the way round. Keys (with the view in focus: click it first):
 
 | Key | View |
 | --- | --- |

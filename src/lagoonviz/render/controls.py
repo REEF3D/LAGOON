@@ -52,6 +52,21 @@ class FreeOrbitController(gfx.OrbitController):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.locked = False  # 2D: no rotation
+        #: called with the event before a press starts a drag (turn, move, zoom):
+        #: the 3D view puts the point the view turns about onto what it looks at
+        self.before_press = None
+
+    def handle_event(self, event, viewport):
+        if (
+            getattr(event, "type", "") == "pointer_down"
+            and self.enabled
+            and self.before_press is not None
+        ):
+            try:
+                self.before_press(event)
+            except Exception:  # noqa: BLE001 (the drag goes on about the old point)
+                pass
+        return super().handle_event(event, viewport)
 
     def _zoom(self, fx, fy, cam_state):
         """pygfx's zoom (the view's width and height, the camera moved in), with the

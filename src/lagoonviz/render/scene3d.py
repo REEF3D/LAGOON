@@ -1601,34 +1601,36 @@ class SceneRenderer:
         point = matrix[:3, :3] @ point + matrix[:3, 3]
         return point if np.isfinite(point).all() else None
 
-    def zoom_towards(self, factor: float, point, controller, screen, rect) -> None:
-        """Zoom by ``factor`` (> 1 in) towards ``point`` (a surface point under the
-        cursor): in perspective the camera moves towards it (the distance divided by
-        the factor) and the view turns and zooms about it from then on (its depth on
-        the view's axis), the near clip plane following; without a point, or
-        orthographic, the view zooms about the point under the cursor in the plane
-        of its middle (pygfx's zoom to point)."""
-        import math
-
+    def anchor(self, renderer, screen: tuple[float, float]) -> bool:
+        """Put the point the view turns, zooms and pans about onto the surface at a
+        point of the screen (the middle of the view): the camera stays where it is
+        and the picture does not change. It was the middle of the whole model as
+        framed, often far beyond or below what the view looks at: turning swung the
+        detail away, moving was too fast for it, zooming closed in on the far point
+        by halves and never reached the detail. False: no surface there."""
+        point = self.point_under(renderer, screen)
+        if point is None:
+            return False
         camera = self.camera
-        if point is not None and float(camera.fov) > 0 and factor > 0:
+        position = np.asarray(camera.world.position, float)
+        forward = np.asarray(camera.world.forward, float)
+        along = float((np.asarray(point, float) - position) @ forward)
+        if not np.isfinite(along) or along <= 0:
+            return False
+        if float(camera.fov) > 0:
             from pygfx.cameras._perspective import fov_distance_factor
 
-            position = np.asarray(camera.world.position, float)
-            point = np.asarray(point, float)
-            forward = np.asarray(camera.world.forward, float)
-            moved = point + (position - point) / factor
-            along = float((point - moved) @ forward)
             distance = fov_distance_factor(float(camera.fov))
-            if along > 1e-9 and distance > 0:
-                extent = along / distance
-                aspect = float(camera.width) / max(float(camera.height), 1e-12)
-                camera.world.position = tuple(moved)
-                camera.height = 2.0 * extent / (1.0 + aspect)
-                camera.width = aspect * camera.height
-                camera.depth = extent
-                return
-        controller.zoom_to_point(math.log2(factor), tuple(screen), tuple(rect))
+            if distance <= 0:
+                return False
+            extent = along / distance
+            aspect = float(camera.width) / max(float(camera.height), 1e-12)
+            camera.height = 2.0 * extent / (1.0 + aspect)
+            camera.width = aspect * camera.height
+            camera.depth = extent  # (the near clip plane a hundredth of it)
+        else:  # orthographic: the camera itself is the point it turns about
+            camera.world.position = tuple(position + forward * along)
+        return True
 
     def pan(self, right: float, up: float) -> None:
         """Move the view sideways and up/down by fractions of what it shows."""

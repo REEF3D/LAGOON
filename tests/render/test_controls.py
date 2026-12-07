@@ -475,38 +475,104 @@ def test_a_camera_restored_zoomed_in_sees_its_detail():
     assert view.camera.near < 0.05
 
 
-def test_the_wheel_zooms_towards_the_point_under_the_cursor():
-    """Zooming in perspective moves the camera towards the surface point under the
-    cursor, which becomes the point the view turns about: as close as wanted to a
-    detail anywhere on the screen (it used to close in only on the middle of the
-    model, never past it)."""
+class _Picker:
+    """A renderer whose pick finds one triangle (or nothing)."""
+
+    def __init__(self, mesh=None, face=0, weights=(1 / 3, 1 / 3, 1 / 3)):
+        self.info = {"world_object": mesh, "face_index": face, "face_coord": weights}
+        if mesh is None:
+            self.info = {}
+        self.logical_size = (400, 300)
+
+    def get_pick_info(self, position):
+        return self.info
+
+
+def _ground(z=0.0, size=2000.0):
+    """A large flat triangle at height z (the surface the view looks at)."""
+    return gfx.Mesh(
+        gfx.Geometry(
+            positions=np.array([[-size, -size, z], [size, -size, z], [0, size, z]], np.float32),
+            indices=np.array([[0, 1, 2]], np.int32),
+        ),
+        gfx.MeshBasicMaterial(),
+    )
+
+
+def test_zooming_closes_in_on_the_surface_in_the_middle_of_the_view():
+    """The point the view turns and zooms about is put onto the surface in the
+    middle of the view: zooming closes in on it as far as wanted, without the scene
+    moving sideways. It was the middle of the whole model as framed, far below: the
+    zoom closed in on that by halves and never reached the surface."""
     from lagoonviz.render.scene3d import SceneRenderer
 
     view = SceneRenderer()
-    view.camera.show_object((500.0, 0.0, 0.0, 600.0), view_dir=(0.0, 1.0, -0.5))
+    view.camera.show_object((0.0, 0.0, -400.0, 600.0), view_dir=(0.0, 1.0, -0.4))
     controller = FreeOrbitController(view.camera)
-    pile = np.array([150.0, 20.0, 2.0])  # off the middle of the view
-    for _ in range(40):
-        view.zoom_towards(2.0, pile, controller, (10, 10), (0, 0, 400, 300))
-    position = np.asarray(view.camera.world.position)
-    assert np.linalg.norm(position - pile) < 1e-6 * 1200  # right at it
-    state = view.camera.get_state()
-    target = position + controller._get_target_vec(state)
+    position = np.asarray(view.camera.world.position).copy()
     forward = np.asarray(view.camera.world.forward)
-    # the view turns about the pile's depth; the near plane is ahead of it
-    assert float((target - position) @ forward) == pytest.approx(float((pile - position) @ forward))
-    assert view.camera.near < float((pile - position) @ forward)
+    # where the line of sight through the middle meets the surface z = 0
+    hit = position + forward * (-position[2] / forward[2])
+    mesh = _ground()
+    corners = np.asarray(mesh.geometry.positions.data, float)
+    weights = np.linalg.solve(np.c_[corners[:, :2], np.ones(3)].T, np.r_[hit[:2], 1.0])
+    picker = _Picker(mesh, 0, tuple(weights))
+    projection = np.asarray(view.camera.projection_matrix).copy()
+    assert view.anchor(picker, (200, 150))
+    np.testing.assert_allclose(view.camera.world.position, position)  # the picture stays
+    # the picture the same (only the clip planes follow the new point)
+    np.testing.assert_allclose(np.asarray(view.camera.projection_matrix)[:2], projection[:2])
+    target = position + controller._get_target_vec(view.camera.get_state())
+    np.testing.assert_allclose(target, hit, atol=1e-6 * 1200)
+    for _ in range(30):  # zoomed in a billion times: right at the surface
+        controller.zoom(1.0, (0, 0, 400, 300))
+    camera = np.asarray(view.camera.world.position)
+    assert np.linalg.norm(camera - hit) < 1e-6
+    assert view.camera.near < np.linalg.norm(camera - hit)
+    np.testing.assert_allclose(view.camera.world.forward, forward, atol=1e-12)  # not sideways
 
 
-def test_without_a_point_the_wheel_zooms_about_the_cursor_in_the_view_plane():
+def test_nothing_in_the_middle_keeps_the_point():
     from lagoonviz.render.scene3d import SceneRenderer
 
     view = SceneRenderer()
     view.camera.show_object((0.0, 0.0, 0.0, 10.0))
-    controller = FreeOrbitController(view.camera)
-    width = view.camera.width
-    view.zoom_towards(2.0, None, controller, (200, 150), (0, 0, 400, 300))
-    assert view.camera.width == pytest.approx(width / 2)
+    state = view.camera.get_state()
+    assert not view.anchor(_Picker(), (200, 150))
+    assert view.camera.get_state()["width"] == state["width"]
+
+
+def test_orthographic_the_camera_moves_to_the_surface():
+    """Orthographic, the view turns about the camera itself: it moves along the
+    line of sight onto the surface (the picture does not change)."""
+    from lagoonviz.render.scene3d import SceneRenderer
+
+    view = SceneRenderer()
+    view.camera.fov = 0
+    view.camera.show_object((0.0, 0.0, 0.0, 10.0), view_dir=(0.0, 0.0, -1.0), up=(0.0, 1.0, 0.0))
+    view.camera.world.position = (0.0, 0.0, 50.0)
+    mesh = _ground(z=2.0)
+    corners = np.asarray(mesh.geometry.positions.data, float)
+    weights = np.linalg.solve(np.c_[corners[:, :2], np.ones(3)].T, np.r_[0.0, 0.0, 1.0])
+    assert view.anchor(_Picker(mesh, 0, tuple(weights)), (200, 150))
+    np.testing.assert_allclose(view.camera.world.position, (0.0, 0.0, 2.0), atol=1e-6)
+
+
+def test_a_press_puts_the_point_before_the_drag_begins(monkeypatch):
+    """The view's hook runs before pygfx's controller takes the camera's state for a
+    drag (a turn then pivots about the surface in the middle of the view)."""
+    order = []
+    monkeypatch.setattr(
+        gfx.OrbitController, "handle_event", lambda self, event, viewport: order.append("drag")
+    )
+    controller = FreeOrbitController(_camera())
+    controller.before_press = lambda event: order.append("anchor")
+    controller.handle_event(type("E", (), {"type": "pointer_down"})(), None)
+    controller.handle_event(type("E", (), {"type": "pointer_move"})(), None)
+    assert order == ["anchor", "drag", "drag"]
+    controller.enabled = False
+    controller.handle_event(type("E", (), {"type": "pointer_down"})(), None)
+    assert order[-1] == "drag"
 
 
 def test_the_point_under_the_cursor():
