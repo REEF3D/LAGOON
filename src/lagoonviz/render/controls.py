@@ -7,6 +7,12 @@ about the centre of the view (where "Frame all" and the named views put the midd
 of the data; zooming keeps it, panning moves it with the view).
 
 In 2D mode the view only pans and zooms: no rotation at all.
+
+Zooming sets the camera's depth (pygfx's reference size for its clip planes) to the
+size of the view, as framing does: pygfx puts the near clip plane at a hundredth of
+it, which, kept at the size of the whole scene as framed, cut away what is close to
+the camera once the view was zoomed in onto a detail (a pile in a long flume): the
+zoom seemed to stop.
 """
 
 from __future__ import annotations
@@ -33,6 +39,12 @@ def orbit_rotation(
     return la.quat_mul(r_azimuth, la.quat_mul(rotation, r_elevation))
 
 
+def view_depth(width: float, height: float) -> float:
+    """The depth a perspective camera is given for a view this wide and high: its
+    size, as pygfx's framing gives it (the near clip plane a hundredth of it)."""
+    return max(0.5 * (float(width) + float(height)), 1e-9)
+
+
 class FreeOrbitController(gfx.OrbitController):
     """Orbit about the centre of the view, through the poles; or, in 2D mode, only
     pan and zoom."""
@@ -40,6 +52,15 @@ class FreeOrbitController(gfx.OrbitController):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.locked = False  # 2D: no rotation
+
+    def _zoom(self, fx, fy, cam_state):
+        """pygfx's zoom (the view's width and height, the camera moved in), with the
+        depth scaled alike in perspective: the near clip plane follows the camera in
+        (and out again), so zooming in on a detail does not cut it away."""
+        state = super()._zoom(fx, fy, cam_state)
+        if float(cam_state.get("fov", 0.0)) > 0:
+            state["depth"] = view_depth(state["width"], state["height"])
+        return state
 
     def _update_rotate(self, delta):
         assert isinstance(delta, tuple) and len(delta) == 2

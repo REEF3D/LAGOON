@@ -1739,6 +1739,12 @@ class SceneRenderer:
         self._north_known = False  # the camera as it was saved, north and all
         try:
             self.camera.set_state(clean)
+            if float(self.camera.fov) > 0:
+                # the depth of the view as it is (a session saved zoomed in on a
+                # detail kept the whole scene's: its near clip plane cut the detail)
+                from lagoonviz.render.controls import view_depth
+
+                self.camera.depth = view_depth(self.camera.width, self.camera.height)
             self._keep_z_up()
             self._framed = True
         except (KeyError, TypeError, ValueError):

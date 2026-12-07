@@ -440,3 +440,36 @@ def test_an_objects_shadow_can_be_switched_off(tmp_path):
     assert export.objects[-1]["shadow"] is False
     session.set_property(body.id, "shadow", True)
     assert drawn()[1].cast_shadow
+
+
+def test_zooming_in_on_a_detail_keeps_it_in_view():
+    """pygfx puts the near clip plane at a hundredth of the camera's depth, which was
+    the whole scene's as framed: zoomed in on a detail (a pile in a long flume) the
+    plane cut it away and the zoom seemed to stop. The depth follows the view."""
+    camera = gfx.PerspectiveCamera(45, 16 / 9)
+    camera.show_object((500.0, 0.0, 0.0, 600.0))  # a 1.2 km scene
+    controller = FreeOrbitController(camera)
+    framed = camera.near
+    for _ in range(10):  # zoomed in 1024 times
+        controller._update_zoom(1.0)
+        controller._update_cameras()
+    extent = 0.5 * (camera.width + camera.height)
+    assert camera.near < 0.05 * extent and camera.near < framed / 500
+    for _ in range(10):  # and out again
+        controller._update_zoom(-1.0)
+        controller._update_cameras()
+    assert camera.near == pytest.approx(framed)
+
+
+def test_a_camera_restored_zoomed_in_sees_its_detail():
+    """A session saved zoomed in on a detail kept the whole scene's depth: restored,
+    its near clip plane cut the detail away. Restored, the depth is the view's."""
+    from lagoonviz.render.scene3d import SceneRenderer
+
+    view = SceneRenderer()
+    view.camera.show_object((500.0, 0.0, 0.0, 600.0))
+    state = view.camera_state()
+    state["width"], state["height"] = 2.0, 1.125  # zoomed in on a pile
+    view.set_camera_state(state)
+    assert view.camera.depth == pytest.approx(1.5625)
+    assert view.camera.near < 0.05
