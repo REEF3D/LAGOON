@@ -58,6 +58,17 @@ def test_the_bedload_layer_commands_are_in_the_catalogue():
         assert commands[code]["title"] and commands[code]["values"] == 1, code
 
 
+def test_the_ice_commands_are_in_the_catalogue():
+    """FNPF ice: air-ice drag, overwash and its weir coefficient, the lid pressure cap,
+    the edge form drag (hans_dev, not in the guide yet)."""
+    commands = json.loads(
+        (ROOT / "src/lagoonviz/core/data/catalog/reef3d.json").read_text(encoding="utf-8")
+    )["commands"]
+    for code in ("A 413", "A 414", "A 415", "A 416", "A 417"):
+        assert commands[code]["title"].startswith("Ice") and commands[code]["values"] == 1, code
+    assert commands["A 414"]["default"] == ["0"] and commands["A 416"]["default"] == ["1.0"]
+
+
 def test_titles_and_value_names_from_the_heads():
     """The head of a command names its values and gives its title; a title may start
     with a short word or a symbol (``Ice floes``, ``$t/T$ before ...``), and values

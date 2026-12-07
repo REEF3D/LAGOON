@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Ice floes (FNPF): overwash, new ice keys in the set-up
+
+- With overwash on (REEF3D A 414 1), the ice floes carry the field **h_over**, the
+  depth of the water on each floe's top (m), in the store and the VTP files: choose
+  it under *Colour by* like *speed* or *contact_force*.
+- The catalogue knows the new commands of hans_dev (`tools/command_catalog.py
+  --update`): ice A 413 (air-ice drag), A 414 / A 415 (overwash, weir coefficient),
+  A 416 (cap of the lid pressure), A 417 (form drag of the floe edges), and A 270,
+  A 759, F 49, G 61, I 16, X 326 - X 328. The Guided tree has them under *Modules >
+  Ice floes* and beside their neighbours.
+
 ### The set-up by task: the Guided tab
 
 - The Set-up panel opens at **Guided**: ctrl.txt and control.txt by task, not by

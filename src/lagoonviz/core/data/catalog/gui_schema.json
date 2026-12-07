@@ -1049,6 +1049,14 @@
     "A 260 2"
    ]
   },
+  "ctrl.txt:A 270": {
+   "node": "numerics.sflow",
+   "level": "Expert",
+   "solvers": [
+    "S"
+   ],
+   "conditions": []
+  },
   "ctrl.txt:A 301": {
    "node": "numerics.fnpf",
    "level": "Expert",
@@ -1945,6 +1953,50 @@
   },
   "ctrl.txt:A 412": {
    "node": "waves.breaking",
+   "level": "Standard",
+   "solvers": [
+    "F"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:A 413": {
+   "node": "modules.ice",
+   "level": "Expert",
+   "solvers": [
+    "F"
+   ],
+   "conditions": [
+    "A 371"
+   ]
+  },
+  "ctrl.txt:A 414": {
+   "node": "modules.ice",
+   "level": "Standard",
+   "solvers": [
+    "F"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:A 415": {
+   "node": "modules.ice",
+   "level": "Expert",
+   "solvers": [
+    "F"
+   ],
+   "conditions": [
+    "A 414 1"
+   ]
+  },
+  "ctrl.txt:A 416": {
+   "node": "modules.ice",
+   "level": "Expert",
+   "solvers": [
+    "F"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:A 417": {
+   "node": "modules.ice",
    "level": "Standard",
    "solvers": [
     "F"
@@ -3683,6 +3735,16 @@
     "A 718",
     "A 754",
     "A 750 1"
+   ]
+  },
+  "ctrl.txt:A 759": {
+   "node": "waves.seastate.physics",
+   "level": "Expert",
+   "solvers": [
+    "W"
+   ],
+   "conditions": [
+    "A 733 1"
    ]
   },
   "ctrl.txt:A 760": {
@@ -6357,6 +6419,16 @@
     "F 35 5"
    ]
   },
+  "ctrl.txt:F 49": {
+   "node": "numerics.free_surface",
+   "level": "Expert",
+   "solvers": [
+    "C"
+   ],
+   "conditions": [
+    "F 40 3"
+   ]
+  },
   "ctrl.txt:F 50": {
    "node": "boundaries.inflow_outflow",
    "level": "Standard",
@@ -7513,6 +7585,16 @@
    ],
    "conditions": []
   },
+  "ctrl.txt:G 61": {
+   "node": "grid.refinement",
+   "level": "Expert",
+   "solvers": [
+    "S"
+   ],
+   "conditions": [
+    "G 60 1"
+   ]
+  },
   "ctrl.txt:G 505": {
    "node": "numerics.geometry",
    "level": "Expert",
@@ -7777,6 +7859,14 @@
    "conditions": [
     "T 10"
    ]
+  },
+  "ctrl.txt:I 16": {
+   "node": "initial.flow",
+   "level": "Standard",
+   "solvers": [
+    "C"
+   ],
+   "conditions": []
   },
   "ctrl.txt:I 21": {
    "node": "initial.flow",
@@ -14131,6 +14221,33 @@
   "ctrl.txt:X 325": {
    "node": "modules.nets",
    "level": "Standard",
+   "solvers": [
+    "N",
+    "C"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:X 326": {
+   "node": "modules.nets",
+   "level": "Expert",
+   "solvers": [
+    "N",
+    "C"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:X 327": {
+   "node": "modules.nets",
+   "level": "Expert",
+   "solvers": [
+    "N",
+    "C"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:X 328": {
+   "node": "modules.nets",
+   "level": "Expert",
    "solvers": [
     "N",
     "C"

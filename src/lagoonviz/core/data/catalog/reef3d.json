@@ -793,6 +793,23 @@
    "text": "Coefficient of the bottom-shear production term in the ε-equation of the depth-averaged k-ε model (A 260 1). The bed source of the ω-equation of the k-ω model (A 260 2) is derived from the same equilibrium and also uses A 264. The default 3.6 follows Rastogi and Rodi (1978).",
    "modules": "S"
   },
+  "A 270": {
+   "title": "SFLOW on a device (sflow_device.h)",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "SFLOW on a device (sflow_device.h), the explicit hydrostatic step (A 210 2/3, A 220 0) with wetting and drying in a closed basin on one rank, in single precision: 0 CPU, 1 Metal GPU (macOS), 2 reference device (the kernels on the CPU, single precision), 3 reference device in double (as the CPU path to round-off). Not in the user guide yet.",
+   "documented": false
+  },
   "A 301": {
    "title": "",
    "repeat": false,
@@ -2718,6 +2735,91 @@
     "3"
    ],
    "text": "Breaking A350 5 (FNPF): dissipation of the deep-water breakers, 1 eddy viscosity on the front face (as A350 4), 2 absorbing surface pressure, 3 half each (NHFLOW A550 5: the breaking viscosity alone). Not in the user guide yet.",
+   "documented": false
+  },
+  "A 413": {
+   "title": "Ice: air-ice drag coefficient of the floes' top surface (wind A 371)",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "1.5e-3"
+   ],
+   "text": "Ice: air-ice drag coefficient of the floes' top surface (wind A 371), tau = rho_a*A413*|U10-u|*(U10-u); 0: no wind drag. Not in the user guide yet.",
+   "documented": false
+  },
+  "A 414": {
+   "title": "Ice: overwash",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "Ice: overwash, 1: water washing over the floe tops (weir flow over the edges, weight, inertia and inflow momentum on the floe). Not in the user guide yet.",
+   "documented": false
+  },
+  "A 415": {
+   "title": "Ice overwash: weir coefficient C_w of q = C_w*sqrt(2g)*dh^1.5 per ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0.4"
+   ],
+   "text": "Ice overwash: weir coefficient C_w of q = C_w*sqrt(2g)*dh^1.5 per edge length. Not in the user guide yet.",
+   "documented": false
+  },
+  "A 416": {
+   "title": "Ice: cap of the lid pressure in units of the full-submergence ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "1.0"
+   ],
+   "text": "Ice: cap of the lid pressure in units of the full-submergence buoyancy rho_w*g*(h + h_over); 0: no cap. Not in the user guide yet.",
+   "documented": false
+  },
+  "A 417": {
+   "title": "Ice: form drag coefficient C_e of the submerged floe edges (0: off)",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0.0"
+   ],
+   "text": "Ice: form drag coefficient C_e of the submerged floe edges (0: off). Not in the user guide yet.",
    "documented": false
   },
   "A 430": {
@@ -6610,6 +6712,23 @@
     "4"
    ],
    "text": "Full approximation scheme (FAS): every n iterations (nonstationary: iterations of the time step), the residuals of the fine cells are restricted to a coarse grid, which is iterated m times, and the coarse change is passed back to the fine cells (multiplicative, between 1/4 and 4). This carries the information across the domain faster and reduces the number of iterations. With mesh refinement (G 1), level 0 is the coarse grid of the patches of all levels. Without mesh refinement, a V-cycle runs over up to six coarse grids of 2 × 2 cells each: m/2 iterations before and m/2 after the next coarser grid, 4m on the coarsest. Nonstationary runs correct within the step but not after its last iteration, so they need at least 2 iterations per step (A 707). Without mesh refinement, not available with diffraction (A 718), vegetation (A 754) or the coupling (A 750 1). Not available with the surfbeat model. n = 0 switches it off."
+  },
+  "A 759": {
+   "title": "The DIA quadruplets (A 733 1) of all cells on a device",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "The DIA quadruplets (A 733 1) of all cells on a device, single precision: 0 off (the CPU), 1 the GPU of an Apple Silicon Mac (Metal), 2 the reference device (the same kernels on the threads of the CPU); with A 767 1, one rank, a uniform grid. Not in the user guide yet.",
+   "documented": false
   },
   "A 760": {
    "title": "Handover point for the phase-resolved wave generation",
@@ -12628,6 +12747,23 @@
    "text": "CFD level set (F 30 with the reinitialisation F 40 3): the narrow band, the reinitialisation and the transport of the level set (F 35 5) only in the cells within F48 cells of the free surface and two layers around them; the level set further away keeps its value (its sign) until the band reaches it; at least F 45 + 3, G 24 F 45 + 1 and N 57 + 2 cells; 0 off (all cells). Not in the user guide yet.",
    "documented": false
   },
+  "F 49": {
+   "title": "CFD level set: the reinitialisation (F 40 3) on a device",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "1"
+   ],
+   "text": "CFD level set: the reinitialisation (F 40 3) on a device: 0 CPU; 1 (default) the Metal GPU on an Apple Silicon Mac for grids from 100,000 cells, the CPU on other machines and for smaller grids; 2 reference device (the device kernels in loops on the CPU, for testing); 3 Metal GPU whatever the size of the grid. Single precision on the device, the level set stays in double on the CPU; one box of fluid cells (solids of the direct forcing are fine), else on the CPU with the reason printed. Not in the user guide yet.",
+   "documented": false
+  },
   "F 50": {
    "title": "Fix free surface at inflow or outflow",
    "repeat": false,
@@ -15299,6 +15435,23 @@
    "text": "SFLOW mesh refinement: 1 the bed from the fine bed file amr-bed.dat: level-0 cells inside a tile take the mean of its samples, the refined levels the samples (sflow_amr_bed.cpp; without G 1 the grid takes the means); DIVEMesh G 70 r writes the file from geo.dat. Not in the user guide yet.",
    "documented": false
   },
+  "G 61": {
+   "title": "SFLOW mesh refinement with the fine bed (G 60 1): flag the cells ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0.0"
+   ],
+   "text": "SFLOW mesh refinement with the fine bed (G 60 1): flag the cells whose fine bed crosses the water surface by more than this (m): a wet cell with samples above its surface (a dike, an island narrower than the cell), a dry cell with samples below the surface of a wet neighbour (a channel); the shoreline of the fine bed, refined from the start (sflow_amr::tag); 0 off. Not in the user guide yet.",
+   "documented": false
+  },
   "G 505": {
    "title": "Solid cells from topography and solids",
    "repeat": false,
@@ -15858,6 +16011,16 @@
    ],
    "text": "Calls the initialization of the selected turbulence model (T 10) before the first time step. Set automatically by I 10; reset to 0 if I 40 > 0 or T 10 = 0.",
    "modules": "C"
+  },
+  "I 16": {
+   "title": "",
+   "repeat": false,
+   "params": [],
+   "values": 4,
+   "options": {},
+   "default": [],
+   "text": "Not in the user guide yet.",
+   "documented": false
   },
   "I 21": {
    "title": "Phase 2 velocities after potential flow initialization",
@@ -29282,6 +29445,57 @@
    ],
    "text": "Time step of the net solver in [s] and relaxation factors in x-, y- and z-direction. Set the time step to zero to use the time step of the fluid solver.",
    "modules": "NC"
+  },
+  "X 326": {
+   "title": "Dynamic nets",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "1"
+   ],
+   "text": "Dynamic nets: 1 the stiffness of a bar that of the twines it stands for (the tensions meet the bars' lengths, a folded screen's solidity held at 0.45, the sub-step below the explicit drag limit), 0 that of one twine. Not in the user guide yet.",
+   "documented": false
+  },
+  "X 327": {
+   "title": "Dynamic nets: the force on the fluid",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "1"
+   ],
+   "text": "Dynamic nets: the force on the fluid, 1 the reaction of the knots' drag spread over the net's meshes as a sheet, 2 the same at the knots (patch 0050), 0 a screen model on the net's triangles. Not in the user guide yet.",
+   "documented": false
+  },
+  "X 328": {
+   "title": "Dynamic nets: the lift coefficients of the screen model",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "1"
+   ],
+   "text": "Dynamic nets: the lift coefficients of the screen model, 1 those of Martin, Kamath and Bihs (2020) (b2 1.22905, b4 0.11155, b6 0), 0 the earlier set (b2 1.45, b4 0.05369, b6 0.000367). Not in the user guide yet.",
+   "documented": false
   },
   "X 330": {
    "title": "Impermeable membranes (closed flexible fish cages)",
