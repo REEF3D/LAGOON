@@ -1581,6 +1581,57 @@ class SceneRenderer:
             },
         }
 
+    def point_under(self, renderer, position: tuple[float, float]) -> np.ndarray | None:
+        """The point of a surface under a position on the screen (logical pixels),
+        in the scene's coordinates; None: no surface there (sky, lines)."""
+        info = renderer.get_pick_info(tuple(position))
+        target = info.get("world_object")
+        face, weights = info.get("face_index"), info.get("face_coord")
+        if target is None or face is None or weights is None:
+            return None
+        geometry = getattr(target, "geometry", None)
+        indices = getattr(getattr(geometry, "indices", None), "data", None)
+        positions = getattr(getattr(geometry, "positions", None), "data", None)
+        if indices is None or positions is None:
+            return None
+        corners = np.asarray(indices).reshape(-1, 3)[int(face)]
+        weights = np.asarray(weights, float)[:3]
+        point = weights @ np.asarray(positions, float)[corners]
+        matrix = np.asarray(target.world.matrix, float)
+        point = matrix[:3, :3] @ point + matrix[:3, 3]
+        return point if np.isfinite(point).all() else None
+
+    def anchor(self, renderer, screen: tuple[float, float]) -> bool:
+        """Put the point the view turns, zooms and pans about onto the surface at a
+        point of the screen (the middle of the view): the camera stays where it is
+        and the picture does not change. It was the middle of the whole model as
+        framed, often far beyond or below what the view looks at: turning swung the
+        detail away, moving was too fast for it, zooming closed in on the far point
+        by halves and never reached the detail. False: no surface there."""
+        point = self.point_under(renderer, screen)
+        if point is None:
+            return False
+        camera = self.camera
+        position = np.asarray(camera.world.position, float)
+        forward = np.asarray(camera.world.forward, float)
+        along = float((np.asarray(point, float) - position) @ forward)
+        if not np.isfinite(along) or along <= 0:
+            return False
+        if float(camera.fov) > 0:
+            from pygfx.cameras._perspective import fov_distance_factor
+
+            distance = fov_distance_factor(float(camera.fov))
+            if distance <= 0:
+                return False
+            extent = along / distance
+            aspect = float(camera.width) / max(float(camera.height), 1e-12)
+            camera.height = 2.0 * extent / (1.0 + aspect)
+            camera.width = aspect * camera.height
+            camera.depth = extent  # (the near clip plane a hundredth of it)
+        else:  # orthographic: the camera itself is the point it turns about
+            camera.world.position = tuple(position + forward * along)
+        return True
+
     def pan(self, right: float, up: float) -> None:
         """Move the view sideways and up/down by fractions of what it shows."""
         state = self.camera.get_state()

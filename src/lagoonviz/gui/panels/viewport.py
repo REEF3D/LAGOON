@@ -6,7 +6,9 @@ Navigation (mouse and trackpad):
 * rotate: left drag, or middle drag (Blender), all the way round, about the centre
   of the view
 * pan: right drag, or Shift + middle drag (Blender)
-* zoom: wheel or pinch; Ctrl + middle drag
+* zoom: wheel, two fingers or pinch; Ctrl + middle drag. Turning, moving and zooming
+  are about the surface in the middle of the view (put there as each begins), so
+  the view closes in on what it shows, as far as wanted
 * views: 1 front, 3 right, 7 top (Ctrl for the opposite side), 5 perspective or
   orthographic, Home or . to frame everything, 2 the 2D view (orthographic, no
   rotation: any drag pans; from the top everything is drawn flat, front and side
@@ -26,10 +28,11 @@ import logging
 import math
 import os
 import threading
+import time
 import traceback
 
 import numpy as np
-from PySide6.QtCore import QPoint, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
@@ -100,6 +103,8 @@ class ViewportPlaceholder(QWidget):
     """Shown when no GPU canvas is available (tests, remote sessions without GPU)."""
 
     statusMessage = Signal(str)
+    #: Cmd (Ctrl) + arrow in the view: one output back (-1) or forth (1); never here
+    frameStep = Signal(int)
     #: a frame of an item was drawn (its automatic colour range is that frame's)
     frameShown = Signal(str)
     #: an item could not be shown, or is shown again (DataManager.problems); never here
@@ -275,7 +280,6 @@ BLENDER_CONTROLS = {
     # click, which pans too
     "control+mouse1": ("pan", "drag", (1.0, 1.0)),
     "control+mouse3": ("zoom", "drag", (0.005, 0.005)),
-    "wheel": ("zoom", "push", -0.001),
 }
 
 #: 2D view: from above, no rotation; every drag pans
@@ -287,8 +291,12 @@ CONTROLS_2D = {
     "shift+mouse3": ("pan", "drag", (1.0, 1.0)),
     "control+mouse1": ("pan", "drag", (1.0, 1.0)),
     "control+mouse3": ("zoom", "drag", (0.005, 0.005)),
-    "wheel": ("zoom", "push", -0.001),
 }
+
+#: zoom per unit of the wheel (a notch of a mouse wheel: 120 units, about 9 %)
+WHEEL_ZOOM = 0.001
+#: a pause in zooming this long [s] starts a new zoom (into the middle of the view)
+ZOOM_GESTURE_GAP = 0.3
 
 KEY_VIEWS = {"1": "front", "3": "right", "7": "top"}
 #: arrow keys move the view (a tenth of it; with Shift a third)
@@ -300,6 +308,9 @@ class Viewport3D(QWidget):
     """pygfx canvas plus a small view toolbar and the colour bars."""
 
     statusMessage = Signal(str)
+    #: Cmd (Ctrl) + arrow in the view: one output back (-1) or forth (1) (the view
+    #: has the keys while it has the focus: the window's shortcuts do not see them)
+    frameStep = Signal(int)
     #: a frame of an item was drawn (its automatic colour range is that frame's)
     frameShown = Signal(str)
     #: an item could not be shown, or is shown again (DataManager.problems)
@@ -379,12 +390,17 @@ class Viewport3D(QWidget):
         self.renderer = gfx.WgpuRenderer(self.canvas)
         self.view = SceneRenderer(style)
         self.controller = FreeOrbitController(self.view.camera, register_events=self.renderer)
+        self.controller.before_press = self._anchor_middle
+        #: when the view was last zoomed (a zoom after a pause starts at the middle)
+        self._last_zoom = 0.0
+        self.canvas.installEventFilter(self)  # the trackpad's pinch
         self.two_d = False
         self.two_d_side = "top"
         self._use_controls(BLENDER_CONTROLS)
         self.canvas.request_draw(self._draw)
         self.renderer.add_event_handler(self._on_key, "key_down")
         self.renderer.add_event_handler(self._on_interaction, "pointer_up", "wheel")
+        self.renderer.add_event_handler(self._on_wheel, "wheel")
         self.renderer.add_event_handler(self._on_pointer, "pointer_down", "pointer_up")
         self._press: tuple[float, float, object, dict] | None = None
         #: drawing the domain (start_domain_drawing): where the drag began, or None
@@ -1245,7 +1261,8 @@ class Viewport3D(QWidget):
             return
         if key in KEY_VIEWS:
             view = KEY_VIEWS[key]
-            if "Control" in modifiers and not (self.two_d and view == "top"):
+            opposite = {"Control", "Meta"} & set(modifiers)  # (a Mac's Cmd or Ctrl)
+            if opposite and not (self.two_d and view == "top"):
                 view = OPPOSITE[view]  # 2D from the bottom would show only the bed
             if self.two_d:
                 self.set_2d(True, view)
@@ -1260,6 +1277,11 @@ class Viewport3D(QWidget):
                 self.ortho_button.toggle()
         elif key in ("Home", "."):
             self.frame(self._home_view)
+        elif key in ("ArrowLeft", "ArrowRight") and {"Control", "Meta"} & set(modifiers):
+            # Cmd (Ctrl) + arrow: one output back or forth, as in the rest of the window
+            self.frameStep.emit(-1 if key == "ArrowLeft" else 1)
+        elif key in KEY_PANS and {"Control", "Meta"} & set(modifiers):
+            pass  # (Cmd + up or down: nothing; not a pan)
         elif key in KEY_PANS:
             step = 0.33 if "Shift" in modifiers else 0.1
             dx, dy = KEY_PANS[key]
@@ -2158,6 +2180,55 @@ class Viewport3D(QWidget):
 
     def _on_interaction(self, _event) -> None:
         self._save_camera.start()
+
+    def _on_wheel(self, event) -> None:
+        """The wheel (two fingers on a trackpad) zooms into the middle of the view,
+        towards what it shows there (see :meth:`zoom_by`)."""
+        dy = float(getattr(event, "dy", 0.0) or 0.0)
+        if dy:
+            self.zoom_by(-WHEEL_ZOOM * dy)
+
+    def zoom_by(self, delta: float) -> None:
+        """Zoom by 2 ** ``delta`` (> 0 in) into the middle of the view. In 3D the
+        point the view zooms about is first put onto the surface there (at the start
+        of each zoom: :meth:`SceneRenderer.anchor`), so zooming closes in on what the
+        view shows, as far as wanted, and does not stop at the middle of the model."""
+        if not self.controller.enabled or not delta or not math.isfinite(delta):
+            return
+        now = time.monotonic()
+        if not self.two_d and now - self._last_zoom > ZOOM_GESTURE_GAP:
+            self._anchor_middle()
+        self._last_zoom = now
+        width, height = self.renderer.logical_size
+        try:
+            self.controller.zoom(delta, (0, 0, width, height))
+        except Exception:  # noqa: BLE001 (pygfx without zoom(): its own way)
+            self.controller._update_zoom(delta)
+            self.controller._update_cameras()
+        self._save_camera.start()
+        self.redraw()
+
+    def _anchor_middle(self, _event=None) -> None:
+        """The point the view turns, moves and zooms about onto the surface in the
+        middle of the view (3D; before a drag or a zoom begins)."""
+        if self.two_d:
+            return
+        width, height = self.renderer.logical_size
+        try:
+            self.view.anchor(self.renderer, (0.5 * width, 0.5 * height))
+        except Exception:  # noqa: BLE001 (no pick yet: about the point as it was)
+            log.debug("no anchor:\n%s", traceback.format_exc())
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 (Qt naming)
+        """A pinch on a trackpad (macOS: a native zoom gesture, which the canvas does
+        not pass on) zooms like the wheel."""
+        if watched is self.canvas and event.type() == QEvent.Type.NativeGesture:
+            if event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
+                value = float(event.value())
+                if value > -1.0:
+                    self.zoom_by(math.log2(1.0 + value))
+                return True
+        return super().eventFilter(watched, event)
 
     def point_north(self) -> None:
         """North up (the button, N): the view turns so north points up the screen, from
