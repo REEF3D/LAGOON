@@ -542,6 +542,21 @@ def test_nothing_in_the_middle_keeps_the_point():
     assert view.camera.get_state()["width"] == state["width"]
 
 
+def test_a_point_from_the_picture_before_is_not_taken():
+    """Right after Frame all the last picture (the pick) may be of the view before:
+    a point that is not in the middle of this view leaves the view as it is."""
+    from lagoonviz.render.scene3d import SceneRenderer
+
+    view = SceneRenderer()
+    view.camera.show_object((0.0, 0.0, 0.0, 100.0), view_dir=(0.0, 1.0, -0.4))
+    state = view.camera.get_state()
+    mesh = _ground()
+    corners = np.asarray(mesh.geometry.positions.data, float)
+    far_off = np.linalg.solve(np.c_[corners[:, :2], np.ones(3)].T, np.r_[900.0, 0.0, 1.0])
+    assert not view.anchor(_Picker(mesh, 0, tuple(far_off)), (200, 150))
+    assert view.camera.get_state()["width"] == state["width"]
+
+
 def test_orthographic_the_camera_moves_to_the_surface():
     """Orthographic, the view turns about the camera itself: it moves along the
     line of sight onto the surface (the picture does not change)."""
@@ -598,3 +613,34 @@ def test_the_point_under_the_cursor():
     hit = {"world_object": mesh, "face_index": 0, "face_coord": (0.5, 0.25, 0.25)}
     np.testing.assert_allclose(view.point_under(Picker(hit), (1, 2)), [7.5, 2.5, 1.0])
     assert view.point_under(Picker({}), (1, 2)) is None
+
+
+def test_zooming_after_frame_all_keeps_the_new_view():
+    """pygfx's controller keeps its own copy of the camera from its last change and
+    writes all of it back with every zoom: after Frame all (the camera moved by
+    LAGOON) the zoom put the old orientation back - the view turned and the scene
+    was gone. The zoom starts from the camera as it is."""
+    camera = gfx.PerspectiveCamera(45, 16 / 9)
+    camera.show_object((0.0, 0.0, 0.0, 100.0), view_dir=(0.0, 1.0, -0.3), up=(0.0, 0.0, 1.0))
+    controller = FreeOrbitController(camera)
+    controller._last_cam_state = camera.get_state()  # (a drag began: its copy, this view)
+    camera.show_object((0.0, 0.0, 0.0, 100.0), view_dir=(1.0, 0.0, -1.0), up=(0.0, 0.0, 1.0))
+    framed = np.asarray(camera.world.forward).copy()
+    controller.zoom(0.5, RECT)  # pygfx's own zoom: the old view comes back
+    assert not np.allclose(camera.world.forward, framed, atol=1e-6)
+    camera.show_object((0.0, 0.0, 0.0, 100.0), view_dir=(1.0, 0.0, -1.0), up=(0.0, 0.0, 1.0))
+    controller.zoom_now(0.5, RECT)
+    np.testing.assert_allclose(camera.world.forward, framed, atol=1e-9)
+    # the middle of the view stays in the middle: zoomed straight in
+    assert camera.width < 200.0
+
+
+def test_a_move_still_coasting_does_not_undo_frame_all():
+    camera = _camera()
+    controller = FreeOrbitController(camera)
+    controller._actions = {"mouse1": object()}  # a drag easing out
+    controller._last_cam_state = {**camera.get_state(), "rotation": (0.0, 0.0, 0.0, 1.0)}
+    camera.show_object((0.0, 0.0, 0.0, 10.0), view_dir=(1.0, 0.0, 0.0), up=(0.0, 0.0, 1.0))
+    controller.sync()
+    assert controller._actions == {}
+    np.testing.assert_allclose(controller._last_cam_state["rotation"], camera.local.rotation)

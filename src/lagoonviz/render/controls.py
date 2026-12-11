@@ -56,6 +56,28 @@ class FreeOrbitController(gfx.OrbitController):
         #: the 3D view puts the point the view turns about onto what it looks at
         self.before_press = None
 
+    def sync(self) -> None:
+        """The camera was moved by LAGOON itself (Frame all, a named view, a key, the
+        turn slider, North up, a session's camera, the point put in the middle):
+        forget the controller's own copy of the camera and any move still coasting.
+
+        pygfx keeps that copy from the start of the last drag and writes all of it
+        back with every change it makes; a zoom after Frame all put the orientation
+        from before it back (the view turned and the scene was gone), and a drag
+        still easing out undid Frame all."""
+        self._actions = {}
+        if self._cameras:
+            self._last_cam_state = self._cameras[0][0].get_state()
+
+    def zoom_now(self, delta: float, rect) -> None:
+        """Zoom by 2 ** ``delta`` from the camera as it is (see :meth:`sync`)."""
+        if not self._cameras:
+            return
+        if not self._actions:
+            self._last_cam_state = self._cameras[0][0].get_state()
+        self._update_zoom(delta)
+        self._update_cameras()
+
     def handle_event(self, event, viewport):
         if (
             getattr(event, "type", "") == "pointer_down"
@@ -66,6 +88,7 @@ class FreeOrbitController(gfx.OrbitController):
                 self.before_press(event)
             except Exception:  # noqa: BLE001 (the drag goes on about the old point)
                 pass
+            self.sync()  # the drag starts from the camera as it is now
         return super().handle_event(event, viewport)
 
     def _zoom(self, fx, fy, cam_state):

@@ -582,6 +582,7 @@ class Viewport3D(QWidget):
         self._apply_2d(*self._plan_state, frame=False)
         if self.session.scene.camera:
             self.view.set_camera_state(self.session.scene.camera)
+            self.controller.sync()  # (moved by LAGOON: the controller follows)
         if self.session.scene.sun is not None:
             self.view.set_sun_direction(self.session.sun_direction())
         self.refresh()
@@ -612,6 +613,7 @@ class Viewport3D(QWidget):
         self._camera_seen = state
         partner = self.partner
         partner.view.camera.set_state(state)
+        partner.controller.sync()
         partner._camera_seen = partner.view.camera.get_state()  # no echo back
         partner.redraw()
 
@@ -837,6 +839,7 @@ class Viewport3D(QWidget):
             framed = True
         if framed and not self.session.scene.camera:
             self.view.frame_once(self._home_view)
+            self.controller.sync()  # (moved by LAGOON: the controller follows)
 
     def _update_gauges(self) -> None:
         with PERF.track("update gauges"):
@@ -938,6 +941,7 @@ class Viewport3D(QWidget):
             self._reshow_exaggerated_beds()
         if not self.session.scene.camera:
             self.view.frame_once(self._home_view)
+            self.controller.sync()  # (moved by LAGOON: the controller follows)
 
     def _update_lic(self, item_id: str, mesh, shown) -> None:
         """An item's flow texture: at once when it is made already, else made in a
@@ -1012,6 +1016,7 @@ class Viewport3D(QWidget):
         if state is None:
             return False
         self.view.set_camera_state(state)
+        self.controller.sync()  # (moved by LAGOON: the controller follows)
         self.redraw()
         return True
 
@@ -1061,6 +1066,7 @@ class Viewport3D(QWidget):
             self._apply_2d(*self._plan_state, frame=False)  # a loaded session's
             if self.session.scene.camera:
                 self.view.set_camera_state(self.session.scene.camera)
+                self.controller.sync()  # (moved by LAGOON: the controller follows)
             self.view.set_sun_direction(self.session.sun_direction())  # a loaded session's
             self.refresh()
         elif event == "view":  # 2D or 3D, or the 2D side: everything is drawn again
@@ -1120,6 +1126,7 @@ class Viewport3D(QWidget):
     # ------------------------------------------------------------- camera
     def frame(self, view: str = "perspective") -> None:
         self.view.frame(view)
+        self.controller.sync()  # (moved by LAGOON: the controller follows)
         self._store_camera()
         self.redraw()
 
@@ -1214,6 +1221,7 @@ class Viewport3D(QWidget):
         self.view.set_plan(on and side == "top")
         self.view.set_two_d(on)
         self.view.set_orthographic(on or self.ortho_button.isChecked())
+        self.controller.sync()  # (moved by LAGOON: the controller follows)
         self._mark_2d_side()
         if frame:
             self.frame(self._home_view)
@@ -1230,6 +1238,7 @@ class Viewport3D(QWidget):
 
     def _set_ortho(self, on: bool) -> None:
         self.view.set_orthographic(on or self.two_d)
+        self.controller.sync()  # (moved by LAGOON: the controller follows)
         self._store_camera()
         self.redraw()
 
@@ -1286,6 +1295,7 @@ class Viewport3D(QWidget):
             step = 0.33 if "Shift" in modifiers else 0.1
             dx, dy = KEY_PANS[key]
             self.view.pan(-dx * step, -dy * step)  # the scene follows the arrow
+            self.controller.sync()  # (moved by LAGOON: the controller follows)
             self._store_camera()
             self.redraw()
 
@@ -2200,11 +2210,7 @@ class Viewport3D(QWidget):
             self._anchor_middle()
         self._last_zoom = now
         width, height = self.renderer.logical_size
-        try:
-            self.controller.zoom(delta, (0, 0, width, height))
-        except Exception:  # noqa: BLE001 (pygfx without zoom(): its own way)
-            self.controller._update_zoom(delta)
-            self.controller._update_cameras()
+        self.controller.zoom_now(delta, (0, 0, width, height))
         self._save_camera.start()
         self.redraw()
 
@@ -2215,7 +2221,8 @@ class Viewport3D(QWidget):
             return
         width, height = self.renderer.logical_size
         try:
-            self.view.anchor(self.renderer, (0.5 * width, 0.5 * height))
+            if self.view.anchor(self.renderer, (0.5 * width, 0.5 * height)):
+                self.controller.sync()  # (moved by LAGOON: the controller follows)
         except Exception:  # noqa: BLE001 (no pick yet: about the point as it was)
             log.debug("no anchor:\n%s", traceback.format_exc())
 
@@ -2235,6 +2242,7 @@ class Viewport3D(QWidget):
         the top and in 3D; the model's y without a georeference."""
         self._apply_north()
         self.view.point_north()
+        self.controller.sync()  # (moved by LAGOON: the controller follows)
         self._store_camera()
         self.redraw()
 
@@ -2251,6 +2259,7 @@ class Viewport3D(QWidget):
         ``degrees`` (the slider and the box next to Probe; see
         :meth:`SceneRenderer.heading`), the tilt and the zoom kept."""
         self.view.set_heading(degrees)
+        self.controller.sync()  # (moved by LAGOON: the controller follows)
         self._show_heading(degrees)
         self.redraw()
         self._save_camera.start()

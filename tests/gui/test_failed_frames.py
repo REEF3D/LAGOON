@@ -107,6 +107,7 @@ def test_cmd_arrow_in_the_view_steps_the_time():
         probing=False,
         frameStep=SimpleNamespace(emit=steps.append),
         view=SimpleNamespace(pan=lambda dx, dy: pans.append((dx, dy))),
+        controller=SimpleNamespace(sync=lambda: None),
         _store_camera=lambda: None,
         redraw=lambda: None,
     )
@@ -124,7 +125,9 @@ def _zooming_view(zooms, anchors):
     from lagoonviz.gui.panels.viewport import Viewport3D
 
     view = SimpleNamespace(
-        controller=SimpleNamespace(enabled=True, zoom=lambda delta, rect: zooms.append(delta)),
+        controller=SimpleNamespace(
+            enabled=True, zoom_now=lambda delta, rect: zooms.append(delta), sync=lambda: None
+        ),
         two_d=False,
         _last_zoom=0.0,
         _anchor_middle=lambda: anchors.append(1),

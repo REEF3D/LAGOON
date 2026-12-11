@@ -1612,6 +1612,13 @@ class SceneRenderer:
         if point is None:
             return False
         camera = self.camera
+        # the pick is of the picture drawn last: right after Frame all or a named
+        # view it may still be the one before, its point anywhere in this view
+        size = renderer.logical_size
+        wanted = (2.0 * screen[0] / size[0] - 1.0, 1.0 - 2.0 * screen[1] / size[1])
+        clip = np.asarray(camera.camera_matrix, float) @ np.r_[np.asarray(point, float), 1.0]
+        if clip[3] <= 0 or np.abs(clip[:2] / clip[3] - wanted).max() > 0.02:
+            return False
         position = np.asarray(camera.world.position, float)
         forward = np.asarray(camera.world.forward, float)
         along = float((np.asarray(point, float) - position) @ forward)
