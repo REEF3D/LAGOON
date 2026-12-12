@@ -25,8 +25,6 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lagoonviz.core.coral.monopile import Monopile
-
 NAMES = ("CORAL",)
 #: where a source build of REEF3D puts it, relative to the home folder
 BUILDS = ("Codelite/REEF3D/bin", "REEF3D/bin", "bin")
@@ -99,14 +97,16 @@ def read_modes(path: Path) -> list[Mode]:
 
 
 def check_model(
-    model: Monopile,
+    model,
     executable: str | Path | None = None,
     modes: int = 6,
     folder: str | Path | None = None,
     timeout: float = 300.0,
+    files: str = "",
 ) -> CoralCheck:
     """Run CORAL on the model (module doc); ``folder``: where (default: a scratch
-    folder, removed afterwards)."""
+    folder, removed afterwards); ``files``: the folder the model's files are
+    relative to (the case's)."""
     program = find_coral(executable)
     if program is None:
         return CoralCheck(
@@ -116,7 +116,7 @@ def check_model(
     check = model.copy()
     check.end = 5 * check.dt
     check.output_dt = check.dt
-    text = check.text(standalone=True, extra=["static", f"modes {modes}"])
+    text = check.text(standalone=True, extra=["static", f"modes {modes}"], files=files)
     scratch = None
     if folder is None:
         scratch = tempfile.TemporaryDirectory(prefix="lagoon-coral-")

@@ -27,6 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
+from lagoonviz.core.coral.floating import WAMIT_EXTENSIONS, Floating, Line, LineType
 from lagoonviz.core.coral.monopile import Monopile, Rotor, Station, Steel
 
 
@@ -163,12 +164,12 @@ def _blade_mass(
     return mass, first, second
 
 
-def from_openfast(path: str | Path, model: Monopile | None = None) -> tuple[Monopile, list[str]]:
-    """The monopile turbine of an OpenFAST model (module doc); ``model`` gives what
+def from_openfast(path: str | Path, model=None):
+    """The turbine of an OpenFAST model (module doc): on a monopile (SubDyn) or
+    floating (MoorDyn, HydroDyn's potential flow, no SubDyn); ``model`` gives what
     OpenFAST does not (the position in the case, the wave loads, damping, time)."""
     path = Path(path).expanduser()
     notes: list[str] = []
-    model = (model or Monopile()).copy()
     lines = _lines(path)
     keys = _keys(lines)
     folder = path.parent
@@ -186,14 +187,19 @@ def from_openfast(path: str | Path, model: Monopile | None = None) -> tuple[Mono
         sea = find("SeaStFile") or find("HydroFile")
         aero = find("AeroFile") if keys.get("CompAero", "2") == "2" else None
         servo = find("ServoFile")
+        hydro = find("HydroFile")
+        moor = find("MooringFile") if keys.get("CompMooring", "0") != "0" else None
         if ed is None:
             raise ImportError_(f"{path.name}: ElastoDyn's file {keys['EDFile']} not found")
         source = path.name
     else:
         ed, sub, sea, aero, servo, source = path, None, None, None, None, path.name
+        hydro = moor = None
     ed_lines = _lines(ed)
     e = _keys(ed_lines)
     ed_dir = ed.parent
+    floating = sub is None and (moor is not None or _num(e, "PtfmMass", 0.0) > 0)
+    model = _start(Floating if floating else Monopile, model)
     # ---- the tower
     twr = (ed_dir / e.get("TwrFile", "")).resolve()
     if not twr.is_file():
@@ -206,7 +212,9 @@ def from_openfast(path: str | Path, model: Monopile | None = None) -> tuple[Mono
     top, base = _num(e, "TowerHt"), _num(e, "TowerBsHt")
     steel = model.steel
     # ---- the pile
-    if sub is not None:
+    if floating:
+        lowest = None
+    elif sub is not None:
         pile, steel, tp, lowest = _subdyn(sub)
         model.pile, model.steel, model.tp_mass = pile, steel, tp
         model.foundation.kind = "clamped"
@@ -254,8 +262,167 @@ def from_openfast(path: str | Path, model: Monopile | None = None) -> tuple[Mono
     if servo is not None and model.rotor.modelled:
         notes.append(_controller(servo, model.rotor))
     model.rotor.mode = mode if model.rotor.modelled else "parked"
+    if floating:
+        notes += _platform(model, e, hydro, moor)
+        model.rotor.floating = True
+        if depth is None and model.moorings.lines:
+            model.water_depth = max(-ln.az for ln in model.moorings.lines)
+            notes = [n for n in notes if not n.startswith("no water depth")]
+            notes.append(f"water depth {model.water_depth:g} m: the anchors' depth")
     model.source = f"OpenFAST: {source}"
     return model, notes
+
+
+def _start(kind, model):
+    """The model an import fills: a copy of the one given when it is of the kind,
+    else the kind's own with the given one's place, waves and time."""
+    if isinstance(model, kind):
+        return model.copy()
+    new = kind()
+    if model is not None:
+        for name in ("x", "y", "swl", "waves", "end"):
+            if hasattr(model, name):
+                setattr(new, name, getattr(model, name))
+    return new
+
+
+def _matrix(lines: list[str], key: str) -> list[list[float]]:
+    """HydroDyn's 6 x 6 matrix whose first row carries ``key``."""
+    for i, line in enumerate(lines):
+        words = line.split()
+        if key in words:
+            rows = []
+            for row in lines[i : i + 6]:
+                numbers = []
+                for w in row.split():
+                    try:
+                        numbers.append(float(w))
+                    except ValueError:
+                        break
+                rows.append((numbers + [0.0] * 6)[:6])
+            return rows
+    return [[0.0] * 6 for _ in range(6)]
+
+
+def _platform(
+    model: Floating, e: dict[str, str], hydro: Path | None, moor: Path | None
+) -> list[str]:
+    """ElastoDyn's platform, HydroDyn's potential flow and drag, MoorDyn's lines."""
+    notes = []
+    h = model.hull
+    h.mass = _num(e, "PtfmMass", 0.0)
+    h.cog_z = _num(e, "PtfmCMzt", 0.0)
+    h.Ixx, h.Iyy, h.Izz = (_num(e, k, 0.0) for k in ("PtfmRIner", "PtfmPIner", "PtfmYIner"))
+    if hydro is not None:
+        lines = _lines(hydro)
+        k = _keys(lines)
+        root = k.get("PotFile", "")
+        if root and k.get("PotMod", "1") == "1":
+            h.database = "wamit"
+            h.path = str((hydro.parent / root).resolve())
+            h.ulen = _num(k, "WAMITULEN", 1.0)
+            h.volume = _num(k, "PtfmVol0", 0.0)
+            missing = [
+                p for p in (h.path + ext for ext in WAMIT_EXTENSIONS) if not Path(p).is_file()
+            ]
+            if missing:
+                notes.append(f"WAMIT: {len(missing)} of {Path(root).name}.1, .3, .hst not found")
+        quad = _matrix(lines, "AddBQuad")
+        lin = _matrix(lines, "AddBLin")
+        h.drag = [quad[i][i] for i in range(6)]
+        h.damping = [lin[i][i] for i in range(6)]
+        off = sum(abs(quad[i][j]) for i in range(6) for j in range(6) if i != j)
+        notes.append(
+            f"platform {h.mass / 1000:,.0f} t from {hydro.name}'s WAMIT files"
+            + (" (AddBQuad's off-diagonal terms left out)" if off else "")
+        )
+    if moor is not None:
+        notes += _moordyn(moor, model)
+    return notes
+
+
+def _moordyn(path: Path, model: Floating) -> list[str]:
+    """MoorDyn's lines from fixed points (anchors) to the platform (fairleads)."""
+    lines = _lines(path)
+    sections: dict[str, list[list[str]]] = {}
+    headers: dict[str, list[str]] = {}
+    current = ""
+    skip = 0
+    for line in lines:
+        upper = line.upper()
+        if line.startswith("---") or line.startswith("==="):
+            current = (
+                "types"
+                if "LINE TYPES" in upper or "LINE DICTIONARY" in upper
+                else "points"
+                if "POINTS" in upper or "CONNECTION" in upper or "NODE PROPERTIES" in upper
+                else "lines"
+                if "LINES" in upper or "LINE PROPERTIES" in upper
+                else ""
+            )
+            skip = 2
+            continue
+        if not current:
+            continue
+        if skip == 2:
+            headers[current] = [w.lower() for w in line.split()]
+        if skip:
+            skip -= 1
+            continue
+        if line.split():
+            sections.setdefault(current, []).append(line.split())
+
+    def col(kind, names, row, default=None):
+        head = headers.get(kind, [])
+        for name in names:
+            if name in head and head.index(name) < len(row):
+                return row[head.index(name)]
+        return default
+
+    types = {}
+    for row in sections.get("types", []):
+        types[row[0]] = LineType(
+            d=float(col("types", ["diam", "d"], row, 0)),
+            mass=float(col("types", ["massden", "massdeninair", "mass"], row, 0)),
+            EA=float(col("types", ["ea"], row, 0)),
+            BA=float(col("types", ["ba/-zeta", "ba"], row, -1)),
+            Cdn=float(col("types", ["cd", "cdn"], row, 1.2)),
+            Can=float(col("types", ["ca", "can"], row, 1.0)),
+            Cdt=float(col("types", ["cdax", "cdt"], row, 0.05)),
+            Cat=float(col("types", ["caax", "cat"], row, 0.0)),
+        )
+    points = {}
+    for row in sections.get("points", []):
+        kind = col("points", ["type", "attachment"], row, "").lower()
+        xyz = [float(col("points", [a], row, 0)) for a in ("x", "y", "z")]
+        points[row[0]] = (kind, xyz)
+    out, notes, used, nseg = [], [], [], 20
+    for row in sections.get("lines", []):
+        a = col("lines", ["attacha", "nodeanch"], row)
+        b = col("lines", ["attachb", "nodefair"], row)
+        L = float(col("lines", ["unstrlen"], row, 0))
+        if a not in points or b not in points:
+            continue
+        ends = {points[a][0]: points[a][1], points[b][0]: points[b][1]}
+        anchor = ends.get("fixed") or ends.get("anchor")
+        fair = ends.get("vessel") or ends.get("body1") or ends.get("coupled")
+        if anchor is None or fair is None:
+            notes.append(f"MoorDyn line {row[0]}: not from the seabed to the platform, left out")
+            continue
+        out.append(Line(*anchor, *fair, L))
+        used.append(col("lines", ["linetype"], row, ""))
+        nseg = int(float(col("lines", ["numsegs"], row, nseg)))
+    m = model.moorings
+    m.lines = out
+    if used and used[0] in types:
+        m.type = types[used[0]]
+    if len(set(used)) > 1:
+        notes.append("MoorDyn's lines are of several types: all take the first one's")
+    m.nseg = nseg
+    k = _keys(lines)
+    m.kb, m.cb = _num(k, "kbot", m.kb), _num(k, "cbot", m.cb)
+    notes.insert(0, f"{len(out)} mooring lines from {path.name}")
+    return notes
 
 
 def _rotor(e: dict[str, str], folder: Path) -> tuple[Rotor, str]:
@@ -447,9 +614,15 @@ def from_windio(
     return model, notes
 
 
-def import_turbine(path: str | Path, model: Monopile | None = None) -> tuple[Monopile, list[str]]:
-    """A turbine from OpenFAST (.fst, .dat) or windIO (.yaml, .yml) files."""
+def import_turbine(path: str | Path, model=None):
+    """A model from files: a turbine from OpenFAST (.fst, .dat: on a monopile or
+    floating) or windIO (.yaml, .yml), boats from the Schilksee tables (hulls.csv,
+    berths.csv)."""
+    from lagoonviz.core.coral.boats import from_berths
+
     suffix = Path(path).suffix.lower()
     if suffix in (".yaml", ".yml"):
-        return from_windio(path, model)
+        return from_windio(path, model if isinstance(model, Monopile) else None)
+    if suffix == ".csv":
+        return from_berths(path, model if model is not None and model.kind == "boats" else None)
     return from_openfast(path, model)

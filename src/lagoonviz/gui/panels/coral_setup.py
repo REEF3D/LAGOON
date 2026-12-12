@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Architect: Hans Bihs
-"""The CORAL tab of the set-up: a wind turbine on a monopile as REEF3D::CORAL's
-model of the case (coral.txt), made from what describes the turbine instead of
-written line by line (``lagoonviz.core.coral``).
+"""The CORAL tab of the set-up: REEF3D::CORAL's model of the case (coral.txt) -
+a wind turbine on a monopile, floating or on a jacket, a wave energy converter,
+moored boats - made from what describes it instead of written line by line
+(``lagoonviz.core.coral``).
 
-- *New turbine*: an example turbine (3.6 MW class, 6 m pile) standing in the middle
-  of the domain in the case's water; *Import*: a reference turbine from its OpenFAST
+- *New*: a turbine on a monopile, floating or on a jacket, a wave energy converter
+  or moored boats (the other kinds' forms: ``coral_forms.SpecForm`` of
+  ``core.coral.forms``), each an example standing in the middle of the domain in
+  the case's water; *Import*: a reference turbine from its OpenFAST
   files (the .fst: ElastoDyn's tower and RNA, SubDyn's pile) or its windIO file;
   *Remove*: no coral.txt (and no Z 40).
 - The pile and the tower as stations from the bottom up (height, diameter, wall;
@@ -38,6 +41,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMenu,
     QPushButton,
     QScrollArea,
     QTableWidget,
@@ -46,7 +50,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from lagoonviz.core.coral import TITLES, load
 from lagoonviz.core.coral import monopile as mp
+from lagoonviz.core.coral.forms import FORMS
+from lagoonviz.core.coral.forms import get as _get
+from lagoonviz.core.coral.forms import put as _set
+from lagoonviz.gui.panels.coral_forms import SpecForm
 from lagoonviz.gui.panels.setup_actions import run_action
 
 ERROR, WARNING = "#e5484d", "#d9822b"
@@ -157,27 +166,12 @@ SOIL_FIELDS = {
     ],
     "clamped": [],
 }
-FILTER = "Turbine files (*.fst *.dat *.yaml *.yml);;OpenFAST (*.fst *.dat);;windIO (*.yaml *.yml)"
-
-
-def _get(model, path: str):
-    target = model
-    for part in path.split("."):
-        target = getattr(target, part)
-    return target
-
-
-def _set(model, path: str, value) -> None:
-    *parents, last = path.split(".")
-    target = model
-    for part in parents:
-        target = getattr(target, part)
-    current = getattr(target, last)
-    setattr(
-        target,
-        last,
-        int(round(value)) if isinstance(current, int) and not isinstance(current, bool) else value,
-    )
+FILTER = (
+    "Turbines and boats (*.fst *.dat *.yaml *.yml *.csv);;OpenFAST (*.fst *.dat);;"
+    "windIO (*.yaml *.yml);;Boats in their berths (berths.csv hulls.csv)"
+)
+#: the kinds in the New menu, in this order
+ORDER = ("monopile", "floating", "jacket", "wec", "boats")
 
 
 def _number(value: float) -> str:
@@ -205,16 +199,21 @@ class CoralTab(QWidget):
 
         self.note = QLabel()
         self.note.setWordWrap(True)
-        self.new_button = QPushButton("New turbine")
+        self.new_button = QPushButton("New")
         self.new_button.setToolTip(
-            "A turbine on a monopile (3.6 MW class, 6 m pile) in the middle of the domain, "
-            "in the case's water; replaces coral.txt (undo puts it back)"
+            "A new model in the middle of the domain, in the case's water: a turbine on a "
+            "monopile, floating or on a jacket, a wave energy converter, moored boats; replaces "
+            "coral.txt (undo puts it back)"
         )
-        self.new_button.clicked.connect(self.new_turbine)
+        menu = QMenu(self.new_button)
+        for kind in ORDER:
+            menu.addAction(TITLES[kind], lambda k=kind: self.new_model(k))
+        self.new_button.setMenu(menu)
         self.import_button = QPushButton("Import…")
         self.import_button.setToolTip(
-            "A turbine from its OpenFAST files (the .fst: ElastoDyn's tower and RNA, SubDyn's "
-            "pile) or its windIO file (.yaml: the IEA reference turbines)"
+            "A turbine from its OpenFAST files (the .fst: on a monopile with SubDyn, floating with "
+            "MoorDyn and HydroDyn's WAMIT files), its windIO file (.yaml), or boats in their "
+            "berths (berths.csv with hulls.csv and the hulls' databases)"
         )
         self.import_button.clicked.connect(lambda: self.import_turbine())
         self.check_button = QPushButton("Check with CORAL")
@@ -335,11 +334,19 @@ class CoralTab(QWidget):
         self.findings = QLabel()
         self.findings.setWordWrap(True)
 
+        # the other kinds' forms, made when first shown
+        self.kind_forms: dict[str, SpecForm] = {}
+        self.kind_holder = QWidget()
+        self.kind_column = QVBoxLayout(self.kind_holder)
+        self.kind_column.setContentsMargins(0, 0, 0, 0)
+
         body = QWidget()
         column = QVBoxLayout(body)
         column.setContentsMargins(0, 0, 0, 0)
         column.addWidget(self.findings)
-        for name in ("result", "place", "pile", "tower", "rna", "rotor", "steel", "loads", "run"):
+        column.addWidget(self.boxes["result"])
+        column.addWidget(self.kind_holder)
+        for name in ("place", "pile", "tower", "rna", "rotor", "steel", "loads", "run"):
             column.addWidget(self.boxes[name])
         column.addStretch(1)
         scroll = QScrollArea()
@@ -390,7 +397,10 @@ class CoralTab(QWidget):
                 text = self.session.coral_text(case)
             except ValueError:
                 text = None
-        model = mp.Monopile.from_text(text) if text is not None else None
+        try:
+            model = load(text) if text is not None else None
+        except (ValueError, KeyError, TypeError):
+            model = None
         if model != self.model:
             self._check = None
         self.model = model
@@ -403,8 +413,9 @@ class CoralTab(QWidget):
             self.note.setText("Open a case to give it a CORAL model.")
         elif text is None:
             self.note.setText(
-                "The case has no coral.txt. New turbine or Import makes REEF3D::CORAL's model of a "
-                "wind turbine on a monopile (Z 40 1)."
+                "The case has no coral.txt. New or Import makes REEF3D::CORAL's model (Z 40 1): a "
+                "wind turbine on a monopile, floating or on a jacket, a wave energy converter, or "
+                "boats moored in their berths."
             )
         elif model is None:
             count = sum(
@@ -412,19 +423,37 @@ class CoralTab(QWidget):
             )
             self.note.setText(
                 f"coral.txt was not written by the builder ({count} lines); it is drawn in the 3D "
-                "view. New turbine or Import replaces it (undo puts it back)."
+                "view. New or Import replaces it (undo puts it back)."
             )
         else:
             self.note.setText(
-                "coral.txt of the builder"
+                f"coral.txt of the builder: {TITLES[model.kind].lower()}"
                 + (f", from {model.source}" if model.source else "")
                 + ". Each change writes it at once (undo goes back)."
             )
-        for box in self.boxes.values():
-            box.setVisible(model is not None)
+        monopile = isinstance(model, mp.Monopile)
+        for name, box in self.boxes.items():
+            box.setVisible(model is not None and (monopile or name == "result"))
         self.findings.setVisible(model is not None)
-        if model is not None:
+        for kind, form in self.kind_forms.items():
+            form.setVisible(model is not None and model.kind == kind)
+        if monopile:
             self._fill(model)
+        elif model is not None:
+            form = self._kind_form(model.kind)
+            form.setVisible(True)
+            form.fill(model)
+            self._show_result(model)
+
+    def _kind_form(self, kind: str) -> SpecForm:
+        if kind not in self.kind_forms:
+            form = SpecForm(FORMS[kind])
+            form.setObjectName(f"coral_form_{kind}")
+            form.changed.connect(self._commit_value)
+            form.refused.connect(lambda text: self.message.emit(text, True))
+            self.kind_column.addWidget(form)
+            self.kind_forms[kind] = form
+        return self.kind_forms[kind]
 
     def _fill(self, model: mp.Monopile) -> None:
         self._filling = True
@@ -515,7 +544,7 @@ class CoralTab(QWidget):
             embedded.setWordWrap(True)
             self.soil_form.addRow(embedded)
 
-    def _show_result(self, model: mp.Monopile) -> None:
+    def _show_result(self, model) -> None:
         from lagoonviz.core.coral.estimate import estimate
 
         problems = model.check()
@@ -527,6 +556,9 @@ class CoralTab(QWidget):
             )
         )
         self.findings.setVisible(bool(problems))
+        if not isinstance(model, mp.Monopile):
+            self.result.setText("<br>".join(self._result_lines(model, None)))
+            return
         if any(f.level == "error" for f in problems):
             self.result.setText("The estimate needs a model without errors.")
             return
@@ -551,18 +583,35 @@ class CoralTab(QWidget):
             "Masses: "
             + ", ".join(f"{name} {value / 1000:,.0f} t" for name, value in masses.items() if value)
         )
-        if self._check is not None:
-            c = self._check
+        lines += self._result_lines(model, found)[1:]
+        self.result.setText("<br>".join(line for line in lines if line))
+
+    def _result_lines(self, model, found) -> list[str]:
+        """The masses and CORAL's check (and, with the estimate, the difference)."""
+        lines = [
+            "Masses: "
+            + ", ".join(
+                f"{name} {value / 1000:,.0f} t" for name, value in model.masses().items() if value
+            )
+            if model.kind != "boats"
+            else f"{len(model.boats)} boats, {len(model.ropes)} ropes, "
+            f"{model.masses()['boats'] / 1000:,.1f} t"
+        ]
+        c = self._check
+        if c is not None:
             if c.error:
                 lines.append(f"<span style='color:{ERROR}'>CORAL: {c.error}</span>")
             else:
-                modes = ", ".join(f"{m.frequency:.4g} Hz {m.direction}" for m in c.modes[:6])
+                many = 8 if model.kind in ("floating", "boats") else 6
+                modes = ", ".join(
+                    f"{m.frequency:.4g} Hz ({m.period:.3g} s) {m.direction}" for m in c.modes[:many]
+                )
                 lines.append(f"<b>CORAL</b>: static equilibrium {c.static}; modes {modes}")
                 fa = c.fore_aft()
-                if fa and found.frequencies:
+                if fa and found is not None and found.frequencies:
                     diff = 100 * (fa[0].frequency / found.frequencies[0] - 1)
                     lines.append(f"CORAL's first fore-aft mode is {diff:+.1f} % from the estimate")
-        self.result.setText("<br>".join(line for line in lines if line))
+        return lines
 
     # ------------------------------------------------------------ changes
     def _commit(self, model: mp.Monopile, done: str = "") -> bool:
@@ -651,10 +700,13 @@ class CoralTab(QWidget):
 
     # ------------------------------------------------------------ actions
     def new_turbine(self) -> None:
+        self.new_model("monopile")
+
+    def new_model(self, kind: str) -> None:
         if not self.case_id:
             return
-        model = self.session.coral_default(self.case_id)
-        self._commit(model, "coral.txt: a turbine on a monopile; Save writes Z 40 1 into ctrl.txt")
+        model = self.session.coral_default(self.case_id, kind)
+        self._commit(model, f"coral.txt: {TITLES[kind].lower()}; Save writes Z 40 1 into ctrl.txt")
 
     def import_turbine(self, path: str | None = None) -> None:
         from lagoonviz.core.coral.importers import import_turbine
@@ -662,7 +714,7 @@ class CoralTab(QWidget):
         if not self.case_id:
             return
         if path is None:
-            path, _ = QFileDialog.getOpenFileName(self, "Import a turbine", "", FILTER)
+            path, _ = QFileDialog.getOpenFileName(self, "Import a turbine or boats", "", FILTER)
             if not path:
                 return
         case = self.case_id

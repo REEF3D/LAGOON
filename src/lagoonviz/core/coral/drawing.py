@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from lagoonviz.core.coral.monopile import Monopile
+from lagoonviz.core.coral import load
 
 RING = 12
 
@@ -35,13 +35,15 @@ def draw(
 ) -> tuple[np.ndarray, tuple[float, float, float]]:
     """Line segments (n, 2, 3) of the structure in the case's coordinates, and
     where its label goes (above the top)."""
-    model = Monopile.from_text(text)
+    model = load(text)
     if model is not None:
         if model.swl is None and water_level is not None:
             model.swl = water_level
-        segs = model.outline(RING)
-        top = model.tower_top + model.still_water + model.rna.dz
-        return segs, (model.x, model.y, top + 5.0)
+        segs = model.outline()
+        if not len(segs):
+            return np.zeros((0, 2, 3)), (model.x, model.y, model.still_water)
+        flat = segs.reshape(-1, 3)
+        return segs, (float(model.x), float(model.y), float(flat[:, 2].max()) + 5.0)
     origin = np.array([0.0, 0.0, water_level or 0.0])
     diameters: dict[str, float] = {}
     members, bodies = [], []

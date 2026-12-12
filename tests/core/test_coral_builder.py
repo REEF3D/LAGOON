@@ -167,8 +167,8 @@ def test_the_rotor_from_openfast_idling_and_operating(tmp_path):
     rotor = next(line for line in text.splitlines() if line.startswith("rotor "))
     assert "hub -5 0 82.5" in rotor and f"blade {r.blade} " in rotor  # absolute: kept
     assert f"airfoils 2 {r.airfoils[0]}" in text and "efficiency 0.95" in text
-    r.blade = "coral_turbine/b.dat"
-    assert "blade /case/coral_turbine/b.dat" in model.text(f1=0.3, files="/case")
+    r.blade = "coral_files/b.dat"
+    assert "blade /case/coral_files/b.dat" in model.text(f1=0.3, files="/case")
     control = next(line for line in text.splitlines() if line.startswith("controller"))
     assert "P_electrical 5e+06" in control and "K 200000" in control and "theta_K 1000" in control
     # the check and the estimate: the RNA as one body
@@ -297,7 +297,7 @@ def test_the_rotor_files_go_into_the_case(flume, tmp_path):
     model.rotor.mode = "operating"
     session.place_coral(model)
     session.set_coral_model(model)
-    folder = flume / "coral_turbine"
+    folder = flume / "coral_files"
     assert sorted(p.name for p in folder.iterdir()) == [
         "af_00.dat",
         "af_01.dat",
@@ -305,8 +305,8 @@ def test_the_rotor_files_go_into_the_case(flume, tmp_path):
         "t_blade.dat",
     ]
     stored = session.coral_model()
-    assert stored.rotor.blade == "coral_turbine/t_AeroDyn_blade.dat"
-    assert "airfoils 2 coral_turbine/af_00.dat coral_turbine/af_01.dat" in session.coral_text()
+    assert stored.rotor.blade == "coral_files/t_AeroDyn_blade.dat"
+    assert "airfoils 2 coral_files/af_00.dat coral_files/af_01.dat" in session.coral_text()
     session.undo()  # coral.txt and the files: one step
     assert not (flume / "coral.txt").exists() and not list(folder.iterdir())
 

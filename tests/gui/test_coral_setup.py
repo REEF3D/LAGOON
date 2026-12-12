@@ -4,7 +4,7 @@ checked with CORAL, removed."""
 
 import pytest
 from coral_fixtures import fake_coral, openfast_files
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 
 from lagoonviz.core import Session
 from lagoonviz.gui.main_window import MainWindow
@@ -87,12 +87,12 @@ def test_a_turbine_from_openfast_and_the_check(tab, tmp_path, monkeypatch):
     _type(tab._fields["rotor.wind"], "12")
     text = tab.session.coral_text()
     assert "controller owt_ctl" in text and "wind steady U 12" in text
-    assert (tmp_path / "flume" / "coral_turbine" / "af_01.dat").is_file()
+    assert (tmp_path / "flume" / "coral_files" / "af_01.dat").is_file()
     tab.session.undo()
     assert "wind steady" not in tab.session.coral_text()
     monkeypatch.setenv("LAGOON_CORAL", str(fake_coral(tmp_path)))
     tab.check()
-    assert "CORAL" in tab.result.text() and "0.28 Hz x" in tab.result.text()
+    assert "CORAL" in tab.result.text() and "0.28 Hz (3.57 s) x" in tab.result.text()
 
 
 def test_a_coral_txt_of_another_kind_is_said(tab, tmp_path):
@@ -100,3 +100,42 @@ def test_a_coral_txt_of_another_kind_is_said(tab, tmp_path):
     tab.refresh()
     assert "not written by the builder" in tab.note.text() and tab.remove_button.isEnabled()
     assert not tab.check_button.isEnabled()
+
+
+@pytest.mark.parametrize("kind", ["floating", "jacket", "wec", "boats"])
+def test_the_other_kinds_have_their_forms(tab, kind):
+    session = tab.session
+    tab.new_model(kind)
+    model = session.coral_model()
+    assert model.kind == kind and "coral.txt of the builder" in tab.note.text()
+    form = tab.kind_forms[kind]
+    assert form.isVisible() and not tab.boxes["pile"].isVisible()
+    assert "Masses" in tab.result.text() or "boats" in tab.result.text()
+    if kind == "floating":
+        _type(form.field("hull.mass"), "8000")
+        assert session.coral_model().hull.mass == 8.0e6
+        grid = form.table("moorings.lines").grid
+        grid.item(0, 6).setText("950")
+        assert session.coral_model().moorings.lines[0].L == 950.0
+        assert session.coral_model().moorings.lines[0].az == -40.0  # the case's seabed
+    elif kind == "jacket":
+        _type(form.field("legs"), "3")
+        assert session.coral_model().legs == 3
+        grid = form.table("levels").grid
+        grid.setCurrentCell(0, 0)
+        form.table("levels").add_row()
+        assert len(session.coral_model().levels) == 7
+    elif kind == "wec":
+        form.field("tuning").setCurrentIndex(form.field("tuning").findData("passive"))
+        assert session.coral_model().tuning == "passive"
+        assert form.field("tune_T").isEnabled() and not form.field("pto_c").isEnabled()
+    else:
+        grid = form.table("ropes").grid
+        grid.item(2, 7).setCheckState(Qt.Checked)
+        assert session.coral_model().ropes[2].floating
+    for _ in range(2 if kind in ("floating", "jacket") else 1):  # each edit one step
+        session.undo()
+    assert session.coral_model() == model
+    # the monopile's form again
+    tab.new_turbine()
+    assert not form.isVisible() and tab.boxes["pile"].isVisible()

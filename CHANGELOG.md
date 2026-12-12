@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### The CORAL tool: floating turbines, jackets, wave energy converters, moored boats
+
+- *New* in the CORAL tool makes, besides the turbine on a monopile, a floating
+  wind turbine (platform from a hydrodynamic database: WAMIT, CORAL's or its
+  panel solver; mooring lines; tower, RNA, rotor), a turbine on a jacket (legs,
+  bays, X braces, transition piece; frame or superelement), a point absorber
+  (float, panel solver or database, heave or free, PTO tuned or given, tether) and
+  boats moored in their berths (hull types, boats, ropes to piles and floating
+  cleats). Each kind has its form; the files they name are copied into the
+  case's `coral_files`.
+- **Import**: OpenFAST without SubDyn makes a floating turbine (ElastoDyn's
+  platform, HydroDyn's WAMIT files and drag, MoorDyn's lines); `berths.csv` the
+  boats of a marina.
+- Checked with CORAL: the IEA 15 MW on the VolturnUS-S from its OpenFAST files has
+  CORAL's validation 37 periods (surge 128.9 s, heave 19.85 s, pitch 28.43 s, yaw
+  83.4 s) and, operating, thrust 1.466 / 1.697 / 1.020 MN and platform pitch
+  2.77 / 3.48 / 1.70° at 8 / 12 / 18 m/s (validation 37: 1.399 / 1.699 / 1.021 MN,
+  2.57 / 3.50 / 1.70°); the jacket example has validation 04's first mode
+  (0.357 Hz).
+
 ### The CORAL tool: an idling or operating rotor
 
 - An OpenFAST import brings the RNA as its parts (nacelle and yaw bearing, hub,
@@ -9,7 +29,7 @@
   ServoDyn's DISCON (rated power and speed, efficiency, K, ROSCO's pitch gains).
   *Rotor* in the tool: parked (one body), idling (feathered) or operating (the
   controller) in a steady, sheared wind. The files go into the case's
-  `coral_turbine` with coral.txt.
+  `coral_files` with coral.txt.
 - The IEA 22 MW operating in CORAL from the builder: 22.0 MW at 7.05 - 7.08 rpm from
   11 to 24 m/s, thrust 1.68 MN at 16 m/s (OpenFAST 1.70), 8.3 MW at 8 m/s
   (OpenFAST 9.4; K below DISCON's for CORAL's torque law).

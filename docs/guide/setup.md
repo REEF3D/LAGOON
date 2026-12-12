@@ -234,14 +234,14 @@ domain ends at the still water, up to half the water depth above it). DIVEMesh's
 solids are meshed by *Run DIVEMesh*; NHFLOW takes them as A 580 says (0: they raise
 the bed, 1: immersed). In a script: `session.add_structure("S 33", [12.0, 2.5, 0.4])`.
 
-## A wind turbine for REEF3D::CORAL
+## Structures for REEF3D::CORAL
 
 The *CORAL* tool (Guided tab, *Modules › CORAL structure (coral.txt)*) makes the
 `coral.txt` that REEF3D::CORAL reads (Z 40 1): a wind turbine on a monopile,
 described by what is known about it instead of written line by line (some 300
 lines for a reference turbine).
 
-- **New turbine** puts a 3.6 MW-class turbine on a 6 m pile in the middle of the
+- **New › Wind turbine on a monopile** puts a 3.6 MW-class turbine on a 6 m pile in the middle of the
   domain, in the case's water: the still water F 60, the depth down to the
   domain's bottom, CORAL's end at REEF3D's (N 41), a 2D case's loads in its plane.
 - **Import** takes a reference turbine from its OpenFAST files (the `.fst`:
@@ -257,7 +257,7 @@ lines for a reference turbine).
   **parked** (one rigid body), **idling** (blades feathered at 90°, no generator
   torque) or **operating** (the controller's torque and pitch), with the wind at
   the hub and its shear. The rotor's files are copied into the case's
-  `coral_turbine` folder with coral.txt (one undo step). A tip-speed limited rotor
+  `coral_files` folder with coral.txt (one undo step). A tip-speed limited rotor
   (IEA 15 and 22 MW) takes K = 0.82 P/Ω³, below DISCON's, so that CORAL's torque
   law reaches the rated power at the rated speed.
 - The form: the pile's axis in the case and the water depth; the pile and the
@@ -276,10 +276,25 @@ lines for a reference turbine).
   REEF3D's source; or `LAGOON_CORAL`) on the model in still water: its static
   equilibrium and first modes beside the estimate.
 
+**Other structures.** *New* offers, besides the turbine on a monopile:
+
+| Kind | What the form holds | From files |
+| --- | --- | --- |
+| Floating wind turbine | the platform (mass, centre of mass, inertia; its hydrodynamics from WAMIT's files, CORAL's database or CORAL's panel solver; displaced volume, quadratic drag and linear damping per mode); the mooring lines (quasi-static or dynamic; one line type; each line from its anchor to its fairlead with its length); the tower, RNA and rotor as for the monopile (the controller with the floating compensation) | OpenFAST's `.fst` without SubDyn: ElastoDyn's platform, HydroDyn's PotFile, PtfmVol0, AddBQuad and AddBLin, MoorDyn's lines (the IEA 15 MW on the VolturnUS-S) |
+| Wind turbine on a jacket | legs (three or more) from their footprint to their top, the bays' levels, X braces, tubes of legs and braces, the transition piece, Morison's Cd and Ca; the jacket as frame members or one superelement | — |
+| Wave energy converter | a point absorber: the float (diameter, draft, mass from its displacement and the tether's pretension), its hydrodynamics from CORAL's panel solver (the float itself) or a database, heave only or free, the PTO (damper and spring, or tuned passive or reactive to a period, a force limit), the tether | — |
+| Moored boats | hull types (each one's database from the panel solver, size, mass, inertia, roll damping), the boats in their berths (x, y, heading), the ropes from the boat to a pile or a floating pontoon cleat; EA, slack, damping, breaking load | the Schilksee tables `berths.csv` and `hulls.csv` with the hulls' databases |
+
+Their waves come from the REEF3D case (the excitation of a floater, a float or a
+boat sampled at it: `excitation fluid`) or are CORAL's own. The files a model
+names elsewhere (WAMIT's files, polars, databases) are copied into the case's
+`coral_files` folder with coral.txt. *Check with CORAL* gives the static
+equilibrium and the modes of every kind.
+
 Each change writes `coral.txt` at once (one undo step); Z 40 1 goes into
 `ctrl.txt` with the other edits (*Save*). The file keeps the description on its
 second line, so LAGOON reads it back; changes made to it by hand are lost when the
-tool saves again. A `coral.txt` written otherwise is drawn too, and *New turbine*
+tool saves again. A `coral.txt` written otherwise is drawn too, and *New*
 or *Import* replace it (undo puts it back). The structure is drawn in the 3D view
 with the case set-up (*Structures*).
 

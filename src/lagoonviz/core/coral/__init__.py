@@ -16,6 +16,17 @@ about it and writes the file from that:
   beam model of the same structure (no CORAL needed).
 - :mod:`.importers`: a monopile from the OpenFAST files of a turbine (ElastoDyn,
   SubDyn) or from its windIO description (the IEA reference turbines).
+- :mod:`.floating`, :mod:`.jacket`, :mod:`.wec`, :mod:`.boats`: a floating turbine
+  (hull from a hydrodynamic database, mooring lines), a turbine on a jacket, a wave
+  energy converter with its power take-off, boats moored in their berths.
 - :mod:`.run`: CORAL itself on the model (static equilibrium and the modes), the
   check before a coupled run.
+
+:func:`load` reads any of them back from a coral.txt the builder wrote; ``KINDS``
+lists them by kind, ``TITLES`` says what each is.
 """
+
+from lagoonviz.core.coral import boats, floating, jacket, monopile, wec  # noqa: F401 - register
+from lagoonviz.core.coral.base import KINDS, TITLES, from_dict, load
+
+__all__ = ["KINDS", "TITLES", "from_dict", "load"]
