@@ -38,6 +38,8 @@ from dataclasses import asdict, dataclass, field, fields
 
 import numpy as np
 
+#: the case's folder of the rotor's files (AeroDyn's blade and polars, ElastoDyn's blade)
+TURBINE_FOLDER = "coral_turbine"
 #: the header line that keeps the description (its JSON follows)
 MARK = "# lagoon-coral-builder:"
 VERSION = 1
@@ -65,6 +67,11 @@ FOUNDATIONS = {
     "linear": "linear springs along the embedded pile",
     "sand": "sand: API p-y, t-z and Q-z curves",
     "clay": "clay: API p-y, t-z and Q-z curves",
+}
+ROTOR_MODES = {
+    "parked": "parked: the RNA as one rigid body",
+    "idling": "idling: blades feathered (90°), no generator torque",
+    "operating": "operating: the controller's torque and pitch, in the wind",
 }
 WAVES = {
     "reef3d": "from the REEF3D case (Z 40 1)",
@@ -116,6 +123,111 @@ class Rna:
     Ixx: float = 0.0
     Iyy: float = 0.0
     Izz: float = 0.0
+
+
+@dataclass
+class Rotor:
+    """The rotor and the nacelle of an RNA modelled as such (idling or operating):
+    the nacelle (with the yaw bearing) as a rigid body, the rotor's hub turning on
+    it, its blades from AeroDyn's blade file and polars (the aerodynamics) and
+    ElastoDyn's blade file (the mass), the controller. Lengths as ElastoDyn's: the
+    apex ``overhang`` along the shaft from the yaw axis (negative: upwind), the shaft
+    ``shaft_height`` above the tower's top at the yaw axis, ``tilt`` the shaft's
+    (ElastoDyn's ShftTilt, negative: the nose up), ``precone`` (negative: the tips
+    upwind). Files relative to the case folder, or where an import found them
+    (absolute; the session copies them into the case's ``coral_turbine``)."""
+
+    mode: str = "parked"
+    nacelle_mass: float = 0.0
+    nacelle_dx: float = 0.0
+    nacelle_dz: float = 0.0
+    #: about the nacelle's centre of mass (kg m2, the same about every axis)
+    nacelle_I: float = 0.0
+    overhang: float = 0.0
+    shaft_height: float = 0.0
+    tilt: float = 0.0
+    precone: float = 0.0
+    hub_cm: float = 0.0
+    R_hub: float = 0.0
+    R_tip: float = 0.0
+    blades: int = 3
+    hub_mass: float = 0.0
+    #: about the shaft (kg m2)
+    hub_inertia: float = 0.0
+    #: one blade: mass (kg), first and second moment about the apex (kg m, kg m2)
+    blade_mass: float = 0.0
+    blade_first: float = 0.0
+    blade_second: float = 0.0
+    #: the generator's inertia on the high-speed shaft (kg m2), the gearbox ratio
+    gen_inertia: float = 0.0
+    gearbox: float = 1.0
+    blade: str = ""
+    airfoils: list[str] = field(default_factory=list)
+    structure: str = ""
+    #: flexible blades: beam elements per blade (0: rigid)
+    blade_elements: int = 0
+    #: the generator's efficiency (electrical over mechanical power)
+    efficiency: float = 1.0
+    #: the controller: rated electrical power (W), rated rotor speed (rpm), the
+    #: torque law's K (N m s2; 0: tuned) and the pitch loop's gains (0: tuned)
+    P_rated: float = 0.0
+    rpm_rated: float = 0.0
+    K: float = 0.0
+    KP: float = 0.0
+    KI: float = 0.0
+    #: the pitch at which the gains are halved (rad; 0: tuned, 1000: no schedule)
+    theta_K: float = 0.0
+    #: the wind at the hub (m/s), its shear exponent
+    wind: float = 0.0
+    shear: float = 0.14
+
+    @property
+    def modelled(self) -> bool:
+        """The rotor's files are there (an import from OpenFAST)."""
+        return bool(self.blade and self.airfoils and self.structure)
+
+    def files(self) -> list[str]:
+        return [f for f in (self.blade, *self.airfoils, self.structure) if f]
+
+    def outside(self) -> list[str]:
+        """The rotor's files not yet in the case (absolute paths)."""
+        return [f for f in self.files() if f.startswith("/") or ":" in f[:3]]
+
+    @property
+    def axis(self) -> tuple[float, float]:
+        """The shaft's direction downwind (x, z)."""
+        t = math.radians(self.tilt)
+        return (math.cos(t), math.sin(t))
+
+    @property
+    def apex(self) -> tuple[float, float]:
+        """The rotor's apex (x, z) from the tower's top."""
+        ax, az = self.axis
+        return (self.overhang * ax, self.shaft_height + self.overhang * az)
+
+    def lumped(self) -> Rna:
+        """The nacelle, the hub and the blades as one rigid body."""
+        ax, az = self.axis
+        apex = self.apex
+        parts = [(self.nacelle_mass, self.nacelle_dx, self.nacelle_dz, *(self.nacelle_I,) * 3)]
+        if self.hub_mass > 0:
+            J = self.hub_inertia
+            hx, hz = apex[0] + self.hub_cm * ax, apex[1] + self.hub_cm * az
+            parts.append((self.hub_mass, hx, hz, J, J / 2, J / 2))
+        if self.blade_mass > 0:
+            shift = self.blade_first / self.blade_mass * math.sin(math.radians(self.precone))
+            J = self.blades * self.blade_second
+            bx, bz = apex[0] + shift * ax, apex[1] + shift * az
+            parts.append((self.blades * self.blade_mass, bx, bz, J, J / 2, J / 2))
+        mass = sum(p[0] for p in parts)
+        if mass <= 0:
+            return Rna()
+        cx = sum(p[0] * p[1] for p in parts) / mass
+        cz = sum(p[0] * p[2] for p in parts) / mass
+        Ixx = sum(p[3] + p[0] * (p[2] - cz) ** 2 for p in parts)
+        Iyy = sum(p[4] + p[0] * ((p[1] - cx) ** 2 + (p[2] - cz) ** 2) for p in parts)
+        Izz = sum(p[5] + p[0] * (p[1] - cx) ** 2 for p in parts)
+        return Rna(mass, cx, cz, Ixx, Iyy, Izz)
 
 
 @dataclass
@@ -178,6 +290,7 @@ class Monopile:
     #: transition piece's mass (kg), at the top of the pile
     tp_mass: float = 0.0
     rna: Rna = field(default_factory=Rna)
+    rotor: Rotor = field(default_factory=Rotor)
     foundation: Foundation = field(default_factory=Foundation)
     loads: Loads = field(default_factory=Loads)
     waves: Waves = field(default_factory=Waves)
@@ -219,6 +332,7 @@ class Monopile:
         nested = {
             "steel": Steel,
             "rna": Rna,
+            "rotor": Rotor,
             "foundation": Foundation,
             "loads": Loads,
             "waves": Waves,
@@ -245,6 +359,19 @@ class Monopile:
 
     def copy(self) -> Monopile:
         return Monopile.from_dict(self.to_dict())
+
+    def rna_lumped(self) -> Rna:
+        """The RNA as one rigid body: from the rotor's parts when it has them (an
+        import from OpenFAST), else as given."""
+        r = self.rotor
+        if r.nacelle_mass > 0 and (r.blade_mass > 0 or r.hub_mass > 0):
+            return r.lumped()
+        return self.rna
+
+    @property
+    def spinning(self) -> bool:
+        """The rotor is modelled as such (idling or operating), not lumped."""
+        return self.rotor.mode in ("idling", "operating") and self.rotor.modelled
 
     # --------------------------------------------------------------- geometry
     @property
@@ -339,7 +466,7 @@ class Monopile:
                 found[part] += m
         found = {k: float(v) for k, v in found.items()}
         found["transition piece"] = self.tp_mass
-        found["RNA"] = self.rna.mass
+        found["RNA"] = self.rna_lumped().mass
         found["total"] = sum(found.values())
         return found
 
@@ -408,8 +535,25 @@ class Monopile:
                     "foundation",
                     "On soil the pile must reach below the seabed (its embedded length)",
                 )
-        if self.rna.mass <= 0:
+        if self.rna_lumped().mass <= 0:
             add("warning", "rna", "The RNA has no mass: the tower top is free")
+        r = self.rotor
+        if r.mode not in ROTOR_MODES:
+            add("error", "rotor", f"Unknown rotor mode {r.mode!r}")
+        elif r.mode != "parked":
+            if not r.modelled:
+                add(
+                    "error",
+                    "rotor",
+                    "An idling or operating rotor needs its blades and polars: import the "
+                    "turbine's OpenFAST files",
+                )
+            if r.mode == "operating" and (r.P_rated <= 0 or r.rpm_rated <= 0):
+                add("error", "rotor", "The controller needs the rated power and rotor speed")
+            if r.mode == "operating" and r.wind <= 0:
+                add("warning", "rotor", "An operating rotor without wind slows down")
+            if r.modelled and r.outside():
+                add("note", "rotor", f"The rotor's files go into the case's {TURBINE_FOLDER}/")
         if self.loads.model not in LOAD_MODELS:
             add("error", "loads", f"Unknown wave-load model {self.loads.model!r}")
         if self.loads.slam and self.loads.slam not in SLAM_MODELS:
@@ -437,12 +581,17 @@ class Monopile:
 
     # -------------------------------------------------------------- coral.txt
     def text(
-        self, f1: float | None = None, extra: list[str] | None = None, standalone: bool = False
+        self,
+        f1: float | None = None,
+        extra: list[str] | None = None,
+        standalone: bool = False,
+        files: str = "",
     ) -> str:
         """The coral.txt of the model. ``f1``: the first frequency for the damping
         (default: the estimate of :mod:`.estimate`); ``extra``: lines at the end;
-        ``standalone``: without the coupling to REEF3D (CORAL on its own, in still
-        water: the check of :mod:`.run`)."""
+        ``standalone``: without the coupling to REEF3D and with the RNA as one body
+        (CORAL on its own, in still water: the check of :mod:`.run`); ``files``: the
+        folder the rotor's files are relative to (default: coral.txt's)."""
         if f1 is None:
             from lagoonviz.core.coral.estimate import estimate
 
@@ -476,14 +625,25 @@ class Monopile:
                 name = f"{n}_{part[0]}s{k}"
                 sec_names[(part, id(s))] = name
                 lines.append(self._section_line(name, s, part))
-        rna = f"{n}_rna"
         top = self.tower_top
-        if self.rna.mass > 0:
-            r = self.rna
+        spinning = self.spinning and not standalone
+        if spinning:
+            rna = f"{n}_nac"
+            r = self.rotor
+            inertia = max(r.nacelle_I, 1.0)
             lines.append(
-                f"body {rna} mass {r.mass:g} cog {r.dx:g} 0 {top + r.dz:g} inertia "
-                f"{max(r.Ixx, 1.0):g} {max(r.Iyy, 1.0):g} {max(r.Izz, 1.0):g}"
+                f"body {rna} mass {r.nacelle_mass:g} cog {r.nacelle_dx:g} 0 "
+                f"{top + r.nacelle_dz:g} inertia {inertia:g} {inertia:g} {inertia:g}"
             )
+        else:
+            rna = f"{n}_rna"
+            r = self.rna_lumped()
+            if r.mass > 0:
+                lines.append(
+                    f"body {rna} mass {r.mass:g} cog {r.dx:g} 0 {top + r.dz:g} inertia "
+                    f"{max(r.Ixx, 1.0):g} {max(r.Iyy, 1.0):g} {max(r.Izz, 1.0):g}"
+                )
+        has_rna = spinning or self.rna_lumped().mass > 0
         # members: the pile from the bottom up, then the tower; the RNA on the tower's top
         segments = self.segments(parts)
         members = []
@@ -494,7 +654,7 @@ class Monopile:
             ends = ""
             if i == 0 and self.foundation.kind == "clamped":
                 ends += " end1 ground"
-            if i == len(segments) - 1 and self.rna.mass > 0:
+            if i == len(segments) - 1 and has_rna:
                 ends += f" end2 {rna}"
             s1, s2 = sec_names[(part, id(a))], sec_names[(part, id(b))]
             second = (
@@ -540,6 +700,9 @@ class Monopile:
         towers = [m for m in members if m[1] == "tower"]
         if towers:
             lines.append(f"beam_sensor {n}_twr element {towers[0][0]}.e0")
+        # the rotor and its controller, the wind
+        if spinning:
+            lines += self._rotor_lines(rna, files)
         # the waves
         w = self.waves
         if standalone:
@@ -564,6 +727,49 @@ class Monopile:
             ]
         lines += extra or []
         return "\n".join(lines) + "\n"
+
+    def _rotor_lines(self, nacelle: str, files: str) -> list[str]:
+        r, n = self.rotor, self.name
+        top = self.tower_top
+
+        def where(name: str) -> str:
+            absolute = name.startswith("/") or ":" in name[:3]
+            return f"{files.rstrip('/')}/{name}" if files and not absolute else name
+
+        ax, az = r.axis
+        hx, hz = r.apex
+        tower = self.tower_stations()
+        D_base, D_top = tower[0].D or 1.0, tower[-1].D or 1.0
+        rot = f"{n}_rot"
+        lines = [
+            f"rotor {rot} hub {hx:.6g} 0 {top + hz:.6g} axis {ax:.6f} 0 {az:.6f} "
+            f"precone {r.precone:g} blades {r.blades} tower 0 0 {tower[0].z:g} 0 0 {top:g} "
+            f"{D_base:g} {D_top:g} R_hub {r.R_hub:g} blade {where(r.blade)} \\",
+            f"   airfoils {len(r.airfoils)} " + " ".join(where(a) for a in r.airfoils) + " \\",
+            f"   structure {where(r.structure)} hub_mass {r.hub_mass:g} "
+            f"hub_inertia {max(r.hub_inertia, 1.0):g} nacelle {nacelle} "
+            f"gen_inertia {r.gen_inertia:g}"
+            + (f" gearbox {r.gearbox:g}" if r.gearbox != 1 else "")
+            + (f" efficiency {r.efficiency:g}" if r.efficiency != 1 else "")
+            + (f" blade_elements {r.blade_elements}" if r.blade_elements > 0 else "")
+            + " \\",
+        ]
+        if r.mode == "idling":
+            lines.append("   rpm 0.5 pitch 90 generator none")
+        else:
+            lines.append(f"   rpm {r.rpm_rated:g}")
+            gains = "".join(
+                f" {key} {value:g}"
+                for key, value in (("K", r.K), ("KP", r.KP), ("KI", r.KI), ("theta_K", r.theta_K))
+                if value
+            )
+            lines.append(
+                f"controller {n}_ctl rotor {rot} tune P_electrical {r.P_rated:g} "
+                f"rpm_rated {r.rpm_rated:g}{gains}"
+            )
+        if r.wind > 0:
+            lines.append(f"wind steady U {r.wind:g} shear {r.shear:g} z_ref {top + hz:.6g}")
+        return lines
 
     def _section_line(self, name: str, s: Station, part: str) -> str:
         st = self.steel
@@ -639,10 +845,23 @@ class Monopile:
                             (ox + Db * ca, oy + Db * sa, oz + b.z),
                         )
                     )
-        if self.rna.mass > 0 and self.tower:
+        lumped = self.rna_lumped()
+        if self.rotor.R_tip > 0 and self.tower:
+            r = self.rotor
+            ax, az = r.axis
+            hx, hz = r.apex
+            hub = np.array([ox + hx, oy, oz + self.tower_top + hz])
+            normal = np.array([ax, 0.0, az])
+            up = np.cross(normal, [0.0, 1.0, 0.0])
+            side = np.array([0.0, 1.0, 0.0])
+            for k in range(max(r.blades, 1)):
+                a = 2 * np.pi * k / max(r.blades, 1)
+                direction = np.cos(a) * up + np.sin(a) * side
+                segs.append((hub + r.R_hub * direction, hub + r.R_tip * direction))
+        if lumped.mass > 0 and self.tower:
             top = self.tower_top
             size = max(self.tower_stations()[-1].D, 2.0)
-            cx, cz = ox + self.rna.dx, oz + top + self.rna.dz
+            cx, cz = ox + lumped.dx, oz + top + lumped.dz
             xs = (cx - size, cx + size)
             ys = (oy - size / 2, oy + size / 2)
             zs = (cz - size / 2, cz + size / 2)

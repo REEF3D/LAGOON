@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### The CORAL tool: an idling or operating rotor
+
+- An OpenFAST import brings the RNA as its parts (nacelle and yaw bearing, hub,
+  blades) and the rotor: AeroDyn's blade and polars, the tower's diameters,
+  ServoDyn's DISCON (rated power and speed, efficiency, K, ROSCO's pitch gains).
+  *Rotor* in the tool: parked (one body), idling (feathered) or operating (the
+  controller) in a steady, sheared wind. The files go into the case's
+  `coral_turbine` with coral.txt.
+- The IEA 22 MW operating in CORAL from the builder: 22.0 MW at 7.05 - 7.08 rpm from
+  11 to 24 m/s, thrust 1.68 MN at 16 m/s (OpenFAST 1.70), 8.3 MW at 8 m/s
+  (OpenFAST 9.4; K below DISCON's for CORAL's torque law).
+
 ### A wind turbine for REEF3D::CORAL: the CORAL tool of the set-up
 
 - *Modules › CORAL structure (coral.txt)* in the Guided tab makes CORAL's model of

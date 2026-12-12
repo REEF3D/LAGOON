@@ -80,6 +80,16 @@ def test_a_turbine_from_openfast_and_the_check(tab, tmp_path, monkeypatch):
     assert model.source == "OpenFAST: t.fst" and model.tp_mass == 50000
     assert model.water_depth == 40.0 and model.pile[0].z == -40.0  # the case's water
     assert tab.tower_table.horizontalHeaderItem(1).text() == "m (kg/m)"
+    # the rotor: its parts, then operating in the wind, its files in the case
+    assert tab.boxes["rotor"].isVisible() and tab.parts_holder.isVisible()
+    assert not tab.lumped_holder.isVisible() and "Nacelle, hub, 3 blades" in tab.rna_note.text()
+    tab.rotor_box.setCurrentIndex(tab.rotor_box.findData("operating"))
+    _type(tab._fields["rotor.wind"], "12")
+    text = tab.session.coral_text()
+    assert "controller owt_ctl" in text and "wind steady U 12" in text
+    assert (tmp_path / "flume" / "coral_turbine" / "af_01.dat").is_file()
+    tab.session.undo()
+    assert "wind steady" not in tab.session.coral_text()
     monkeypatch.setenv("LAGOON_CORAL", str(fake_coral(tmp_path)))
     tab.check()
     assert "CORAL" in tab.result.text() and "0.28 Hz x" in tab.result.text()

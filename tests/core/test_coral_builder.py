@@ -139,8 +139,44 @@ def test_a_turbine_from_openfast(tmp_path):
     cx = (100000 * -1 + (40000 + blades) * -5) / model.rna.mass
     assert model.rna.dx == pytest.approx(cx)
     assert not [f for f in model.check() if f.level == "error"]
-    assert any("RNA as one rigid body" in n for n in notes)
+    assert any(n.startswith("RNA ") for n in notes)
     assert "section owt_ts0 EA" in model.text(f1=0.3)  # the tower as its table
+
+
+def test_the_rotor_from_openfast_idling_and_operating(tmp_path):
+    model, notes = importers.import_turbine(openfast_files(tmp_path))
+    r = model.rotor
+    assert r.modelled and r.mode == "parked" and len(r.airfoils) == 2
+    assert all(f.startswith("/") for f in r.files())
+    assert r.rpm_rated == pytest.approx(1.2 * 60 / (2 * np.pi), abs=1e-4)
+    assert (r.P_rated, r.efficiency, r.K) == (5e6, 0.95, 2e5)
+    assert (r.KP, r.KI, r.theta_K) == (0.9, 0.1, 1000.0)
+    assert model.tower[0].D == 5.0 and model.tower[-1].D == 3.0  # AeroDyn's tower
+    # the parts and the lumped RNA agree
+    lumped = model.rna_lumped()
+    assert lumped.mass == pytest.approx(100000 + 5000 + 40000 + 3 * 400 * 48.0)
+    parked = model.text(f1=0.3)
+    assert "body owt_rna" in parked and "rotor " not in parked
+    r.mode, r.wind = "idling", 30.0
+    idling = model.text(f1=0.3)
+    assert "body owt_nac" in idling and "end2 owt_nac" in idling
+    assert "rpm 0.5 pitch 90 generator none" in idling and "controller" not in idling
+    assert "wind steady U 30" in idling
+    r.mode, r.wind = "operating", 12.0
+    text = model.text(f1=0.3, files="/case")
+    rotor = next(line for line in text.splitlines() if line.startswith("rotor "))
+    assert "hub -5 0 82.5" in rotor and f"blade {r.blade} " in rotor  # absolute: kept
+    assert f"airfoils 2 {r.airfoils[0]}" in text and "efficiency 0.95" in text
+    r.blade = "coral_turbine/b.dat"
+    assert "blade /case/coral_turbine/b.dat" in model.text(f1=0.3, files="/case")
+    control = next(line for line in text.splitlines() if line.startswith("controller"))
+    assert "P_electrical 5e+06" in control and "K 200000" in control and "theta_K 1000" in control
+    # the check and the estimate: the RNA as one body
+    standalone = model.text(f1=0.3, standalone=True)
+    assert "rotor " not in standalone and "body owt_rna" in standalone
+    assert not [f for f in model.check() if f.level == "error"]
+    r.airfoils = []
+    assert any(f.where == "rotor" and f.level == "error" for f in model.check())
 
 
 def test_a_turbine_from_windio(tmp_path):
@@ -250,6 +286,29 @@ def test_the_session_puts_the_model_in_a_case(flume):
     assert lines(session.coral_text(), "waves")
     session.set_coral_model(None)
     assert not (flume / "coral.txt").exists()
+
+
+def test_the_rotor_files_go_into_the_case(flume, tmp_path):
+    session = Session()
+    session.open_case(flume)
+    source = tmp_path / "turbine"
+    source.mkdir()
+    model, _ = importers.import_turbine(openfast_files(source))
+    model.rotor.mode = "operating"
+    session.place_coral(model)
+    session.set_coral_model(model)
+    folder = flume / "coral_turbine"
+    assert sorted(p.name for p in folder.iterdir()) == [
+        "af_00.dat",
+        "af_01.dat",
+        "t_AeroDyn_blade.dat",
+        "t_blade.dat",
+    ]
+    stored = session.coral_model()
+    assert stored.rotor.blade == "coral_turbine/t_AeroDyn_blade.dat"
+    assert "airfoils 2 coral_turbine/af_00.dat coral_turbine/af_01.dat" in session.coral_text()
+    session.undo()  # coral.txt and the files: one step
+    assert not (flume / "coral.txt").exists() and not list(folder.iterdir())
 
 
 def test_the_script_line_makes_the_same_model(flume):

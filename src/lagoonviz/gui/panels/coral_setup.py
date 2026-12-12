@@ -10,7 +10,9 @@ written line by line (``lagoonviz.core.coral``).
   *Remove*: no coral.txt (and no Z 40).
 - The pile and the tower as stations from the bottom up (height, diameter, wall;
   a tower from ElastoDyn as mass per length and stiffness), the foundation, the
-  transition piece, the RNA as one rigid body, the steel, the wave loads (Morison or
+  transition piece, the RNA (one rigid body, or from an OpenFAST import its nacelle,
+  hub and blades: the rotor parked, idling or operating with its controller in the
+  wind), the steel, the wave loads (Morison or
   a slender-body model for steep waves, slamming), the damping, the waves (from the
   REEF3D case, Z 40 1, or CORAL's own) and the time.
 - *Estimate*: the masses and the first bending frequencies at once (a beam model);
@@ -66,6 +68,39 @@ FIELDS = [
     ("rna", "Ixx (kg m²)", "rna.Ixx", 1.0, "About the shaft, through the centre of mass"),
     ("rna", "Iyy (kg m²)", "rna.Iyy", 1.0, "Nodding (fore-aft), through the centre of mass"),
     ("rna", "Izz (kg m²)", "rna.Izz", 1.0, "Yaw, through the centre of mass"),
+    ("parts", "Nacelle (t)", "rotor.nacelle_mass", 1000.0, "With the yaw bearing"),
+    (
+        "parts",
+        "Nacelle downwind (m)",
+        "rotor.nacelle_dx",
+        1.0,
+        "Its centre of mass from the tower's axis",
+    ),
+    (
+        "parts",
+        "Nacelle above top (m)",
+        "rotor.nacelle_dz",
+        1.0,
+        "Its centre of mass above the tower's top",
+    ),
+    ("parts", "Nacelle inertia (kg m²)", "rotor.nacelle_I", 1.0, "About its centre of mass"),
+    ("parts", "Hub (t)", "rotor.hub_mass", 1000.0, "At the rotor's apex"),
+    ("parts", "Hub inertia (kg m²)", "rotor.hub_inertia", 1.0, "About the shaft"),
+    ("rotor", "Wind at the hub (m/s)", "rotor.wind", 1.0, "Steady, with the shear below"),
+    ("rotor", "Shear exponent", "rotor.shear", 1.0, "Power law of the wind over the height"),
+    ("rotor", "Rated power (MW)", "rotor.P_rated", 1e6, "Electrical, the generator's output"),
+    ("rotor", "Rated speed (rpm)", "rotor.rpm_rated", 1.0, "Of the rotor"),
+    ("rotor", "K (N m s²)", "rotor.K", 1.0, "Torque law of region 2 (0: from CORAL's BEM)"),
+    ("rotor", "KP (s)", "rotor.KP", 1.0, "Pitch loop's proportional gain (0: tuned by CORAL)"),
+    ("rotor", "KI", "rotor.KI", 1.0, "Pitch loop's integral gain (0: tuned by CORAL)"),
+    ("rotor", "θK (rad)", "rotor.theta_K", 1.0, "Pitch where the gains halve (1000: no schedule)"),
+    (
+        "rotor",
+        "Blade elements",
+        "rotor.blade_elements",
+        1.0,
+        "Flexible blades of n beams each (0: rigid)",
+    ),
     ("steel", "E (GPa)", "steel.E", 1e9, "Young's modulus"),
     ("steel", "G (GPa)", "steel.G", 1e9, "Shear modulus"),
     ("steel", "Density (kg/m³)", "steel.rho", 1.0, "Of the steel"),
@@ -201,13 +236,26 @@ class CoralTab(QWidget):
             "place": QGroupBox("Position and water"),
             "pile": QGroupBox("Pile and foundation"),
             "tower": QGroupBox("Tower"),
-            "rna": QGroupBox("Rotor-nacelle assembly (one rigid body)"),
+            "rna": QGroupBox("Rotor-nacelle assembly"),
+            "rotor": QGroupBox("Rotor, controller and wind"),
             "steel": QGroupBox("Steel"),
             "loads": QGroupBox("Wave loads"),
             "run": QGroupBox("Waves, damping and time"),
             "result": QGroupBox("Estimate and check"),
         }
-        self.forms = {name: QFormLayout(box) for name, box in self.boxes.items()}
+        self.forms = {name: QFormLayout(box) for name, box in self.boxes.items() if name != "rna"}
+        # the RNA: one body as given, or its parts (nacelle, hub, blades) from an import
+        self.rna_note = QLabel()
+        self.rna_note.setWordWrap(True)
+        self.lumped_holder, self.parts_holder = QWidget(), QWidget()
+        self.forms["rna"] = QFormLayout(self.lumped_holder)
+        self.forms["parts"] = QFormLayout(self.parts_holder)
+        for holder in (self.lumped_holder, self.parts_holder):
+            holder.layout().setContentsMargins(0, 0, 0, 0)
+        rna_column = QVBoxLayout(self.boxes["rna"])
+        rna_column.addWidget(self.rna_note)
+        rna_column.addWidget(self.lumped_holder)
+        rna_column.addWidget(self.parts_holder)
         for name, label, path, factor, tip in FIELDS:
             field = QLineEdit()
             field.setObjectName(f"coral_{path}")
@@ -264,6 +312,13 @@ class CoralTab(QWidget):
             lambda _i: self._commit_choice("loads.slam", self.slam_box)
         )
         self.forms["loads"].addRow("Slamming", self.slam_box)
+        self.rotor_box = QComboBox()
+        for key, text in mp.ROTOR_MODES.items():
+            self.rotor_box.addItem(text, key)
+        self.rotor_box.currentIndexChanged.connect(
+            lambda _i: self._commit_choice("rotor.mode", self.rotor_box)
+        )
+        self.forms["rotor"].insertRow(0, "Rotor", self.rotor_box)
         self.waves_box = QComboBox()
         for key, text in mp.WAVES.items():
             self.waves_box.addItem(text, key)
@@ -284,7 +339,7 @@ class CoralTab(QWidget):
         column = QVBoxLayout(body)
         column.setContentsMargins(0, 0, 0, 0)
         column.addWidget(self.findings)
-        for name in ("result", "place", "pile", "tower", "rna", "steel", "loads", "run"):
+        for name in ("result", "place", "pile", "tower", "rna", "rotor", "steel", "loads", "run"):
             column.addWidget(self.boxes[name])
         column.addStretch(1)
         scroll = QScrollArea()
@@ -391,9 +446,42 @@ class CoralTab(QWidget):
             for path in ("waves.H", "waves.T"):
                 self._fields[path].setEnabled(own)
             self._fields["loads.slam_period"].setEnabled(bool(model.loads.slam))
+            self._fill_rotor(model)
         finally:
             self._filling = False
         self._show_result(model)
+
+    def _fill_rotor(self, model: mp.Monopile) -> None:
+        rotor = model.rotor
+        parts = rotor.nacelle_mass > 0
+        self.lumped_holder.setVisible(not parts)
+        self.parts_holder.setVisible(parts)
+        lumped = model.rna_lumped()
+        if parts:
+            blades = (
+                f", {rotor.blades} blades of {rotor.blade_mass / 1000:,.1f} t"
+                if rotor.blade_mass
+                else ""
+            )
+            self.rna_note.setText(
+                f"Nacelle, hub{blades}: {lumped.mass / 1000:,.1f} t, centre of mass "
+                f"{lumped.dx:.2f} m downwind, {lumped.dz:.2f} m above the tower's top (one body "
+                "for a parked rotor, the estimate and the check)"
+            )
+        else:
+            self.rna_note.setText(
+                "One rigid body (the rotor parked). An import of the turbine's OpenFAST files "
+                "gives it its nacelle, hub and blades, the rotor's aerodynamics and controller."
+            )
+        self.boxes["rotor"].setVisible(rotor.modelled)
+        self.rotor_box.setCurrentIndex(max(0, self.rotor_box.findData(rotor.mode)))
+        operating = rotor.mode == "operating"
+        for path in ("rotor.P_rated", "rotor.rpm_rated", "rotor.K", "rotor.KP", "rotor.KI"):
+            self._fields[path].setEnabled(operating)
+        self._fields["rotor.theta_K"].setEnabled(operating)
+        spinning = rotor.mode != "parked"
+        for path in ("rotor.wind", "rotor.shear", "rotor.blade_elements"):
+            self._fields[path].setEnabled(spinning)
 
     def _fill_table(self, table: QTableWidget, stations) -> None:
         tabled = any(s.tabled for s in stations)

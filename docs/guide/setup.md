@@ -249,12 +249,23 @@ lines for a reference turbine).
   its windIO file (the tower's and the pile's diameters and walls; windIO has no
   nacelle mass, so the RNA stays). The pile is extended down to the case's seabed
   when it ends above it.
+- **The rotor.** From OpenFAST the RNA comes as its parts: the nacelle with the yaw
+  bearing, the hub, the blades (their mass from ElastoDyn's blade file), and the
+  rotor's aerodynamics (AeroDyn's blade file and polars, the tower's diameters) and
+  controller (ServoDyn's DISCON: the rated power and speed, the generator's
+  efficiency, the torque law's K, ROSCO's pitch gains). *Rotor* chooses
+  **parked** (one rigid body), **idling** (blades feathered at 90°, no generator
+  torque) or **operating** (the controller's torque and pitch), with the wind at
+  the hub and its shear. The rotor's files are copied into the case's
+  `coral_turbine` folder with coral.txt (one undo step). A tip-speed limited rotor
+  (IEA 15 and 22 MW) takes K = 0.82 P/Ω³, below DISCON's, so that CORAL's torque
+  law reaches the rated power at the rated speed.
 - The form: the pile's axis in the case and the water depth; the pile and the
   tower as stations from the bottom up (height, diameter, wall in mm; a tower from
   ElastoDyn as mass per metre and stiffness); the transition piece; the foundation
   (clamped at the seabed, linear springs, or API's p-y, t-z and Q-z curves of sand
-  or clay along the embedded pile); the RNA as one rigid body (mass, centre of mass
-  from the tower's top, inertia); the steel and the outfitting factor; the wave
+  or clay along the embedded pile); the RNA (mass, centre of mass from the tower's
+  top, inertia; or its parts and the rotor); the steel and the outfitting factor; the wave
   loads (Morison, Rainey or Kristiansen-Faltinsen, Cd, Ca, the water inside the
   pile, slamming of breaking waves); the waves (from the REEF3D case or CORAL's
   own regular or JONSWAP waves), the damping in the first mode, the time step.

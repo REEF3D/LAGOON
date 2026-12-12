@@ -27,7 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
-from lagoonviz.core.coral.monopile import Monopile, Rna, Station, Steel
+from lagoonviz.core.coral.monopile import Monopile, Rotor, Station, Steel
 
 
 class ImportError_(ValueError):
@@ -184,11 +184,13 @@ def from_openfast(path: str | Path, model: Monopile | None = None) -> tuple[Mono
         ed = find("EDFile")
         sub = find("SubFile")
         sea = find("SeaStFile") or find("HydroFile")
+        aero = find("AeroFile") if keys.get("CompAero", "2") == "2" else None
+        servo = find("ServoFile")
         if ed is None:
             raise ImportError_(f"{path.name}: ElastoDyn's file {keys['EDFile']} not found")
         source = path.name
     else:
-        ed, sub, sea, source = path, None, None, path.name
+        ed, sub, sea, aero, servo, source = path, None, None, None, None, path.name
     ed_lines = _lines(ed)
     e = _keys(ed_lines)
     ed_dir = ed.parent
@@ -237,70 +239,140 @@ def from_openfast(path: str | Path, model: Monopile | None = None) -> tuple[Mono
         model.water_depth = depth
     else:
         notes.append("no water depth in the files: kept as it was")
-    # ---- the RNA, lumped
-    model.rna, rna_note = _rna(e, ed_dir)
+    # ---- the RNA: nacelle, hub and blades; the rotor's aerodynamics and controller
+    mode = model.rotor.mode
+    model.rotor, rna_note = _rotor(e, ed_dir)
+    model.rna = model.rotor.lumped()
     notes.append(rna_note)
+    if aero is not None:
+        diameters, note = _aerodyn(aero, model.rotor)
+        notes.append(note)
+        if len(diameters) >= 2:
+            zs, ds = np.array(diameters).T
+            for station in model.tower:
+                station.D = float(np.interp(station.z, zs, ds))
+    if servo is not None and model.rotor.modelled:
+        notes.append(_controller(servo, model.rotor))
+    model.rotor.mode = mode if model.rotor.modelled else "parked"
     model.source = f"OpenFAST: {source}"
     return model, notes
 
 
-def _rna(e: dict[str, str], folder: Path) -> tuple[Rna, str]:
-    """ElastoDyn's nacelle, yaw bearing, hub and blades as one rigid body."""
-    tilt = math.radians(_num(e, "ShftTilt", 0.0))
-    overhang = _num(e, "OverHang", 0.0)
-    twr2shft = _num(e, "Twr2Shft", 0.0)
-    apex = (overhang * math.cos(tilt), twr2shft + overhang * math.sin(tilt))
-    axis = (math.cos(tilt), -math.sin(tilt))  # downwind along the shaft
-    parts = []  # (mass, x, z, Ixx, Iyy, Izz) about the part's own centre
-    nac = _num(e, "NacMass", 0.0)
-    if nac > 0:
-        nx, nz = _num(e, "NacCMxn", 0.0), _num(e, "NacCMzn", 0.0)
-        ny = _num(e, "NacCMyn", 0.0)
-        own = max(_num(e, "NacYIner", 0.0) - nac * (nx**2 + ny**2), 0.0)
-        parts.append((nac, nx, nz, own, own, own))
-    yaw = _num(e, "YawBrMass", 0.0)
-    if yaw > 0:
-        parts.append((yaw, 0.0, 0.0, 0.0, 0.0, 0.0))
-    hub = _num(e, "HubMass", 0.0)
-    hub_j = _num(e, "HubIner", 0.0)
-    hub_cm = _num(e, "HubCM", 0.0)
-    if hub > 0:
-        parts.append(
-            (
-                hub,
-                apex[0] + hub_cm * axis[0],
-                apex[1] + hub_cm * axis[1],
-                hub_j,
-                hub_j / 2,
-                hub_j / 2,
-            )
-        )
-    blades = int(_num(e, "NumBl", 3))
+def _rotor(e: dict[str, str], folder: Path) -> tuple[Rotor, str]:
+    """ElastoDyn's nacelle (with the yaw bearing), hub and blades."""
+    r = Rotor(
+        overhang=_num(e, "OverHang", 0.0),
+        shaft_height=_num(e, "Twr2Shft", 0.0),
+        tilt=_num(e, "ShftTilt", 0.0),
+        precone=_num(e, "PreCone(1)", 0.0),
+        hub_cm=_num(e, "HubCM", 0.0),
+        R_hub=_num(e, "HubRad", 0.0),
+        R_tip=_num(e, "TipRad", 0.0),
+        blades=int(_num(e, "NumBl", 3)),
+        hub_mass=_num(e, "HubMass", 0.0),
+        hub_inertia=_num(e, "HubIner", 0.0),
+        gen_inertia=_num(e, "GenIner", 0.0),
+        gearbox=_num(e, "GBRatio", 1.0),
+    )
+    nac, yaw = _num(e, "NacMass", 0.0), _num(e, "YawBrMass", 0.0)
+    nx, ny, nz = _num(e, "NacCMxn", 0.0), _num(e, "NacCMyn", 0.0), _num(e, "NacCMzn", 0.0)
+    own = max(_num(e, "NacYIner", 0.0) - nac * (nx**2 + ny**2), 0.0)
+    mass = nac + yaw
+    if mass > 0:  # the yaw bearing at the tower's top, with the nacelle
+        cx, cz = nac * nx / mass, nac * nz / mass
+        r.nacelle_mass, r.nacelle_dx, r.nacelle_dz = mass, cx, cz
+        r.nacelle_I = own + nac * ((nx - cx) ** 2 + (nz - cz) ** 2) + yaw * (cx**2 + cz**2)
     blade_note = "no blade file"
     blade_file = (folder / e.get("BldFile1", e.get("BldFile(1)", ""))).resolve()
     if blade_file.is_file():
-        precone = _num(e, "PreCone(1)", 0.0)
-        mb, first, second = _blade_mass(blade_file, _num(e, "HubRad"), _num(e, "TipRad"), precone)
-        shift = first / mb * math.sin(math.radians(precone)) if mb > 0 else 0.0
-        J = blades * second
-        parts.append(
-            (blades * mb, apex[0] + shift * axis[0], apex[1] + shift * axis[1], J, J / 2, J / 2)
+        r.blade_mass, r.blade_first, r.blade_second = _blade_mass(
+            blade_file, r.R_hub, r.R_tip, r.precone
         )
-        blade_note = f"{blades} blades of {mb / 1000:.1f} t ({blade_file.name})"
-    mass = sum(p[0] for p in parts)
-    if mass <= 0:
-        return Rna(), "ElastoDyn gives no RNA mass"
-    cx = sum(p[0] * p[1] for p in parts) / mass
-    cz = sum(p[0] * p[2] for p in parts) / mass
-    Ixx = sum(p[3] + p[0] * (p[2] - cz) ** 2 for p in parts)
-    Iyy = sum(p[4] + p[0] * ((p[1] - cx) ** 2 + (p[2] - cz) ** 2) for p in parts)
-    Izz = sum(p[5] + p[0] * (p[1] - cx) ** 2 for p in parts)
+        r.structure = str(blade_file)
+        blade_note = f"{r.blades} blades of {r.blade_mass / 1000:.1f} t ({blade_file.name})"
+    lumped = r.lumped()
+    if lumped.mass <= 0:
+        return r, "ElastoDyn gives no RNA mass"
     note = (
-        f"RNA as one rigid body: {mass / 1000:.1f} t (nacelle {nac / 1000:.1f} t, yaw bearing "
-        f"{yaw / 1000:.1f} t, hub {hub / 1000:.1f} t, {blade_note}), centre of mass {cx:.2f} m "
-        f"downwind and {cz:.2f} m above the tower top; the rotor parked"
+        f"RNA {lumped.mass / 1000:.1f} t (nacelle {nac / 1000:.1f} t, yaw bearing "
+        f"{yaw / 1000:.1f} t, hub {r.hub_mass / 1000:.1f} t, {blade_note}), centre of mass "
+        f"{lumped.dx:.2f} m downwind and {lumped.dz:.2f} m above the tower top"
     )
-    return Rna(mass, cx, cz, Ixx, Iyy, Izz), note
+    return r, note
+
+
+def _aerodyn(path: Path, rotor: Rotor) -> tuple[list[tuple[float, float]], str]:
+    """AeroDyn's blade file and polars into the rotor; the tower's diameters
+    (height, D) for its shadow and the drawing."""
+    lines = _lines(path)
+    keys = _keys(lines)
+    folder = path.parent
+    blade = keys.get("ADBlFile(1)", "")
+    if blade:
+        rotor.blade = str((folder / blade).resolve())
+    rotor.airfoils = []
+    for i, line in enumerate(lines):
+        words = line.split()
+        if len(words) >= 2 and words[1] == "NumAFfiles":
+            n = int(float(words[0]))
+            for k in range(n):
+                name = lines[i + 1 + k].split()[0].strip('"')
+                rotor.airfoils.append(str((folder / name).resolve()))
+            break
+    missing = [f for f in [rotor.blade, *rotor.airfoils] if not f or not Path(f).is_file()]
+    if missing:
+        rotor.blade, rotor.airfoils = "", []
+        return [], f"AeroDyn: {len(missing)} of its files not found: the rotor stays lumped"
+    tower = _table(lines, "TwrElev", 1)
+    diameters = [(float(z), float(d)) for z, d in tower[:, :2]] if tower.shape[1] >= 2 else []
+    return diameters, f"rotor from {path.name}: {len(rotor.airfoils)} polars"
+
+
+def _controller(servo: Path, rotor: Rotor) -> str:
+    """The rated power and speed and the torque law of ServoDyn's DISCON (ROSCO)."""
+    keys = _keys(_lines(servo))
+    discon = keys.get("DLL_InFile", "")
+    path = (servo.parent / discon).resolve() if discon else None
+    if path is None or not path.is_file():
+        return "no DISCON file: the controller's rated power and speed are to be given"
+    found, tables = {}, {}
+    for line in _lines(path):
+        values, _, comment = line.partition("!")
+        words, names = values.split(), comment.split()
+        if not words or not names:
+            continue
+        try:
+            numbers = [float(w) for w in words]
+        except ValueError:
+            continue
+        found[names[0]] = numbers[0]
+        tables[names[0]] = numbers
+    speed, power = found.get("PC_RefSpd"), found.get("VS_RtPwr")
+    if not speed or not power:
+        return f"{path.name}: no PC_RefSpd or VS_RtPwr"
+    gearbox = rotor.gearbox or 1.0
+    omega = speed / gearbox  # the rotor's rad/s
+    rotor.rpm_rated = round(omega * 60 / (2 * math.pi), 4)
+    rotor.P_rated = power
+    efficiency = found.get("VS_GenEff", 100.0) / 100.0
+    rotor.efficiency = efficiency if 0 < efficiency <= 1 else 1.0
+    # CORAL's torque law reaches the rated power at the rated speed only if K omega^3
+    # stays below it: a tip-speed limited rotor (IEA 15, 22 MW) takes 0.82 P/omega^3
+    limit = 0.82 * power / rotor.efficiency / (speed**3)
+    K = found.get("VS_Rgn2K", 0.0)
+    rotor.K = K if 0 < K <= limit else round(limit, -3)
+    note = (
+        f"controller from {path.name}: {power / 1e6:g} MW (electrical, efficiency "
+        f"{rotor.efficiency:.3g}) at {rotor.rpm_rated:g} rpm, "
+        f"K {rotor.K:.4g} N m s²"
+    )
+    kp, ki = tables.get("PC_GS_KP"), tables.get("PC_GS_KI")
+    if kp and ki:  # ROSCO's gains at its first scheduled pitch, without a schedule
+        rotor.KP, rotor.KI, rotor.theta_K = abs(kp[0]) * gearbox, abs(ki[0]) * gearbox, 1000.0
+        note += f", pitch gains KP {rotor.KP:.3g} s, KI {rotor.KI:.3g} (ROSCO's first, no schedule)"
+    if K > limit:
+        note += f" (DISCON's {K:.4g} reaches the rated power below the rated speed)"
+    return note
 
 
 # --------------------------------------------------------------------- windIO

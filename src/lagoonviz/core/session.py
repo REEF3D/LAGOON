@@ -831,13 +831,16 @@ class Session:
         if isinstance(model, dict):
             model = Monopile.from_dict(model)
         case_id = self._case_id(case)
-        text = model.text() if model is not None else None
-        if text == self.coral_text(case_id):
-            return
         data = model.to_dict() if model is not None else None
         script = f"session.set_coral_model({data!r}" + (f", case={case!r})" if case else ")")
         label = "Set CORAL model" if model is not None else "Remove CORAL model"
-        commands = [self._case_file(case_id, "coral.txt", text, script, label)]
+        copies = []
+        if model is not None and model.rotor.outside():
+            model, copies = self._coral_files(model, case_id)
+        text = model.text() if model is not None else None
+        if text == self.coral_text(case_id) and not copies:
+            return
+        commands = [*copies, self._case_file(case_id, "coral.txt", text, script, label)]
         if self.data.case_setup(case_id) is not None and self.input_file("ctrl.txt", case_id):
             on = model is not None and model.waves.kind == "reef3d"
             if on:
@@ -851,6 +854,32 @@ class Session:
             if switch is not None:
                 commands.append(switch)
         self.stack.execute(commands[0] if len(commands) == 1 else Batch(commands, script, label))
+
+    def _coral_files(self, model, case_id: str):
+        """The rotor's files found elsewhere (an import) copied into the case's
+        coral_turbine folder: the model with them there, and the commands that write
+        them (one undo step with coral.txt)."""
+        from lagoonviz.core.coral.monopile import TURBINE_FOLDER
+
+        model = model.copy()
+        rotor = model.rotor
+        moved: dict[str, str] = {}
+        commands = []
+        for source in rotor.outside():
+            path = Path(source)
+            if not path.is_file():
+                raise ValueError(f"the rotor's file {path} is not there")
+            name = path.name
+            while f"{TURBINE_FOLDER}/{name}" in moved.values():
+                name = "_" + name
+            relative = f"{TURBINE_FOLDER}/{name}"
+            moved[source] = relative
+            text = path.read_text(encoding="utf-8", errors="replace")
+            commands.append(self._case_file(case_id, relative, text, "", relative))
+        rotor.blade = moved.get(rotor.blade, rotor.blade)
+        rotor.structure = moved.get(rotor.structure, rotor.structure)
+        rotor.airfoils = [moved.get(a, a) for a in rotor.airfoils]
+        return model, commands
 
     def check_coral(self, model=None, case: str | None = None, executable=None):
         """Run CORAL on a builder's model (default: the case's), standalone in still

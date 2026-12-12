@@ -375,6 +375,7 @@ class WriteCaseFile(Command):
         if text is None:
             self.path.unlink(missing_ok=True)
         else:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(text, encoding="utf-8")
         if self.changed is not None:
             self.changed()
