@@ -12,6 +12,8 @@
   A 416 (cap of the lid pressure), A 417 (form drag of the floe edges), and A 270,
   A 759, F 49, G 61, I 16, X 326 - X 328. The Guided tree has them under *Modules >
   Ice floes* and beside their neighbours.
+- The edge form drag of the floes (A 417) defaults to 0.5 in REEF3D hans_dev from
+  patch 0008 on; the catalogue shows the new default.
 
 ### The set-up by task: the Guided tab
 

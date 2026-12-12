@@ -2806,7 +2806,7 @@
    "documented": false
   },
   "A 417": {
-   "title": "Ice: form drag coefficient C_e of the submerged floe edges (0: off)",
+   "title": "Ice: form drag coefficient C_e of the submerged floe edges (0: off, default 0.5)",
    "repeat": false,
    "params": [
     {
@@ -2817,9 +2817,9 @@
    "values": 1,
    "options": {},
    "default": [
-    "0.0"
+    "0.5"
    ],
-   "text": "Ice: form drag coefficient C_e of the submerged floe edges (0: off). Not in the user guide yet.",
+   "text": "Ice: form drag coefficient C_e of the submerged floe edges (0: off). On by default: it resists the mean drift, without it floes keep accelerating in waves. Not in the user guide yet.",
    "documented": false
   },
   "A 430": {
