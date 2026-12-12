@@ -155,6 +155,7 @@ def test_the_tools_sit_in_their_nodes(window, guided):
         (panel.porous_tab, "structures.porous"),
         (panel.solids_tab, "structures.solids"),
         (panel.sea_tab, "waves.sea"),
+        (panel.coral_tab, "modules.coral"),
     ):
         assert panel.tabs.indexOf(tool) < 0  # no tab of its own
         panel.show_tool(tool)

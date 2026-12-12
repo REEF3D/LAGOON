@@ -1,0 +1,615 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Architect: Hans Bihs
+"""The CORAL tab of the set-up: a wind turbine on a monopile as REEF3D::CORAL's
+model of the case (coral.txt), made from what describes the turbine instead of
+written line by line (``lagoonviz.core.coral``).
+
+- *New turbine*: an example turbine (3.6 MW class, 6 m pile) standing in the middle
+  of the domain in the case's water; *Import*: a reference turbine from its OpenFAST
+  files (the .fst: ElastoDyn's tower and RNA, SubDyn's pile) or its windIO file;
+  *Remove*: no coral.txt (and no Z 40).
+- The pile and the tower as stations from the bottom up (height, diameter, wall;
+  a tower from ElastoDyn as mass per length and stiffness), the foundation, the
+  transition piece, the RNA as one rigid body, the steel, the wave loads (Morison or
+  a slender-body model for steep waves, slamming), the damping, the waves (from the
+  REEF3D case, Z 40 1, or CORAL's own) and the time.
+- *Estimate*: the masses and the first bending frequencies at once (a beam model);
+  *Check with CORAL*: CORAL's static equilibrium and modes of the same model.
+
+Every change writes coral.txt at once (one undo step); Z 40 1 goes into ctrl.txt
+with the other input edits (Save). The structure is drawn in the 3D view with the
+set-up (Structures).
+"""
+
+from __future__ import annotations
+
+import math
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QScrollArea,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from lagoonviz.core.coral import monopile as mp
+from lagoonviz.gui.panels.setup_actions import run_action
+
+ERROR, WARNING = "#e5484d", "#d9822b"
+#: the form's numbers: (box, label, path in the model, unit factor, tip)
+FIELDS = [
+    ("place", "x (m)", "x", 1.0, "The pile's axis in the REEF3D case"),
+    ("place", "y (m)", "y", 1.0, "The pile's axis in the REEF3D case"),
+    (
+        "place",
+        "Water depth (m)",
+        "water_depth",
+        1.0,
+        "From the still water down to the seabed at the pile",
+    ),
+    ("pile", "Transition piece (t)", "tp_mass", 1000.0, "Mass at the top of the pile"),
+    ("rna", "Mass (t)", "rna.mass", 1000.0, "Rotor, hub and nacelle together (the rotor parked)"),
+    ("rna", "Centre downwind (m)", "rna.dx", 1.0, "From the tower's axis; negative: upwind"),
+    ("rna", "Centre above top (m)", "rna.dz", 1.0, "From the tower's top"),
+    ("rna", "Ixx (kg m²)", "rna.Ixx", 1.0, "About the shaft, through the centre of mass"),
+    ("rna", "Iyy (kg m²)", "rna.Iyy", 1.0, "Nodding (fore-aft), through the centre of mass"),
+    ("rna", "Izz (kg m²)", "rna.Izz", 1.0, "Yaw, through the centre of mass"),
+    ("steel", "E (GPa)", "steel.E", 1e9, "Young's modulus"),
+    ("steel", "G (GPa)", "steel.G", 1e9, "Shear modulus"),
+    ("steel", "Density (kg/m³)", "steel.rho", 1.0, "Of the steel"),
+    (
+        "steel",
+        "Outfitting factor",
+        "outfitting",
+        1.0,
+        "Multiplies the tower's steel density (flanges, platforms)",
+    ),
+    ("loads", "Cd", "loads.Cd", 1.0, "Drag coefficient"),
+    ("loads", "Ca", "loads.Ca", 1.0, "Added-mass coefficient (Cm = 1 + Ca)"),
+    (
+        "loads",
+        "Strips per element",
+        "loads.strips",
+        1.0,
+        "Where the loads are integrated along each beam element",
+    ),
+    (
+        "loads",
+        "Slamming period (s)",
+        "loads.slam_period",
+        1.0,
+        "The wave period of the breaking crest's celerity",
+    ),
+    ("run", "Wave height H / Hs (m)", "waves.H", 1.0, "CORAL's own waves"),
+    ("run", "Period T / Tp (s)", "waves.T", 1.0, "CORAL's own waves"),
+    (
+        "run",
+        "Damping (% at f1)",
+        "damping",
+        1.0,
+        "Structural damping ratio of the first fore-aft mode",
+    ),
+    ("run", "Time step (s)", "dt", 1.0, "CORAL's step (several per REEF3D step)"),
+    ("run", "End (s)", "end", 1.0, "Of the run (REEF3D's N 41)"),
+    ("run", "Output every (s)", "output_dt", 1.0, "The channels written to <name>.dat"),
+    ("run", "Element length (m)", "element", 1.0, "The beam elements' length at most"),
+]
+#: foundation parameters: kind -> (label, path, factor, tip)
+SOIL_FIELDS = {
+    "linear": [("kh (MN/m²)", "foundation.kh", 1e6, "Lateral spring per metre of pile")],
+    "sand": [
+        ("Friction angle (°)", "foundation.phi", 1.0, "phi"),
+        ("k (MN/m³)", "foundation.k", 1e6, "Initial modulus of subgrade reaction"),
+        ("γ' (kN/m³)", "foundation.gamma", 1e3, "Submerged unit weight"),
+    ],
+    "clay": [
+        ("su top (kPa)", "foundation.su", 1e3, "Undrained shear strength at the seabed"),
+        ("su toe (kPa)", "foundation.su_bottom", 1e3, "Undrained shear strength at the pile's toe"),
+        ("ε50", "foundation.eps50", 1.0, "Strain at half the strength"),
+        ("γ' (kN/m³)", "foundation.gamma", 1e3, "Submerged unit weight"),
+    ],
+    "clamped": [],
+}
+FILTER = "Turbine files (*.fst *.dat *.yaml *.yml);;OpenFAST (*.fst *.dat);;windIO (*.yaml *.yml)"
+
+
+def _get(model, path: str):
+    target = model
+    for part in path.split("."):
+        target = getattr(target, part)
+    return target
+
+
+def _set(model, path: str, value) -> None:
+    *parents, last = path.split(".")
+    target = model
+    for part in parents:
+        target = getattr(target, part)
+    current = getattr(target, last)
+    setattr(
+        target,
+        last,
+        int(round(value)) if isinstance(current, int) and not isinstance(current, bool) else value,
+    )
+
+
+def _number(value: float) -> str:
+    if value == 0:
+        return "0"
+    if abs(value) >= 1e6 or abs(value) < 1e-3:
+        return f"{value:.4g}"
+    return f"{value:.6g}"
+
+
+class CoralTab(QWidget):
+    """The CORAL tab of the set-up panel (module doc)."""
+
+    #: a message for the panel's status line: (text, error)
+    message = Signal(str, bool)
+
+    def __init__(self, panel, parent=None) -> None:
+        super().__init__(parent)
+        self.panel = panel
+        self.session = panel.session
+        self.model: mp.Monopile | None = None
+        self._check = None
+        self._filling = False
+        self._fields: dict[str, QLineEdit] = {}
+
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.new_button = QPushButton("New turbine")
+        self.new_button.setToolTip(
+            "A turbine on a monopile (3.6 MW class, 6 m pile) in the middle of the domain, "
+            "in the case's water; replaces coral.txt (undo puts it back)"
+        )
+        self.new_button.clicked.connect(self.new_turbine)
+        self.import_button = QPushButton("Import…")
+        self.import_button.setToolTip(
+            "A turbine from its OpenFAST files (the .fst: ElastoDyn's tower and RNA, SubDyn's "
+            "pile) or its windIO file (.yaml: the IEA reference turbines)"
+        )
+        self.import_button.clicked.connect(lambda: self.import_turbine())
+        self.check_button = QPushButton("Check with CORAL")
+        self.check_button.setToolTip(
+            "Run CORAL on the model in still water: its static equilibrium under gravity and "
+            "the first modes (bin/CORAL of REEF3D, 'make coral')"
+        )
+        self.check_button.clicked.connect(self.check)
+        self.remove_button = QPushButton("Remove")
+        self.remove_button.setToolTip("No CORAL model: coral.txt removed, Z 40 off")
+        self.remove_button.clicked.connect(self.remove)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        for button in (self.new_button, self.import_button, self.check_button, self.remove_button):
+            row.addWidget(button)
+        row.addStretch(1)
+
+        self.boxes = {
+            "place": QGroupBox("Position and water"),
+            "pile": QGroupBox("Pile and foundation"),
+            "tower": QGroupBox("Tower"),
+            "rna": QGroupBox("Rotor-nacelle assembly (one rigid body)"),
+            "steel": QGroupBox("Steel"),
+            "loads": QGroupBox("Wave loads"),
+            "run": QGroupBox("Waves, damping and time"),
+            "result": QGroupBox("Estimate and check"),
+        }
+        self.forms = {name: QFormLayout(box) for name, box in self.boxes.items()}
+        for name, label, path, factor, tip in FIELDS:
+            field = QLineEdit()
+            field.setObjectName(f"coral_{path}")
+            field.setToolTip(tip)
+            field.editingFinished.connect(
+                lambda p=path, f=factor, w=field: self._commit_field(p, f, w)
+            )
+            self._fields[path] = field
+            if name == "pile":
+                continue  # added after the table
+            self.forms[name].addRow(label, field)
+
+        # ---- the pile: its stations, the foundation
+        self.pile_table = self._table("pileStations")
+        self.pile_table.cellChanged.connect(lambda _r, _c: self._commit_table("pile"))
+        self.forms["pile"].addRow(self.pile_table)
+        self.forms["pile"].addRow(self._row_buttons("pile"))
+        self.forms["pile"].addRow("Transition piece (t)", self._fields["tp_mass"])
+        self.foundation_box = QComboBox()
+        for key, text in mp.FOUNDATIONS.items():
+            self.foundation_box.addItem(text, key)
+        self.foundation_box.currentIndexChanged.connect(
+            lambda _i: self._commit_choice("foundation.kind", self.foundation_box)
+        )
+        self.forms["pile"].addRow("Foundation", self.foundation_box)
+        self.soil_form = QFormLayout()
+        self._soil_fields: dict[str, list[tuple[str, QLineEdit]]] = {}
+        holder = QWidget()
+        holder.setLayout(self.soil_form)
+        self.forms["pile"].addRow(holder)
+
+        # ---- the tower
+        self.tower_table = self._table("towerStations")
+        self.tower_table.cellChanged.connect(lambda _r, _c: self._commit_table("tower"))
+        self.forms["tower"].addRow(self.tower_table)
+        self.forms["tower"].addRow(self._row_buttons("tower"))
+
+        # ---- the loads and the waves
+        self.load_box = QComboBox()
+        for key, text in mp.LOAD_MODELS.items():
+            self.load_box.addItem(key, key)
+            self.load_box.setItemData(self.load_box.count() - 1, text, Qt.ToolTipRole)
+        self.load_box.currentIndexChanged.connect(
+            lambda _i: self._commit_choice("loads.model", self.load_box)
+        )
+        self.forms["loads"].insertRow(0, "Model", self.load_box)
+        self.flooded_box = QCheckBox("Water inside the pile moves with it")
+        self.flooded_box.toggled.connect(lambda on: self._commit_value("loads.flooded", bool(on)))
+        self.forms["loads"].addRow(self.flooded_box)
+        self.slam_box = QComboBox()
+        for key, text in mp.SLAM_MODELS.items():
+            self.slam_box.addItem(text, key)
+        self.slam_box.currentIndexChanged.connect(
+            lambda _i: self._commit_choice("loads.slam", self.slam_box)
+        )
+        self.forms["loads"].addRow("Slamming", self.slam_box)
+        self.waves_box = QComboBox()
+        for key, text in mp.WAVES.items():
+            self.waves_box.addItem(text, key)
+        self.waves_box.currentIndexChanged.connect(
+            lambda _i: self._commit_choice("waves.kind", self.waves_box)
+        )
+        self.forms["run"].insertRow(0, "Waves", self.waves_box)
+
+        # ---- the estimate and CORAL's check
+        self.result = QLabel()
+        self.result.setWordWrap(True)
+        self.result.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.forms["result"].addRow(self.result)
+        self.findings = QLabel()
+        self.findings.setWordWrap(True)
+
+        body = QWidget()
+        column = QVBoxLayout(body)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.addWidget(self.findings)
+        for name in ("result", "place", "pile", "tower", "rna", "steel", "loads", "run"):
+            column.addWidget(self.boxes[name])
+        column.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(body)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.addWidget(self.note)
+        layout.addLayout(row)
+        layout.addWidget(scroll, 1)
+
+    # ------------------------------------------------------------ widgets
+    def _table(self, name: str) -> QTableWidget:
+        table = QTableWidget(0, 3)
+        table.setObjectName(name)
+        table.setHorizontalHeaderLabels(["z (m)", "D (m)", "t (mm)"])
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        table.verticalHeader().setVisible(False)
+        table.setMinimumHeight(120)
+        return table
+
+    def _row_buttons(self, part: str) -> QWidget:
+        add, remove = QPushButton("Add station"), QPushButton("Remove station")
+        add.setToolTip("A station halfway along the selected piece (or above the top)")
+        remove.setToolTip("Remove the selected station")
+        add.clicked.connect(lambda: self.add_station(part))
+        remove.clicked.connect(lambda: self.remove_station(part))
+        holder = QWidget()
+        row = QHBoxLayout(holder)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(add)
+        row.addWidget(remove)
+        row.addStretch(1)
+        return holder
+
+    # ------------------------------------------------------------ the case
+    @property
+    def case_id(self) -> str:
+        return self.panel.case_id
+
+    def refresh(self) -> None:
+        """The form from the case's coral.txt."""
+        case = self.case_id
+        text = None
+        if case and case in self.session.scene:
+            try:
+                text = self.session.coral_text(case)
+            except ValueError:
+                text = None
+        model = mp.Monopile.from_text(text) if text is not None else None
+        if model != self.model:
+            self._check = None
+        self.model = model
+        has_case = bool(case)
+        self.new_button.setEnabled(has_case)
+        self.import_button.setEnabled(has_case)
+        self.check_button.setEnabled(model is not None)
+        self.remove_button.setEnabled(text is not None)
+        if not has_case:
+            self.note.setText("Open a case to give it a CORAL model.")
+        elif text is None:
+            self.note.setText(
+                "The case has no coral.txt. New turbine or Import makes REEF3D::CORAL's model of a "
+                "wind turbine on a monopile (Z 40 1)."
+            )
+        elif model is None:
+            count = sum(
+                1 for line in text.splitlines() if line.strip() and not line.startswith("#")
+            )
+            self.note.setText(
+                f"coral.txt was not written by the builder ({count} lines); it is drawn in the 3D "
+                "view. New turbine or Import replaces it (undo puts it back)."
+            )
+        else:
+            self.note.setText(
+                "coral.txt of the builder"
+                + (f", from {model.source}" if model.source else "")
+                + ". Each change writes it at once (undo goes back)."
+            )
+        for box in self.boxes.values():
+            box.setVisible(model is not None)
+        self.findings.setVisible(model is not None)
+        if model is not None:
+            self._fill(model)
+
+    def _fill(self, model: mp.Monopile) -> None:
+        self._filling = True
+        try:
+            for _name, _label, path, factor, _tip in FIELDS:
+                self._fields[path].setText(_number(_get(model, path) / factor))
+            for box, path in (
+                (self.foundation_box, "foundation.kind"),
+                (self.load_box, "loads.model"),
+                (self.slam_box, "loads.slam"),
+                (self.waves_box, "waves.kind"),
+            ):
+                box.setCurrentIndex(max(0, box.findData(_get(model, path))))
+            self.flooded_box.setChecked(model.loads.flooded)
+            self._fill_table(self.pile_table, model.pile)
+            self._fill_table(self.tower_table, model.tower)
+            self._fill_soil(model)
+            own = model.waves.kind in ("regular", "jonswap")
+            for path in ("waves.H", "waves.T"):
+                self._fields[path].setEnabled(own)
+            self._fields["loads.slam_period"].setEnabled(bool(model.loads.slam))
+        finally:
+            self._filling = False
+        self._show_result(model)
+
+    def _fill_table(self, table: QTableWidget, stations) -> None:
+        tabled = any(s.tabled for s in stations)
+        table.blockSignals(True)
+        table.setHorizontalHeaderLabels(
+            ["z (m)", "m (kg/m)", "EI (N m²)"] if tabled else ["z (m)", "D (m)", "t (mm)"]
+        )
+        table.setRowCount(len(stations))
+        for row, s in enumerate(stations):
+            values = (s.z, s.m, s.EI) if tabled else (s.z, s.D, s.t * 1000)
+            for col, value in enumerate(values):
+                table.setItem(row, col, QTableWidgetItem(_number(value)))
+        table.blockSignals(False)
+        table.setProperty("tabled", tabled)
+
+    def _fill_soil(self, model: mp.Monopile) -> None:
+        while self.soil_form.rowCount():
+            self.soil_form.removeRow(0)
+        for label, path, factor, tip in SOIL_FIELDS.get(model.foundation.kind, []):
+            field = QLineEdit(_number(_get(model, path) / factor))
+            field.setToolTip(tip)
+            field.setObjectName(f"coral_{path}")
+            field.editingFinished.connect(
+                lambda p=path, f=factor, w=field: self._commit_field(p, f, w)
+            )
+            self.soil_form.addRow(label, field)
+        if model.foundation.kind != "clamped":
+            embedded = QLabel(
+                f"Embedded length {model.embedded:.1f} m (the pile's stations below the seabed)"
+            )
+            embedded.setWordWrap(True)
+            self.soil_form.addRow(embedded)
+
+    def _show_result(self, model: mp.Monopile) -> None:
+        from lagoonviz.core.coral.estimate import estimate
+
+        problems = model.check()
+        colours = {"error": ERROR, "warning": WARNING, "note": "palette(mid)"}
+        self.findings.setText(
+            "<br>".join(
+                f"<span style='color:{colours[f.level]}'>{f.level}: {f.message}</span>"
+                for f in problems
+            )
+        )
+        self.findings.setVisible(bool(problems))
+        if any(f.level == "error" for f in problems):
+            self.result.setText("The estimate needs a model without errors.")
+            return
+        found = estimate(model)
+        masses = found.masses
+        lines = []
+        if found.frequencies:
+            f1 = found.frequencies[0]
+            lines.append(
+                "<b>Estimate</b> (beam model): first fore-aft mode "
+                f"<b>{f1:.4g} Hz</b> ({1 / f1:.3g} s), second {found.frequencies[1]:.4g} Hz"
+                if len(found.frequencies) > 1
+                else f"<b>Estimate</b>: first mode <b>{f1:.4g} Hz</b>"
+            )
+            lines.append(
+                f"Damping {model.damping:g} % at f1: CORAL's beta {model.beta(f1):.4g} s "
+                f"(stiffness-proportional: {model.damping * found.frequencies[1] / f1:.2g} % at f2)"
+                if len(found.frequencies) > 1
+                else ""
+            )
+        lines.append(
+            "Masses: "
+            + ", ".join(f"{name} {value / 1000:,.0f} t" for name, value in masses.items() if value)
+        )
+        if self._check is not None:
+            c = self._check
+            if c.error:
+                lines.append(f"<span style='color:{ERROR}'>CORAL: {c.error}</span>")
+            else:
+                modes = ", ".join(f"{m.frequency:.4g} Hz {m.direction}" for m in c.modes[:6])
+                lines.append(f"<b>CORAL</b>: static equilibrium {c.static}; modes {modes}")
+                fa = c.fore_aft()
+                if fa and found.frequencies:
+                    diff = 100 * (fa[0].frequency / found.frequencies[0] - 1)
+                    lines.append(f"CORAL's first fore-aft mode is {diff:+.1f} % from the estimate")
+        self.result.setText("<br>".join(line for line in lines if line))
+
+    # ------------------------------------------------------------ changes
+    def _commit(self, model: mp.Monopile, done: str = "") -> bool:
+        case = self.case_id
+        return run_action(self, lambda: self.session.set_coral_model(model, case=case), done)
+
+    def _edited(self):
+        return self.model.copy() if self.model is not None else None
+
+    def _commit_value(self, path: str, value) -> None:
+        if self._filling or self.model is None:
+            return
+        model = self._edited()
+        _set(model, path, value)
+        if model != self.model:
+            self._commit(model)
+
+    def _commit_field(self, path: str, factor: float, field: QLineEdit) -> None:
+        if self._filling or self.model is None:
+            return
+        try:
+            value = float(field.text().replace(",", ".")) * factor
+        except ValueError:
+            self.message.emit(f"{field.text()!r} is not a number", True)
+            self.refresh()
+            return
+        if not math.isfinite(value):
+            self.refresh()
+            return
+        self._commit_value(path, value)
+
+    def _commit_choice(self, path: str, box: QComboBox) -> None:
+        self._commit_value(path, box.currentData())
+
+    def _stations(self, table: QTableWidget) -> list[mp.Station] | None:
+        tabled = bool(table.property("tabled"))
+        stations = []
+        for row in range(table.rowCount()):
+            try:
+                a, b, c = (float(table.item(row, col).text().replace(",", ".")) for col in range(3))
+            except (AttributeError, ValueError):
+                return None
+            stations.append(mp.Station(a, 0.0, 0.0, b, c) if tabled else mp.Station(a, b, c / 1000))
+        if tabled:  # keep the drawing's diameters of an imported table
+            old = self.model.tower if table is self.tower_table else self.model.pile
+            for new, before in zip(stations, old, strict=False):
+                new.D = before.D
+        return stations
+
+    def _commit_table(self, part: str) -> None:
+        if self._filling or self.model is None:
+            return
+        table = self.pile_table if part == "pile" else self.tower_table
+        stations = self._stations(table)
+        if stations is None:
+            self.message.emit("Each station needs three numbers", True)
+            self.refresh()
+            return
+        self._commit_value(part, stations)
+
+    def add_station(self, part: str) -> None:
+        if self.model is None:
+            return
+        stations = list(getattr(self.model, part))
+        table = self.pile_table if part == "pile" else self.tower_table
+        row = table.currentRow()
+        if 0 <= row < len(stations) - 1:
+            a, b = stations[row], stations[row + 1]
+            stations.insert(row + 1, mp.interpolate(a, b, 0.5 * (a.z + b.z)))
+        elif stations:
+            last = stations[-1]
+            stations.append(mp.Station(last.z + 10.0, last.D, last.t, last.m, last.EI))
+        self._commit_value(part, stations)
+
+    def remove_station(self, part: str) -> None:
+        if self.model is None:
+            return
+        stations = list(getattr(self.model, part))
+        table = self.pile_table if part == "pile" else self.tower_table
+        row = table.currentRow()
+        if not 0 <= row < len(stations) or len(stations) <= 2:
+            self.message.emit("Select a station; the pile and the tower keep two at least", True)
+            return
+        del stations[row]
+        self._commit_value(part, stations)
+
+    # ------------------------------------------------------------ actions
+    def new_turbine(self) -> None:
+        if not self.case_id:
+            return
+        model = self.session.coral_default(self.case_id)
+        self._commit(model, "coral.txt: a turbine on a monopile; Save writes Z 40 1 into ctrl.txt")
+
+    def import_turbine(self, path: str | None = None) -> None:
+        from lagoonviz.core.coral.importers import import_turbine
+
+        if not self.case_id:
+            return
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Import a turbine", "", FILTER)
+            if not path:
+                return
+        case = self.case_id
+        notes: list[str] = []
+
+        def work():
+            base = self.model or self.session.coral_default(case)
+            model, found = import_turbine(path, base)
+            notes.extend(found)
+            notes.extend(self.session.place_coral(model, case))
+            self.session.set_coral_model(model, case=case)
+
+        if run_action(self, work):
+            self.message.emit("Imported: " + "; ".join(notes), False)
+
+    def check(self) -> None:
+        if self.model is None:
+            return
+        model = self.model
+        result = {}
+
+        def work():
+            result["check"] = self.session.check_coral(model)
+
+        if run_action(self, work):
+            self._check = result["check"]
+            self._show_result(model)
+            c = self._check
+            self.message.emit(c.error or f"CORAL: {len(c.modes)} modes", bool(c.error))
+
+    def remove(self) -> None:
+        if self.case_id:
+            self._commit(None, "coral.txt removed")
+
+    def highlight(self) -> None:
+        """The structure lights up in the 3D view."""
+        if self.case_id:
+            self.session.data.set_highlight(self.case_id, "coral.txt", "", 0)

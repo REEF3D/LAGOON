@@ -57,6 +57,7 @@ from PySide6.QtWidgets import (
 from lagoonviz.core.data.controlfile import CommandInfo, catalog_for, format_value
 from lagoonviz.core.divemesh_run import LOG, divemesh_command, find_divemesh
 from lagoonviz.gui.bridge import SessionBridge
+from lagoonviz.gui.panels.coral_setup import CoralTab
 from lagoonviz.gui.panels.corridor_setup import CorridorTab
 from lagoonviz.gui.panels.map_setup import MapTab
 from lagoonviz.gui.panels.multiblock_setup import MultiblockTab
@@ -704,6 +705,7 @@ class SetupPanel(QWidget):
         self.blocks_tab = MultiblockTab(self)
         self.map_tab = MapTab(self)
         self.sea_tab = SeaTab(self)
+        self.coral_tab = CoralTab(self)
         for tab in self.tools():
             tab.message.connect(self.status)
         self.guided = GuidedSetup(self)
@@ -776,6 +778,8 @@ class SetupPanel(QWidget):
             self.map_tab.refresh()
         if hasattr(self, "sea_tab"):
             self.sea_tab.refresh()
+        if hasattr(self, "coral_tab"):
+            self.coral_tab.refresh()
         if hasattr(self, "guided"):
             self.guided.refresh()
         running = self.process is not None
@@ -850,7 +854,7 @@ class SetupPanel(QWidget):
             self.session.data.set_highlight(self.case_id, file, code, occurrence)
 
     def tools(self) -> list[QWidget]:
-        """The set-up's tools (Porous, Solids, River, Blocks, Map, Sea)."""
+        """The set-up's tools (Porous, Solids, River, Blocks, Map, Sea, CORAL)."""
         return [
             self.porous_tab,
             self.solids_tab,
@@ -858,6 +862,7 @@ class SetupPanel(QWidget):
             self.blocks_tab,
             self.map_tab,
             self.sea_tab,
+            self.coral_tab,
         ]
 
     def show_tool(self, tool: QWidget) -> None:
@@ -869,8 +874,8 @@ class SetupPanel(QWidget):
 
     def tool_shown(self, tool: QWidget) -> None:
         """A tool came into sight in the Guided tab."""
-        if tool in (self.porous_tab, self.solids_tab):
-            tool.highlight()  # its selected structure
+        if tool in (self.porous_tab, self.solids_tab, self.coral_tab):
+            tool.highlight()  # its selected structure, the CORAL structure
         elif self.case_id:
             self.session.data.set_highlight(self.case_id, "", "")
         if tool is self.map_tab and not self.case_id:

@@ -144,7 +144,8 @@ would stumble over. Narrow, the tree stands above the page; wide, beside it.
 The set-up's tools sit in their nodes: *Map* in *Bed and terrain › Bathymetry
 from data*, *River* in *River corridor*, *Blocks* in *Domain and grid ›
 Multi-block and curvilinear grids*, *Porous* and *Solids* in *Structures*, *Sea*
-in *Waves › Sea from hindcasts*. Where each key goes is LAGOON's
+in *Waves › Sea from hindcasts*, *CORAL* in *Modules › CORAL structure*. Where
+each key goes is LAGOON's
 `catalog/gui_schema.json`, made with `tools/gui_schema.py` (a workbook to review
 every key's node, level and solvers); `ctrl.txt` and `control.txt` stay what
 REEF3D and DIVEMesh read.
@@ -232,6 +233,49 @@ The *Solids* tool (*Structures › Solids*) works the same way for solids:
 domain ends at the still water, up to half the water depth above it). DIVEMesh's
 solids are meshed by *Run DIVEMesh*; NHFLOW takes them as A 580 says (0: they raise
 the bed, 1: immersed). In a script: `session.add_structure("S 33", [12.0, 2.5, 0.4])`.
+
+## A wind turbine for REEF3D::CORAL
+
+The *CORAL* tool (Guided tab, *Modules › CORAL structure (coral.txt)*) makes the
+`coral.txt` that REEF3D::CORAL reads (Z 40 1): a wind turbine on a monopile,
+described by what is known about it instead of written line by line (some 300
+lines for a reference turbine).
+
+- **New turbine** puts a 3.6 MW-class turbine on a 6 m pile in the middle of the
+  domain, in the case's water: the still water F 60, the depth down to the
+  domain's bottom, CORAL's end at REEF3D's (N 41), a 2D case's loads in its plane.
+- **Import** takes a reference turbine from its OpenFAST files (the `.fst`:
+  ElastoDyn's tower table and RNA, SubDyn's pile, steel and transition piece) or
+  its windIO file (the tower's and the pile's diameters and walls; windIO has no
+  nacelle mass, so the RNA stays). The pile is extended down to the case's seabed
+  when it ends above it.
+- The form: the pile's axis in the case and the water depth; the pile and the
+  tower as stations from the bottom up (height, diameter, wall in mm; a tower from
+  ElastoDyn as mass per metre and stiffness); the transition piece; the foundation
+  (clamped at the seabed, linear springs, or API's p-y, t-z and Q-z curves of sand
+  or clay along the embedded pile); the RNA as one rigid body (mass, centre of mass
+  from the tower's top, inertia); the steel and the outfitting factor; the wave
+  loads (Morison, Rainey or Kristiansen-Faltinsen, Cd, Ca, the water inside the
+  pile, slamming of breaking waves); the waves (from the REEF3D case or CORAL's
+  own regular or JONSWAP waves), the damping in the first mode, the time step.
+- **Estimate** (always shown): the masses and the first fore-aft frequencies from
+  a beam model of the same structure, with the water that moves with the pile and
+  the softening by gravity; within a few percent of CORAL's.
+- **Check with CORAL** runs the standalone CORAL (`bin/CORAL`, `make coral` in
+  REEF3D's source; or `LAGOON_CORAL`) on the model in still water: its static
+  equilibrium and first modes beside the estimate.
+
+Each change writes `coral.txt` at once (one undo step); Z 40 1 goes into
+`ctrl.txt` with the other edits (*Save*). The file keeps the description on its
+second line, so LAGOON reads it back; changes made to it by hand are lost when the
+tool saves again. A `coral.txt` written otherwise is drawn too, and *New turbine*
+or *Import* replace it (undo puts it back). The structure is drawn in the 3D view
+with the case set-up (*Structures*).
+
+    model = session.coral_default()          # or importers.import_turbine(".fst")
+    model.rna.mass = 500e3
+    session.set_coral_model(model)           # coral.txt, Z 40 1; one undo step
+    session.check_coral().modes[0].frequency
 
 ## A river corridor
 

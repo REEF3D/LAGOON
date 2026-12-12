@@ -1,0 +1,92 @@
+"""The CORAL tab of the set-up: a turbine on a monopile made, changed field by field
+(each change coral.txt at once, one undo step), imported from OpenFAST's files,
+checked with CORAL, removed."""
+
+import pytest
+from coral_fixtures import fake_coral, openfast_files
+from PySide6.QtCore import QSettings
+
+from lagoonviz.core import Session
+from lagoonviz.gui.main_window import MainWindow
+
+CONTROL = "C 11 6\nC 14 2\nB 1 1.0\nB 10 0.0 400.0 0.0 1.0 0.0 50.0\nM 10 1\n"
+CTRL = "A 10 3\nF 60 40.0\nN 41 300.0\n"
+
+
+@pytest.fixture
+def window(qtbot, tmp_path):
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat)
+    win = MainWindow(Session(), settings=settings)
+    win.ask_before_discard = False
+    qtbot.addWidget(win)
+    win.show()
+    return win
+
+
+@pytest.fixture
+def tab(window, tmp_path):
+    case = tmp_path / "flume"
+    case.mkdir()
+    (case / "control.txt").write_text(CONTROL)
+    (case / "ctrl.txt").write_text(CTRL)
+    window.open_case(case)
+    panel = window.setup_panel
+    panel.show_tool(panel.coral_tab)
+    return panel.coral_tab
+
+
+def _type(field, text):
+    field.setText(text)
+    field.editingFinished.emit()
+
+
+def test_a_turbine_is_made_and_changed_field_by_field(window, tab, tmp_path):
+    session, folder = tab.session, tmp_path / "flume"
+    assert window.setup_panel.guided.current_node() == "modules.coral"
+    assert "no coral.txt" in tab.note.text() and not tab.boxes["pile"].isVisible()
+    tab.new_turbine()
+    assert (folder / "coral.txt").is_file() and tab.boxes["pile"].isVisible()
+    assert tab._fields["water_depth"].text() == "40" and tab._fields["x"].text() == "200"
+    assert "Hz" in tab.result.text() and "RNA 350 t" in tab.result.text()
+    assert session.input_file("ctrl.txt", tab.case_id).int("Z 40") == 1
+    # a field: the RNA's mass in tonnes
+    _type(tab._fields["rna.mass"], "500")
+    assert session.coral_model().rna.mass == 500000
+    # a station's wall in millimetres
+    tab.pile_table.item(0, 2).setText("70")
+    assert session.coral_model().pile[0].t == pytest.approx(0.07)
+    # on sand the pile must reach into the soil: said
+    tab.foundation_box.setCurrentIndex(tab.foundation_box.findData("sand"))
+    assert session.coral_model().foundation.kind == "sand"
+    assert "error" in tab.findings.text() and tab.soil_form.rowCount() >= 3
+    session.undo()
+    assert session.coral_model().foundation.kind == "clamped" and tab.soil_form.rowCount() == 0
+    # a station more, halfway along the selected piece
+    tab.tower_table.setCurrentCell(0, 0)
+    tab.add_station("tower")
+    assert len(session.coral_model().tower) == 3
+    # not a number: refused, the form as the file has it
+    _type(tab._fields["damping"], "much")
+    assert tab._fields["damping"].text() == "1"
+    tab.remove()
+    assert not (folder / "coral.txt").exists() and "no coral.txt" in tab.note.text()
+
+
+def test_a_turbine_from_openfast_and_the_check(tab, tmp_path, monkeypatch):
+    source = tmp_path / "turbine"
+    source.mkdir()
+    tab.import_turbine(str(openfast_files(source)))
+    model = tab.session.coral_model()
+    assert model.source == "OpenFAST: t.fst" and model.tp_mass == 50000
+    assert model.water_depth == 40.0 and model.pile[0].z == -40.0  # the case's water
+    assert tab.tower_table.horizontalHeaderItem(1).text() == "m (kg/m)"
+    monkeypatch.setenv("LAGOON_CORAL", str(fake_coral(tmp_path)))
+    tab.check()
+    assert "CORAL" in tab.result.text() and "0.28 Hz x" in tab.result.text()
+
+
+def test_a_coral_txt_of_another_kind_is_said(tab, tmp_path):
+    (tmp_path / "flume" / "coral.txt").write_text("rho 1025\nbody b mass 1 cog 0 0 0\n")
+    tab.refresh()
+    assert "not written by the builder" in tab.note.text() and tab.remove_button.isEnabled()
+    assert not tab.check_button.isEnabled()
