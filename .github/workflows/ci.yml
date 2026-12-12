@@ -56,6 +56,32 @@ jobs:
           path: test-output
           if-no-files-found: ignore
 
+  live:
+    name: Live 3D view (Linux, software GPU)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Virtual screen and Mesa's software GPU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth mesa-vulkan-drivers libegl1 libgl1 \
+            libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libdbus-1-3 libxcb-cursor0 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+            libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ./lagoon-format -e ".[dev]"
+
+      - name: The 3D view driven as a person drives it
+        run: tools/check_live_view.sh -v -rs -W "ignore::DeprecationWarning"
+
   package:
     name: Packages build
     runs-on: ubuntu-latest

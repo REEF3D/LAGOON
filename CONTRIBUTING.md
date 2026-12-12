@@ -38,6 +38,21 @@ Once a behaviour or a look is agreed, the tests keep it from changing by acciden
    and compared with `tests/snapshots/images/<platform>` within a small tolerance. A
    change fails and leaves the new image, the agreed one and a difference image in
    `$LAGOON_TEST_OUTPUT/snapshots` (or a temporary folder named in the message).
+4. **The live 3D view** (`tests/live`): LAGOON's real window driven as a person drives
+   it - the wheel, drags with each button, a trackpad pinch, the keys, Frame all, 2D,
+   Probe, a saved session - and what the camera and the picture then do checked: the
+   view does not turn when zooming, zooming gets as close as wanted, Frame all is
+   kept, the keys do what they say. They need a real 3D view (a GPU; on Linux without
+   a screen, Mesa's software GPU under Xvfb) and are skipped elsewhere. Run them after
+   any change to the GUI:
+
+   ```bash
+   tools/check_live_view.sh            # or: pixi run live
+   tools/check_live_view.sh -k zoom    # some of them
+   ```
+
+   Every bug in the 3D view's controls gets a test there first (it fails on the code
+   before the fix), named after the behaviour, its docstring naming the commit.
 
 When a change is intended, accept it and review what changed before committing:
 

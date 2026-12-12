@@ -1,0 +1,214 @@
+# Architect: Hans Bihs
+"""The 3D view as a person uses it: what the wheel, the drags, a pinch and the keys
+do to the camera and to what is seen. Each test is a behaviour agreed on, most of
+them after a change elsewhere broke it (the commit named in the test).
+
+A real 3D view is needed (conftest.py); ``tools/check_live_view.sh`` runs these.
+"""
+
+import numpy as np
+import pytest
+from PySide6.QtCore import Qt
+
+from lagoonviz.render.scene3d import VIEWS
+
+
+def _unit(v):
+    v = np.asarray(v, float)
+    return v / np.linalg.norm(v)
+
+
+# ======================================================================== framing
+def test_frame_all_shows_the_scene(live):
+    """Frame all: the scene fills a good part of the view, all of it in view."""
+    assert live.seen() > 0.15
+    low, high = live.view.bounds()
+    corners = [
+        (x, y, z) for x in (low[0], high[0]) for y in (low[1], high[1]) for z in (low[2], high[2])
+    ]
+    w, h = live.size
+    for corner in corners:
+        x, y = live.where_on_screen(corner)
+        assert -1 <= x <= w + 1 and -1 <= y <= h + 1, corner
+
+
+# ======================================================================== the wheel
+def test_the_wheel_zooms_into_the_middle_without_turning(live):
+    """0140: zooming towards the cursor slid the scene sideways. The wheel zooms
+    into the middle of the view: the view does not turn, and what is in the
+    middle stays in the middle, nearer."""
+    forward, before = live.forward, live.surface_at()
+    distance = np.linalg.norm(before - live.position)
+    live.zoom(10, where=live.at(0.8, 0.3))  # the cursor off the middle
+    np.testing.assert_allclose(live.forward, forward, atol=1e-6)
+    np.testing.assert_allclose(live.where_on_screen(before), live.middle, atol=3.0)
+    assert np.linalg.norm(before - live.position) < 0.5 * distance
+
+
+def test_zooming_in_gets_as_close_as_wanted(live):
+    """0138, 0140: the zoom stopped short (the near clip plane at a hundredth of the
+    whole scene; zooming about the middle of the model, never past it). Zoomed in
+    far, the surface in the middle is still there, very near."""
+    before = live.surface_at()
+    distance = np.linalg.norm(before - live.position)
+    live.zoom(60)
+    assert live.surface_at() is not None
+    assert np.linalg.norm(live.surface_at() - live.position) < 0.01 * distance
+    assert live.camera.near < np.linalg.norm(live.surface_at() - live.position)
+
+
+def test_zooming_out_again_comes_back(live):
+    position = live.position
+    live.zoom(15)
+    live.zoom(-15)
+    assert live.seen() > 0.15
+    assert np.linalg.norm(live.position - position) < 0.2 * np.linalg.norm(position)
+
+
+def test_frame_all_after_turning_then_zooming_keeps_the_view(live):
+    """0141: after Frame all, the wheel put the camera's orientation from before
+    back: the view turned and the scene was gone."""
+    live.drag(live.at(0.3, 0.5), live.at(0.7, 0.4))  # turned
+    live.viewport.frame("perspective")
+    live.settle()
+    framed = live.forward
+    live.zoom(5)
+    np.testing.assert_allclose(live.forward, framed, atol=1e-6)
+    assert live.seen() > 0.15
+
+
+def test_a_pinch_zooms(live):
+    """0140: a trackpad pinch did nothing (rendercanvas does not pass it on)."""
+    distance = np.linalg.norm(live.surface_at() - live.position)
+    live.pinch(0.5)
+    assert np.linalg.norm(live.surface_at() - live.position) < 0.8 * distance
+
+
+# ======================================================================== drags
+def test_a_left_drag_turns_about_the_middle(live):
+    """0140: the view turned about the middle of the whole model, swinging what it
+    looks at away. A drag turns it about the surface in the middle of the view."""
+    live.zoom(8)
+    middle = live.surface_at()
+    forward = live.forward
+    live.drag(live.at(0.4, 0.5), live.at(0.6, 0.5))
+    assert not np.allclose(live.forward, forward, atol=1e-3)  # turned
+    np.testing.assert_allclose(live.where_on_screen(middle), live.middle, atol=4.0)
+
+
+def test_a_right_drag_moves_without_turning(live):
+    forward, position = live.forward, live.position
+    live.drag(live.at(0.4, 0.5), live.at(0.6, 0.5), button=Qt.RightButton)
+    np.testing.assert_allclose(live.forward, forward, atol=1e-6)
+    assert np.linalg.norm(live.position - position) > 1e-3
+
+
+def test_cmd_drag_moves_too(live):
+    forward, position = live.forward, live.position
+    live.drag(live.at(0.4, 0.5), live.at(0.6, 0.6), modifiers=Qt.ControlModifier)
+    np.testing.assert_allclose(live.forward, forward, atol=1e-6)
+    assert np.linalg.norm(live.position - position) > 1e-3
+
+
+def test_frame_all_is_not_undone_by_a_drag_easing_out(live):
+    """0141: a drag still easing out (pygfx damps it) undid Frame all."""
+    live.drag(live.at(0.2, 0.5), live.at(0.8, 0.5), steps=2, flick=True)  # it coasts
+    assert live.viewport.controller._actions  # (still easing out)
+    live.viewport.frame("perspective")
+    framed = live.forward
+    for _ in range(10):
+        live.settle()
+    np.testing.assert_allclose(live.forward, framed, atol=1e-6)
+
+
+# ======================================================================== keys
+@pytest.mark.parametrize(
+    ("key", "modifiers", "view"),
+    [
+        (Qt.Key_1, Qt.NoModifier, "front"),
+        (Qt.Key_3, Qt.NoModifier, "right"),
+        (Qt.Key_7, Qt.NoModifier, "top"),
+        (Qt.Key_1, Qt.ControlModifier, "back"),
+        (Qt.Key_1, Qt.MetaModifier, "back"),  # (a Mac's Ctrl key)
+        (Qt.Key_3, Qt.ControlModifier, "left"),
+    ],
+)
+def test_keys_for_the_named_views(live, key, modifiers, view):
+    live.canvas.setFocus()
+    live.key(key, modifiers)
+    np.testing.assert_allclose(live.forward, _unit(VIEWS[view][0]), atol=1e-6)
+    assert live.seen(grid=15) > 0  # (from a side the flat surfaces are seen edge-on)
+
+
+def test_home_frames_and_5_toggles_orthographic(live):
+    live.canvas.setFocus()
+    live.zoom(20)
+    live.key(Qt.Key_Home)
+    assert live.seen() > 0.15
+    live.key(Qt.Key_5)
+    assert float(live.camera.fov) == 0
+    live.key(Qt.Key_5)
+    assert float(live.camera.fov) > 0
+
+
+def test_arrow_keys_move_and_cmd_arrows_step_the_time(live):
+    """0139: with the view in focus, Cmd + arrow moved the view a tenth of it
+    instead of stepping an output."""
+    live.canvas.setFocus()
+    timeline = live.window.timeline
+    first = timeline.frame_of(live.window.session.scene.time)
+    position = live.position
+    live.key(Qt.Key_Right)
+    assert np.linalg.norm(live.position - position) > 1e-3
+    assert timeline.frame_of(live.window.session.scene.time) == first
+    live.key(Qt.Key_Right, Qt.ControlModifier)
+    assert timeline.frame_of(live.window.session.scene.time) == first + 1
+    position = live.position
+    live.key(Qt.Key_Left, Qt.ControlModifier)
+    assert timeline.frame_of(live.window.session.scene.time) == first
+    np.testing.assert_allclose(live.position, position)
+
+
+# ======================================================================== 2D
+def test_2d_drags_move_and_the_wheel_zooms(live):
+    live.canvas.setFocus()
+    live.key(Qt.Key_2)
+    assert live.viewport.two_d
+    forward = live.forward
+    live.drag(live.at(0.4, 0.5), live.at(0.6, 0.5))  # a left drag: moves, no turn
+    np.testing.assert_allclose(live.forward, forward, atol=1e-6)
+    width = float(live.camera.width)
+    live.zoom(5)
+    assert float(live.camera.width) < 0.8 * width
+    live.key(Qt.Key_2)
+    assert not live.viewport.two_d
+
+
+# ======================================================================== probe
+def test_probe_lists_the_values_where_clicked(live):
+    live.canvas.setFocus()
+    live.key(Qt.Key_P)
+    assert live.viewport.probing
+    live.click(live.middle)
+    assert live.viewport._probe_at is not None
+    live.key(Qt.Key_Escape)
+    assert not live.viewport.probing
+
+
+# ======================================================================== session
+def test_a_session_brings_its_view_back(live, tmp_path):
+    live.zoom(6)
+    live.drag(live.at(0.4, 0.5), live.at(0.55, 0.45))
+    live.settle()
+    forward, position = live.forward, live.position
+    path = tmp_path / "view.lagoon-session"
+    live.viewport._store_camera()
+    assert live.window.save_session_to(path)
+    live.viewport.frame("top")
+    live.window.open_session(path)
+    live.wait_for_data()
+    np.testing.assert_allclose(live.forward, forward, atol=1e-5)
+    np.testing.assert_allclose(live.position, position, atol=1e-4 * np.linalg.norm(position))
+    assert live.seen() > 0.05
+    live.zoom(3)  # and zooming on from there keeps it
+    np.testing.assert_allclose(live.forward, forward, atol=1e-5)
