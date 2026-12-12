@@ -57,6 +57,8 @@ __all__ = [
 Commands = ControlFile
 
 GEO = "geo.dat"
+#: REEF3D::CORAL's model (Z 40 1)
+CORAL = "coral.txt"
 #: geo.dat points drawn at most (a random sample of larger sets)
 GEO_POINTS = 200_000
 
@@ -104,6 +106,7 @@ COLORS = {
     "refinement": "#e07b39",
     "multiblock": "#ffd84a",  # the blocks' outlines, corners and points: yellow, as when dragged
     "issues": "#ff3b30",
+    "coral": "#e07b39",
 }
 #: the colours of the cells' quality classes (multiblock.CLASSES; good cells are not marked)
 QUALITY_COLORS = {"fair": "#ffb020", "poor": "#ff5a36", "folded": "#a0001b"}
@@ -392,7 +395,7 @@ class CaseSetup:
     @property
     def files(self) -> list[str]:
         """The input files found in the case folder."""
-        names = [CONTROL, CTRL, GEO, "solid.stl", "floating.stl"]
+        names = [CONTROL, CTRL, GEO, "solid.stl", "floating.stl", CORAL]
         found = [name for name in names if (self.path / name).is_file()]
         if CTRL not in found and self.ctrl.path is not None and self.ctrl.path.is_file():
             found.insert(1, f"{self.ctrl.path.parent.name}/{self.ctrl.path.name}")
@@ -1323,6 +1326,9 @@ def _marks(setup: CaseSetup) -> list[Mark]:
     # ---- the river corridor and the curvilinear grid
     marks.extend(_corridor_marks(setup, water_z))
 
+    # ---- REEF3D::CORAL's structure (coral.txt)
+    marks.extend(_coral_marks(setup))
+
     # ---- ctrl.txt commands
     span_z = (low_z, high_z) if low_z is not None else (water_z - 1.0, water_z + 0.5)
     span_x = (domain[0], domain[1]) if domain is not None else None
@@ -1572,6 +1578,34 @@ def _corridor_marks(setup: CaseSetup, water_z: float) -> list[Mark]:
             )
         )
     return marks
+
+
+def _coral_marks(setup: CaseSetup) -> list[Mark]:
+    """The structure of coral.txt (lagoonviz.core.coral.drawing), placed in the case."""
+    path = setup.path / CORAL
+    if not path.is_file():
+        return []
+    from lagoonviz.core.coral.drawing import draw
+
+    try:
+        segments, label_at = draw(
+            path.read_text(encoding="utf-8", errors="replace"), setup.water_level
+        )
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        setup.notes.append(f"not drawn: coral.txt ({error})")
+        return []
+    if not len(segments):
+        return []
+    return [
+        Mark(
+            "structures",
+            "CORAL structure (coral.txt)",
+            COLORS["coral"],
+            segments=segments,
+            labels=[("CORAL", label_at)],
+            file=CORAL,
+        )
+    ]
 
 
 def _multiblock_marks(setup: CaseSetup, water_z: float) -> list[Mark]:

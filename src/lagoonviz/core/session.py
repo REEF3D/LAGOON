@@ -754,6 +754,119 @@ class Session:
                 found.append(item.id)
         return found
 
+    # ------------------------------------------------------------- REEF3D::CORAL
+    def coral_text(self, case: str | None = None) -> str | None:
+        """A case's coral.txt as it is in its folder (None: it has none)."""
+        folder = self.data.case_folder(self._case_id(case))
+        path = folder / "coral.txt" if folder is not None else None
+        if path is None or not path.is_file():
+            return None
+        return path.read_text(encoding="utf-8", errors="replace")
+
+    def coral_model(self, case: str | None = None):
+        """The CORAL builder's model of a case (a
+        :class:`lagoonviz.core.coral.monopile.Monopile`): from its coral.txt when the
+        builder wrote it, else None (no coral.txt, or one written otherwise)."""
+        from lagoonviz.core.coral.monopile import Monopile
+
+        text = self.coral_text(case)
+        return Monopile.from_text(text) if text is not None else None
+
+    def coral_default(self, case: str | None = None):
+        """A new monopile turbine for a case: the example turbine standing in the
+        middle of the domain in the case's water (its depth from the still water F 60
+        down to the domain's bottom), CORAL's run as long as REEF3D's (N 41), the
+        fluid's gradients in the plane in a 2D case."""
+        from lagoonviz.core.coral.monopile import Monopile
+
+        model = Monopile.example()
+        model.x = model.y = float("nan")  # the middle of the domain
+        self.place_coral(model, case)
+        return model
+
+    def place_coral(self, model, case: str | None = None) -> list[str]:
+        """Fit a builder's model to its case: the still water's height (F 60) and the
+        water depth down to the domain's bottom (the pile's lowest station moved to
+        the seabed when it ends above it), a 2D case's plane, the end of the run
+        (N 41), the pile in the domain. Returns what was changed, for the user."""
+        notes: list[str] = []
+        setup = self.data.case_setup(self._case_id(case))
+        if setup is None:
+            return notes
+        setup.refresh()
+        domain = setup.domain
+        if setup.water_level is not None:
+            model.swl = float(setup.water_level)
+            if domain is not None and setup.water_level - domain[4] > 0:
+                depth = round(float(setup.water_level - domain[4]), 6)
+                if abs(depth - model.water_depth) > 1e-6:
+                    notes.append(
+                        f"water depth {depth:g} m, the case's (was {model.water_depth:g} m)"
+                    )
+                model.water_depth = depth
+        if model.pile and model.pile[0].z > model.seabed:
+            notes.append(f"the pile extended from z = {model.pile[0].z:g} m down to the seabed")
+            model.pile[0].z = model.seabed
+        inside = (
+            domain is not None
+            and domain[0] <= model.x <= domain[1]
+            and domain[2] <= model.y <= domain[3]
+        )
+        if domain is not None and not inside:
+            model.x = round(0.5 * (domain[0] + domain[1]), 3)
+            model.y = round(0.5 * (domain[2] + domain[3]), 3)
+        model.loads.plane = bool(setup.two_d)
+        end = setup.ctrl.value("N 41") if setup.ctrl else None
+        if end:
+            model.end = float(end)
+        return notes
+
+    def set_coral_model(self, model, case: str | None = None) -> None:
+        """Give a case the CORAL model of the builder (a Monopile or its dict; None
+        removes coral.txt): coral.txt written at once (REEF3D reads it from the case
+        folder) and, for waves from REEF3D, Z 40 1 in ctrl.txt (kept until
+        :meth:`save_inputs`); one undo step."""
+        from lagoonviz.core.coral.monopile import Monopile
+
+        if isinstance(model, dict):
+            model = Monopile.from_dict(model)
+        case_id = self._case_id(case)
+        text = model.text() if model is not None else None
+        if text == self.coral_text(case_id):
+            return
+        data = model.to_dict() if model is not None else None
+        script = f"session.set_coral_model({data!r}" + (f", case={case!r})" if case else ")")
+        label = "Set CORAL model" if model is not None else "Remove CORAL model"
+        commands = [self._case_file(case_id, "coral.txt", text, script, label)]
+        if self.data.case_setup(case_id) is not None and self.input_file("ctrl.txt", case_id):
+            on = model is not None and model.waves.kind == "reef3d"
+            if on:
+                switch = self._input_edit(
+                    "ctrl.txt", case_id, lambda f: f.set("Z 40", [1]), "", "Z 40"
+                )
+            else:
+                switch = self._input_edit(
+                    "ctrl.txt", case_id, lambda f: f.remove("Z 40"), "", "Z 40"
+                )
+            if switch is not None:
+                commands.append(switch)
+        self.stack.execute(commands[0] if len(commands) == 1 else Batch(commands, script, label))
+
+    def check_coral(self, model=None, case: str | None = None, executable=None):
+        """Run CORAL on a builder's model (default: the case's), standalone in still
+        water: its static equilibrium and first modes (a
+        :class:`lagoonviz.core.coral.run.CoralCheck`)."""
+        from lagoonviz.core.coral.monopile import Monopile
+        from lagoonviz.core.coral.run import check_model
+
+        if isinstance(model, dict):
+            model = Monopile.from_dict(model)
+        if model is None:
+            model = self.coral_model(case)
+        if model is None:
+            raise ValueError("the case has no coral.txt of the CORAL builder")
+        return check_model(model, executable)
+
     def add_corridor(self, case: str | None = None) -> str:
         """A "River corridor" item: the case's corridor, laid out first if it has
         none (along the thalweg with geo.dat, else straight along the domain).
