@@ -7,7 +7,25 @@ def openfast_files(folder):
     blade, SubDyn."""
     (folder / "t.fst").write_text(
         '"t_ElastoDyn.dat"    EDFile   - ElastoDyn\n"t_SubDyn.dat"   SubFile   - SubDyn\n'
-        '"unused"    HydroFile   - HydroDyn\n'
+        '"unused"    HydroFile   - HydroDyn\n"t_AeroDyn15.dat"   AeroFile   - AeroDyn\n'
+        '"t_ServoDyn.dat"   ServoFile   - ServoDyn\n'
+    )
+    (folder / "rotor" / "Airfoils").mkdir(parents=True)
+    (folder / "t_AeroDyn15.dat").write_text(
+        "------- AERODYN\n2   NumAFfiles   - polars\n"
+        '"rotor/Airfoils/af_00.dat"    AFNames   - names\n"rotor/Airfoils/af_01.dat"\n'
+        '"rotor/t_AeroDyn_blade.dat"   ADBlFile(1)   - blade\n'
+        "TwrElev TwrDiam TwrCd TwrTI TwrCb\n(m) (m) (-) (-) (-)\n"
+        "10.0 5.0 0.5 0.1 0\n80.0 3.0 0.5 0.1 0\n"
+    )
+    (folder / "rotor" / "t_AeroDyn_blade.dat").write_text("AeroDyn blade\n")
+    for k in range(2):
+        (folder / "rotor" / "Airfoils" / f"af_{k:02d}.dat").write_text(f"polar {k}\n")
+    (folder / "t_ServoDyn.dat").write_text('"t_DISCON.IN"   DLL_InFile   - DISCON\n')
+    (folder / "t_DISCON.IN").write_text(
+        "1.2       ! PC_RefSpd   - rad/s\n95.0     ! VS_GenEff  - %\n"
+        "2.0e5     ! VS_Rgn2K   - K\n5.0e6   ! VS_RtPwr   - W\n"
+        "0.1 0.2   ! PC_GS_angles\n-0.9 -0.5   ! PC_GS_KP\n-0.1 -0.05   ! PC_GS_KI\n"
     )
     (folder / "t_ElastoDyn.dat").write_text(
         "------- ELASTODYN\n3   NumBl   - blades\n50.0   TipRad   - tip\n2.0   HubRad   - hub\n"

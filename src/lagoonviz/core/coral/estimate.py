@@ -108,7 +108,7 @@ def estimate(model: Monopile, modes: int = 3) -> Estimate:
         soil[e] = _soil_k(model, zc, s.D or 1.0) if part == "pile" else 0.0
     # the weight above each element (structure, transition piece, RNA): compression
     weight_elem = m_struct * lengths * g
-    top_weight = (model.rna.mass) * g
+    top_weight = model.rna_lumped().mass * g
     tp_index = None
     pile_top = model.pile_top
     for i in range(nn):
@@ -169,7 +169,7 @@ def estimate(model: Monopile, modes: int = 3) -> Estimate:
             K[2 * e + 2, 2 * e + 2] += 0.5 * soil[e] * L
     if tp_index is not None and model.tp_mass > 0:
         M[2 * tp_index, 2 * tp_index] += model.tp_mass
-    r = model.rna
+    r = model.rna_lumped()
     if r.mass > 0:
         t = nd - 2
         M[t, t] += r.mass

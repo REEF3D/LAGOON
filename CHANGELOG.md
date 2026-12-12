@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### The CORAL tool: an idling or operating rotor
+
+- An OpenFAST import brings the RNA as its parts (nacelle and yaw bearing, hub,
+  blades) and the rotor: AeroDyn's blade and polars, the tower's diameters,
+  ServoDyn's DISCON (rated power and speed, efficiency, K, ROSCO's pitch gains).
+  *Rotor* in the tool: parked (one body), idling (feathered) or operating (the
+  controller) in a steady, sheared wind. The files go into the case's
+  `coral_turbine` with coral.txt.
+- The IEA 22 MW operating in CORAL from the builder: 22.0 MW at 7.05 - 7.08 rpm from
+  11 to 24 m/s, thrust 1.68 MN at 16 m/s (OpenFAST 1.70), 8.3 MW at 8 m/s
+  (OpenFAST 9.4; K below DISCON's for CORAL's torque law).
+
+### A wind turbine for REEF3D::CORAL: the CORAL tool of the set-up
+
+- *Modules › CORAL structure (coral.txt)* in the Guided tab makes CORAL's model of
+  a wind turbine on a monopile from its description: the pile and the tower by
+  stations, the foundation (clamped, linear, sand, clay), the transition piece, the
+  RNA as one rigid body, the wave loads (Morison, Rainey, Kristiansen-Faltinsen,
+  slamming), the damping, the waves (REEF3D's with Z 40 1, or CORAL's own). Each
+  change writes coral.txt at once; Z 40 1 goes into ctrl.txt.
+- **Import** from OpenFAST (.fst: ElastoDyn, SubDyn) or windIO (.yaml): the IEA
+  15 MW and 22 MW monopile turbines come in with their first frequency within 1 %
+  of CORAL's (0.172 and 0.157 Hz).
+- The masses and the first frequencies at once (a beam model,
+  `lagoonviz.core.coral.estimate`); **Check with CORAL** runs the standalone CORAL
+  on the model (static equilibrium, modes).
+- coral.txt is drawn in the 3D view with the case set-up, the builder's as tubes,
+  any other by its members and bodies.
+- Scripting: `session.coral_default()`, `session.set_coral_model()`,
+  `session.coral_model()`, `session.check_coral()`;
+  `lagoonviz.core.coral.importers.import_turbine()`.
+
 ### Ice floes (FNPF): overwash, new ice keys in the set-up
 
 - With overwash on (REEF3D A 414 1), the ice floes carry the field **h_over**, the

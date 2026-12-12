@@ -12,7 +12,8 @@ leaves out what it does not use; a module that is off (floating bodies without
 X 10) shows only its switch. A command already in a file is always there.
 
 The set-up's tools sit in their nodes: *Map* in Bed and terrain › Bathymetry,
-*River*, *Blocks*, *Porous*, *Solids* in theirs, *Sea* in Waves. Each node page
+*River*, *Blocks*, *Porous*, *Solids* in theirs, *Sea* in Waves, *CORAL* (a
+turbine on a monopile as coral.txt) in Modules › CORAL structure. Each node page
 ends with the lines it writes, so the keys stay in sight; ctrl.txt and control.txt
 are what REEF3D and DIVEMesh read, and their own tabs edit them line by line. Every
 change is a command of the session (undo, script), saved with *Save*.
@@ -56,7 +57,10 @@ log = logging.getLogger(__name__)
 NODE_ROLE = Qt.UserRole
 LEVEL_KEY = "setup/level"
 #: nodes of the GUI only (a tool, no commands of their own): (id, title, parent, after)
-EXTRA_NODES = [("waves.sea", "Sea from hindcasts", "waves", "waves.generation")]
+EXTRA_NODES = [
+    ("waves.sea", "Sea from hindcasts", "waves", "waves.generation"),
+    ("modules.coral", "CORAL structure (coral.txt)", "modules", "modules.fsi"),
+]
 #: the set-up's tools by the node they sit in (attribute names of the SetupPanel)
 TOOLS = {
     "bed.bathymetry": "map_tab",
@@ -65,6 +69,7 @@ TOOLS = {
     "structures.porous": "porous_tab",
     "structures.solids": "solids_tab",
     "waves.sea": "sea_tab",
+    "modules.coral": "coral_tab",
 }
 ERROR, WARNING = "#e5484d", "#d9822b"
 #: wider than this the tree is beside the page, narrower above it
