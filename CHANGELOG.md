@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### The fatigue of a jacket's joints from one CORAL run
+
+- The jacket has member sensors at both ends of every brace (CORAL's
+  `member_sensor`, REEF3D patch 0171) and a *Fatigue of the joints* group: the
+  S-N curve, the chord and brace sides' SCFs, the time from which to count.
+- *Fatigue from a run* (`session.coral_fatigue()`,
+  `lagoonviz.core.coral.fatigue`): the hot-spot stresses at eight points around
+  every brace-chord intersection, rainflow counting, Miner's damage on
+  DNVGL-RP-C203's T and D curves, damage per year and equivalent stress ranges.
+- The jacket is now built from frame members by default: with 10 modes a
+  superelement gives the joints' damage 0.5 - 1.1 of the full frame's.
+
 ### The CORAL tool: floating turbines, jackets, wave energy converters, moored boats
 
 - *New* in the CORAL tool makes, besides the turbine on a monopile, a floating

@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from lagoonviz.core.coral import boats as bt
+from lagoonviz.core.coral import fatigue as ft
 from lagoonviz.core.coral import floating as fl
 from lagoonviz.core.coral import wec as wc
 from lagoonviz.core.coral.monopile import FOUNDATIONS, ROTOR_MODES, WAVES, Station  # noqa: F401
@@ -304,9 +305,38 @@ JACKET = [
             Field("Braced bays", "braced_bays", tip="X braces in this many bays from the seabed"),
             Field("Elements per leg piece", "n_leg"),
             Field("Elements per brace", "n_brace", tip="Even: the diagonals of an X meet"),
-            Field("Superelement modes", "superelement", tip="0: frame members"),
+            Field(
+                "Superelement modes",
+                "superelement",
+                tip="0: frame members (the joints' fatigue: frame members, or about 120 modes)",
+            ),
             Field("Cd", "loads.Cd"),
             Field("Ca", "loads.Ca"),
+        ],
+    ),
+    Group(
+        "Fatigue of the joints",
+        [
+            Check("Section forces at the braces' ends", "fatigue.sensors"),
+            Choice("S-N curve", "fatigue.curve", ft.SN_TITLES),
+            Field("Counted from (s)", "fatigue.from_time", tip="After the start's transient"),
+            *(
+                Field(f"{side} SCF {name}", f"fatigue.{side.lower()}.{key}", tip=tip)
+                for side in ("Chord", "Brace")
+                for key, name, tip in (
+                    ("AC", "axial crown", "Axial load at the crown"),
+                    ("AS", "axial saddle", "Axial load at the saddle"),
+                    ("MIP", "in-plane", "In-plane bending"),
+                    ("MOP", "out-of-plane", "Out-of-plane bending"),
+                )
+            ),
+            Note(
+                lambda m: (
+                    "SCFs: the joints' own (Efthymiou, DNVGL-RP-C203 App. B, or a model of "
+                    "the joint); the defaults are placeholders. Fatigue from a run reads its "
+                    "output."
+                )
+            ),
         ],
     ),
     Group(

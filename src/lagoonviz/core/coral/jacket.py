@@ -13,7 +13,11 @@ z = -water depth, the jacket's axis at x = y = 0):
   as one body or with its rotor (:class:`~.monopile.Rotor`);
 - Morison's loads on all members (Cd, Ca, buoyancy); the jacket as frame members or
   as one Craig-Bampton superelement (``superelement`` modes > 0: a fraction of the
-  bodies, validation 04: the same first frequencies within 0.25 %);
+  bodies, validation 04: the same first frequencies within 0.25 %; for the joints'
+  fatigue frame members or many modes);
+- the joints' fatigue: member sensors at both ends of every brace, their section
+  forces in CORAL's output; :func:`~.fatigue.jacket_fatigue` turns a run into the
+  hot-spot stresses, rainflow cycles and damage of every joint;
 - the waves from the REEF3D case or CORAL's own.
 """
 
@@ -26,6 +30,7 @@ from typing import ClassVar
 import numpy as np
 
 from lagoonviz.core.coral.base import Finding, register
+from lagoonviz.core.coral.fatigue import SN_CURVES, Scf
 from lagoonviz.core.coral.monopile import (
     GRAVITY,
     RHO_WATER,
@@ -53,6 +58,19 @@ class JacketLoads:
     plane: bool = False
 
 
+@dataclass
+class FatigueSettings:
+    """The joints' fatigue: member sensors at both ends of every brace, the SCFs of
+    the chord (leg) side and the brace side, the S-N curve, the start of the
+    counting (s)."""
+
+    sensors: bool = True
+    curve: str = "T-seawater-CP"
+    chord: Scf = field(default_factory=lambda: Scf(2.5, 5.0, 2.0, 4.0))
+    brace: Scf = field(default_factory=lambda: Scf(2.0, 3.0, 1.8, 2.5))
+    from_time: float = 100.0
+
+
 @register("Wind turbine on a jacket")
 @dataclass
 class Jacket(Turbine):
@@ -77,8 +95,9 @@ class Jacket(Turbine):
     #: elements per leg piece and per brace (even: the diagonals of an X meet at a node)
     n_leg: int = 4
     n_brace: int = 4
-    #: Craig-Bampton modes of the jacket as one superelement (0: frame members)
-    superelement: int = 10
+    #: Craig-Bampton modes of the jacket as one superelement (0: frame members; the
+    #: joints' fatigue needs frame members or about 100 modes)
+    superelement: int = 0
     tp_mass: float = 666000.0
     tp_z: float = 18.0
     tp_Ixx: float = 1.0e8
@@ -90,6 +109,7 @@ class Jacket(Turbine):
     rna: Rna = field(default_factory=Rna)
     rotor: Rotor = field(default_factory=Rotor)
     loads: JacketLoads = field(default_factory=JacketLoads)
+    fatigue: FatigueSettings = field(default_factory=FatigueSettings)
     waves: Waves = field(default_factory=Waves)
     damping: float = 1.0
     #: the frequency (Hz) of the damping (the first fore-aft mode)
@@ -168,6 +188,34 @@ class Jacket(Turbine):
                     )
         return out
 
+    def leg_axis(self, i: int) -> np.ndarray:
+        a = np.asarray(self.corner(i, self.levels[0]))
+        b = np.asarray(self.corner(i, self.levels[-1]))
+        return (b - a) / np.linalg.norm(b - a)
+
+    def sensors(self):
+        """The braces' end sensors: (name, (member, end), (e_y, e_z) of the brace's
+        axes, (normal, across) of the plane of brace and leg at that end)."""
+        n = self.name
+        for i in range(self.legs):
+            j = (i + 1) % self.legs
+            for k in range(min(self.braced_bays, len(self.levels) - 1)):
+                for tag, a, b in (("a", i, j), ("b", j, i)):
+                    member = f"{n}_x{i}_{k}{tag}"
+                    p1 = np.asarray(self.corner(a, self.levels[k]))
+                    p2 = np.asarray(self.corner(b, self.levels[k + 1]))
+                    ex = (p2 - p1) / np.linalg.norm(p2 - p1)
+                    up = np.array([0.0, 0.0, 1.0])
+                    ey = up - up.dot(ex) * ex
+                    ey /= np.linalg.norm(ey)
+                    ez = np.cross(ex, ey)
+                    for end, leg in (("a", a), ("b", b)):
+                        normal = np.cross(ex, self.leg_axis(leg))
+                        normal /= np.linalg.norm(normal)
+                        across = np.cross(normal, ex)
+                        sensor = f"{n}_s{member[len(n) + 1 :]}_{end}"  # jkt_sx0_1a_b
+                        yield sensor, (member, end), (ey, ez), (normal, across)
+
     # ---------------------------------------------------------------- facts
     def masses(self) -> dict[str, float]:
         def tube_mass(D, t, length):
@@ -218,6 +266,16 @@ class Jacket(Turbine):
         ):
             if D <= 0 or not 0 < t < D / 2:
                 add("error", "jacket", f"The {what}' tubes need D > 0 and 0 < t < D/2")
+        if self.fatigue.curve not in SN_CURVES:
+            add("error", "fatigue", f"Unknown S-N curve {self.fatigue.curve!r}")
+        if self.fatigue.sensors and 0 < self.superelement < 100:
+            add(
+                "warning",
+                "fatigue",
+                f"With {self.superelement} modes the superelement misses the braces' bending "
+                "under their own wave loads: the joints' damage 0.5 - 1.1 of the frame's (10 "
+                "modes); frame members (superelement 0) or about 120 modes for fatigue",
+            )
         if self.n_brace % 2:
             add(
                 "warning",
@@ -254,7 +312,8 @@ class Jacket(Turbine):
             f"rho {RHO_WATER:g}",
             f"gravity 0 0 {-GRAVITY:g}",
             f"time dt {self.dt:g} end {self.end:g}",
-            f"output dt {self.output_dt:g} file {n}.dat",
+            f"output dt {self.output_dt:g} file {n}.dat only {n}_tp_ {n}_rna_ {n}_nac_ {n}_twr_ "
+            f"{n}_s {n}_rot_ {n}_ctl_",
             f"section {n}_leg tube D {self.leg_D:g} t {self.leg_t:g} E {st.E:g} G {st.G:g} "
             f"rho {st.rho:g}",
             f"section {n}_brace tube D {self.brace_D:g} t {self.brace_t:g} E {st.E:g} G {st.G:g} "
@@ -297,6 +356,9 @@ class Jacket(Turbine):
                 )
         if first:
             lines.append(f"beam_sensor {n}_twr element {first}.e0")
+        if self.fatigue.sensors and not standalone:
+            for sensor, (member, end), _axes, _plane in self.sensors():
+                lines.append(f"member_sensor {sensor} member {member} end {end}")
         lines += wave_lines(self, standalone)
         lines += extra or []
         return "\n".join(lines) + "\n"

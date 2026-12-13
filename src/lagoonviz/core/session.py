@@ -901,6 +901,24 @@ class Session:
             folder = None
         return check_model(model, executable, files=str(folder) if folder else "")
 
+    def coral_fatigue(self, output=None, case: str | None = None, from_time: float | None = None):
+        """The fatigue of the joints of a case's jacket from a CORAL run (a
+        :class:`lagoonviz.core.coral.fatigue.JacketFatigue`): ``output`` CORAL's output
+        file (default: the run's, REEF3D_CORAL/<name>.dat in the case folder, else
+        <name>.dat there)."""
+        from lagoonviz.core.coral.fatigue import jacket_fatigue
+
+        model = self.coral_model(case)
+        if model is None or model.kind != "jacket":
+            raise ValueError("the case's coral.txt is not a jacket of the CORAL builder")
+        if output is None:
+            folder = self.data.case_folder(self._case_id(case))
+            found = [folder / "REEF3D_CORAL" / f"{model.name}.dat", folder / f"{model.name}.dat"]
+            output = next((p for p in found if p.is_file()), None)
+            if output is None:
+                raise ValueError(f"no CORAL output {model.name}.dat in the case: run it first")
+        return jacket_fatigue(model, output, from_time)
+
     def add_corridor(self, case: str | None = None) -> str:
         """A "River corridor" item: the case's corridor, laid out first if it has
         none (along the thalweg with geo.dat, else straight along the domain).

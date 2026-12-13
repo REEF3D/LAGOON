@@ -127,6 +127,7 @@ def test_a_floating_turbine_from_openfast(tmp_path):
 
 def test_a_jacket(tmp_path):
     model = KINDS["jacket"].example()
+    model.superelement = 10
     text = model.text()
     jacket = [m for m in lines(text, "member") if "_tower" not in m.split()[1]]
     assert len(jacket) == len(model.members()) == 4 * 5 + 4 * 4 * 2  # legs, X braces

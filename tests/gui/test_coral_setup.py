@@ -139,3 +139,34 @@ def test_the_other_kinds_have_their_forms(tab, kind):
     # the monopile's form again
     tab.new_turbine()
     assert not form.isVisible() and tab.boxes["pile"].isVisible()
+
+
+def test_the_fatigue_of_a_jackets_joints_from_a_run(tab, tmp_path):
+    import numpy as np
+
+    tab.new_model("jacket")
+    model = tab.session.coral_model()
+    form = tab.kind_forms["jacket"]
+    assert tab.fatigue_button.isVisible() and form.field("fatigue.sensors").isChecked()
+    _type(form.field("fatigue.chord.AS"), "6")
+    assert tab.session.coral_model().fatigue.chord.AS == 6.0
+    # a run's output: one brace end swinging axially
+    sensors = list(model.sensors())
+    t = np.arange(0, 200.0, 0.05)
+    columns = {"t": t}
+    for s, *_ in sensors:
+        for c in ("N", "My", "Mz"):
+            columns[f"{s}_{c}"] = np.zeros_like(t)
+    columns[f"{sensors[0][0]}_N"] = 1.0e6 * np.sin(0.6 * t)
+    out = tmp_path / "flume" / "REEF3D_CORAL"
+    out.mkdir()
+    names = list(columns)
+    np.savetxt(
+        out / "jkt.dat", np.column_stack([columns[n] for n in names]), header=" ".join(names)
+    )
+    tab.fatigue()
+    text = tab.result.text()
+    assert "Fatigue" in text and f"{sensors[0][1][0]}.a chord" in text
+    assert tab.session.coral_fatigue().worst(1)[0].side == "chord"
+    tab.new_turbine()
+    assert not tab.fatigue_button.isVisible()

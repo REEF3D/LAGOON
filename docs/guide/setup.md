@@ -285,6 +285,24 @@ lines for a reference turbine).
 | Wave energy converter | a point absorber: the float (diameter, draft, mass from its displacement and the tether's pretension), its hydrodynamics from CORAL's panel solver (the float itself) or a database, heave only or free, the PTO (damper and spring, or tuned passive or reactive to a period, a force limit), the tether | — |
 | Moored boats | hull types (each one's database from the panel solver, size, mass, inertia, roll damping), the boats in their berths (x, y, heading), the ropes from the boat to a pile or a floating pontoon cleat; EA, slack, damping, breaking load | the Schilksee tables `berths.csv` and `hulls.csv` with the hulls' databases |
 
+**The joints' fatigue of a jacket.** With *Section forces at the braces' ends*
+on, coral.txt has a `member_sensor` at both ends of every brace (CORAL patch 0171:
+the section forces N, Vy, Vz, T, My, Mz in the brace's axes). After a run,
+*Fatigue from a run* reads CORAL's output (`REEF3D_CORAL/<name>.dat`) and, per
+joint, splits the brace's moment into in-plane and out-of-plane bending (the plane
+of brace and leg), makes the hot-spot stresses at the eight points around the
+intersection with the chord side's and the brace side's SCFs (DNVGL-RP-C203 eq.
+3.3.1), counts them by rainflow (ASTM E1049) and sums the damage on the chosen S-N
+curve (DNVGL-RP-C203 2016: T or D, in air or in seawater with cathodic
+protection, the thickness correction for walls over 16 mm). The panel lists the
+worst hot spots with their damage, the damage per year of that sea state and the
+damage-equivalent stress range; `session.coral_fatigue()` returns all of them.
+The SCFs are the joint's own (Efthymiou's equations of DNVGL-RP-C203 App. B, or a
+model of the joint): the defaults are placeholders. Use frame members for fatigue
+(*Superelement modes* 0): a superelement with 10 modes misses the braces' bending
+under their own wave loads (the joints' damage 0.5 - 1.1 of the frame's, 120 modes
+0.9 - 1.05).
+
 Their waves come from the REEF3D case (the excitation of a floater, a float or a
 boat sampled at it: `excitation fluid`) or are CORAL's own. The files a model
 names elsewhere (WAMIT's files, polars, databases) are copied into the case's

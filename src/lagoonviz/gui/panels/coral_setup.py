@@ -194,6 +194,7 @@ class CoralTab(QWidget):
         self.session = panel.session
         self.model: mp.Monopile | None = None
         self._check = None
+        self._fatigue = None
         self._filling = False
         self._fields: dict[str, QLineEdit] = {}
 
@@ -222,12 +223,24 @@ class CoralTab(QWidget):
             "the first modes (bin/CORAL of REEF3D, 'make coral')"
         )
         self.check_button.clicked.connect(self.check)
+        self.fatigue_button = QPushButton("Fatigue from a run…")
+        self.fatigue_button.setToolTip(
+            "The joints' fatigue from a CORAL run of this jacket: hot-spot stresses with the SCFs, "
+            "rainflow counting, damage on the S-N curve (the run's output, REEF3D_CORAL/<name>.dat)"
+        )
+        self.fatigue_button.clicked.connect(lambda: self.fatigue())
         self.remove_button = QPushButton("Remove")
         self.remove_button.setToolTip("No CORAL model: coral.txt removed, Z 40 off")
         self.remove_button.clicked.connect(self.remove)
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
-        for button in (self.new_button, self.import_button, self.check_button, self.remove_button):
+        for button in (
+            self.new_button,
+            self.import_button,
+            self.check_button,
+            self.fatigue_button,
+            self.remove_button,
+        ):
             row.addWidget(button)
         row.addStretch(1)
 
@@ -409,6 +422,9 @@ class CoralTab(QWidget):
         self.import_button.setEnabled(has_case)
         self.check_button.setEnabled(model is not None)
         self.remove_button.setEnabled(text is not None)
+        self.fatigue_button.setVisible(model is not None and model.kind == "jacket")
+        if model is None or model.kind != "jacket":
+            self._fatigue = None
         if not has_case:
             self.note.setText("Open a case to give it a CORAL model.")
         elif text is None:
@@ -597,6 +613,7 @@ class CoralTab(QWidget):
             else f"{len(model.boats)} boats, {len(model.ropes)} ropes, "
             f"{model.masses()['boats'] / 1000:,.1f} t"
         ]
+        lines += self._fatigue_lines()
         c = self._check
         if c is not None:
             if c.error:
@@ -699,6 +716,23 @@ class CoralTab(QWidget):
         self._commit_value(part, stations)
 
     # ------------------------------------------------------------ actions
+    def _fatigue_lines(self) -> list[str]:
+        f = self._fatigue
+        if f is None:
+            return []
+        lines = [
+            f"<b>Fatigue</b> over {f.seconds:.0f} s of the run ({self.model.fatigue.curve}): "
+            "the worst hot spots"
+        ]
+        for h in f.worst(6):
+            lines.append(
+                f"{h.joint} {h.side} point {h.point}: damage {h.damage:.3g} "
+                f"({h.per_year:.3g} per year of this sea), equivalent range "
+                f"{h.equivalent / 1e6:.3g} MPa at 10⁷ cycles, largest {h.largest / 1e6:.3g} MPa"
+            )
+        lines += [f"<span style='color:{WARNING}'>{n}</span>" for n in f.notes[:3]]
+        return lines
+
     def new_turbine(self) -> None:
         self.new_model("monopile")
 
@@ -744,6 +778,39 @@ class CoralTab(QWidget):
             self._show_result(model)
             c = self._check
             self.message.emit(c.error or f"CORAL: {len(c.modes)} modes", bool(c.error))
+
+    def fatigue(self, path: str | None = None) -> None:
+        """The joints' fatigue from a run's output (asked for when the case has none)."""
+        if self.model is None or self.model.kind != "jacket":
+            return
+        case = self.case_id
+        if path is None:
+            folder = self.session.data.case_folder(case)
+            name = f"{self.model.name}.dat"
+            found = [folder / "REEF3D_CORAL" / name, folder / name] if folder else []
+            existing = next((p for p in found if p.is_file()), None)
+            if existing is None:
+                path, _ = QFileDialog.getOpenFileName(
+                    self, "CORAL's output of the jacket", str(folder or ""), "CORAL output (*.dat)"
+                )
+                if not path:
+                    return
+            else:
+                path = str(existing)
+        result = {}
+
+        def work():
+            result["fatigue"] = self.session.coral_fatigue(path, case=case)
+
+        if run_action(self, work):
+            self._fatigue = result["fatigue"]
+            self._show_result(self.model)
+            worst = self._fatigue.worst(1)
+            self.message.emit(
+                f"Fatigue: {len(self._fatigue.by_joint())} joints"
+                + (f", the worst {worst[0].joint} ({worst[0].side})" if worst else ""),
+                False,
+            )
 
     def remove(self) -> None:
         if self.case_id:
