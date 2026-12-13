@@ -86,10 +86,12 @@ def test_the_output_file_is_read(tmp_path):
     assert names == ["t", "a_N", "a_My"] and data.shape == (2, 3)
 
 
-def test_the_superelement_is_said_for_fatigue():
+def test_a_superelement_has_the_sensors_too():
     model = KINDS["jacket"].example()
     assert model.superelement == 0 and not [f for f in model.check() if f.where == "fatigue"]
     model.superelement = 10
-    assert any(f.where == "fatigue" and f.level == "warning" for f in model.check())
+    text = model.text()
+    assert "superelement jkt_se" in text and text.count("member_sensor") == 64
+    assert not [f for f in model.check() if f.where == "fatigue"]
     model.fatigue.sensors = False
     assert "member_sensor" not in model.text()

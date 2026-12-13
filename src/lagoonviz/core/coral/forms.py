@@ -308,7 +308,7 @@ JACKET = [
             Field(
                 "Superelement modes",
                 "superelement",
-                tip="0: frame members (the joints' fatigue: frame members, or about 120 modes)",
+                tip="0: frame members; 10 modes do for the joints' fatigue (CORAL patch 0173)",
             ),
             Field("Cd", "loads.Cd"),
             Field("Ca", "loads.Ca"),

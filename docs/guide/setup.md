@@ -298,10 +298,12 @@ protection, the thickness correction for walls over 16 mm). The panel lists the
 worst hot spots with their damage, the damage per year of that sea state and the
 damage-equivalent stress range; `session.coral_fatigue()` returns all of them.
 The SCFs are the joint's own (Efthymiou's equations of DNVGL-RP-C203 App. B, or a
-model of the joint): the defaults are placeholders. Use frame members for fatigue
-(*Superelement modes* 0): a superelement with 10 modes misses the braces' bending
-under their own wave loads (the joints' damage 0.5 - 1.1 of the frame's, 120 modes
-0.9 - 1.05).
+model of the joint): the defaults are placeholders. Frame members (*Superelement
+modes* 0) and a superelement give the same joints' damage: CORAL adds to a
+superelement's member forces the static response of the modes it leaves out (patch
+0173), so 10 modes are within 2 % of frame members of the same mesh, at about half
+the run time. Without that patch a superelement misses the braces' bending under
+their own wave loads (the joints' damage 0.5 - 1.1 of the frame's with 10 modes).
 
 Their waves come from the REEF3D case (the excitation of a floater, a float or a
 boat sampled at it: `excitation fluid`) or are CORAL's own. The files a model

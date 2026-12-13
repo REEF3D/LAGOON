@@ -13,8 +13,9 @@ z = -water depth, the jacket's axis at x = y = 0):
   as one body or with its rotor (:class:`~.monopile.Rotor`);
 - Morison's loads on all members (Cd, Ca, buoyancy); the jacket as frame members or
   as one Craig-Bampton superelement (``superelement`` modes > 0: a fraction of the
-  bodies, validation 04: the same first frequencies within 0.25 %; for the joints'
-  fatigue frame members or many modes);
+  bodies, validation 04: the same first frequencies within 0.25 %; its joints'
+  forces with CORAL's static correction of the modes left out, patch 0173: 10 modes
+  within 10 % of the full frame's damage, as frame members of the same mesh);
 - the joints' fatigue: member sensors at both ends of every brace, their section
   forces in CORAL's output; :func:`~.fatigue.jacket_fatigue` turns a run into the
   hot-spot stresses, rainflow cycles and damage of every joint;
@@ -95,8 +96,8 @@ class Jacket(Turbine):
     #: elements per leg piece and per brace (even: the diagonals of an X meet at a node)
     n_leg: int = 4
     n_brace: int = 4
-    #: Craig-Bampton modes of the jacket as one superelement (0: frame members; the
-    #: joints' fatigue needs frame members or about 100 modes)
+    #: Craig-Bampton modes of the jacket as one superelement (0: frame members; for the
+    #: joints' fatigue 10 modes do, with CORAL's static correction, patch 0173)
     superelement: int = 0
     tp_mass: float = 666000.0
     tp_z: float = 18.0
@@ -268,14 +269,6 @@ class Jacket(Turbine):
                 add("error", "jacket", f"The {what}' tubes need D > 0 and 0 < t < D/2")
         if self.fatigue.curve not in SN_CURVES:
             add("error", "fatigue", f"Unknown S-N curve {self.fatigue.curve!r}")
-        if self.fatigue.sensors and 0 < self.superelement < 100:
-            add(
-                "warning",
-                "fatigue",
-                f"With {self.superelement} modes the superelement misses the braces' bending "
-                "under their own wave loads: the joints' damage 0.5 - 1.1 of the frame's (10 "
-                "modes); frame members (superelement 0) or about 120 modes for fatigue",
-            )
         if self.n_brace % 2:
             add(
                 "warning",
