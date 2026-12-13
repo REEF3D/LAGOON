@@ -36,9 +36,14 @@ and Blender but made for hydrodynamics.
 ## Quick start
 
 ```bash
-pip install lagoon-viz
+pip install "lagoon-format @ git+https://github.com/REEF3D/LAGOON#subdirectory=lagoon-format" \
+            "lagoon-viz @ git+https://github.com/REEF3D/LAGOON"
 lagoon ~/runs/flume          # a REEF3D case folder
 ```
+
+Until the first release LAGOON installs from GitHub like this, best in a fresh
+environment; [Install](install.md) has the details. From then on, `pip install
+lagoon-viz` will do.
 
 Then [First steps](guide/first-steps.md) walks through a run.
 

@@ -2,7 +2,44 @@
 
 LAGOON runs on macOS, Linux and Windows with Python 3.11 to 3.13.
 
-=== "Mac app"
+!!! note "Before the first release"
+    LAGOON is not on PyPI or conda-forge yet, and the Mac app is not out yet:
+    they come with the first release. Until then, install it from GitHub (the
+    first tab) or from the sources.
+
+=== "From GitHub"
+
+    ```bash
+    python3 -m venv lagoon                # Python 3.11 or newer
+    source lagoon/bin/activate            # Windows: lagoon\Scripts\activate
+    pip install "lagoon-format @ git+https://github.com/REEF3D/LAGOON#subdirectory=lagoon-format" \
+                "lagoon-viz @ git+https://github.com/REEF3D/LAGOON"
+    lagoon                                # or: python -m lagoonviz
+    ```
+
+    On macOS, Python 3.11 or newer comes from [python.org](https://www.python.org)
+    or Homebrew (the system's `python3` is too old); on Windows from python.org.
+
+=== "pip (from the first release)"
+
+    ```bash
+    pip install lagoon-viz
+    lagoon
+    ```
+
+    Best in a fresh environment (`python -m venv lagoon`, or `pipx install
+    lagoon-viz`): Homebrew's Python and recent Ubuntu and Debian refuse a plain
+    `pip install` outside one ("externally-managed-environment").
+
+=== "conda / pixi (from the first release)"
+
+    ```bash
+    conda install -c conda-forge lagoon-viz
+    # or, in a pixi project
+    pixi add lagoon-viz
+    ```
+
+=== "Mac app (from the first release)"
 
     Download `LAGOON-<version>-macos-arm64.dmg` from the
     [releases](https://github.com/REEF3D/LAGOON/releases) (Macs with Apple
@@ -13,26 +50,6 @@ LAGOON runs on macOS, Linux and Windows with Python 3.11 to 3.13.
     The app's program also runs the command line tools:
     `/Applications/LAGOON.app/Contents/MacOS/LAGOON render CASE view.png` and
     `... LAGOON convert CASE`.
-
-=== "pip"
-
-    ```bash
-    pip install lagoon-viz
-    lagoon
-    ```
-
-    Best in a fresh environment (`python -m venv lagoon`, or
-    `uv venv && uv pip install lagoon-viz`).
-
-=== "conda / pixi"
-
-    From conda-forge (from the 1.0 release on):
-
-    ```bash
-    conda install -c conda-forge lagoon-viz
-    # or, in a pixi project
-    pixi add lagoon-viz
-    ```
 
 === "From the sources"
 
@@ -63,7 +80,9 @@ See [Command line](reference/cli.md) for their options.
 The 3D view draws with WebGPU: Metal on macOS, Vulkan on Linux, Direct3D 12 on
 Windows. Any GPU of the last ten years does. Headless Linux machines (clusters,
 CI) render with Mesa's software Vulkan driver (`mesa-vulkan-drivers` on
-Debian/Ubuntu); without a usable GPU the window opens with a note in place of the
+Debian/Ubuntu). On Linux, Qt also needs `libxcb-cursor0` (`sudo apt install
+libxcb-cursor0`); without it LAGOON stops with "could not load the Qt platform
+plugin xcb". Without a usable GPU the window opens with a note in place of the
 3D view, and plots, figures and scripts still work.
 
 ## Optional
@@ -75,5 +94,5 @@ Debian/Ubuntu); without a usable GPU the window opens with a note in place of th
   points. See [Cinematic looks and path tracing](guide/cinematic.md).
 - **LaTeX** labels in paper figures work without LaTeX (matplotlib's mathtext);
   with a LaTeX installation, *Labels through LaTeX* sets them in real LaTeX.
-- **The LAGOON format** alone, for other codes: `pip install lagoon-format` (no
-  dependencies).
+- **The LAGOON format** alone, for other codes: the `lagoon-format` package (no
+  dependencies); `pip install lagoon-format` from the first release on.

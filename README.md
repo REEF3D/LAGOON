@@ -21,29 +21,26 @@ without a screen.
 
 ## Install
 
-On a Mac with Apple silicon, the simplest is the app: download
-`LAGOON-<version>-macos-arm64.dmg` from the
-[releases](https://github.com/REEF3D/LAGOON/releases) and drag LAGOON into
-Applications (Python and LAGOON are inside).
-
-With pip, in any Python 3.11 to 3.13 environment (macOS, Linux, Windows):
+LAGOON is not on PyPI or conda-forge yet, and there is no Mac app to download
+yet: they come with the first release. Until then, install it from GitHub, in
+a fresh environment (macOS, Linux, Windows):
 
 ```bash
-pip install lagoon-viz
-lagoon                 # or: python -m lagoonviz
+python3 -m venv lagoon                # Python 3.11 or newer
+source lagoon/bin/activate            # Windows: lagoon\Scripts\activate
+pip install "lagoon-format @ git+https://github.com/REEF3D/LAGOON#subdirectory=lagoon-format" \
+            "lagoon-viz @ git+https://github.com/REEF3D/LAGOON"
+lagoon                                # or: python -m lagoonviz
 ```
 
-With conda or pixi, from conda-forge (from the 1.0 release on):
-
-```bash
-conda install -c conda-forge lagoon-viz
-pixi add lagoon-viz
-```
+From the first release on, `pip install lagoon-viz` (PyPI), `conda install -c
+conda-forge lagoon-viz` and a Mac app from the
+[releases](https://github.com/REEF3D/LAGOON/releases) will do.
 
 The 3D view needs a GPU with Metal (macOS), Vulkan (Linux) or Direct3D 12
 (Windows); headless Linux machines can use Mesa's software Vulkan driver. The
-LAGOON data format is a separate MIT-licensed package, `pip install lagoon-format`
-(no dependencies), for codes that read or write it.
+LAGOON data format is a separate MIT-licensed package, `lagoon-format` (no
+dependencies, in `lagoon-format/`), for codes that read or write it.
 
 ## Develop
 
