@@ -730,6 +730,14 @@ class CoralTab(QWidget):
                 f"({h.per_year:.3g} per year of this sea), equivalent range "
                 f"{h.equivalent / 1e6:.3g} MPa at 10⁷ cycles, largest {h.largest / 1e6:.3g} MPa"
             )
+            j = f.joints.get(h.joint)
+            if j is not None:
+                s = j.chord if h.side == "chord" else j.brace
+                lines.append(
+                    f"&nbsp;&nbsp;K {j.K:.0%} X {j.X:.0%} Y {j.Y:.0%}; SCFs axial crown "
+                    f"{s.AC:.2f}, saddle {s.AS:.2f}, in-plane {s.MIP:.2f}, out-of-plane "
+                    f"{s.MOP:.2f}"
+                )
         lines += [f"<span style='color:{WARNING}'>{n}</span>" for n in f.notes[:3]]
         return lines
 

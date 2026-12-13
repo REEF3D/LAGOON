@@ -20,10 +20,14 @@ brace end (a joint):
    t_ref (16 mm for tubular joints, 25 mm otherwise); and the damage-equivalent
    stress range for 10^7 cycles.
 
-The SCFs are given (per joint side: axial at the crown and the saddle, in-plane
-and out-of-plane bending), as from Efthymiou's equations for the joint's geometry
-(DNVGL-RP-C203 App. B) or a finite-element model of it; the defaults are
-placeholders of a typical size, not those of any joint.
+The SCFs (per joint side: axial at the crown and the saddle, in-plane and
+out-of-plane bending) come from Efthymiou's equations for each joint's geometry
+(DNV-RP-C203 2005, App. B; :mod:`.efthymiou`): the brace's axial force classified
+at every time as K (balanced by the other brace at the node, same side of the leg),
+X (by braces on the other side) and Y (the rest), the axial SCFs mixed by those
+fractions; or they are given, the same for every joint (``scf`` "given": from a
+finite-element model of the joint, say). The hot-spot stresses take the brace's
+nominal stresses only (not the chord's own).
 
     found = jacket_fatigue(model, "REEF3D_CORAL/jkt.dat")
     for hs in found.worst(5):
@@ -152,14 +156,14 @@ def hot_spots(sx, smip, smop, scf: Scf) -> np.ndarray:
     c = 0.5 * math.sqrt(2.0)
     return np.vstack(
         [
-            scf.AC * sx + scf.MIP * smip,
-            ax + c * scf.MIP * smip - c * scf.MOP * smop,
-            scf.AS * sx - scf.MOP * smop,
-            ax - c * scf.MIP * smip - c * scf.MOP * smop,
             scf.AC * sx - scf.MIP * smip,
             ax - c * scf.MIP * smip + c * scf.MOP * smop,
             scf.AS * sx + scf.MOP * smop,
             ax + c * scf.MIP * smip + c * scf.MOP * smop,
+            scf.AC * sx + scf.MIP * smip,
+            ax + c * scf.MIP * smip - c * scf.MOP * smop,
+            scf.AS * sx - scf.MOP * smop,
+            ax - c * scf.MIP * smip - c * scf.MOP * smop,
         ]
     )
 
@@ -193,10 +197,33 @@ class HotSpot:
 
 
 @dataclass
+class JointInfo:
+    """A joint's SCFs and classification: the K, X, Y fractions of its axial load
+    (time-mean, weighted by the load), the SCFs of the chord and the brace side
+    (axial ones at those mean fractions), the geometry, the parameters outside the
+    equations' validity."""
+
+    joint: str
+    K: float
+    X: float
+    Y: float
+    chord: Scf
+    brace: Scf
+    beta: float = 0.0
+    tau: float = 0.0
+    gamma: float = 0.0
+    alpha: float = 0.0
+    theta_deg: float = 0.0
+    zeta: float = 0.0
+    outside: list[str] = field(default_factory=list)
+
+
+@dataclass
 class JacketFatigue:
     spots: list[HotSpot] = field(default_factory=list)
     seconds: float = 0.0
     notes: list[str] = field(default_factory=list)
+    joints: dict[str, JointInfo] = field(default_factory=dict)
 
     def worst(self, n: int = 10) -> list[HotSpot]:
         return sorted(self.spots, key=lambda h: -h.damage)[:n]
@@ -229,9 +256,11 @@ def jacket_fatigue(
     model, output: str | Path | dict, from_time: float | None = None
 ) -> JacketFatigue:
     """The damage at every brace end with a member sensor of a jacket model
-    (``model.fatigue``: the SCFs of the chord and the brace side, the S-N curve, the
-    time from which to count), from CORAL's output file (or a dict name -> series,
-    with "t")."""
+    (``model.fatigue``: the SCFs, Efthymiou's or given, the S-N curve, the time from
+    which to count), from CORAL's output file (or a dict name -> series, with
+    "t")."""
+    from lagoonviz.core.coral import efthymiou as ef
+
     f = model.fatigue
     start = f.from_time if from_time is None else from_time
     if isinstance(output, dict):
@@ -246,12 +275,23 @@ def jacket_fatigue(
     seconds = float(t[keep][-1] - t[keep][0]) if keep.sum() > 1 else 0.0
     result = JacketFatigue(seconds=seconds)
     A, W = tube_properties(model.brace_D, model.brace_t)
+    given = f.scf == "given"
+    joints = {} if given else model.joints()
+    outside_all = set()
     for sensor, (member, end), axes, plane in model.sensors():
         cols = [f"{sensor}_{c}" for c in ("N", "My", "Mz")]
         if not all(c in columns for c in cols):
             result.notes.append(f"{sensor}: not in the output")
             continue
         N, My, Mz = (columns[c][keep] for c in cols)
+        if given:
+            chord_scf, brace_scf = f.chord, f.brace
+        else:
+            chord_scf, brace_scf, info = _efthymiou_scfs(
+                ef, model, sensor, f"{member}.{end}", joints, columns, keep, N
+            )
+            result.joints[info.joint] = info
+            outside_all.update(info.outside)
         ey, ez = axes
         # the moment vector My e_y + Mz e_z about the plane's normal (in-plane) and across
         normal, across = plane
@@ -259,8 +299,8 @@ def jacket_fatigue(
         mop = My * float(np.dot(ey, across)) + Mz * float(np.dot(ez, across))
         sx, smip, smop = N / A, mip / W, mop / W
         for side, scf, t_wall in (
-            ("chord", f.chord, model.leg_t),
-            ("brace", f.brace, model.brace_t),
+            ("chord", chord_scf, model.leg_t),
+            ("brace", brace_scf, model.brace_t),
         ):
             for k, sigma in enumerate(hot_spots(sx, smip, smop, scf)):
                 r, _m, n = rainflow(sigma)
@@ -279,4 +319,84 @@ def jacket_fatigue(
         result.notes.append(
             "no member sensors in the output: switch on the joints' sensors and run"
         )
+    if outside_all:
+        result.notes.append(
+            "Efthymiou's equations outside their validity at some joints (evaluated as they "
+            "are): " + "; ".join(sorted(outside_all))
+        )
     return result
+
+
+def _efthymiou_scfs(ef, model, sensor, joint, joints, columns, keep, N):
+    """A brace end's SCFs from Efthymiou's equations: the axial ones mixed at every
+    time by the K / X / Y fractions of its axial force (arrays), the bending ones of
+    a K joint when another brace meets the leg there in the same plane, else of a
+    T/Y joint."""
+    f = model.fatigue
+    here = joints[sensor]
+    D, T, d, t = model.leg_D, model.leg_t, model.brace_D, model.brace_t
+    neighbours = [o for o in here["neighbours"] if f"{o}_N" in columns]
+    gaps = dict(zip(here["neighbours"], here["gaps"], strict=False))
+    zeta_g = gaps[neighbours[0]] if neighbours else 0.0
+    g = ef.Geometry.of(D, T, d, t, here["L"], here["theta"], zeta_g, f.fixity)
+    y_chord, y_brace = ef.ty(g)
+    x_chord, x_brace = ef.x(g)
+    own = N * math.sin(here["theta"])
+    same = [columns[f"{o}_N"][keep] * math.sin(joints[o]["theta"]) for o in neighbours]
+    fk, fx, fy = ef.classify(own, same, [])
+    outside = ef.outside(g, k_joint=bool(neighbours))
+    if neighbours:
+        other = joints[neighbours[0]]
+        go = ef.Geometry.of(D, T, d, t, other["L"], other["theta"], zeta_g, f.fixity)
+        k_chord, k_brace = ef.k(g, go)
+        bend = (k_chord, k_brace)
+    else:
+        k_chord, k_brace = y_chord, y_brace
+        bend = (y_chord, y_brace)
+    sides = []
+    for k_s, x_s, y_s, b_s in zip(
+        (k_chord, k_brace), (x_chord, x_brace), (y_chord, y_brace), bend, strict=True
+    ):
+        sides.append(
+            Scf(
+                AC=fk * k_s.AC + fx * x_s.AC + fy * y_s.AC,
+                AS=fk * k_s.AS + fx * x_s.AS + fy * y_s.AS,
+                MIP=b_s.MIP,
+                MOP=b_s.MOP,
+            )
+        )
+    weight = np.abs(own)
+    total = float(weight.sum())
+
+    def mean(a):
+        return float((a * weight).sum() / total) if total > 0 else float(np.mean(a))
+
+    mk, mx, my = mean(fk), mean(fx), mean(fy)
+    shown = []
+    for k_s, x_s, y_s, b_s in zip(
+        (k_chord, k_brace), (x_chord, x_brace), (y_chord, y_brace), bend, strict=True
+    ):
+        shown.append(
+            Scf(
+                AC=mk * k_s.AC + mx * x_s.AC + my * y_s.AC,
+                AS=mk * k_s.AS + mx * x_s.AS + my * y_s.AS,
+                MIP=b_s.MIP,
+                MOP=b_s.MOP,
+            )
+        )
+    info = JointInfo(
+        joint,
+        mk,
+        mx,
+        my,
+        shown[0],
+        shown[1],
+        g.beta,
+        g.tau,
+        g.gamma,
+        g.alpha,
+        math.degrees(g.theta),
+        g.zeta,
+        outside,
+    )
+    return sides[0], sides[1], info

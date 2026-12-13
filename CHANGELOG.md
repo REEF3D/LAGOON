@@ -11,6 +11,11 @@
   `lagoonviz.core.coral.fatigue`): the hot-spot stresses at eight points around
   every brace-chord intersection, rainflow counting, Miner's damage on
   DNVGL-RP-C203's T and D curves, damage per year and equivalent stress ranges.
+- The joints' SCFs from Efthymiou's equations (DNV-RP-C203 2005, App. B; T/Y,
+  X and K gap joints, `lagoonviz.core.coral.efthymiou`) for each joint's
+  geometry, its brace's axial force classified K / X / Y at every time of the
+  run (Figure B-1); or given, the same for every joint. The hot-spot points
+  follow the RP's eq. 3.3.1.
 - The jacket is now built from frame members by default. A superelement gives
   the same joints' damage with CORAL's static correction (REEF3D patch 0173,
   10 modes); without it, 0.5 - 1.1 of the full frame's.

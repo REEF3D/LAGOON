@@ -283,6 +283,11 @@ FLOATING = [
     _run(damping=[Field("Tower damping (%)", "damping"), Field("at (Hz)", "f_tower")]),
 ]
 
+
+def _efthymiou(m) -> bool:
+    return m.fatigue.scf == "efthymiou"
+
+
 JACKET = [
     _place(),
     Group(
@@ -320,8 +325,33 @@ JACKET = [
             Check("Section forces at the braces' ends", "fatigue.sensors"),
             Choice("S-N curve", "fatigue.curve", ft.SN_TITLES),
             Field("Counted from (s)", "fatigue.from_time", tip="After the start's transient"),
+            Choice(
+                "SCFs",
+                "fatigue.scf",
+                {
+                    "efthymiou": "Efthymiou, from each joint (DNV-RP-C203 App. B)",
+                    "given": "Given, the same for every joint",
+                },
+            ),
+            Field(
+                "Chord-end fixity C",
+                "fatigue.fixity",
+                tip="0.5 - 1, typically 0.7 (DNV-RP-C203 Table B-1)",
+                when=_efthymiou,
+            ),
+            Field(
+                "Chord length L (m)",
+                "fatigue.chord_length",
+                tip="alpha = 2L/D; 0: the distance between the neighbouring nodes on the leg",
+                when=_efthymiou,
+            ),
             *(
-                Field(f"{side} SCF {name}", f"fatigue.{side.lower()}.{key}", tip=tip)
+                Field(
+                    f"{side} SCF {name}",
+                    f"fatigue.{side.lower()}.{key}",
+                    tip=tip,
+                    when=lambda m: m.fatigue.scf == "given",
+                )
                 for side in ("Chord", "Brace")
                 for key, name, tip in (
                     ("AC", "axial crown", "Axial load at the crown"),
@@ -332,9 +362,12 @@ JACKET = [
             ),
             Note(
                 lambda m: (
-                    "SCFs: the joints' own (Efthymiou, DNVGL-RP-C203 App. B, or a model of "
-                    "the joint); the defaults are placeholders. Fatigue from a run reads its "
-                    "output."
+                    "Efthymiou: each brace's axial load classified K / X / Y at every "
+                    "time from the run, the SCFs from the joint's geometry. Fatigue from a "
+                    "run reads its output."
+                    if _efthymiou(m)
+                    else "Given SCFs: from a model of the joint, say. Fatigue from a run "
+                    "reads its output."
                 )
             ),
         ],

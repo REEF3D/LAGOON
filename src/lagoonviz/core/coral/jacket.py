@@ -31,6 +31,7 @@ from typing import ClassVar
 import numpy as np
 
 from lagoonviz.core.coral.base import Finding, register
+from lagoonviz.core.coral.efthymiou import gap as joint_gap
 from lagoonviz.core.coral.fatigue import SN_CURVES, Scf
 from lagoonviz.core.coral.monopile import (
     GRAVITY,
@@ -61,12 +62,17 @@ class JacketLoads:
 
 @dataclass
 class FatigueSettings:
-    """The joints' fatigue: member sensors at both ends of every brace, the SCFs of
-    the chord (leg) side and the brace side, the S-N curve, the start of the
-    counting (s)."""
+    """The joints' fatigue: member sensors at both ends of every brace, the SCFs
+    (``scf`` "efthymiou": from each joint's geometry and classification, DNV-RP-C203
+    App. B, with the chord-end fixity C and the chord length, 0: the distance
+    between the neighbouring nodes on the leg; "given": ``chord`` and ``brace`` for
+    every joint), the S-N curve, the start of the counting (s)."""
 
     sensors: bool = True
     curve: str = "T-seawater-CP"
+    scf: str = "efthymiou"
+    fixity: float = 0.7
+    chord_length: float = 0.0
     chord: Scf = field(default_factory=lambda: Scf(2.5, 5.0, 2.0, 4.0))
     brace: Scf = field(default_factory=lambda: Scf(2.0, 3.0, 1.8, 2.5))
     from_time: float = 100.0
@@ -217,6 +223,53 @@ class Jacket(Turbine):
                         sensor = f"{n}_s{member[len(n) + 1 :]}_{end}"  # jkt_sx0_1a_b
                         yield sensor, (member, end), (ey, ez), (normal, across)
 
+    def joints(self) -> dict[str, dict]:
+        """Each brace end's joint on its leg: the leg and level, the angle theta
+        between brace and leg (rad), its unit vector away from the leg, the chord
+        length L (m) and the other braces' sensors at that node in the same plane
+        (the face), with the gap to them (m)."""
+        info: dict[str, dict] = {}
+        nodes: dict[tuple[int, int, int], list[str]] = {}
+        nlev = len(self.levels)
+        for sensor, (member, end), _axes, _plane in self.sensors():
+            i, k, tag = self._brace_of(member)
+            j = (i + 1) % self.legs
+            a, b = (i, j) if tag == "a" else (j, i)
+            leg, level = (a, k) if end == "a" else (b, k + 1)
+            other = (b, k + 1) if end == "a" else (a, k)
+            here = np.asarray(self.corner(leg, self.levels[level]))
+            away = np.asarray(self.corner(*other[:1], self.levels[other[1]])) - here
+            away /= np.linalg.norm(away)
+            axis = self.leg_axis(leg)
+            theta = math.acos(min(1.0, abs(float(np.dot(away, axis)))))
+            near = [m for m in (level - 1, level + 1) if 0 <= m < nlev]
+            ends = [np.asarray(self.corner(leg, self.levels[m])) for m in near]
+            if len(ends) == 2:
+                L = float(np.linalg.norm(ends[1] - ends[0]))
+            else:
+                L = 2 * float(np.linalg.norm(ends[0] - here))
+            if self.fatigue.chord_length > 0:
+                L = self.fatigue.chord_length
+            info[sensor] = {"leg": leg, "level": level, "theta": theta, "away": away, "L": L}
+            nodes.setdefault((i, leg, level), []).append(sensor)
+        for together in nodes.values():
+            for s in together:
+                others = [o for o in together if o != s]
+                info[s]["neighbours"] = others
+                info[s]["gaps"] = [
+                    joint_gap(
+                        self.leg_D, self.brace_D, info[s]["theta"], self.brace_D, info[o]["theta"]
+                    )
+                    for o in others
+                ]
+        return info
+
+    def _brace_of(self, member: str) -> tuple[int, int, str]:
+        """(face i, bay k, diagonal a or b) of a brace member jkt_x<i>_<k><tag>."""
+        rest = member[len(self.name) + 2 :]
+        i, kt = rest.split("_")
+        return int(i), int(kt[:-1]), kt[-1]
+
     # ---------------------------------------------------------------- facts
     def masses(self) -> dict[str, float]:
         def tube_mass(D, t, length):
@@ -267,6 +320,10 @@ class Jacket(Turbine):
         ):
             if D <= 0 or not 0 < t < D / 2:
                 add("error", "jacket", f"The {what}' tubes need D > 0 and 0 < t < D/2")
+        if self.fatigue.scf not in ("efthymiou", "given"):
+            add("error", "fatigue", f"SCFs {self.fatigue.scf!r}: efthymiou or given")
+        elif self.fatigue.scf == "efthymiou" and not 0.5 <= self.fatigue.fixity <= 1.0:
+            add("error", "fatigue", "The chord-end fixity C must be 0.5 - 1 (typically 0.7)")
         if self.fatigue.curve not in SN_CURVES:
             add("error", "fatigue", f"Unknown S-N curve {self.fatigue.curve!r}")
         if self.n_brace % 2:

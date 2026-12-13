@@ -41,15 +41,18 @@ def test_eight_hot_spots():
     scf = ft.Scf(AC=2.0, AS=5.0, MIP=1.5, MOP=3.0)
     axial = ft.hot_spots([1.0], [0.0], [0.0], scf)[:, 0]
     assert list(axial) == pytest.approx([2.0, 3.5, 5.0, 3.5, 2.0, 3.5, 5.0, 3.5])
+    # DNV-RP-C203 eq. 3.3.1: sigma_1 = SCF_AC sigma_x - SCF_MIP sigma_my, sigma_3 = SCF_AS
+    # sigma_x + SCF_MOP sigma_mz, the 45 deg points with 1/2 sqrt(2) of the bending
     ipb = ft.hot_spots([0.0], [1.0], [0.0], scf)[:, 0]
     s = math.sqrt(0.5)
-    assert list(ipb) == pytest.approx([1.5, 1.5 * s, 0, -1.5 * s, -1.5, -1.5 * s, 0, 1.5 * s])
+    assert list(ipb) == pytest.approx([-1.5, -1.5 * s, 0, 1.5 * s, 1.5, 1.5 * s, 0, -1.5 * s])
     opb = ft.hot_spots([0.0], [0.0], [1.0], scf)[:, 0]
-    assert list(opb) == pytest.approx([0, -3 * s, -3.0, -3 * s, 0, 3 * s, 3.0, 3 * s])
+    assert list(opb) == pytest.approx([0, 3 * s, 3.0, 3 * s, 0, -3 * s, -3.0, -3 * s])
 
 
 def test_a_joint_under_a_known_axial_load():
     model = KINDS["jacket"].example()
+    model.fatigue.scf = "given"
     sensors = list(model.sensors())
     assert (
         len(sensors) == 2 * 2 * 4 * 4

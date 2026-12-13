@@ -297,8 +297,17 @@ curve (DNVGL-RP-C203 2016: T or D, in air or in seawater with cathodic
 protection, the thickness correction for walls over 16 mm). The panel lists the
 worst hot spots with their damage, the damage per year of that sea state and the
 damage-equivalent stress range; `session.coral_fatigue()` returns all of them.
-The SCFs are the joint's own (Efthymiou's equations of DNVGL-RP-C203 App. B, or a
-model of the joint): the defaults are placeholders. Frame members (*Superelement
+The SCFs are by default Efthymiou's (DNV-RP-C203 2005, App. B: T/Y, X and K gap
+joints) from each joint's geometry: beta, tau, gamma, the brace's angle to the leg,
+the gap to the other brace at that node, alpha = 2L/D with the chord length L (by
+default the distance between the neighbouring nodes on the leg) and the chord-end
+fixity C (typically 0.7). At every time of the run the brace's axial force is
+classified as the RP's Figure B-1 does: the part balanced by the other brace on the
+same side of the leg is K, by braces on the other side X, the rest Y; the axial
+SCFs are mixed by those fractions. The panel shows the worst joints' fractions and
+SCFs, and the parameters outside the equations' validity (the equations are used as
+they are). *SCFs: Given* takes the same SCFs for every joint instead (from a model
+of the joint, say). Frame members (*Superelement
 modes* 0) and a superelement give the same joints' damage: CORAL adds to a
 superelement's member forces the static response of the modes it leaves out (patch
 0173), so 10 modes are within 2 % of frame members of the same mesh, at about half
