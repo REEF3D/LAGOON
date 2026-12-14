@@ -2647,6 +2647,8 @@ class DataManager:
         if item.kind != "slice" and not facing and shown.triangles.size:  # not over dry land
             used = np.zeros(shown.positions.shape[0], bool)
             used[shown.triangles.ravel()] = True
+            if item.kind == "amr":
+                used = _shown_places(shown.positions, shown.triangles)
             edges = edges[used[edges].all(axis=1)]
             if not len(edges):
                 return None
@@ -4478,6 +4480,31 @@ def _wet_triangles(mesh: SurfaceMesh) -> np.ndarray:
     triangles = mesh.triangles.copy()
     triangles[gone] = 0
     return triangles
+
+
+def _shown_places(positions: np.ndarray, triangles: np.ndarray) -> np.ndarray:
+    """Which points of an AMR surface lie where the surface is shown (wet): where a
+    drawn triangle of any grid has a point. Every grid has its own points, and a grid
+    draws no triangles where a finer patch covers it, so a patch's outline there has
+    no triangles of its own although the finer patch shows the water over it (the
+    outlines broke off wherever a finer patch touched them, Thacker bowl). The patches
+    are nested on the coarser lattice, so a covered point has a point of the finer
+    grid at its place. Degenerate triangles (the gone ones) show nothing."""
+    tri = np.asarray(triangles, np.int64).reshape(-1, 3)
+    tri = tri[~((tri[:, 0] == tri[:, 1]) & (tri[:, 1] == tri[:, 2]))]
+    used = np.zeros(positions.shape[0], bool)
+    used[tri.ravel()] = True
+    if not used.any() or used.all():
+        return used
+    xy = np.asarray(positions[:, :2], np.float64)
+    finite = np.isfinite(xy).all(axis=1)
+    span = float(np.ptp(xy[finite], axis=0).max()) if finite.any() else 1.0
+    key = np.round(np.where(finite[:, None], xy, 0.0) / (1e-7 * (span or 1.0))).astype(np.int64)
+    key -= key.min(axis=0)
+    _, place = np.unique(key[:, 0] * (int(key[:, 1].max()) + 1) + key[:, 1], return_inverse=True)
+    wet = np.zeros(place.max() + 1, bool)
+    wet[place[used]] = True
+    return wet[place] & finite
 
 
 def _dry_triangles(mesh: SurfaceMesh, level: float) -> np.ndarray:

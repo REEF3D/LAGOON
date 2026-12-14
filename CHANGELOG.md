@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: the refinement lines of an AMR surface were not complete (Alexander, SFLOW's Thacker bowl):
+  a patch's outline broke off wherever a finer patch touched its border. Outlines and grid lines now
+  go wherever any grid shows the water at their place; over dry land they are still left out.
 - **Same view for another run** (*View → Same view for another run…*, Ctrl/Cmd+Shift+V): another run
   with the items, colours, cuts, camera and light of the one shown, in its place or beside it, as
   one undo step. The runs in the same folder are in a list. Colour ranges are the same in both

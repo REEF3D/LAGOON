@@ -455,3 +455,43 @@ def test_no_crack_where_the_grids_meet(tmp_path):
     assert np.abs(fine[:, 2] - expected).max() < 1e-5
     # the surface covers the domain once still
     assert _area(mesh) == pytest.approx(8.0 * 3.0)
+
+
+def test_patch_outlines_go_on_under_a_finer_patch():
+    """A patch's outline where a finer patch covers its border cells: the patch draws
+    no triangles there, but the finer one shows the water, so the outline is drawn on
+    (it broke off wherever a finer patch touched it, Thacker bowl); over dry land it
+    still goes."""
+    from lagoonviz.core.data.amr import AmrGrid
+    from lagoonviz.core.data.manager import _shown_places, _wet_triangles
+
+    def grid(level, x0, x1, y0, y1, dx, dry_from=None):
+        x, y = np.arange(x0, x1 + 0.5 * dx, dx), np.arange(y0, y1 + 0.5 * dx, dx)
+        wet = np.ones((len(y) - 1, len(x) - 1), np.int32)
+        if dry_from is not None:
+            wet[:, 0.5 * (x[:-1] + x[1:]) > dry_from] = 0
+        cells = {"eta": np.zeros(wet.shape), "WL": np.full(wet.shape, 0.3), "wetdry": wet}
+        return AmrGrid(level, x, y, cell_data=cells)
+
+    # level 1 over 1-3, level 2 flush with its left and bottom edges; dry beyond x = 3.5
+    grids = [
+        grid(0, 0.0, 4.0, 0.0, 4.0, 0.25, dry_from=3.5),
+        grid(1, 1.0, 3.0, 1.0, 3.0, 0.125),
+        grid(2, 1.0, 2.0, 1.0, 2.0, 0.0625),
+    ]
+    mesh = leaf_mesh(grids)
+    triangles = _wet_triangles(mesh)
+    pairs = mesh.outlines.astype(np.int64)
+    level1 = mesh.point_data["level"][pairs[:, 0]] == 1.0
+    over = _shown_places(mesh.points, triangles)[pairs].all(axis=1)
+    assert over[level1].all()  # the whole level-1 border, also along the level-2 patch
+    used = np.zeros(mesh.n_points, bool)
+    used[triangles.ravel()] = True
+    assert not used[pairs[level1]].all(axis=1).all()  # its own triangles: broken off
+    # over dry land: none
+    dry = grid(1, 3.0, 4.0, 1.0, 2.0, 0.125, dry_from=3.5)
+    mesh = leaf_mesh([grids[0], dry])
+    pairs = mesh.outlines.astype(np.int64)
+    over = _shown_places(mesh.points, _wet_triangles(mesh))[pairs].all(axis=1)
+    assert 0 < over.sum() < len(pairs)
+    assert (mesh.points[pairs[over], 0] <= 3.5 + 1e-6).all()
