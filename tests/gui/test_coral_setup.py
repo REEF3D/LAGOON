@@ -269,3 +269,53 @@ def test_the_fatigue_of_a_jackets_joints_from_a_run(tab, tmp_path):
     assert tab.session.coral_fatigue().worst(1)[0].side == "chord"
     tab.new_turbine()
     assert not tab.fatigue_button.isVisible()
+
+
+def test_the_long_term_fatigue_of_a_turbine(tab, tmp_path):
+    from lagoonviz.core.coral import longterm as lt
+
+    session, folder = tab.session, tmp_path / "flume"
+    tab.new_turbine()
+    box = tab.longterm
+    assert box.isVisible() and "No scatter diagram yet" in box.note.text()
+    assert not box.run_button.isEnabled()
+    table = tmp_path / "site.csv"
+    table.write_text("Hs;Tp;dir;U;hours\n1.5;7;0;8;6000\n3.0;9;30;14;2760\n")
+    box.import_table(str(table))
+    scatter = session.coral_scatter()
+    assert len(scatter.states) == 2 and scatter.total == pytest.approx(1.0)
+    assert (folder / lt.SCATTER).is_file() and box.table.rowCount() == 2
+    assert "2 sea states, 100 % of the time" in box.note.text() and box.run_button.isEnabled()
+    box.table.item(0, 4).setText("50")  # a probability edited: said, Scale to 100 %
+    assert session.coral_scatter().states[0].probability == pytest.approx(0.5)
+    assert "Scale to 100 %" in box.note.text()
+    box.normalize()
+    assert session.coral_scatter().total == pytest.approx(1.0)
+    _type(box.fields["duration"], "200")
+    _type(box.fields["transient"], "20")
+    _type(box.fields["dff"], "3")
+    assert session.coral_scatter().settings.duration == 200
+    session.undo()
+    assert session.coral_scatter().settings.dff == 1.0
+    session.redo()
+    box.write_only()
+    model = session.coral_model()
+    cases = sorted((folder / lt.FOLDER).glob("ss*"))
+    assert [c.name for c in cases] == ["ss001_seed1", "ss002_seed1"]
+    assert "waves jonswap Hs 3 Tp 9" in (cases[1] / "coral.txt").read_text()
+    # runs made elsewhere, read back
+    import math
+
+    import numpy as np
+
+    time = np.arange(0, 220, 0.05)
+    for k, case in enumerate(cases):
+        M = (1 + k) * 1.0e7 * np.sin(2 * math.pi * 0.1 * time)
+        cols = [time] + [np.zeros_like(time)] * 2 + [M] + [np.zeros_like(time)] * 2 + [0.1 * M]
+        names = "t owt_mud_Fz owt_mud_Mx owt_mud_My owt_twr_Fz owt_twr_Mx owt_twr_My"
+        np.savetxt(case / lt.output_name(model), np.column_stack(cols), header=names)
+        (case / "done").touch()
+    box.evaluate()
+    text = box.results.text()
+    assert "2 sea states counted, 100 % of the time; DFF 3" in text
+    assert "monopile at the mudline point" in text and "years" in text

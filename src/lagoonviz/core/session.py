@@ -927,6 +927,122 @@ class Session:
             folder = None
         return read_parts(model, executable, files=str(folder) if folder else "")
 
+    # ---- long-term fatigue from a scatter diagram (lagoonviz.core.coral.longterm)
+    def coral_scatter(self, case: str | None = None):
+        """The case's scatter diagram of sea states (``coral_scatter.csv``; None: it has
+        none)."""
+        from lagoonviz.core.coral import longterm as lt
+
+        folder = self.data.case_folder(self._case_id(case))
+        path = folder / lt.SCATTER if folder is not None else None
+        if path is None or not path.is_file():
+            return None
+        return lt.read_csv(path.read_text(encoding="utf-8", errors="replace"))
+
+    def set_coral_scatter(self, scatter, case: str | None = None) -> None:
+        """Give a case its scatter diagram (a ``longterm.Scatter``, the text of a table,
+        or None to remove it): ``coral_scatter.csv`` in the case folder; one undo step."""
+        from lagoonviz.core.coral import longterm as lt
+
+        case_id = self._case_id(case)
+        if isinstance(scatter, str):
+            scatter = lt.read_csv(scatter)
+        text = lt.write_csv(scatter) if scatter is not None else None
+        script = f"session.set_coral_scatter({text!r}" + (f", case={case!r})" if case else ")")
+        label = "Set scatter diagram" if scatter is not None else "Remove scatter diagram"
+        self.stack.execute(self._case_file(case_id, lt.SCATTER, text, script, label))
+
+    def coral_scatter_from_hindcast(
+        self,
+        first_year: int,
+        last_year: int,
+        case: str | None = None,
+        hs_bin: float = 1.0,
+        tp_bin: float = 2.0,
+        sectors: int = 8,
+        least: float = 1.0e-3,
+        source: str | None = None,
+        progress=None,
+    ):
+        """A scatter diagram binned from the hindcast's hourly waves and wind at the
+        CORAL model's place (NORA3 or ERA5, as :meth:`find_storms`), from
+        ``first_year`` to ``last_year``: Hs in bins of ``hs_bin``, Tp of ``tp_bin``,
+        ``sectors`` directions turned into the model's frame, the mean wind of each bin
+        at 10 m (scaled to the hub by the model's shear when it has a rotor). Not set:
+        :meth:`set_coral_scatter`. The case needs a georeference."""
+        import datetime as dt
+
+        from lagoonviz.core import sea
+        from lagoonviz.core.coral import longterm as lt
+
+        case_id = self._case_id(case)
+        model = self.coral_model(case)
+        where = sea.frame(self, case_id)
+        if model is not None and hasattr(model, "x"):
+            lon, lat = where.lonlat(model.x, model.y)
+        else:
+            spot = sea.place(self, case_id, where)
+            lon, lat = spot.lon, spot.lat
+        source = sea._source(self, case_id, source)
+        start = dt.datetime(first_year, 1, 1, tzinfo=dt.UTC)
+        end = min(dt.datetime(last_year, 12, 31, 23, tzinfo=dt.UTC), dt.datetime.now(dt.UTC))
+        series = sea._waves(source, float(lat), float(lon), start, end, progress)
+        import numpy as np
+
+        c = series.columns
+        wind = np.asarray(c.get("wind", np.zeros_like(c["Hs"])), float)
+        rotor = getattr(model, "rotor", None) if model is not None else None
+        if rotor is not None:  # from 10 m to the hub by the power law
+            hub = float(model.tower_top) + rotor.apex[1]  # above the still water
+            if hub > 10:
+                wind = wind * (hub / 10.0) ** rotor.shear
+        return lt.from_series(
+            c["Hs"], c["Tp"], c["dir_from"], wind, where.to_model, hs_bin, tp_bin, sectors,
+            least, f"{series.source} {first_year}-{last_year}",
+        )  # fmt: skip
+
+    def coral_longterm_cases(self, case: str | None = None):
+        """The case's CORAL model run in every sea state of its scatter diagram:
+        the folders written in ``CORAL_longterm`` of the case folder (a folder that is
+        written the same is kept with its run)."""
+        from lagoonviz.core.coral import longterm as lt
+
+        case_id = self._case_id(case)
+        model, scatter = self._longterm_inputs(case)
+        folder = self.data.case_folder(case_id)
+        return lt.write_cases(model, scatter, folder / lt.FOLDER, files=str(folder))
+
+    def run_coral_longterm(
+        self, case: str | None = None, progress=None, stop=None, executable=None
+    ):
+        """Run CORAL in every sea state not run yet (in parallel: the scatter's
+        ``cores``), then :meth:`coral_longterm`. Returns (the long-term result, the
+        runs' problems)."""
+        from lagoonviz.core.coral import longterm as lt
+
+        _model, scatter = self._longterm_inputs(case)
+        cases = self.coral_longterm_cases(case)
+        problems = lt.run_cases(cases, executable, scatter.settings.cores, progress, stop)
+        return self.coral_longterm(case), problems
+
+    def coral_longterm(self, case: str | None = None):
+        """The long-term fatigue from the runs there are (``longterm.LongTerm``: damage
+        per year and life of every hot spot, each sea state's part)."""
+        from lagoonviz.core.coral import longterm as lt
+
+        model, scatter = self._longterm_inputs(case)
+        folder = self.data.case_folder(self._case_id(case))
+        return lt.evaluate(model, scatter, folder / lt.FOLDER)
+
+    def _longterm_inputs(self, case):
+        model = self.coral_model(case)
+        if model is None or model.kind not in ("monopile", "jacket", "floating"):
+            raise ValueError("long-term fatigue needs a turbine of the CORAL builder")
+        scatter = self.coral_scatter(case)
+        if scatter is None or not scatter.states:
+            raise ValueError("the case has no scatter diagram of sea states")
+        return model, scatter
+
     def coral_fatigue(self, output=None, case: str | None = None, from_time: float | None = None):
         """The fatigue of the joints of a case's jacket from a CORAL run (a
         :class:`lagoonviz.core.coral.fatigue.JacketFatigue`): ``output`` CORAL's output

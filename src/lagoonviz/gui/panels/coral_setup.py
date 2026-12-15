@@ -61,6 +61,7 @@ from lagoonviz.core.coral.forms import get as _get
 from lagoonviz.core.coral.forms import put as _set
 from lagoonviz.core.coral.parts import Parts
 from lagoonviz.gui.panels.coral_forms import SpecForm
+from lagoonviz.gui.panels.coral_longterm import LongTermBox
 from lagoonviz.gui.panels.coral_parts import PartsEditor
 from lagoonviz.gui.panels.setup_actions import run_action
 
@@ -360,6 +361,10 @@ class CoralTab(QWidget):
         self.findings = QLabel()
         self.findings.setWordWrap(True)
 
+        # the long-term fatigue of a turbine from a scatter diagram of sea states
+        self.longterm = LongTermBox(self)
+        self.longterm.message.connect(self.message.emit)
+
         # any coral.txt, part by part
         self.parts_editor = PartsEditor()
         self.parts_editor.setObjectName("coral_parts")
@@ -385,6 +390,7 @@ class CoralTab(QWidget):
         column.addWidget(self.boxes["result"])
         column.addWidget(self.kind_holder)
         column.addWidget(self.parts_editor)
+        column.addWidget(self.longterm)
         for name in ("place", "pile", "tower", "rna", "rotor", "steel", "loads", "run"):
             column.addWidget(self.boxes[name])
         column.addStretch(1)
@@ -451,6 +457,10 @@ class CoralTab(QWidget):
         self.fatigue_button.setVisible(model is not None and model.kind == "jacket")
         self.parts_button.setVisible(model is not None and model.kind != "parts")
         self.parts_editor.setVisible(model is not None and model.kind == "parts")
+        turbine = model is not None and model.kind in ("monopile", "jacket", "floating")
+        self.longterm.setVisible(turbine)
+        if turbine:
+            self.longterm.refresh()
         if model is None or model.kind != "jacket":
             self._fatigue = None
         if not has_case:

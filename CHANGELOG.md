@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### CORAL: long-term fatigue from a scatter diagram
+
+- A turbine's scatter diagram of sea states (`coral_scatter.csv`, the
+  *Long-term fatigue* group of the CORAL tool; `lagoonviz.core.coral.longterm`):
+  a table edited in the tool, imported (Hs, Tp, probability or hours, direction,
+  wind), or binned from NORA3 or ERA5 at the turbine
+  (`session.coral_scatter_from_hindcast`).
+- CORAL runs every sea state standalone in its own sea and wind, several at once
+  in the background (`session.run_coral_longterm`), or writes the runs for a
+  cluster; the damage of the tower base and a monopile's mudline (girth welds,
+  D curve) and of a jacket's joints (Efthymiou) summed by probability into the
+  damage per year and the life with a design fatigue factor, each sea state's
+  part said (`session.coral_longterm`).
+
 ### CORAL: any structure, part by part
 
 - Any `coral.txt` opens in the CORAL tool as its parts (`lagoonviz.core.coral.parts`):

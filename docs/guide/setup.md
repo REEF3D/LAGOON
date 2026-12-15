@@ -285,6 +285,29 @@ lines for a reference turbine).
 | Wave energy converter | a point absorber: the float (diameter, draft, mass from its displacement and the tether's pretension), its hydrodynamics from CORAL's panel solver (the float itself) or a database, heave only or free, the PTO (damper and spring, or tuned passive or reactive to a period, a force limit), the tether | — |
 | Moored boats | hull types (each one's database from the panel solver, size, mass, inertia, roll damping), the boats in their berths (x, y, heading), the ropes from the boat to a pile or a floating pontoon cleat; EA, slack, damping, breaking load | the Schilksee tables `berths.csv` and `hulls.csv` with the hulls' databases |
 
+**Long-term fatigue from a scatter diagram.** A turbine of the builder (on a
+monopile, on a jacket or floating) has a *Long-term fatigue* group: the case's
+scatter diagram of sea states (`coral_scatter.csv`: Hs, Tp, the direction the
+waves travel in the model's frame, the mean wind at the hub, the probability),
+filled by hand, imported from a table (Hs and Tp with a probability or the hours
+per year; the direction, the wind and JONSWAP's gamma when given), or binned from
+the hindcast at the turbine (*From the hindcast*: NORA3 or ERA5 as *Sea from
+hindcasts*, the years, the bins of Hs and Tp and the direction sectors; the wind
+from 10 m to the hub by the rotor's shear). *Run the sea states* runs CORAL in each
+(its own JONSWAP sea and steady wind, standalone; the rotor operating between
+cut-in and cut-out and idling outside, when it is modelled) in the case's
+`CORAL_longterm` folder, several at once in the background; *Stop* ends them and
+a later run goes on where it stopped. *Write the runs only* writes the folders
+and `run_all.sh` for a cluster, *Evaluate* reads what there is. The hot spots:
+the tower base and a monopile at the mudline as girth welds (the nominal stress
+N/A + M/W at 16 points around the tube times the weld's SCF; the D curve in air
+and in seawater with cathodic protection, with the thickness correction) and a
+jacket's joints (below). Each sea state's damage per second, weighted by its
+probability, adds up to the damage per year; the life is 1/(DFF D_year). The
+results list the worst places with their life and the sea states that cause most
+of it. A lumped RNA has no aerodynamic damping: model the rotor (an OpenFAST
+import) for the operating loads.
+
 **The joints' fatigue of a jacket.** With *Section forces at the braces' ends*
 on, coral.txt has a `member_sensor` at both ends of every brace (CORAL patch 0171:
 the section forces N, Vy, Vz, T, My, Mz in the brace's axes). After a run,
