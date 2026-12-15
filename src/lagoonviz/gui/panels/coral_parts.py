@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMenu,
     QPushButton,
+    QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -60,13 +61,18 @@ class PartsEditor(QWidget):
     refused = Signal(str)
     #: the item chosen (its index; -1: none)
     chosen = Signal(int)
+    #: CORAL should read the model now
+    read_requested = Signal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.parts: Parts | None = None
+        self.coral = None  # CORAL's read of these parts (run.CoralRead)
         self.current = -1
         self._filling = False
         self._editors: dict[str, QWidget] = {}
+        self._opened: set[tuple[str, str]] = set()
+        self._closed: set[tuple[str, str]] = set()
 
         self.add_button = QPushButton("Add")
         self.add_button.setToolTip("A new part of any of CORAL's keywords, by category")
@@ -89,6 +95,15 @@ class PartsEditor(QWidget):
         self.down_button.setToolTip("One line later")
         self.up_button.clicked.connect(lambda: self.move(-1))
         self.down_button.clicked.connect(lambda: self.move(1))
+        self.read_button = QPushButton("CORAL reads it")
+        self.read_button.setToolTip(
+            "CORAL reads coral.txt without running it (CORAL coral.txt check) and says the "
+            "first part it does not take; done after each change while it is quick"
+        )
+        self.read_button.clicked.connect(self.read_requested.emit)
+        self.coral_label = QLabel()
+        self.coral_label.setObjectName("coralRead")
+        self.coral_label.setWordWrap(True)
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         for b in (
@@ -100,6 +115,7 @@ class PartsEditor(QWidget):
         ):
             row.addWidget(b)
         row.addStretch(1)
+        row.addWidget(self.read_button)
 
         self.tree = QTreeWidget()
         self.tree.setObjectName("coralParts")
@@ -128,6 +144,7 @@ class PartsEditor(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addLayout(row)
+        layout.addWidget(self.coral_label)
         layout.addWidget(self.tree, 1)
         layout.addWidget(self.title)
         layout.addWidget(self.problems)
@@ -151,6 +168,10 @@ class PartsEditor(QWidget):
                 index = lines.get(int(f.where.split()[1]))
                 if index is not None:
                     problems.setdefault(index, []).append(f.message)
+        coral = self.coral
+        if coral is not None and not coral.ok and coral.item >= 0:
+            problems.setdefault(coral.item, []).insert(0, f"CORAL: {coral.message}")
+        self._show_coral()
         self._problems = problems
         self._filling = True
         self.tree.clear()
@@ -190,6 +211,31 @@ class PartsEditor(QWidget):
             self.tree.setCurrentItem(chosen_node)
         self._filling = False
         self._fill_form()
+
+    def set_coral(self, read) -> None:
+        """What CORAL said reading these parts (None: not read)."""
+        self.coral = read
+        if self.parts is not None:
+            self.fill(self.parts)
+
+    def _show_coral(self) -> None:
+        c = self.coral
+        if c is None:
+            self.coral_label.setText("")
+        elif c.ok:
+            self.coral_label.setText(
+                f"<span style='color:palette(mid)'>CORAL reads it: {c.summary}</span>"
+            )
+        else:
+            where = ""
+            if c.item >= 0 and self.parts is not None:
+                items = self.parts.items()
+                if c.item < len(items):
+                    it = items[c.item]
+                    where = f" ({it.keyword} {it.name})".rstrip()
+            self.coral_label.setText(
+                f"<span style='color:{ERROR_COLOUR}'>CORAL{where}: {c.message}</span>"
+            )
 
     def _selected(self) -> None:
         if self._filling:
@@ -261,12 +307,21 @@ class PartsEditor(QWidget):
                 self._connect(editor, lambda values, i=p.index: self._place(i, values))
                 self.form.addRow(p.label, editor)
                 self._editors[f"@{p.index}"] = editor
+            groups: dict[str, QFormLayout] = {}
             for o in item.options():
-                editor = self._editor(o.kind, o.choices, item.option(o.key), o.required)
+                values = item.option(o.key)
+                editor = self._editor(o.kind, o.choices, values, o.required)
                 editor.setToolTip(o.tip or o.key)
                 self._connect(editor, lambda values, k=o.key: self._option(k, values))
-                self.form.addRow(_label(o), editor)
                 self._editors[o.key] = editor
+                if not o.group:
+                    self.form.addRow(_label(o), editor)
+                    continue
+                if o.group not in groups:
+                    used = [p for p in item.options() if p.group == o.group]
+                    shown = sum(1 for p in used if item.option(p.key) is not None)
+                    groups[o.group] = self._group(item.keyword, o.group, shown)
+                groups[o.group].addRow(_label(o), editor)
             more = QLineEdit(" ".join(item.more()))
             more.setObjectName("coralPartMore")
             more.setToolTip("The words the form does not know, kept in the line as they are")
@@ -280,6 +335,35 @@ class PartsEditor(QWidget):
         self.form.addRow("As text", line)
         self._editors["line"] = line
         self._filling = False
+
+    def _group(self, keyword: str, title: str, shown: int) -> QFormLayout:
+        """A part of the form that opens and closes (open when some of its options
+        are in the line, or opened before)."""
+        key = (keyword, title)
+        button = QToolButton()
+        button.setObjectName(f"coralGroup_{title}")
+        button.setText(f"{title}" + (f" ({shown})" if shown else ""))
+        button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        button.setCheckable(True)
+        button.setStyleSheet("QToolButton { border: none; font-weight: bold }")
+        holder = QWidget()
+        form = QFormLayout(holder)
+        form.setContentsMargins(12, 0, 0, 0)
+        opened = key in self._opened if key in self._opened or key in self._closed else shown > 0
+        opened = opened and key not in self._closed
+
+        def show(on: bool) -> None:
+            button.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
+            holder.setVisible(on)
+            (self._opened.add if on else self._opened.discard)(key)
+            (self._closed.discard if on else self._closed.add)(key)
+
+        button.toggled.connect(show)
+        button.setChecked(opened)
+        show(opened)
+        self.form.addRow(button)
+        self.form.addRow(holder)
+        return form
 
     # ------------------------------------------------------------ editors
     def _editor(self, kind: str, choices, values, required: bool) -> QWidget:

@@ -366,7 +366,11 @@ class CoralTab(QWidget):
         self.parts_editor.changed.connect(self._commit_parts)
         self.parts_editor.refused.connect(lambda text: self.message.emit(text, True))
         self.parts_editor.chosen.connect(self._highlight_part)
+        self.parts_editor.read_requested.connect(lambda: self._read_parts(force=True))
         self._choose: int | None = None
+        # CORAL's read of the parts: of which lines, how long it took
+        self._read_of: tuple | None = None
+        self._read_seconds = 0.0
 
         # the other kinds' forms, made when first shown
         self.kind_forms: dict[str, SpecForm] = {}
@@ -487,6 +491,7 @@ class CoralTab(QWidget):
                 form.setVisible(False)
             self.parts_editor.fill(model, self._choose)
             self._choose = None
+            self._read_parts()
             self._show_result(model)
         elif model is not None:
             form = self._kind_form(model.kind)
@@ -868,6 +873,33 @@ class CoralTab(QWidget):
         if not self._commit(parts, done):
             self._choose = None
         self._highlight_part(choose)
+
+    def _read_parts(self, force: bool = False) -> None:
+        """CORAL reads the parts (after each change while that takes under 2 s, or
+        when asked) and the editor marks the part it does not take."""
+        from lagoonviz.core.coral.run import find_coral
+
+        model = self.model
+        if not isinstance(model, Parts) or find_coral() is None:
+            self.parts_editor.set_coral(None)
+            return
+        key = (self.case_id, tuple(model.lines))
+        if key == self._read_of and not force:
+            return
+        if not force and self._read_seconds > 2.0:
+            self.parts_editor.set_coral(None)
+            return
+        try:
+            read = self.session.read_coral(model, case=self.case_id)
+        except ValueError as error:
+            self.message.emit(str(error), True)
+            return
+        self._read_of, self._read_seconds = key, read.seconds
+        self.parts_editor.set_coral(read)
+        if force:
+            self.message.emit(
+                "CORAL reads it" if read.ok else f"CORAL: {read.message}", not read.ok
+            )
 
     def _highlight_part(self, index: int) -> None:
         """The part chosen lights up in the 3D view."""

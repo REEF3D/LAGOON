@@ -23,10 +23,11 @@ RING = 12
 
 
 def draw(
-    text: str, water_level: float | None = None
+    text: str, water_level: float | None = None, folder=None
 ) -> tuple[np.ndarray, tuple[float, float, float]]:
     """Line segments (n, 2, 3) of the structure in the case's coordinates, and
-    where its label goes (above the top)."""
+    where its label goes (above the top); ``folder``: where the files of coral.txt
+    are (its meshes drawn)."""
     model = load(text)
     if model is not None:
         if model.swl is None and water_level is not None:
@@ -36,7 +37,7 @@ def draw(
             return np.zeros((0, 2, 3)), (model.x, model.y, model.still_water)
         flat = segs.reshape(-1, 3)
         return segs, (float(model.x), float(model.y), float(flat[:, 2].max()) + 5.0)
-    by_item, label_at = draw_parts(text, water_level)
+    by_item, label_at = draw_parts(text, water_level, folder)
     if not by_item:
         return np.zeros((0, 2, 3)), label_at
     return np.concatenate(list(by_item.values())), label_at
@@ -57,15 +58,44 @@ def _ring(a: np.ndarray, b: np.ndarray, D: float, at: np.ndarray) -> list:
     return list(zip(ring[:-1], ring[1:], strict=True))
 
 
+def _placed_mesh(words: list[str], i: int, folder, origin: np.ndarray) -> np.ndarray:
+    """The edges of the mesh at word i (a file, or an analytic shape and its numbers)
+    with the scale, rotz and at that follow it."""
+    from lagoonviz.core.coral.keywords import MESHES
+    from lagoonviz.core.coral.meshes import mesh_edges
+    from lagoonviz.core.coral.statements import number
+
+    if i >= len(words):
+        return np.zeros((0, 2, 3))
+    source = words[i]
+    count = MESHES.get(source, 0)
+    params = [float(w) for w in words[i + 1 : i + 1 + count] if number(w)]
+    j = i + 1 + count
+    scale, rotz, at = 1.0, 0.0, [0.0, 0.0, 0.0]
+    while j < len(words):
+        key = words[j]
+        if key == "scale" and j + 1 < len(words) and number(words[j + 1]):
+            scale, j = float(words[j + 1]), j + 2
+        elif key == "rotz" and j + 1 < len(words) and number(words[j + 1]):
+            rotz, j = float(words[j + 1]), j + 2
+        elif key == "at" and j + 3 < len(words) and all(number(w) for w in words[j + 1 : j + 4]):
+            at, j = [float(w) for w in words[j + 1 : j + 4]], j + 4
+        else:
+            break
+    edges = mesh_edges(source, folder, params, scale, rotz, at)
+    return edges + origin if len(edges) else edges
+
+
 def _cross(c: np.ndarray, size: float) -> list:
     return [(c - size * axis, c + size * axis) for axis in np.eye(3)]
 
 
 def draw_parts(
-    text: str, water_level: float | None = None
+    text: str, water_level: float | None = None, folder=None
 ) -> tuple[dict[int, np.ndarray], tuple[float, float, float]]:
     """The segments of each item of a coral.txt (index of :meth:`Parts.items`), in
-    the case's coordinates, and where the label goes."""
+    the case's coordinates, and where the label goes; the meshes of its files
+    (relative to ``folder``) and its analytic panel meshes too."""
     from lagoonviz.core.coral.parts import Parts
     from lagoonviz.core.coral.statements import number
 
@@ -141,6 +171,14 @@ def draw_parts(
             a, b = end(item, "a"), end(item, "b")
             if a is not None and b is not None:
                 segs.append((origin + a, origin + b))
+        elif k == "shape" and item.option("stl"):
+            segs += list(_placed_mesh(item.words, item.find("stl") + 1, folder, origin))
+        elif k in ("hydro", "resistance", "seakeeping"):
+            for j in range(item.first_key, len(item.words)):
+                if item.words[j] == "panel":
+                    segs += list(_placed_mesh(item.words, j + 1, folder, origin))
+        elif k in ("fk", "hull_slam") and item.option("mesh"):
+            segs += list(_placed_mesh(item.words, item.find("mesh") + 1, folder, origin))
         elif k == "rotor":
             hub, axis = vec(item, "hub"), vec(item, "axis")
             if hub is not None:

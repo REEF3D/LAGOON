@@ -19,9 +19,11 @@ The program is found with :func:`find_coral`: ``preferred`` (a setting),
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -153,3 +155,91 @@ def check_model(
     finally:
         if scratch is not None:
             scratch.cleanup()
+
+
+# ---------------------------------------------------------------- CORAL reads it
+@dataclass
+class CoralRead:
+    """What CORAL says of a coral.txt it only reads (``CORAL coral.txt check``)."""
+
+    ok: bool = False
+    #: the item CORAL stopped at (index of ``Parts.items()``; -1: none or not known)
+    item: int = -1
+    #: CORAL's message ("unknown body 'b'"), or why it could not read
+    message: str = ""
+    #: CORAL's summary of a good read ("2 bodies, 1 constraint equations, 3 loads")
+    summary: str = ""
+    seconds: float = 0.0
+
+
+_LINE = re.compile(r"CORAL input, line (\d+) \(([^)]*)\): (.*)")
+
+
+def read_parts(
+    parts,
+    executable: str | Path | None = None,
+    files: str = "",
+    timeout: float = 20.0,
+) -> CoralRead:
+    """CORAL reads the parts' coral.txt (``CORAL coral.txt check``: the model built,
+    nothing run, the panel solver's work left out) and says the first item it
+    does not take. The file goes to a scratch folder one item per line (so CORAL's
+    line is the item), the files it names where ``files`` says, with ``time ... end
+    0`` and no static, modes or statistics (a CORAL without ``check`` then reads it
+    and stops too)."""
+    program = find_coral(executable)
+    if program is None:
+        return CoralRead(message="CORAL was not found ('make coral' in REEF3D's source)")
+    from lagoonviz.core.coral.parts import _files_at
+
+    lines: list[str] = []
+    at: list[int] = []
+    for index, item in enumerate(parts.items()):
+        if not item.words:
+            continue
+        words = list(item.words)
+        if item.keyword in ("static", "modes", "statistics") or (
+            item.keyword == "output" and item.variant == "vtp"
+        ):
+            words = []
+        elif files:
+            words = _files_at(item, files).words
+        if item.keyword == "time":
+            for key, value in (("end", "0"), ("start", "0")):
+                if key in words:
+                    words[words.index(key) + 1] = value
+        lines.append(" ".join(words) if words else "#")
+        at.append(index)
+    with tempfile.TemporaryDirectory(prefix="lagoon-coral-read-") as folder:
+        (Path(folder) / "coral.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        start = time.monotonic()
+        try:
+            done = subprocess.run(
+                [str(program), "coral.txt", "check"],
+                cwd=folder,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return CoralRead(message=f"CORAL took longer than {timeout:g} s to read it")
+        except OSError as error:
+            return CoralRead(message=f"CORAL could not be started: {error}")
+        seconds = time.monotonic() - start
+    log = done.stdout + done.stderr
+    if done.returncode == 0:
+        summary = ""
+        for line in log.splitlines():
+            if line.startswith("input coral.txt"):
+                summary = line.split(":", 1)[1].strip()
+        return CoralRead(True, -1, "", summary, seconds)
+    for line in log.splitlines():
+        m = _LINE.search(line)
+        if m:
+            n = int(m.group(1))
+            item = at[n - 1] if 0 < n <= len(at) else -1
+            return CoralRead(False, item, m.group(3).strip(), "", seconds)
+    last = [line for line in log.splitlines() if line.strip()]
+    message = last[-1].removeprefix("CORAL: ") if last else f"exit code {done.returncode}"
+    return CoralRead(False, -1, message, "", seconds)

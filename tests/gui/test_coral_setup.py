@@ -5,6 +5,7 @@ checked with CORAL, removed."""
 import pytest
 from coral_fixtures import fake_coral, openfast_files
 from PySide6.QtCore import QSettings, Qt
+from PySide6.QtWidgets import QToolButton
 
 from lagoonviz.core import Session
 from lagoonviz.gui.main_window import MainWindow
@@ -129,24 +130,58 @@ def test_a_hand_written_coral_txt_is_edited_part_by_part(tab, tmp_path):
     text = path.read_text()
     assert "body b mass 250 cog 0 0 0  # the float" in text and text.startswith("# mine\nrho 1025")
     assert editor.current == 2 and editor._editors["mass"].text() == "250"
-    _type(editor._editors["name"], "float")
-    assert "b float 0 0 0 k 100" in path.read_text()
+    _type(editor._editors["name"], "float")  # a key of the spring that names the body
+    assert "b b 0 0 0 k 100" in path.read_text() and editor._editors["name"].text() == "b"
+    _type(editor._editors["name"], "buoy")
+    assert "b buoy 0 0 0 k 100" in path.read_text()
     session.undo()
     assert "b b 0 0 0 k 100" in path.read_text()
     session.redo()
     editor.add("joint")
-    assert "joint joint1 fixed ground float point 0 0 0" in path.read_text()
+    assert "joint joint1 fixed ground buoy point 0 0 0" in path.read_text()
     assert editor.parts.items()[editor.current].keyword == "joint"
     box = editor._editors["@2"]
     box.setCurrentText("prismatic")
-    assert "joint joint1 prismatic ground float" in path.read_text()
+    assert "joint joint1 prismatic ground buoy" in path.read_text()
     _type(editor._editors["axis"], "0 0 1")
     assert "point 0 0 0 axis 0 0 1" in path.read_text()
+    from lagoonviz.core.coral.run import find_coral
+
+    if find_coral():  # CORAL reads it after each change and names the part it does not take
+        assert "CORAL reads it" in editor.coral_label.text()
+        _type(editor._editors["name"], "pivot")
+        _type(editor._editors["point"], "0 0 x")
+        assert "CORAL (joint pivot)" in editor.coral_label.text()
+        _type(editor._editors["point"], "0 0 0")
+        assert "CORAL reads it" in editor.coral_label.text()
     _choose(editor, "spring")
     _type(editor._editors["k"], "")  # a required option removed: said in the tree
     assert "k 100" not in path.read_text() and "'k' missing" in editor.problems.text()
     editor.remove()
     assert "spring" not in path.read_text()
+
+
+def test_the_large_keywords_have_groups(tab, tmp_path):
+    path = tmp_path / "flume" / "coral.txt"
+    path.write_text(
+        "time dt 0.01 end 10\nbody b mass 4000\n"
+        "hydro h panel cylinder 2 1 12 6 3 bodies b frequencies 0.3 3 20 lid drift free\n"
+    )
+    tab.refresh()
+    editor = tab.parts_editor
+    _choose(editor, "hydro")
+    panel = editor.findChild(QToolButton, "coralGroup_Panel solver (the database computed)")
+    radiation = editor.findChild(QToolButton, "coralGroup_Radiation and switches")
+    assert panel.isChecked() and "(3)" in panel.text() and not radiation.isChecked()
+    assert editor._editors["panel"].text() == "cylinder 2 1 12 6 3"
+    _type(editor._editors["frequencies"], "0.2 4 40")
+    assert "frequencies 0.2 4 40 lid" in path.read_text()
+    # the form is made anew after each change; a group opened stays open
+    radiation = editor.findChild(QToolButton, "coralGroup_Radiation and switches")
+    radiation.setChecked(True)
+    editor._editors["state_space"].setChecked(True)
+    assert path.read_text().rstrip().endswith("drift free state_space")
+    assert editor.findChild(QToolButton, "coralGroup_Radiation and switches").isChecked()
 
 
 def test_a_template_is_edited_as_parts_and_a_parts_model_is_new(tab, tmp_path):

@@ -1593,7 +1593,7 @@ def _coral_marks(setup: CaseSetup) -> list[Mark]:
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
         if load(text) is None:  # any coral.txt: a mark per part (the parts editor's selection)
-            by_item, label_at = draw_parts(text, setup.water_level)
+            by_item, label_at = draw_parts(text, setup.water_level, setup.path)
             return [
                 Mark(
                     "structures",
@@ -1607,7 +1607,7 @@ def _coral_marks(setup: CaseSetup) -> list[Mark]:
                 )
                 for k, (index, segments) in enumerate(by_item.items())
             ]
-        segments, label_at = draw(text, setup.water_level)
+        segments, label_at = draw(text, setup.water_level, setup.path)
     except (OSError, ValueError, KeyError, TypeError) as error:
         setup.notes.append(f"not drawn: coral.txt ({error})")
         return []

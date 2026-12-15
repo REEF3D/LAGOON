@@ -904,6 +904,29 @@ class Session:
             folder = None
         return check_model(model, executable, files=str(folder) if folder else "")
 
+    def read_coral(self, model=None, case: str | None = None, executable=None):
+        """CORAL reads a model's coral.txt without running it (default: the case's;
+        ``CORAL coral.txt check``): a :class:`lagoonviz.core.coral.run.CoralRead`
+        with the item it stops at and its message, the files relative to the case
+        folder."""
+        from lagoonviz.core.coral import from_dict
+        from lagoonviz.core.coral.parts import Parts
+        from lagoonviz.core.coral.run import read_parts
+
+        if isinstance(model, dict):
+            model = from_dict(model)
+        if model is None:
+            model = self.coral_model(case)
+        if model is None:
+            raise ValueError("the case has no coral.txt")
+        if not isinstance(model, Parts):
+            model = Parts.from_model(model)
+        try:
+            folder = self.data.case_folder(self._case_id(case))
+        except ValueError:
+            folder = None
+        return read_parts(model, executable, files=str(folder) if folder else "")
+
     def coral_fatigue(self, output=None, case: str | None = None, from_time: float | None = None):
         """The fatigue of the joints of a case's jacket from a CORAL run (a
         :class:`lagoonviz.core.coral.fatigue.JacketFatigue`): ``output`` CORAL's output

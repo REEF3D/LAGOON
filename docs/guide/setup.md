@@ -348,8 +348,19 @@ of its category; *Duplicate*, *Remove*, *Up* and *Down* do the rest. Only the
 items that change are written anew: comments, blank lines, continuations and the
 order of the rest stay as they were. The tree marks the items with problems
 (a body, section or line type that is not defined, a required option missing, a
-word that should be a number); *Check with CORAL* runs it standalone (without the
-coupling, the waves and the wind) for its static equilibrium and modes. *New ›
+word that should be a number, a name CORAL would take for a key of the line).
+CORAL itself reads the model after each change while that is quick (*CORAL reads
+it*: `CORAL coral.txt check`, REEF3D patch 0175, which builds the model without
+running it or the panel solver): the part it does not take is marked with its
+message. The large keywords have their options in groups that open and close:
+a database's radiation, panel solver, drift and excitation from the fluid; a
+PTO's losses, control, hydraulics and generator; a rotor's drivetrain, start,
+aerodynamics and pitch bearings. The meshes coral.txt names are drawn: a body's
+STL (`shape`), the panel meshes of a database, of `resistance` and `seakeeping`
+(their files, .stl, .gdf or .dat, or CORAL's sphere, cylinder, box and Wigley
+hull), the meshes of `fk` and `hull_slam`. *Check with CORAL* runs it standalone
+(without the coupling, the waves and the wind) for its static equilibrium and
+modes. *New ›
 Any structure, part by part* starts from an example (a floating cylinder on three
 mooring lines, in REEF3D's waves); a model that takes REEF3D's fluid
 (`fluid_coupling`, `fluid_kinematics`, `fluid_body`, `fluid_member`, `excitation

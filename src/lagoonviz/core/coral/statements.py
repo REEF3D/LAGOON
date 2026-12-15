@@ -25,7 +25,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from lagoonviz.core.coral.keywords import KEYWORDS, Keyword, Opt
+from lagoonviz.core.coral.keywords import KEYWORDS, MESHES, Keyword, Opt
 
 WIDTH = 100
 
@@ -131,6 +131,11 @@ class Item:
             except ValueError:
                 count = 0
             j = min(n, j + 1 + max(count, 0))
+        elif opt.kind == "mesh":
+            # a mesh file, or an analytic mesh and its numbers
+            if j < n:
+                j = j + 1 + MESHES.get(w[j], 0)
+            j = min(j, n)
         elif opt.kind == "end":
             # a body and a point (four words), or a mooring point (one)
             if j < n:

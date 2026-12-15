@@ -65,7 +65,8 @@ def test_options_are_found_as_coral_finds_them():
     unknown = items[-1]
     assert unknown.spec is None and unknown.more() == []  # changed as text only
     pose = parse("hydro h file a.db bodies b1 b2 memory 60 0.05 state_space\n")[0]
-    assert pose.option("bodies") == ["b1", "b2"] and pose.more() == ["memory", "60", "0.05"]
+    assert pose.option("bodies") == ["b1", "b2"] and pose.option("memory") == ["60", "0.05"]
+    assert parse("hydro h mystery 3 file a.db bodies b\n")[0].more() == ["mystery", "3"]
 
 
 def test_the_parts_objects_references_and_checks():
@@ -95,6 +96,10 @@ def test_renaming_follows_every_reference():
     assert "b platform 0 0 -10" in text and "body platform mass" in text
     with pytest.raises(ValueError):
         parts.renamed(_at(parts, "body", "hull"), "nacelle")
+    with pytest.raises(ValueError, match="key of spring"):  # 'b float ...' is the float flag
+        parts.renamed(_at(parts, "body", "hull"), "float")
+    clash = Parts.from_text(HAND.replace("hull", "float"))
+    assert any("one of its keys" in f.message for f in clash.check())
     # the lines not touched stay as they were
     assert hull.lines[1] == "time dt 0.01 end 60   # one minute"
 
@@ -165,3 +170,84 @@ def test_coral_checks_the_example():
     check = check_model(Parts.example())
     assert check.ok, check.error or check.log[-500:]
     assert 0.01 < check.modes[0].frequency < 1
+
+
+@pytest.mark.skipif(not find_coral(), reason="no CORAL program")
+def test_coral_reads_the_parts_and_names_the_item():
+    from lagoonviz.core.coral.run import read_parts
+
+    parts = Parts.example()
+    read = read_parts(parts)
+    assert read.ok and "1 bodies" in read.summary
+    i = _at(parts, "mooring", "m2")
+    read = read_parts(parts.with_option(i, "type", ["rope"]))
+    assert not read.ok and read.item == i and "line type 'rope'" in read.message
+    # a hand-written file: comments, a continuation and a blank line before it
+    j = _at(Parts.from_text(HAND), "joint", "top")
+    bad = Parts.from_text(HAND.replace("joint top fixed tower:8", "joint top fixed tower:80"))
+    read = read_parts(bad.with_words(len(bad.items()) - 1, []))  # the unknown keyword gone
+    assert not read.ok and read.item == j, read
+
+
+def _stl(path, triangles, binary=True):
+    import struct
+
+    if binary:
+        data = bytearray(80) + struct.pack("<I", len(triangles))
+        for t in triangles:
+            data += struct.pack("<3f", 0, 0, 0) + b"".join(struct.pack("<3f", *v) for v in t)
+            data += b"\0\0"
+        path.write_bytes(bytes(data))
+    else:
+        lines = ["solid t"]
+        for t in triangles:
+            lines += ["facet normal 0 0 0", "outer loop"]
+            lines += [f"vertex {v[0]} {v[1]} {v[2]}" for v in t]
+            lines += ["endloop", "endfacet"]
+        path.write_text("\n".join(lines + ["endsolid t"]) + "\n")
+
+
+TETRA = [
+    ((0, 0, 0), (1, 0, 0), (0, 1, 0)),
+    ((0, 0, 0), (0, 1, 0), (0, 0, 1)),
+    ((0, 0, 0), (0, 0, 1), (1, 0, 0)),
+    ((1, 0, 0), (0, 1, 0), (0, 0, 1)),
+]
+
+
+def test_meshes_are_read_placed_and_drawn(tmp_path):
+    from lagoonviz.core.coral.meshes import mesh_edges
+
+    _stl(tmp_path / "b.stl", TETRA)
+    _stl(tmp_path / "a.stl", TETRA, binary=False)
+    for name in ("a.stl", "b.stl"):
+        edges = mesh_edges(name, tmp_path, scale=2.0, rotz=90.0, at=(10, 0, 0))
+        assert edges.shape == (6, 2, 3)  # the tetrahedron's six edges, each once
+        xs, ys = edges[:, :, 0], edges[:, :, 1]
+        assert xs.min() == pytest.approx(8.0) and ys.max() == pytest.approx(2.0)
+    # WAMIT: one panel mirrored about x = 0 and y = 0
+    (tmp_path / "q.gdf").write_text(
+        "a quarter\n2.0 9.81\n1 1\n1\n0 0 0  1 0 0  1 1 0  0 1 0\n".replace("  ", "\n")
+    )
+    edges = mesh_edges("q.gdf", tmp_path)
+    assert edges[:, :, 0].min() == pytest.approx(-2.0)
+    assert edges[:, :, 1].max() == pytest.approx(2.0)
+    (tmp_path / "n.dat").write_text(
+        "2 0\n1 0 0 -1\n2 1 0 -1\n3 1 1 -1\n4 0 1 -1\n0 0 0 0\n1 2 3 4\n0 0 0 0\n"
+    )
+    assert mesh_edges("n.dat", tmp_path).shape == (4, 2, 3)
+    assert mesh_edges("none.stl", tmp_path).shape == (0, 2, 3)
+    for shape, numbers in (("sphere", [2]), ("cylinder", [2, 5]), ("box", [4, 2, 1]),
+                           ("wigley", [10, 1, 0.5])):  # fmt: skip
+        edges = mesh_edges(shape, None, numbers)
+        assert len(edges) and edges[:, :, 2].max() <= 1e-9  # below the still water
+    text = (
+        "body b mass 1\nshape b stl b.stl at 10 0 0\n"
+        "hydro h panel cylinder 2 5 12 6 3 at 50 0 0 bodies b frequencies 1 2 2\n"
+        "fk f body b mesh a.stl scale 3\n"
+    )
+    by_item, _ = draw_parts(text, water_level=20.0, folder=tmp_path)
+    assert set(by_item) == {0, 1, 2, 3}
+    assert by_item[2][:, :, 0].min() == pytest.approx(48.0)
+    assert by_item[2][:, :, 2].min() == pytest.approx(15.0)  # 5 m draft below the water at 20
+    assert by_item[3][:, :, 0].max() == pytest.approx(3.0)

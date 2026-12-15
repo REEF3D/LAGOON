@@ -16,7 +16,10 @@ Kinds of values: ``num`` (a number), ``int``, ``vec3`` (three numbers), ``nums``
 ``choice`` (one of ``choices``), and the references ``body``, ``joint``,
 ``section``, ``member``, ``line_type``, ``soil``, ``rotor``, ``modal``, ``point``,
 ``bodies`` and ``members`` (several), ``end`` (a spring's or mooring's end: a body
-and a point, or a mooring point)::
+and a point, or a mooring point), ``mesh`` (a panel mesh: a file, or ``sphere``,
+``cylinder``, ``box``, ``wigley`` and their numbers). An option's ``group`` puts it
+in a part of the form of its own (the panel solver of a database, a PTO's
+hydraulics, a rotor's aerodynamics, ...)::
 
     kw = KEYWORDS["member"]
     kw.category, kw.defines, [o.key for o in kw.options("")]
@@ -72,6 +75,8 @@ class Opt:
     choices: tuple[str, ...] = ()
     unit: str = ""
     tip: str = ""
+    #: the group of the form it is shown in ("" the main one)
+    group: str = ""
 
     @property
     def arity(self) -> int:
@@ -85,6 +90,7 @@ class Opt:
             "bodies": -1,
             "members": -1,
             "end": -1,
+            "mesh": -1,
         }.get(self.kind, 1)
 
 
@@ -141,6 +147,20 @@ class Keyword:
 
 
 V3 = "vec3"
+_RAD = "Radiation and switches"
+_PANEL = "Panel solver (the database computed)"
+_DRIFT = "Drift and second order"
+_EXC = "Excitation from the fluid"
+_LOSS = "Losses and limits"
+_CTRL = "Control"
+_HYD = "Hydraulics"
+_GEN = "Generator"
+_DRIVE = "Masses and drivetrain"
+_START = "Start and torque"
+_AERO = "Aerodynamics"
+_FLEX = "Pitch bearings and flexible blades"
+#: the counts of numbers after the analytic panel meshes
+MESHES = {"sphere": 3, "cylinder": 5, "box": 6, "wigley": 5}
 _HYDRO_COEF = [
     Opt("Cd", "Drag coefficient Cd"),
     Opt("Ca", "Added mass coefficient Ca"),
@@ -488,8 +508,41 @@ _LIST = [
             Opt("c", "Damping"),
             Opt("q0", "Neutral position"),
             Opt("F0", "Preload"),
-            Opt("F_max", "Force limit"),
-            Opt("P_max", "Power limit", unit="W"),
+            Opt("coulomb", "Coulomb friction", group=_LOSS),
+            Opt("v_eps", "Friction regularisation", group=_LOSS),
+            Opt("c_loss", "Loss damping", group=_LOSS),
+            Opt("coulomb_loss", "Loss friction", group=_LOSS),
+            Opt("F_max", "Force limit", group=_LOSS),
+            Opt("P_max", "Power limit", unit="W", group=_LOSS),
+            Opt("stops", "End stops: qmin qmax k [c]", "nums", 4, group=_LOSS),
+            Opt("latching", "Latching: hold, c [k]", "nums", 3, group=_CTRL),
+            Opt("declutching", "Declutching: hold", unit="s", group=_CTRL),
+            Opt("tune", "Tuned", "choice", choices=("passive", "reactive"), group=_CTRL),
+            Opt("T", "Tuned to the period", unit="s", group=_CTRL),
+            Opt("schedule", "Force schedule", "file", group=_CTRL),
+            Opt("user", "User controller library", "file", group=_CTRL),
+            Opt("hydraulic", "Hydraulic PTO", "flag", group=_HYD),
+            Opt("A_a", "Cap-side area", unit="m²", group=_HYD),
+            Opt("A_b", "Rod-side area", unit="m²", group=_HYD),
+            Opt("V_a0", "Cap-side volume", unit="m³", group=_HYD),
+            Opt("V_b0", "Rod-side volume", unit="m³", group=_HYD),
+            Opt("A_v", "Valve area", unit="m²", group=_HYD),
+            Opt("V_hp", "HP accumulator", unit="m³", group=_HYD),
+            Opt("p_hp_pre", "HP precharge", unit="Pa", group=_HYD),
+            Opt("V_lp", "LP accumulator", unit="m³", group=_HYD),
+            Opt("p_lp_pre", "LP precharge", unit="Pa", group=_HYD),
+            Opt("D", "Motor displacement", unit="m³/rad", group=_HYD),
+            Opt("J", "Shaft inertia", unit="kg m²", group=_HYD),
+            Opt("b_gen", "Generator damping", unit="N m s", group=_HYD),
+            Opt("T_max", "Generator torque limit", unit="N m", group=_HYD),
+            Opt("p_relief", "Relief pressure", unit="Pa", group=_HYD),
+            Opt("generator", "Generator", "choice", choices=("ideal", "map", "pmsg"), group=_GEN),
+            Opt("eta", "Efficiency", group=_GEN),
+            Opt("kt", "Torque constant", group=_GEN),
+            Opt("R", "Winding resistance", unit="Ohm", group=_GEN),
+            Opt("ratio", "Gear ratio", group=_GEN),
+            Opt("eta_gear", "Gear efficiency", group=_GEN),
+            Opt("eta_conv", "Converter efficiency", group=_GEN),
         ],
         template="pto {name} joint {joint} c 1e5",
     ),
@@ -667,21 +720,79 @@ _LIST = [
         "Hydrodynamic database (potential flow)",
         defines="load",
         opts=[
+            Opt("bodies", "Bodies", "bodies", required=True),
             Opt("file", "Database", "file"),
             Opt("wamit", "WAMIT root", "file"),
             Opt("ulen", "WAMIT length scale", unit="m"),
-            Opt("bodies", "Bodies", "bodies", required=True),
             Opt("at", "Placed at", V3, unit="m"),
             Opt("rotz", "Turned about z", unit="deg"),
-            Opt("state_space", "State space radiation", "flag"),
+            Opt("state_space", "State space radiation", "flag", group=_RAD),
+            Opt("memory", "Memory: length, interval", "nums", 2, unit="s", group=_RAD),
+            Opt("no_radiation", "No radiation", "flag", group=_RAD),
+            Opt("no_excitation", "No excitation", "flag", group=_RAD),
+            Opt("no_hydrostatics", "No hydrostatics", "flag", group=_RAD),
+            Opt("no_buoyancy", "No buoyancy", "flag", group=_RAD),
+            Opt(
+                "panel",
+                "Mesh",
+                "mesh",
+                group=_PANEL,
+                tip="A .gdf, .dat or .stl file, or sphere R n m, cylinder R draft n m nr, "
+                "box Lx Ly draft nx ny nz, wigley L B T nx nz (one 'panel' per body)",
+            ),
+            Opt(
+                "frequencies",
+                "Frequencies: lowest, highest, number",
+                "nums",
+                3,
+                unit="rad/s",
+                group=_PANEL,
+            ),
+            Opt("headings", "Headings", "nums", unit="deg", group=_PANEL),
+            Opt("depth", "Water depth (<= 0: infinite)", unit="m", group=_PANEL),
+            Opt("lid", "Lid against irregular frequencies", "flag", group=_PANEL),
+            Opt("save", "Save the database as", "word", group=_PANEL),
+            Opt("vtk", "Mesh as VTK", "word", group=_PANEL),
+            Opt("interaction", "Interaction of copies of body 1", "flag", group=_PANEL),
+            Opt("drift", "Mean drift: body", "choice", choices=("fixed", "free"), group=_DRIFT),
+            Opt(
+                "drift_method",
+                "Drift method",
+                "choice",
+                choices=("far", "near", "both", "control", "all"),
+                group=_DRIFT,
+            ),
+            Opt("qtf", "Difference-frequency QTF", "flag", group=_DRIFT),
+            Opt("qtf_potential", "QTF with the second-order potential", "flag", group=_DRIFT),
+            Opt("qtf_sum", "Sum-frequency QTF up to", unit="rad/s", group=_DRIFT),
             Opt(
                 "slow_drift",
-                "Slow drift",
+                "Slow drift in time",
                 "choice",
                 choices=("mean", "newman", "qtf", "qtf_mean"),
+                group=_DRIFT,
             ),
-            Opt("excitation", "Excitation", "choice", choices=("fluid",)),
-            Opt("lag", "Lag", unit="s"),
+            Opt("drift_damping", "Wave drift damping", "flag", group=_DRIFT),
+            Opt("sum_frequency", "Sum-frequency force", "flag", group=_DRIFT),
+            Opt("current", "Current: speed, towards", "nums", 2, group=_DRIFT),
+            Opt(
+                "excitation",
+                "Excitation from",
+                "choice",
+                choices=("fluid",),
+                group=_EXC,
+                tip="The sampled fluid (fluid_kinematics) or CORAL's waves at points",
+            ),
+            Opt("harmonics", "Heading harmonics", "choice", choices=("1", "2"), group=_EXC),
+            Opt("heading", "Or one heading", unit="deg", group=_EXC),
+            Opt("lag", "Lag", unit="s", group=_EXC),
+            Opt("sample_depth", "Velocity sampled at z", unit="m", group=_EXC),
+            Opt("stencil", "Gradient stencil", unit="m", group=_EXC),
+            Opt("kernel_dt", "Kernel interval", unit="s", group=_EXC),
+            Opt("kernel_tol", "Kernel tail", group=_EXC),
+            Opt("kernel_wmax", "Kernel tapered up to", unit="rad/s", group=_EXC),
+            Opt("drift_tau", "Drift kernels cut at", unit="s", group=_EXC),
+            Opt("course", "Course of a ship", unit="deg", group=_EXC),
         ],
         template="hydro {name} file hull.db bodies {body}",
     ),
@@ -994,16 +1105,49 @@ _LIST = [
             Opt("blade", "AeroDyn blade file", "file", required=True),
             Opt("airfoils", "Airfoils: n then the files", "counted", required=True),
             Opt("blades", "Blades", "int"),
-            Opt("structure", "ElastoDyn blade file", "file"),
-            Opt("hub_mass", "Hub mass", unit="kg"),
-            Opt("hub_inertia", "Hub inertia", "nums", 2, unit="kg m²"),
             Opt("precone", "Precone", unit="deg"),
+            Opt("azimuth", "Start azimuth", unit="deg"),
+            Opt("ccw", "Counterclockwise", "flag"),
             Opt("nacelle", "On the body", "body"),
-            Opt("rpm", "Start speed", unit="rpm"),
-            Opt("pitch", "Pitch", unit="deg"),
-            Opt("gearbox", "Gearbox ratio"),
-            Opt("gen_inertia", "Generator inertia", unit="kg m²"),
-            Opt("efficiency", "Efficiency"),
+            Opt("tower", "Tower: base, top, D base, D top", "nums", 8, unit="m"),
+            Opt("tower_body", "Tower on the body", "body"),
+            Opt("structure", "ElastoDyn blade file", "file", group=_DRIVE),
+            Opt("hub_mass", "Hub mass", unit="kg", group=_DRIVE),
+            Opt("hub_inertia", "Hub inertia [across]", "nums", 2, unit="kg m²", group=_DRIVE),
+            Opt("gearbox", "Gearbox ratio", group=_DRIVE),
+            Opt("gen_inertia", "Generator inertia (HSS)", unit="kg m²", group=_DRIVE),
+            Opt("shaft", "Shaft torsion: k, c", "nums", 2, group=_DRIVE),
+            Opt("efficiency", "Efficiency", group=_DRIVE),
+            Opt("rpm", "Start speed", unit="rpm", group=_START),
+            Opt("pitch", "Pitch", unit="deg", group=_START),
+            Opt("pitch_file", "Pitch table t deg", "file", group=_START),
+            Opt(
+                "generator",
+                "Generator torque law",
+                "words",
+                group=_START,
+                tip="none | constant <T> | slip <slope> <rpm_sync> | k_omega2 <K> [<T_max>]",
+            ),
+            Opt("no_skew", "No skewed wake", "flag", group=_AERO),
+            Opt("no_tip_loss", "No tip loss", "flag", group=_AERO),
+            Opt("no_hub_loss", "No hub loss", "flag", group=_AERO),
+            Opt("no_tangential", "No tangential induction", "flag", group=_AERO),
+            Opt("no_induction", "No induction", "flag", group=_AERO),
+            Opt("no_drag_induction", "No drag in the induction", "flag", group=_AERO),
+            Opt("dynamic_inflow", "Dynamic inflow (Øye)", "flag", group=_AERO),
+            Opt("di_tau1", "Dynamic inflow tau1", unit="s", group=_AERO),
+            Opt("di_k", "Dynamic inflow k", group=_AERO),
+            Opt("dynamic_stall", "Dynamic stall", "choice", choices=("oye", "hgm"), group=_AERO),
+            Opt("ds_T_f0", "Stall T_f0", group=_AERO),
+            Opt("ds_T_p", "Stall T_p", group=_AERO),
+            Opt("pitch_joints", "Pitch bearings with actuators", "flag", group=_FLEX),
+            Opt("pitch_freq", "Actuator frequency", unit="Hz", group=_FLEX),
+            Opt("pitch_zeta", "Actuator damping", group=_FLEX),
+            Opt("pitch_ki", "Actuator integral gain", group=_FLEX),
+            Opt("blade_elements", "Flexible blades: elements", "int", group=_FLEX),
+            Opt("blade_beta", "Blade damping beta", unit="s", group=_FLEX),
+            Opt("ea_per_mass", "EA per mass", group=_FLEX),
+            Opt("gj_factor", "GJ / EI_flap", group=_FLEX),
         ],
         template="rotor {name} hub 0 0 150 axis 1 0 0 R_hub 3 blade blade.dat airfoils 1 af.dat",
     ),

@@ -19,6 +19,16 @@
 - *Edit as parts* turns a template's model into parts (one way); *New › Any
   structure, part by part* starts from an example. Z 40 1 follows the coupling
   lines of the model.
+- CORAL reads the parts after each change (`CORAL coral.txt check`, REEF3D patch
+  0175; `session.read_coral()`, `run.read_parts`) and the part it does not take
+  is marked with its message; names that CORAL would take for a key of the line
+  are refused and said.
+- The options of `hydro`, `pto` and `rotor` in groups of their own (panel solver,
+  drift, excitation from the fluid; hydraulics, generator, control; drivetrain,
+  aerodynamics, pitch bearings) that open and close.
+- The meshes of coral.txt drawn (`meshes.py`): STL shapes, the panel meshes of
+  databases and of the resistance and seakeeping studies (files or CORAL's
+  analytic shapes), the meshes of `fk` and `hull_slam`.
 
 ### The fatigue of a jacket's joints from one CORAL run
 

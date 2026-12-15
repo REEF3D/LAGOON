@@ -27,7 +27,14 @@ from typing import ClassVar
 
 from lagoonviz.core.coral.base import Finding, Model, is_absolute, register, where
 from lagoonviz.core.coral.keywords import KEYWORDS, OBJECTS
-from lagoonviz.core.coral.statements import Item, number, parse, references, write
+from lagoonviz.core.coral.statements import (
+    Item,
+    all_keys,
+    number,
+    parse,
+    references,
+    write,
+)
 
 #: bodies and joints a rotor makes (its hub, generator, pitch bearings)
 _ROTOR_BODY = re.compile(r"^(.+)_(hub|gen|pitch\d+)$")
@@ -439,6 +446,9 @@ class Parts(Model):
             raise ValueError(f"{name!r}: a name is one word without '#'")
         if name in self.names(kind) or name == "ground":
             raise ValueError(f"there is a {OBJECTS.get(kind, kind)} {name!r} already")
+        clash = _key_clash(items, kind, old, name)
+        if clash:
+            raise ValueError(f"{name!r} is a key of {clash}: CORAL would take the name for the key")
         for k, it in enumerate(items):
             words = list(it.words)
             change = False
@@ -550,7 +560,18 @@ class Parts(Model):
                             )
                         )
                         break
+            keys = all_keys(item.keyword)
             for ref in references(item):
+                # a name that is a key of the line where CORAL meets it before the key
+                if ref.name in keys and item.find(ref.name) == ref.index:
+                    found.append(
+                        Finding(
+                            "error",
+                            where_,
+                            f"{item.keyword} {item.name}: the name {ref.name!r} is one of its keys "
+                            "(CORAL takes it for the key)",
+                        )
+                    )
                 if not self.known(ref.kind, ref.name, objects):
                     found.append(
                         Finding(
@@ -638,6 +659,26 @@ def _files_at(item: Item, folder: str) -> Item:
             words[i] = where(folder, words[i])
             change = True
     return item.with_words(words) if change else item
+
+
+def _key_clash(items: list[Item], kind: str, old: str, name: str) -> str:
+    """The keyword of a line that names the object where CORAL would meet the new
+    name before the key it is (``b float 0 0 0`` of a spring: its float flag)."""
+    for it in items:
+        words = list(it.words)
+        refs = []
+        for ref in references(it):
+            new = _renamed_ref(ref.kind, ref.name, kind, old, name)
+            if new is not None:
+                words[ref.index] = new
+                refs.append((ref.index, new))
+        if refs:
+            changed = it.with_words(words)
+            keys = all_keys(it.keyword)
+            for index, new in refs:
+                if new in keys and changed.find(new) == index:
+                    return it.keyword
+    return ""
 
 
 def _renamed_ref(ref_kind: str, name: str, kind: str, old: str, new: str) -> str | None:
