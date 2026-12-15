@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### CORAL: any structure, part by part
+
+- Any `coral.txt` opens in the CORAL tool as its parts (`lagoonviz.core.coral.parts`):
+  a tree of its items by category and a form for each from a catalog of CORAL's
+  52 keywords (`keywords.py`, with REEF3D's description of each in
+  `keyword_help.py`, made by `tools/coral_keyword_help.py` from
+  `coral_input.h`): name, variant, the words at fixed places, every option
+  (references as lists of the model's names), the words the catalog does not
+  know, the line as text. Add, duplicate, remove, move; renaming changes every
+  reference. Only the changed items are written anew (`statements.py`):
+  comments, continuations and the rest stay as they were.
+- The items' problems are checked (undefined bodies, sections, line types, ...;
+  required options; numbers) and marked in the tree; the item chosen lights up
+  in the 3D view (each part drawn on its own); *Check with CORAL* runs any model.
+- *Edit as parts* turns a template's model into parts (one way); *New › Any
+  structure, part by part* starts from an example. Z 40 1 follows the coupling
+  lines of the model.
+
 ### The fatigue of a jacket's joints from one CORAL run
 
 - The jacket has member sensors at both ends of every brace (CORAL's

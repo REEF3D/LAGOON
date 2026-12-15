@@ -764,14 +764,15 @@ class Session:
         return path.read_text(encoding="utf-8", errors="replace")
 
     def coral_model(self, case: str | None = None):
-        """The CORAL builder's model of a case (a monopile, floating or jacket turbine,
-        a wave energy converter or moored boats: ``lagoonviz.core.coral``): from its
-        coral.txt when the builder wrote it, else None (no coral.txt, or one written
-        otherwise)."""
-        from lagoonviz.core.coral import load
+        """The CORAL model of a case (``lagoonviz.core.coral``): the template's (a
+        monopile, floating or jacket turbine, a wave energy converter, moored boats)
+        when the builder wrote its coral.txt, else its parts (any coral.txt, also one
+        written by hand: :class:`~lagoonviz.core.coral.parts.Parts`); None: no
+        coral.txt."""
+        from lagoonviz.core.coral import read
 
         text = self.coral_text(case)
-        return load(text) if text is not None else None
+        return read(text) if text is not None else None
 
     def coral_default(self, case: str | None = None, kind: str = "monopile"):
         """A new model of the builder for a case (``kind``: one of
@@ -846,12 +847,14 @@ class Session:
             return
         commands = [*copies, self._case_file(case_id, "coral.txt", text, script, label)]
         if self.data.case_setup(case_id) is not None and self.input_file("ctrl.txt", case_id):
-            on = model is not None and model.waves.kind == "reef3d"
+            on = model is not None and model.uses_reef3d()
+            switch = None
             if on:
                 switch = self._input_edit(
                     "ctrl.txt", case_id, lambda f: f.set("Z 40", [1]), "", "Z 40"
                 )
-            else:
+            elif model is None or model.kind != "parts":
+                # a model of parts that does not take the fluid keeps Z 40 as it is
                 switch = self._input_edit(
                     "ctrl.txt", case_id, lambda f: f.remove("Z 40"), "", "Z 40"
                 )

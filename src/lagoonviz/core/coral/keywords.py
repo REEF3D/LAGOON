@@ -1,0 +1,1065 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Architect: Hans Bihs
+"""The keywords of CORAL's coral.txt, what each line says (no Qt).
+
+CORAL reads one item per line: a keyword, for most items a name, then key-value
+pairs in any order (``io/coral_input.h`` of REEF3D). This catalog describes each
+keyword for the parts editor: its category, whether its second word names a new
+object (a body, a section, ...) or refers to one, the words that follow at fixed
+places (a joint's kind and bodies), its variants (``waves regular`` or
+``jonswap``), and its options: key, how many values of what kind, required or not.
+Options the catalog does not list stay in the line as they are ("more options").
+
+Kinds of values: ``num`` (a number), ``int``, ``vec3`` (three numbers), ``nums``
+(numbers up to ``count``), ``word``, ``words`` (the rest up to the next known key),
+``counted`` (a count n, then n words), ``file``, ``flag`` (the key alone),
+``choice`` (one of ``choices``), and the references ``body``, ``joint``,
+``section``, ``member``, ``line_type``, ``soil``, ``rotor``, ``modal``, ``point``,
+``bodies`` and ``members`` (several), ``end`` (a spring's or mooring's end: a body
+and a point, or a mooring point)::
+
+    kw = KEYWORDS["member"]
+    kw.category, kw.defines, [o.key for o in kw.options("")]
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+RUN = "Run and waves"
+BODIES = "Bodies and joints"
+BEAMS = "Beams and soil"
+HYDRO = "Hydro and moorings"
+WIND = "Wind and rotor"
+CATEGORIES = (RUN, BODIES, BEAMS, HYDRO, WIND)
+
+#: the kinds of value that name another object of the model
+REFERENCES = (
+    "body",
+    "joint",
+    "section",
+    "member",
+    "line_type",
+    "soil",
+    "rotor",
+    "modal",
+    "point",
+    "bodies",
+    "members",
+    "end",
+)
+
+#: CORAL's items whose second word is a name or a reference: their keys are searched
+#: from the third word (io/coral_input.cpp, ``named``)
+NAMED = {
+    "body", "joint", "pto", "drive", "jforce", "spring", "linear6", "force", "drag",
+    "roll_damping", "fk", "modal", "mooring", "morison", "section", "member",
+    "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro", "point",
+    "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor",
+    "member_sensor", "slam", "resistance", "seakeeping", "hull_slam",
+}  # fmt: skip
+
+
+@dataclass
+class Opt:
+    """An option: ``key`` then its values (none for a flag)."""
+
+    key: str
+    label: str
+    kind: str = "num"
+    count: int = 0  # values of nums and words at most (0: any)
+    required: bool = False
+    choices: tuple[str, ...] = ()
+    unit: str = ""
+    tip: str = ""
+
+    @property
+    def arity(self) -> int:
+        """Values after the key (fixed kinds; -1: as many as fit)."""
+        return {
+            "flag": 0,
+            "vec3": 3,
+            "nums": -1,
+            "words": -1,
+            "counted": -1,
+            "bodies": -1,
+            "members": -1,
+            "end": -1,
+        }.get(self.kind, 1)
+
+
+@dataclass
+class Pos:
+    """A word at a fixed place of the line (1: right after the keyword)."""
+
+    index: int
+    label: str
+    kind: str = "word"
+    choices: tuple[str, ...] = ()
+    required: bool = True
+
+
+@dataclass
+class Keyword:
+    name: str
+    category: str
+    title: str
+    #: the kind of object its second word names (None: not named)
+    defines: str | None = None
+    #: words at fixed places (beyond the name)
+    positions: list[Pos] = field(default_factory=list)
+    #: its options; with ``variant_at``: per variant (the word there; "" for a line
+    #: whose word there is none of them)
+    opts: list[Opt] = field(default_factory=list)
+    variant_at: int = 0
+    variants: dict[str, list[Opt]] = field(default_factory=dict)
+    #: words at fixed places of a variant
+    variant_positions: dict[str, list[Pos]] = field(default_factory=dict)
+    #: the words of a new line (what "Add" writes)
+    template: str = ""
+    #: only once in a file
+    single: bool = False
+
+    @property
+    def first_key(self) -> int:
+        """The word from which CORAL searches the keys (2 after a name)."""
+        return 2 if self.name in NAMED else 1
+
+    def options(self, variant: str = "") -> list[Opt]:
+        if self.variants:
+            return self.opts + self.variants.get(variant, [])
+        return self.opts
+
+    def places(self, variant: str = "") -> list[Pos]:
+        return self.positions + self.variant_positions.get(variant, [])
+
+    def variant(self, words: list[str]) -> str:
+        if not self.variants:
+            return ""
+        word = words[self.variant_at] if len(words) > self.variant_at else ""
+        return word if word in self.variants else ""
+
+
+V3 = "vec3"
+_HYDRO_COEF = [
+    Opt("Cd", "Drag coefficient Cd"),
+    Opt("Ca", "Added mass coefficient Ca"),
+    Opt("Cm", "Inertia coefficient Cm", tip="Default 1 + Ca"),
+]
+_LINE = [
+    Opt("BA", "Axial damping BA", unit="N s"),
+    Opt("CB", "Seabed friction CB"),
+    Opt("Cdn", "Normal drag Cdn"),
+    Opt("Cdt", "Tangential drag Cdt"),
+    Opt("Can", "Normal added mass Can"),
+    Opt("Cat", "Tangential added mass Cat"),
+]
+
+
+def _k(name, category, title, **kw) -> Keyword:
+    return Keyword(name, category, title, **kw)
+
+
+_LIST = [
+    # ------------------------------------------------------------ run and waves
+    _k(
+        "time",
+        RUN,
+        "Time stepping",
+        opts=[
+            Opt("dt", "Time step", unit="s", required=True),
+            Opt("end", "End time", unit="s", required=True),
+            Opt("start", "Start time", unit="s"),
+            Opt("rho_inf", "Numerical damping rho_inf", tip="Generalized-alpha (0.8)"),
+            Opt("tol", "Newton tolerance"),
+            Opt("full_newton", "Full Newton", "flag"),
+        ],
+        template="time dt 0.01 end 100",
+        single=True,
+    ),
+    _k(
+        "output",
+        RUN,
+        "Output",
+        variant_at=1,
+        variants={
+            "dt": [
+                Opt("dt", "Interval", unit="s", required=True),
+                Opt("file", "File", "word", tip="Default coral.dat"),
+                Opt("only", "Only the columns", "words", tip="Prefixes, or patterns with * ?"),
+                Opt("model_time", "CORAL's own time", "flag"),
+            ],
+            "vtp": [],
+        },
+        variant_positions={"vtp": [Pos(2, "Interval (s)", "num")]},
+        template="output dt 0.05",
+    ),
+    _k(
+        "statistics",
+        RUN,
+        "Statistics of the outputs",
+        positions=[Pos(1, "File", "file")],
+        opts=[
+            Opt("from", "From", unit="s"),
+            Opt("every", "Written every", unit="s"),
+            Opt("only", "Only the columns", "words"),
+        ],
+        template="statistics statistics.dat from 100",
+    ),
+    _k(
+        "gravity",
+        RUN,
+        "Gravity",
+        variant_at=1,
+        variants={"off": [], "": []},
+        variant_positions={"": [Pos(1, "gx", "num"), Pos(2, "gy", "num"), Pos(3, "gz", "num")]},
+        template="gravity 0 0 -9.81",
+        single=True,
+    ),
+    _k(
+        "rho",
+        RUN,
+        "Water density",
+        positions=[Pos(1, "Density (kg/m³)", "num")],
+        template="rho 1025",
+        single=True,
+    ),
+    _k("static", RUN, "Static equilibrium before the run", template="static", single=True),
+    _k(
+        "modes",
+        RUN,
+        "Modes (linear analysis)",
+        positions=[Pos(1, "Number of modes", "int")],
+        opts=[Opt("damped", "Damped", "flag")],
+        template="modes 6",
+        single=True,
+    ),
+    _k(
+        "initial_pose",
+        RUN,
+        "Initial displacement of everything",
+        opts=[
+            Opt("offset", "Offset", V3, unit="m"),
+            Opt("rpy", "Roll pitch yaw", V3, unit="deg"),
+            Opt("about", "About the point", V3, unit="m"),
+        ],
+        template="initial_pose offset 0 0 0",
+        single=True,
+    ),
+    _k(
+        "waves",
+        RUN,
+        "Waves",
+        variant_at=1,
+        variants={
+            "regular": [
+                Opt("H", "Height H", unit="m", required=True),
+                Opt("T", "Period T", unit="s", required=True),
+                Opt("direction", "Direction", unit="deg"),
+                Opt("phase", "Phase", unit="deg"),
+            ],
+            "component": [
+                Opt("a", "Amplitude a", unit="m", required=True),
+                Opt("w", "Frequency w", unit="rad/s", required=True),
+                Opt("direction", "Direction", unit="deg"),
+                Opt("phase", "Phase", unit="deg"),
+            ],
+            "jonswap": [
+                Opt("Hs", "Significant height Hs", unit="m", required=True),
+                Opt("Tp", "Peak period Tp", unit="s", required=True),
+                Opt("gamma", "Peak enhancement gamma"),
+                Opt("wmin", "Lowest frequency", unit="rad/s"),
+                Opt("wmax", "Highest frequency", unit="rad/s"),
+                Opt("n", "Components", "int"),
+                Opt("seed", "Seed", "int"),
+                Opt("direction", "Direction", unit="deg"),
+                Opt("spread", "Spreading cos^s"),
+            ],
+            "pm": [
+                Opt("Hs", "Significant height Hs", unit="m", required=True),
+                Opt("Tp", "Peak period Tp", unit="s", required=True),
+                Opt("wmin", "Lowest frequency", unit="rad/s"),
+                Opt("wmax", "Highest frequency", unit="rad/s"),
+                Opt("n", "Components", "int"),
+                Opt("seed", "Seed", "int"),
+                Opt("direction", "Direction", unit="deg"),
+            ],
+            "depth": [],
+            "ramp": [],
+        },
+        variant_positions={
+            "depth": [Pos(2, "Depth (m)", "num")],
+            "ramp": [Pos(2, "Ramp (s)", "num")],
+        },
+        template="waves regular H 2 T 8",
+    ),
+    _k(
+        "fluid_coupling",
+        RUN,
+        "Coupling to REEF3D's fluid",
+        opts=[
+            Opt("origin", "CORAL's origin in the REEF3D grid", V3, unit="m"),
+            Opt("order", "Order in time", "int"),
+            Opt("no_predictor", "No predictor", "flag"),
+            Opt("record", "Journal file", "word"),
+        ],
+        template="fluid_coupling origin 0 0 0",
+        single=True,
+    ),
+    _k(
+        "fluid_kinematics",
+        RUN,
+        "Wave kinematics from REEF3D's fluid",
+        opts=[Opt("order", "Order in time", "int")],
+        template="fluid_kinematics",
+        single=True,
+    ),
+    _k(
+        "bathymetry",
+        HYDRO,
+        "Seabed of the mooring lines",
+        variant_at=1,
+        variants={"plane": [], "grid": [], "fluid": []},
+        variant_positions={
+            "plane": [
+                Pos(2, "z0 (m)", "num"),
+                Pos(3, "Slope x", "num", required=False),
+                Pos(4, "Slope y", "num", required=False),
+            ],
+            "grid": [Pos(2, "Grid file", "file")],
+        },
+        template="bathymetry plane -50",
+        single=True,
+    ),
+    # ------------------------------------------------------------ bodies and joints
+    _k(
+        "body",
+        BODIES,
+        "Rigid body",
+        defines="body",
+        opts=[
+            Opt("mass", "Mass", unit="kg", required=True),
+            Opt("inertia", "Inertia Ixx Iyy Izz [Ixy Ixz Iyz]", "nums", 6, unit="kg m²"),
+            Opt("cog", "Centre of mass", V3, unit="m"),
+            Opt("rpy", "Roll pitch yaw", V3, unit="deg"),
+            Opt("velocity", "Velocity", V3, unit="m/s"),
+            Opt("omega", "Angular velocity", V3, unit="rad/s"),
+            Opt("offset", "Start offset", V3, unit="m", tip="E.g. for a decay test"),
+        ],
+        template="body {name} mass 1000 inertia 100 100 100 cog 0 0 0",
+    ),
+    _k(
+        "point_mass",
+        BODIES,
+        "Mass added to a body",
+        positions=[Pos(1, "Body", "body")],
+        opts=[
+            Opt("mass", "Mass", unit="kg", required=True),
+            Opt("inertia", "Inertia", V3, unit="kg m²"),
+            Opt("at", "At the point", V3, unit="m"),
+        ],
+        template="point_mass {body} mass 100",
+    ),
+    _k(
+        "shape",
+        BODIES,
+        "Surface of a body (STL) for the output",
+        positions=[Pos(1, "Body", "body")],
+        opts=[
+            Opt("stl", "STL file", "file", required=True),
+            Opt("at", "At", V3, unit="m"),
+            Opt("rotz", "Turned about z", unit="deg"),
+            Opt("scale", "Scale"),
+        ],
+        template="shape {body} stl body.stl",
+    ),
+    _k(
+        "joint",
+        BODIES,
+        "Joint",
+        defines="joint",
+        positions=[
+            Pos(
+                2,
+                "Kind",
+                "choice",
+                ("fixed", "spherical", "revolute", "prismatic", "cylindrical", "planar"),
+            ),
+            Pos(3, "Body a", "body"),
+            Pos(4, "Body b", "body"),
+        ],
+        opts=[
+            Opt("point", "Point", V3, unit="m", required=True),
+            Opt("axis", "Axis", V3),
+        ],
+        template="joint {name} fixed ground {body} point 0 0 0",
+    ),
+    _k(
+        "spring",
+        BODIES,
+        "Spring and damper between two points",
+        defines="load",
+        opts=[
+            Opt("a", "End a: body", "end", required=True),
+            Opt("b", "End b: body", "end", required=True),
+            Opt("k", "Stiffness", unit="N/m", required=True),
+            Opt("c", "Damping", unit="N s/m"),
+            Opt("L0", "Unstretched length", unit="m"),
+            Opt("T0", "Pretension", unit="N"),
+            Opt("tension_only", "Tension only (a rope)", "flag"),
+            Opt("break_tension", "Breaks at", unit="N"),
+        ],
+        template="spring {name} a ground 0 0 -10 b {body} 0 0 0 k 1e5",
+    ),
+    _k(
+        "linear6",
+        BODIES,
+        "Linear 6-DOF spring and damper",
+        defines="load",
+        opts=[
+            Opt("body", "Body", "body", required=True),
+            Opt("point", "Point", V3, unit="m", required=True),
+            Opt("k", "Stiffness k1..k6", "nums", 6),
+            Opt("c", "Damping c1..c6", "nums", 6),
+        ],
+        template="linear6 {name} body {body} point 0 0 0 k 0 0 0 0 0 0",
+    ),
+    _k(
+        "force",
+        BODIES,
+        "Constant force and moment",
+        defines="load",
+        opts=[
+            Opt("body", "Body", "body", required=True),
+            Opt("point", "Point", V3, unit="m"),
+            Opt("F", "Force", V3, unit="N"),
+            Opt("M", "Moment", V3, unit="N m"),
+            Opt("ramp", "Ramp", unit="s"),
+            Opt("until", "Released at", unit="s"),
+        ],
+        template="force {name} body {body} F 0 0 0",
+    ),
+    _k(
+        "drive",
+        BODIES,
+        "Prescribed joint motion",
+        defines="load",
+        opts=[
+            Opt("joint", "Joint", "joint", required=True),
+            Opt("sine", "Sine: amplitude period", "nums", 2),
+            Opt("phase", "Phase", unit="deg"),
+            Opt("file", "Table t q", "file"),
+            Opt("scale", "Scale"),
+            Opt("periodic", "Periodic", "flag"),
+            Opt("ramp", "Ramp", unit="s"),
+            Opt("q0", "Offset q0"),
+            Opt("rotational", "Rotational (deg)", "flag"),
+            Opt("k", "Stiffness"),
+            Opt("c", "Damping"),
+        ],
+        template="drive {name} joint {joint} sine 0.1 5",
+    ),
+    _k(
+        "jforce",
+        BODIES,
+        "Prescribed joint force",
+        defines="load",
+        opts=[
+            Opt("joint", "Joint", "joint", required=True),
+            Opt("file", "Table t F", "file", required=True),
+            Opt("scale", "Scale"),
+            Opt("ramp", "Ramp", unit="s"),
+            Opt("periodic", "Periodic", "flag"),
+            Opt("rotational", "Torque", "flag"),
+        ],
+        template="jforce {name} joint {joint} file force.dat",
+    ),
+    _k(
+        "pto",
+        BODIES,
+        "Power take-off",
+        defines="load",
+        opts=[
+            Opt("joint", "In the joint", "joint"),
+            Opt("rotational", "Rotational", "flag"),
+            Opt("a", "Or end a: body", "end"),
+            Opt("b", "End b: body", "end"),
+            Opt("k", "Stiffness"),
+            Opt("c", "Damping"),
+            Opt("q0", "Neutral position"),
+            Opt("F0", "Preload"),
+            Opt("F_max", "Force limit"),
+            Opt("P_max", "Power limit", unit="W"),
+        ],
+        template="pto {name} joint {joint} c 1e5",
+    ),
+    _k(
+        "drag",
+        BODIES,
+        "Quadratic drag of a body",
+        defines="load",
+        opts=[
+            Opt("body", "Body", "body", required=True),
+            Opt("point", "Point", V3, unit="m"),
+            Opt("Q", "Q1..Q6", "nums", 6),
+            Opt("Cd", "Cd"),
+            Opt("area", "Area", unit="m²"),
+            Opt("axis", "Axis", V3),
+            Opt("rho", "Density", unit="kg/m³"),
+        ],
+        template="drag {name} body {body} Cd 1 area 1",
+    ),
+    _k(
+        "modal",
+        BODIES,
+        "Flexible modes as coordinates",
+        defines="modal",
+        opts=[
+            Opt("file", "Mode shapes", "file"),
+            Opt("modes", "Modes", "nums", 20),
+            Opt("beam", "Beam: mass EI length", "nums", 3),
+            Opt("zeta", "Damping ratios", "nums", 20),
+        ],
+        template="modal {name} beam 1e6 1e10 100 modes 2",
+    ),
+    # ------------------------------------------------------------ beams and soil
+    _k(
+        "section",
+        BEAMS,
+        "Beam section",
+        defines="section",
+        variant_at=2,
+        variants={
+            "tube": [
+                Opt("D", "Diameter", unit="m", required=True),
+                Opt("t", "Wall", unit="m", required=True),
+                Opt("E", "Young's modulus", unit="Pa", required=True),
+                Opt("G", "Shear modulus", unit="Pa", required=True),
+                Opt("rho", "Density", unit="kg/m³", required=True),
+            ],
+            "": [
+                Opt("EA", "EA", unit="N", required=True),
+                Opt("EIy", "EIy", unit="N m²", required=True),
+                Opt("EIz", "EIz", unit="N m²", required=True),
+                Opt("GJ", "GJ", unit="N m²", required=True),
+                Opt("m", "Mass per length", unit="kg/m", required=True),
+                Opt("GAy", "GAy", unit="N"),
+                Opt("GAz", "GAz", unit="N"),
+                Opt("rIx", "rIx", unit="kg m"),
+                Opt("rIy", "rIy", unit="kg m"),
+                Opt("rIz", "rIz", unit="kg m"),
+                Opt("D", "Diameter (drawing, loads)", unit="m"),
+            ],
+        },
+        template="section {name} tube D 1 t 0.02 E 2.1e11 G 8.08e10 rho 7850",
+    ),
+    _k(
+        "member",
+        BEAMS,
+        "Beam member (frame elements)",
+        defines="member",
+        opts=[
+            Opt("p1", "First point", V3, unit="m", required=True),
+            Opt("p2", "Second point", V3, unit="m", required=True),
+            Opt("n", "Elements", "int", required=True),
+            Opt("section", "Section", "section", required=True),
+            Opt("section2", "Section at the second point", "section"),
+            Opt("orient", "Orientation (local y)", V3),
+            Opt("beta", "Stiffness damping beta", unit="s"),
+            Opt("end1", "First end on", "body"),
+            Opt("end2", "Second end on", "body"),
+        ],
+        template="member {name} p1 0 0 -10 p2 0 0 0 n 4 section {section}",
+    ),
+    _k(
+        "superelement",
+        BEAMS,
+        "Superelement of members (Craig-Bampton)",
+        defines="superelement",
+        opts=[
+            Opt("members", "Members", "members", required=True),
+            Opt("modes", "Modes", "int"),
+            Opt("zeta", "Modal damping ratio"),
+            Opt("beta", "Interface damping beta", unit="s"),
+        ],
+        template="superelement {name} members {member} modes 10",
+    ),
+    _k(
+        "soil",
+        BEAMS,
+        "Soil",
+        defines="soil",
+        opts=[Opt("mudline", "Mudline z", unit="m", required=True)],
+        template="soil {name} mudline -30",
+    ),
+    _k(
+        "soil_layer",
+        BEAMS,
+        "Soil layer",
+        positions=[Pos(1, "Soil", "soil"), Pos(2, "Kind", "choice", ("sand", "clay", "linear"))],
+        variant_at=2,
+        opts=[
+            Opt("top", "Top depth", unit="m", required=True),
+            Opt("bottom", "Bottom depth", unit="m", required=True),
+        ],
+        variants={
+            "sand": [
+                Opt("phi", "Friction angle", unit="deg", required=True),
+                Opt("k", "Subgrade modulus", unit="N/m³", required=True),
+                Opt("gamma", "Submerged unit weight", unit="N/m³"),
+                Opt("cyclic", "Cyclic", "flag"),
+            ],
+            "clay": [
+                Opt("su", "Shear strength", unit="Pa", required=True),
+                Opt("su_bottom", "Shear strength at the bottom", unit="Pa"),
+                Opt("gamma", "Submerged unit weight", unit="N/m³"),
+                Opt("eps50", "eps50"),
+                Opt("J", "J"),
+                Opt("cyclic", "Cyclic", "flag"),
+            ],
+            "linear": [
+                Opt("kh", "Lateral stiffness", unit="N/m²", required=True),
+                Opt("kv", "Axial stiffness", unit="N/m²"),
+                Opt("kq", "Tip stiffness", unit="N/m"),
+            ],
+        },
+        template="soil_layer {soil} sand top 0 bottom 40 phi 35 k 2.2e7",
+    ),
+    _k(
+        "pile",
+        BEAMS,
+        "Pile in the soil (p-y, t-z, Q-z springs)",
+        positions=[Pos(1, "Member", "member")],
+        opts=[
+            Opt("soil", "Soil", "soil", required=True),
+            Opt("D", "Diameter", unit="m", required=True),
+            Opt("py", "p-y", "flag"),
+            Opt("tz", "t-z", "flag"),
+            Opt("qz", "Q-z", "flag"),
+            Opt("linear", "Linear", "flag"),
+        ],
+        template="pile {member} soil {soil} D 6",
+    ),
+    _k(
+        "member_sensor",
+        BEAMS,
+        "Section forces at a member's end",
+        defines="sensor",
+        opts=[
+            Opt("member", "Member", "member", required=True),
+            Opt("end", "End", "choice", choices=("a", "b")),
+            Opt("static_correction", "Static correction", "choice", choices=("on", "off")),
+        ],
+        template="member_sensor {name} member {member} end a",
+    ),
+    _k(
+        "beam_sensor",
+        BEAMS,
+        "Loads of a beam element",
+        defines="sensor",
+        opts=[Opt("element", "Element (<member>.e<k>)", "word", required=True)],
+        template="beam_sensor {name} element {member}.e0",
+    ),
+    # ------------------------------------------------------------ hydro and moorings
+    _k(
+        "hydro",
+        HYDRO,
+        "Hydrodynamic database (potential flow)",
+        defines="load",
+        opts=[
+            Opt("file", "Database", "file"),
+            Opt("wamit", "WAMIT root", "file"),
+            Opt("ulen", "WAMIT length scale", unit="m"),
+            Opt("bodies", "Bodies", "bodies", required=True),
+            Opt("at", "Placed at", V3, unit="m"),
+            Opt("rotz", "Turned about z", unit="deg"),
+            Opt("state_space", "State space radiation", "flag"),
+            Opt(
+                "slow_drift",
+                "Slow drift",
+                "choice",
+                choices=("mean", "newman", "qtf", "qtf_mean"),
+            ),
+            Opt("excitation", "Excitation", "choice", choices=("fluid",)),
+            Opt("lag", "Lag", unit="s"),
+        ],
+        template="hydro {name} file hull.db bodies {body}",
+    ),
+    _k(
+        "morison",
+        HYDRO,
+        "Morison loads",
+        defines="load",
+        opts=[
+            Opt("body", "On the body", "body"),
+            Opt("member", "Or on the member", "member"),
+            Opt("p1", "First point", V3, unit="m"),
+            Opt("p2", "Second point", V3, unit="m"),
+            Opt("D", "Diameter", unit="m"),
+            *_HYDRO_COEF,
+            Opt("n", "Strips", "int"),
+            Opt("current", "Current", V3, unit="m/s"),
+            Opt(
+                "model",
+                "Load model",
+                "choice",
+                choices=("morison", "lagrangian", "extended", "rainey", "kf"),
+            ),
+            Opt("no_buoyancy", "No buoyancy", "flag"),
+            Opt("flooded", "Flooded: inner diameter", unit="m"),
+            Opt("step", "Gradient stencil", unit="m"),
+            Opt("plane", "2D fluid", "flag"),
+        ],
+        template="morison {name} member {member} Cd 1 Ca 1",
+    ),
+    _k(
+        "strip_member",
+        HYDRO,
+        "Strip member of a floater (buoyancy and Morison)",
+        defines="load",
+        opts=[
+            Opt("body", "Body", "body", required=True),
+            Opt("p1", "First point", V3, unit="m", required=True),
+            Opt("p2", "Second point", V3, unit="m", required=True),
+            Opt("D", "Diameter", unit="m", required=True),
+            *_HYDRO_COEF,
+            Opt("n", "Strips", "int"),
+            Opt("end1", "Closed first end", "flag"),
+            Opt("end2", "Closed second end", "flag"),
+            Opt("Ca_end", "End added mass Ca_end"),
+            Opt("Cd_end", "End drag Cd_end"),
+            Opt("drag_only", "Drag only", "flag"),
+            Opt("no_buoyancy", "No buoyancy", "flag"),
+        ],
+        template="strip_member {name} body {body} p1 0 0 -10 p2 0 0 2 D 2 Cd 1 Ca 1 end1",
+    ),
+    _k(
+        "slam",
+        HYDRO,
+        "Slamming of breaking waves on a member",
+        defines="load",
+        opts=[
+            Opt("member", "Member", "member", required=True),
+            Opt("D", "Diameter", unit="m"),
+            Opt("model", "Model", "choice", choices=("wo", "goda", "cw", "custom")),
+            Opt("lambda", "Curling factor"),
+            Opt("trigger", "Trigger", "choice", choices=("breaking", "kinematic", "time")),
+            Opt("period", "Wave period", unit="s"),
+            Opt("at", "Impact times", "nums", unit="s"),
+            Opt("eta", "Breaking crest", unit="m"),
+            Opt("n", "Strips", "int"),
+        ],
+        template="slam {name} member {member}",
+    ),
+    _k(
+        "roll_damping",
+        HYDRO,
+        "Viscous roll damping",
+        defines="load",
+        opts=[
+            Opt("body", "Body", "body", required=True),
+            Opt("linear", "Linear B1", unit="N m s"),
+            Opt("quadratic", "Quadratic B2", unit="N m s²"),
+        ],
+        template="roll_damping {name} body {body} linear 0 quadratic 0",
+    ),
+    _k(
+        "fk",
+        HYDRO,
+        "Nonlinear Froude-Krylov and hydrostatics on a mesh",
+        defines="load",
+        opts=[
+            Opt("body", "Body", "body", required=True),
+            Opt("mesh", "Mesh", "file", required=True),
+            Opt("scale", "Scale"),
+            Opt("at", "At", V3, unit="m"),
+        ],
+        template="fk {name} body {body} mesh hull.stl",
+    ),
+    _k(
+        "hull_slam",
+        HYDRO,
+        "Slamming on a hull mesh",
+        defines="load",
+        opts=[
+            Opt("body", "Body", "body", required=True),
+            Opt("mesh", "Mesh", "file", required=True),
+            Opt("scale", "Scale"),
+            Opt("at", "At", V3, unit="m"),
+        ],
+        template="hull_slam {name} body {body} mesh hull.stl",
+    ),
+    _k(
+        "line_type",
+        HYDRO,
+        "Mooring line type",
+        defines="line_type",
+        opts=[
+            Opt("d", "Diameter", unit="m", required=True),
+            Opt("mass", "Mass per length", unit="kg/m", required=True),
+            Opt("EA", "EA", unit="N"),
+            Opt("EA_curve", "EA curve", "file"),
+            *_LINE,
+            Opt("EI", "EI", unit="N m²"),
+            Opt("kb", "Seabed stiffness", unit="Pa/m"),
+            Opt("cb", "Seabed damping", unit="Pa s/m"),
+        ],
+        template="line_type {name} d 0.1 mass 50 EA 5e8 Cdn 1.2 Can 1",
+    ),
+    _k(
+        "mooring",
+        HYDRO,
+        "Mooring line",
+        defines="load",
+        positions=[Pos(2, "Model", "choice", ("quasi_static", "dynamic"))],
+        opts=[
+            Opt("a", "End a: body", "end", required=True),
+            Opt("b", "End b: body", "end", required=True),
+            Opt("type", "Line type", "line_type"),
+            Opt("L", "Length", unit="m"),
+            Opt("d", "Diameter", unit="m"),
+            Opt("mass", "Mass per length", unit="kg/m"),
+            Opt("EA", "EA", unit="N"),
+            Opt("nseg", "Segments", "int"),
+            Opt("seabed", "Seabed z", unit="m"),
+            Opt("no_seabed", "No seabed", "flag"),
+            Opt("pretension", "Pretension (L solved)", unit="N"),
+            Opt("break_tension", "Breaks at", unit="N"),
+            *_LINE,
+        ],
+        template="mooring {name} dynamic a ground 300 0 -50 b {body} 10 0 -10 type {line_type} "
+        "L 310 nseg 20",
+    ),
+    _k(
+        "point",
+        HYDRO,
+        "Mooring point (node, clump weight, buoy)",
+        defines="point",
+        positions=[Pos(2, "x (m)", "num"), Pos(3, "y (m)", "num"), Pos(4, "z (m)", "num")],
+        opts=[
+            Opt("mass", "Mass", unit="kg"),
+            Opt("volume", "Volume", unit="m³"),
+            Opt("CdA", "Drag area", unit="m²"),
+            Opt("Ca", "Added mass Ca"),
+            Opt("radius", "Contact radius", unit="m"),
+            Opt("seabed", "Seabed z", unit="m"),
+        ],
+        template="point {name} 100 0 -40 mass 1000",
+    ),
+    _k(
+        "fluid_body",
+        HYDRO,
+        "Body driven by REEF3D's fluid",
+        positions=[Pos(1, "Body", "body")],
+        opts=[
+            Opt("n", "REEF3D body number", "int"),
+            Opt("own_mass", "CORAL's mass", "flag"),
+            Opt("added_mass", "Artificial added mass", "nums", 6),
+            Opt("one_way", "One way", "flag"),
+        ],
+        template="fluid_body {body}",
+    ),
+    _k(
+        "fluid_member",
+        HYDRO,
+        "Member loads from REEF3D's fluid",
+        defines="load",
+        opts=[
+            Opt("member", "Member", "member", required=True),
+            Opt("n", "REEF3D body number", "int"),
+            Opt("strips", "Strips", "int"),
+            Opt("order", "Order in time", "int"),
+            Opt("excitation", "Without the start's loads", "flag"),
+        ],
+        template="fluid_member {name} member {member}",
+    ),
+    _k(
+        "resistance",
+        HYDRO,
+        "Calm-water wave resistance (panel method)",
+        defines="study",
+        template="resistance {name} panel hull.gdf froude 0.2 0.3",
+    ),
+    _k(
+        "seakeeping",
+        HYDRO,
+        "Seakeeping with forward speed (panel method)",
+        defines="study",
+        template="seakeeping {name} panel hull.gdf froude 0.2 wavelengths 0.5 2 10",
+    ),
+    # ------------------------------------------------------------ wind and rotor
+    _k(
+        "rho_air",
+        WIND,
+        "Air density",
+        positions=[Pos(1, "Density (kg/m³)", "num")],
+        template="rho_air 1.225",
+        single=True,
+    ),
+    _k(
+        "wind",
+        WIND,
+        "Wind",
+        variant_at=1,
+        variants={
+            "steady": [
+                Opt("U", "Speed U", unit="m/s", required=True),
+                Opt("z_ref", "At the height", unit="m"),
+                Opt("direction", "Direction", unit="deg"),
+                Opt("shear", "Shear exponent"),
+                Opt("log", "Roughness z0", unit="m"),
+                Opt("veer", "Veer", unit="deg/m"),
+                Opt("origin", "Hub position x y", "nums", 2, unit="m"),
+                Opt("ramp", "Ramp", unit="s"),
+            ],
+            "file": [
+                Opt("z_ref", "At the height", unit="m"),
+                Opt("shear", "Shear exponent"),
+                Opt("origin", "Hub position x y", "nums", 2, unit="m"),
+                Opt("ramp", "Ramp", unit="s"),
+            ],
+            "iec": [
+                Opt("z_hub", "Hub height", unit="m", required=True),
+                Opt("D", "Rotor diameter", unit="m", required=True),
+            ],
+            "event": [Opt("t0", "Start", unit="s", required=True)],
+            "turbulence": [
+                Opt("ny", "Grid points y", "int"),
+                Opt("nz", "Grid points z", "int"),
+                Opt("width", "Width", unit="m"),
+                Opt("height", "Height", unit="m"),
+                Opt("T", "Duration", unit="s"),
+                Opt("dt", "Interval", unit="s"),
+                Opt("seed", "Seed", "int"),
+                Opt("write", "Write a TurbSim file", "word"),
+            ],
+            "turbsim": [
+                Opt("direction", "Direction", unit="deg"),
+                Opt("origin", "Origin x y", "nums", 2, unit="m"),
+                Opt("x0", "x0", unit="m"),
+            ],
+        },
+        variant_positions={
+            "file": [Pos(2, "Wind file", "file")],
+            "iec": [
+                Pos(2, "Wind class", "choice", ("I", "II", "III")),
+                Pos(3, "Turbulence category", "choice", ("A+", "A", "B", "C")),
+            ],
+            "event": [
+                Pos(
+                    2,
+                    "Event",
+                    "choice",
+                    (
+                        "eog",
+                        "edc+",
+                        "edc-",
+                        "ecd+",
+                        "ecd-",
+                        "ews_v+",
+                        "ews_v-",
+                        "ews_h+",
+                        "ews_h-",
+                    ),  # fmt: skip
+                )
+            ],
+            "turbulence": [Pos(2, "Spectrum", "choice", ("kaimal",))],
+            "turbsim": [Pos(2, "TurbSim file", "file")],
+        },
+        template="wind steady U 11 z_ref 150 shear 0.14",
+    ),
+    _k(
+        "wake",
+        WIND,
+        "Wakes of the rotors",
+        opts=[
+            Opt("k", "Growth rate k"),
+            Opt("TI", "Ambient turbulence intensity"),
+            Opt("sum", "Sum of the deficits", "choice", choices=("linear", "rss")),
+            Opt("startup", "Grow from the start", "flag"),
+            Opt("length", "Followed over (diameters)"),
+        ],
+        template="wake TI 0.06",
+        single=True,
+    ),
+    _k(
+        "rotor",
+        WIND,
+        "Wind turbine rotor (blade element momentum)",
+        defines="rotor",
+        opts=[
+            Opt("hub", "Hub centre", V3, unit="m", required=True),
+            Opt("axis", "Shaft axis (downwind)", V3, required=True),
+            Opt("R_hub", "Hub radius", unit="m", required=True),
+            Opt("blade", "AeroDyn blade file", "file", required=True),
+            Opt("airfoils", "Airfoils: n then the files", "counted", required=True),
+            Opt("blades", "Blades", "int"),
+            Opt("structure", "ElastoDyn blade file", "file"),
+            Opt("hub_mass", "Hub mass", unit="kg"),
+            Opt("hub_inertia", "Hub inertia", "nums", 2, unit="kg m²"),
+            Opt("precone", "Precone", unit="deg"),
+            Opt("nacelle", "On the body", "body"),
+            Opt("rpm", "Start speed", unit="rpm"),
+            Opt("pitch", "Pitch", unit="deg"),
+            Opt("gearbox", "Gearbox ratio"),
+            Opt("gen_inertia", "Generator inertia", unit="kg m²"),
+            Opt("efficiency", "Efficiency"),
+        ],
+        template="rotor {name} hub 0 0 150 axis 1 0 0 R_hub 3 blade blade.dat airfoils 1 af.dat",
+    ),
+    _k(
+        "controller",
+        WIND,
+        "Wind turbine controller (torque and pitch)",
+        defines="controller",
+        opts=[
+            Opt("rotor", "Rotor", "rotor", required=True),
+            Opt("tune", "Tune the gains", "flag"),
+            Opt("P_rated", "Rated mechanical power", unit="W"),
+            Opt("P_electrical", "Rated electrical power", unit="W"),
+            Opt("rpm_rated", "Rated rotor speed", unit="rpm"),
+            Opt("K", "Torque constant K", unit="N m s²"),
+            Opt("KP", "Pitch gain KP", unit="s"),
+            Opt("KI", "Pitch gain KI"),
+            Opt("theta_K", "Gain scheduling angle", unit="deg"),
+            Opt("floating", "Floating feedback", "flag"),
+        ],
+        template="controller {name} rotor {rotor} tune P_electrical 15e6 rpm_rated 7.56",
+    ),
+    _k(
+        "wind_probe",
+        WIND,
+        "Wind probe",
+        defines="sensor",
+        positions=[Pos(2, "x (m)", "num"), Pos(3, "y (m)", "num"), Pos(4, "z (m)", "num")],
+        opts=[Opt("body", "On the body", "body")],
+        template="wind_probe {name} 0 0 150",
+    ),
+]
+
+KEYWORDS: dict[str, Keyword] = {k.name: k for k in _LIST}
+
+#: what an object of each kind is, for the user
+OBJECTS = {
+    "body": "body",
+    "joint": "joint",
+    "section": "section",
+    "member": "member",
+    "line_type": "line type",
+    "soil": "soil",
+    "rotor": "rotor",
+    "modal": "modal coordinates",
+    "point": "mooring point",
+    "superelement": "superelement",
+    "load": "load",
+    "sensor": "sensor",
+    "controller": "controller",
+    "study": "study",
+}
+
+
+def by_category() -> dict[str, list[Keyword]]:
+    found: dict[str, list[Keyword]] = {c: [] for c in CATEGORIES}
+    for k in _LIST:
+        found[k.category].append(k)
+    return found

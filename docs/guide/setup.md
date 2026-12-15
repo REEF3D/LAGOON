@@ -323,14 +323,42 @@ equilibrium and the modes of every kind.
 Each change writes `coral.txt` at once (one undo step); Z 40 1 goes into
 `ctrl.txt` with the other edits (*Save*). The file keeps the description on its
 second line, so LAGOON reads it back; changes made to it by hand are lost when the
-tool saves again. A `coral.txt` written otherwise is drawn too, and *New*
-or *Import* replace it (undo puts it back). The structure is drawn in the 3D view
-with the case set-up (*Structures*).
+tool saves again. The structure is drawn in the 3D view with the case set-up
+(*Structures*).
 
     model = session.coral_default()          # or importers.import_turbine(".fst")
     model.rna.mass = 500e3
     session.set_coral_model(model)           # coral.txt, Z 40 1; one undo step
     session.check_coral().modes[0].frequency
+
+**Any structure, part by part.** Any other `coral.txt` (written by hand, or a
+template's after *Edit as parts*, which is one way) opens as its parts: a tree of
+its items by category (run and waves; bodies and joints; beams and soil; hydro and
+moorings; wind and rotor; lines the catalog does not know, kept as they are) and a
+form for the item chosen, which lights up in the 3D view. The form has the name
+(renaming a body, member, section, ... changes every reference to it, a member's
+nodes `<member>:<k>` and a rotor's bodies too), the variant (`waves regular` or
+`jonswap`, `section tube` or by its stiffnesses, ...), the words at fixed places
+(a joint's kind and bodies), every option of the catalog of CORAL's 52 keywords
+(references as lists of the model's names; an empty field removes the option;
+`*` marks the required ones), *More* (the words the catalog does not know, kept in
+the line), the whole line *As text*, and REEF3D's description of the keyword
+(*Description*). *Add* makes an item of any keyword from a template, after the last
+of its category; *Duplicate*, *Remove*, *Up* and *Down* do the rest. Only the
+items that change are written anew: comments, blank lines, continuations and the
+order of the rest stay as they were. The tree marks the items with problems
+(a body, section or line type that is not defined, a required option missing, a
+word that should be a number); *Check with CORAL* runs it standalone (without the
+coupling, the waves and the wind) for its static equilibrium and modes. *New ›
+Any structure, part by part* starts from an example (a floating cylinder on three
+mooring lines, in REEF3D's waves); a model that takes REEF3D's fluid
+(`fluid_coupling`, `fluid_kinematics`, `fluid_body`, `fluid_member`, `excitation
+fluid`) switches Z 40 1 on.
+
+    parts = session.coral_model()            # lagoonviz.core.coral.parts.Parts
+    i = next(i for i, it in enumerate(parts.items()) if it.name == "buoy")
+    parts = parts.with_option(i, "mass", ["2.0e5"]).renamed(i, "float")
+    session.set_coral_model(parts)
 
 ## A river corridor
 

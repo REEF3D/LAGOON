@@ -19,14 +19,27 @@ about it and writes the file from that:
 - :mod:`.floating`, :mod:`.jacket`, :mod:`.wec`, :mod:`.boats`: a floating turbine
   (hull from a hydrodynamic database, mooring lines), a turbine on a jacket, a wave
   energy converter with its power take-off, boats moored in their berths.
+- :mod:`.parts`: any coral.txt, also one written by hand, part by part (bodies,
+  joints, members, databases, mooring lines, rotors, ...) through the catalog of
+  CORAL's keywords (:mod:`.keywords`, :mod:`.statements`); a template's model
+  becomes one with "Edit as parts".
 - :mod:`.run`: CORAL itself on the model (static equilibrium and the modes), the
   check before a coupled run.
 
-:func:`load` reads any of them back from a coral.txt the builder wrote; ``KINDS``
-lists them by kind, ``TITLES`` says what each is.
+:func:`load` reads any of them back from a coral.txt the builder wrote, :func:`read`
+any coral.txt (a template's model, else its parts); ``KINDS`` lists them by kind,
+``TITLES`` says what each is.
 """
 
-from lagoonviz.core.coral import boats, floating, jacket, monopile, wec  # noqa: F401 - register
+from lagoonviz.core.coral import boats, floating, jacket, monopile, parts, wec  # noqa: F401
 from lagoonviz.core.coral.base import KINDS, TITLES, from_dict, load
 
-__all__ = ["KINDS", "TITLES", "from_dict", "load"]
+
+def read(text: str):
+    """The model of any coral.txt: the template's when the builder wrote it, else
+    its parts (:class:`~.parts.Parts`)."""
+    model = load(text)
+    return model if model is not None else parts.Parts.from_text(text)
+
+
+__all__ = ["KINDS", "TITLES", "from_dict", "load", "read"]

@@ -20,6 +20,10 @@ moored boats - made from what describes it instead of written line by line
   REEF3D case, Z 40 1, or CORAL's own) and the time.
 - *Estimate*: the masses and the first bending frequencies at once (a beam model);
   *Check with CORAL*: CORAL's static equilibrium and modes of the same model.
+- Any other coral.txt (written by hand, or a template's after *Edit as parts*)
+  part by part: the tree of its items and a form for each
+  (``coral_parts.PartsEditor``); *New › Any structure, part by part* starts from an
+  example.
 
 Every change writes coral.txt at once (one undo step); Z 40 1 goes into ctrl.txt
 with the other input edits (Save). The structure is drawn in the 3D view with the
@@ -50,12 +54,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from lagoonviz.core.coral import TITLES, load
+from lagoonviz.core.coral import TITLES, read
 from lagoonviz.core.coral import monopile as mp
 from lagoonviz.core.coral.forms import FORMS
 from lagoonviz.core.coral.forms import get as _get
 from lagoonviz.core.coral.forms import put as _set
+from lagoonviz.core.coral.parts import Parts
 from lagoonviz.gui.panels.coral_forms import SpecForm
+from lagoonviz.gui.panels.coral_parts import PartsEditor
 from lagoonviz.gui.panels.setup_actions import run_action
 
 ERROR, WARNING = "#e5484d", "#d9822b"
@@ -171,7 +177,7 @@ FILTER = (
     "windIO (*.yaml *.yml);;Boats in their berths (berths.csv hulls.csv)"
 )
 #: the kinds in the New menu, in this order
-ORDER = ("monopile", "floating", "jacket", "wec", "boats")
+ORDER = ("monopile", "floating", "jacket", "wec", "boats", "parts")
 
 
 def _number(value: float) -> str:
@@ -229,6 +235,12 @@ class CoralTab(QWidget):
             "rainflow counting, damage on the S-N curve (the run's output, REEF3D_CORAL/<name>.dat)"
         )
         self.fatigue_button.clicked.connect(lambda: self.fatigue())
+        self.parts_button = QPushButton("Edit as parts")
+        self.parts_button.setToolTip(
+            "The template's coral.txt as its parts, to change anything in it item by item "
+            "(one way: the template's form is gone afterwards; undo goes back)"
+        )
+        self.parts_button.clicked.connect(self.as_parts)
         self.remove_button = QPushButton("Remove")
         self.remove_button.setToolTip("No CORAL model: coral.txt removed, Z 40 off")
         self.remove_button.clicked.connect(self.remove)
@@ -239,6 +251,7 @@ class CoralTab(QWidget):
             self.import_button,
             self.check_button,
             self.fatigue_button,
+            self.parts_button,
             self.remove_button,
         ):
             row.addWidget(button)
@@ -347,6 +360,14 @@ class CoralTab(QWidget):
         self.findings = QLabel()
         self.findings.setWordWrap(True)
 
+        # any coral.txt, part by part
+        self.parts_editor = PartsEditor()
+        self.parts_editor.setObjectName("coral_parts")
+        self.parts_editor.changed.connect(self._commit_parts)
+        self.parts_editor.refused.connect(lambda text: self.message.emit(text, True))
+        self.parts_editor.chosen.connect(self._highlight_part)
+        self._choose: int | None = None
+
         # the other kinds' forms, made when first shown
         self.kind_forms: dict[str, SpecForm] = {}
         self.kind_holder = QWidget()
@@ -359,6 +380,7 @@ class CoralTab(QWidget):
         column.addWidget(self.findings)
         column.addWidget(self.boxes["result"])
         column.addWidget(self.kind_holder)
+        column.addWidget(self.parts_editor)
         for name in ("place", "pile", "tower", "rna", "rotor", "steel", "loads", "run"):
             column.addWidget(self.boxes[name])
         column.addStretch(1)
@@ -411,7 +433,7 @@ class CoralTab(QWidget):
             except ValueError:
                 text = None
         try:
-            model = load(text) if text is not None else None
+            model = read(text) if text is not None else None
         except (ValueError, KeyError, TypeError):
             model = None
         if model != self.model:
@@ -423,6 +445,8 @@ class CoralTab(QWidget):
         self.check_button.setEnabled(model is not None)
         self.remove_button.setEnabled(text is not None)
         self.fatigue_button.setVisible(model is not None and model.kind == "jacket")
+        self.parts_button.setVisible(model is not None and model.kind != "parts")
+        self.parts_editor.setVisible(model is not None and model.kind == "parts")
         if model is None or model.kind != "jacket":
             self._fatigue = None
         if not has_case:
@@ -434,12 +458,14 @@ class CoralTab(QWidget):
                 "boats moored in their berths."
             )
         elif model is None:
-            count = sum(
-                1 for line in text.splitlines() if line.strip() and not line.startswith("#")
-            )
+            self.note.setText("coral.txt could not be read.")
+        elif model.kind == "parts":
+            count = sum(1 for item in model.items() if item.words)
             self.note.setText(
-                f"coral.txt was not written by the builder ({count} lines); it is drawn in the 3D "
-                "view. New or Import replaces it (undo puts it back)."
+                f"coral.txt part by part ({count} items"
+                + (f", {model.source}" if model.source else "")
+                + "): choose one to change it, or Add. Each change writes it at once (undo goes "
+                "back); New or Import replaces it."
             )
         else:
             self.note.setText(
@@ -447,6 +473,7 @@ class CoralTab(QWidget):
                 + (f", from {model.source}" if model.source else "")
                 + ". Each change writes it at once (undo goes back)."
             )
+        parts = isinstance(model, Parts)
         monopile = isinstance(model, mp.Monopile)
         for name, box in self.boxes.items():
             box.setVisible(model is not None and (monopile or name == "result"))
@@ -455,6 +482,12 @@ class CoralTab(QWidget):
             form.setVisible(model is not None and model.kind == kind)
         if monopile:
             self._fill(model)
+        elif parts:
+            for form in self.kind_forms.values():
+                form.setVisible(False)
+            self.parts_editor.fill(model, self._choose)
+            self._choose = None
+            self._show_result(model)
         elif model is not None:
             form = self._kind_form(model.kind)
             form.setVisible(True)
@@ -565,10 +598,20 @@ class CoralTab(QWidget):
 
         problems = model.check()
         colours = {"error": ERROR, "warning": WARNING, "note": "palette(mid)"}
+        shown = problems
+        if isinstance(model, Parts):  # the parts' own problems are in the tree too
+            shown = [f for f in problems if f.level != "note"]
+            notes = len(problems) - len(shown)
+            shown = shown[:8] + (
+                [type(problems[0])("note", "", f"{notes} lines the catalog does not know")]
+                if notes
+                else []
+            )
+            problems = shown
         self.findings.setText(
             "<br>".join(
                 f"<span style='color:{colours[f.level]}'>{f.level}: {f.message}</span>"
-                for f in problems
+                for f in shown
             )
         )
         self.findings.setVisible(bool(problems))
@@ -819,6 +862,26 @@ class CoralTab(QWidget):
                 + (f", the worst {worst[0].joint} ({worst[0].side})" if worst else ""),
                 False,
             )
+
+    def _commit_parts(self, parts, done: str, choose: int) -> None:
+        self._choose = choose
+        if not self._commit(parts, done):
+            self._choose = None
+        self._highlight_part(choose)
+
+    def _highlight_part(self, index: int) -> None:
+        """The part chosen lights up in the 3D view."""
+        from lagoonviz.core.data.setup import CORAL_PART
+
+        if self.case_id:
+            code = CORAL_PART if index is not None and index >= 0 else ""
+            self.session.data.set_highlight(self.case_id, "coral.txt", code, max(index or 0, 0))
+
+    def as_parts(self) -> None:
+        """The template's model as parts (one way; undo goes back)."""
+        if self.model is None or self.model.kind == "parts":
+            return
+        self._commit(Parts.from_model(self.model), "coral.txt: part by part")
 
     def remove(self) -> None:
         if self.case_id:

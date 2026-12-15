@@ -59,6 +59,8 @@ Commands = ControlFile
 GEO = "geo.dat"
 #: REEF3D::CORAL's model (Z 40 1)
 CORAL = "coral.txt"
+#: the code of a part of coral.txt in the set-up's marks (its occurrence: the item)
+CORAL_PART = "part"
 #: geo.dat points drawn at most (a random sample of larger sets)
 GEO_POINTS = 200_000
 
@@ -1585,12 +1587,27 @@ def _coral_marks(setup: CaseSetup) -> list[Mark]:
     path = setup.path / CORAL
     if not path.is_file():
         return []
-    from lagoonviz.core.coral.drawing import draw
+    from lagoonviz.core.coral import load
+    from lagoonviz.core.coral.drawing import draw, draw_parts
 
     try:
-        segments, label_at = draw(
-            path.read_text(encoding="utf-8", errors="replace"), setup.water_level
-        )
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if load(text) is None:  # any coral.txt: a mark per part (the parts editor's selection)
+            by_item, label_at = draw_parts(text, setup.water_level)
+            return [
+                Mark(
+                    "structures",
+                    "CORAL structure (coral.txt)",
+                    COLORS["coral"],
+                    segments=segments,
+                    labels=[("CORAL", label_at)] if k == 0 else [],
+                    code=CORAL_PART,
+                    occurrence=index,
+                    file=CORAL,
+                )
+                for k, (index, segments) in enumerate(by_item.items())
+            ]
+        segments, label_at = draw(text, setup.water_level)
     except (OSError, ValueError, KeyError, TypeError) as error:
         setup.notes.append(f"not drawn: coral.txt ({error})")
         return []

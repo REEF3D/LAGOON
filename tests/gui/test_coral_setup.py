@@ -95,11 +95,75 @@ def test_a_turbine_from_openfast_and_the_check(tab, tmp_path, monkeypatch):
     assert "CORAL" in tab.result.text() and "0.28 Hz (3.57 s) x" in tab.result.text()
 
 
-def test_a_coral_txt_of_another_kind_is_said(tab, tmp_path):
-    (tmp_path / "flume" / "coral.txt").write_text("rho 1025\nbody b mass 1 cog 0 0 0\n")
+def _choose(editor, keyword, name=""):
+    """Choose a part in the parts editor's tree."""
+    from PySide6.QtCore import Qt as _Qt
+
+    tree = editor.tree
+    for g in range(tree.topLevelItemCount()):
+        group = tree.topLevelItem(g)
+        for c in range(group.childCount()):
+            node = group.child(c)
+            index = node.data(0, _Qt.UserRole)
+            item = editor.parts.items()[index]
+            if item.keyword == keyword and (not name or item.name == name):
+                tree.setCurrentItem(node)
+                return index
+    raise AssertionError(f"no {keyword} {name}")
+
+
+def test_a_hand_written_coral_txt_is_edited_part_by_part(tab, tmp_path):
+    path = tmp_path / "flume" / "coral.txt"
+    path.write_text(
+        "# mine\nrho 1025\nbody b mass 1 cog 0 0 0   # the float\n"
+        "spring s a ground 0 0 -5 b b 0 0 0 k 100\ntime dt 0.01 end 10\n"
+    )
     tab.refresh()
-    assert "not written by the builder" in tab.note.text() and tab.remove_button.isEnabled()
-    assert not tab.check_button.isEnabled()
+    editor, session = tab.parts_editor, tab.session
+    assert "part by part (4 items)" in tab.note.text() and editor.isVisible()
+    assert tab.check_button.isEnabled() and not tab.parts_button.isVisible()
+    _choose(editor, "body", "b")
+    assert editor._editors["mass"].text() == "1"
+    assert session.data.highlight == (tab.case_id, "coral.txt", "part", 2)
+    _type(editor._editors["mass"], "250")
+    text = path.read_text()
+    assert "body b mass 250 cog 0 0 0  # the float" in text and text.startswith("# mine\nrho 1025")
+    assert editor.current == 2 and editor._editors["mass"].text() == "250"
+    _type(editor._editors["name"], "float")
+    assert "b float 0 0 0 k 100" in path.read_text()
+    session.undo()
+    assert "b b 0 0 0 k 100" in path.read_text()
+    session.redo()
+    editor.add("joint")
+    assert "joint joint1 fixed ground float point 0 0 0" in path.read_text()
+    assert editor.parts.items()[editor.current].keyword == "joint"
+    box = editor._editors["@2"]
+    box.setCurrentText("prismatic")
+    assert "joint joint1 prismatic ground float" in path.read_text()
+    _type(editor._editors["axis"], "0 0 1")
+    assert "point 0 0 0 axis 0 0 1" in path.read_text()
+    _choose(editor, "spring")
+    _type(editor._editors["k"], "")  # a required option removed: said in the tree
+    assert "k 100" not in path.read_text() and "'k' missing" in editor.problems.text()
+    editor.remove()
+    assert "spring" not in path.read_text()
+
+
+def test_a_template_is_edited_as_parts_and_a_parts_model_is_new(tab, tmp_path):
+    session = tab.session
+    tab.new_model("wec")
+    assert tab.parts_button.isVisible()
+    tab.as_parts()
+    model = session.coral_model()
+    assert model.kind == "parts" and "lagoon-coral-builder" not in model.text()
+    assert tab.parts_editor.isVisible() and "of LAGOON's CORAL builder" in model.text()
+    session.undo()
+    assert session.coral_model().kind == "wec"
+    tab.new_model("parts")
+    model = session.coral_model()
+    assert model.kind == "parts" and model.uses_reef3d()
+    assert "fluid_coupling origin 200 0.5 40" in model.text()  # the middle of the domain
+    assert session.input_file("ctrl.txt", tab.case_id).int("Z 40") == 1
 
 
 @pytest.mark.parametrize("kind", ["floating", "jacket", "wec", "boats"])

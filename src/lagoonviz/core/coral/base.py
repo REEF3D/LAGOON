@@ -147,6 +147,11 @@ class Model:
         .hst)."""
         return [name]
 
+    def uses_reef3d(self) -> bool:
+        """Whether the model takes REEF3D's fluid (Z 40 1 in ctrl.txt)."""
+        waves = getattr(self, "waves", None)
+        return waves is not None and waves.kind == "reef3d"
+
     def fit_depth(self, depth: float) -> list[str]:
         """Take the case's water depth; what changed with it, for the user."""
         self.water_depth = depth
