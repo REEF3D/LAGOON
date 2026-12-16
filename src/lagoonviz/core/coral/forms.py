@@ -288,6 +288,18 @@ def _efthymiou(m) -> bool:
     return m.fatigue.scf == "efthymiou"
 
 
+def _frame_note(m) -> str:
+    """What a jacket given member by member is."""
+    grown = sum(1 for x in m.frame if x.growth > 0)
+    filled = sum(1 for x in m.frame if x.filled)
+    ends = sum(1 for _ in m.sensors())
+    return (
+        f"{len(m.frame)} members as imported"
+        + (f" ({grown} with marine growth, {filled} filled with water)" if grown or filled else "")
+        + f"; {ends} brace ends on a chord get the joints' sensors"
+    )
+
+
 JACKET = [
     _place(),
     Group(
@@ -318,6 +330,22 @@ JACKET = [
             Field("Cd", "loads.Cd"),
             Field("Ca", "loads.Ca"),
         ],
+        visible=lambda m: not m.frame,
+    ),
+    Group(
+        "Jacket",
+        [
+            Note(_frame_note),
+            Field("Elements per member", "frame_n", tip="SubDyn's NDiv"),
+            Field(
+                "Superelement modes",
+                "superelement",
+                tip="0: frame members; 10 modes do for the joints' fatigue (CORAL patch 0173)",
+            ),
+            Field("Cd", "loads.Cd", tip="For members without their own (HydroDyn's are kept)"),
+            Field("Ca", "loads.Ca", tip="For members without their own (HydroDyn's are kept)"),
+        ],
+        visible=lambda m: bool(m.frame),
     ),
     Group(
         "Fatigue of the joints",

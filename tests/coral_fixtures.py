@@ -77,3 +77,73 @@ def fake_coral(folder):
     )
     fake.chmod(0o755)
     return fake
+
+
+def openfast_jacket_files(folder):
+    """The small turbine of :func:`openfast_files` on a four-legged jacket: legs from
+    the seabed (z = -30 m, clamped) over a node at -10 m to the transition piece
+    (10 m), crossing diagonals in the lower bay of every face ending at the legs'
+    middle nodes; HydroDyn with marine growth from -20 to -5 m and the lower legs
+    filled."""
+    fst = openfast_files(folder)
+    fst.write_text(
+        fst.read_text().replace('"unused"    HydroFile', '"t_HydroDyn.dat"    HydroFile')
+        + "50   WtrDpth   - depth\n"
+    )
+    ed = folder / "t_ElastoDyn.dat"
+    ed.write_text(
+        ed.read_text().replace("10.0   TowerBsHt", "12.0   TowerBsHt")
+        + "500000   PtfmMass   - TP\n11.0   PtfmCMzt   - TP z\n"
+        "4e6   PtfmRIner   - roll\n4e6   PtfmPIner   - pitch\n7e6   PtfmYIner   - yaw\n"
+    )
+    corner = [(6, 6), (-6, 6), (-6, -6), (6, -6)]
+    joints = []
+    for k, (x, y) in enumerate(corner):
+        joints += [(1 + k, x, y, -30.0), (5 + k, x, y, 10.0), (9 + k, x, y, -10.0)]
+    members = []
+    for k in range(4):
+        members += [(1 + k, 1 + k, 9 + k, 1), (5 + k, 9 + k, 5 + k, 1)]
+        j = (k + 1) % 4
+        members += [(9 + 2 * k, 1 + k, 9 + j, 2), (10 + 2 * k, 9 + k, 1 + j, 2)]
+    jl = "".join(f"{i} {x} {y} {z} 1 0 0 0 0\n" for i, x, y, z in sorted(joints))
+    ml = "".join(f"{i} {a} {b} {p} {p} 1c 0\n" for i, a, b, p in members)
+    (folder / "t_SubDyn.dat").write_text(
+        "----------- SubDyn\n2   NDiv   - elements\n6   Nmodes   - modes\n1   JDampings   - %\n"
+        "---- STRUCTURE JOINTS\n12   NJoints   - joints\n"
+        "JointID X Y Z Type DX DY DZ Stiff\n(-) (m) (m) (m) (-) (-) (-) (-) (Nm/rad)\n"
+        + jl
+        + "---- BASE REACTION JOINTS\n4   NReact   - reactions\n"
+        "RJointID RctTDXss RctTDYss RctTDZss RctRDXss RctRDYss RctRDZss SSIfile\n"
+        "(-) (flag) (flag) (flag) (flag) (flag) (flag) (string)\n"
+        + "".join(f'{k} 1 1 1 1 1 1 ""\n' for k in range(1, 5))
+        + "---- INTERFACE JOINTS\n4   NInterf   - interface\n"
+        "IJointID TPID ItfTDXss ItfTDYss ItfTDZss ItfRDXss ItfRDYss ItfRDZss\n"
+        "(-) (-) (flag) (flag) (flag) (flag) (flag) (flag)\n"
+        + "".join(f"{k} 1 1 1 1 1 1 1\n" for k in range(5, 9))
+        + "---- MEMBERS\n16   NMembers   - members\nID J1 J2 P1 P2 Type Spin\n"
+        "(-) (-) (-) (-) (-) (-) (deg)\n"
+        + ml
+        + "------------------ CIRCULAR BEAM CROSS-SECTION PROPERTIES ----\n"
+        "2   NPropSets   - sections\nID E G rho D t\n(-) (N/m2) (N/m2) (kg/m3) (m) (m)\n"
+        "1 2.1e11 8.1e10 7850 1.2 0.05\n2 2.1e11 8.1e10 7850 0.8 0.02\n"
+        "---- JOINT ADDITIONAL CONCENTRATED MASSES\n1   NCmass   - masses\n"
+        "ID M JXX JYY JZZ JXY JXZ JYZ X Y Z\n(-) (kg) (-) (-) (-) (-) (-) (-) (m) (m) (m)\n"
+        "5 10000 0 0 0 0 0 0 0 0 0\n"
+    )
+    (folder / "t_HydroDyn.dat").write_text(
+        "------- HydroDyn\n---- MEMBER JOINTS\n12   NJoints   - joints\n"
+        "JointID X Y Z AxID Ovrlp\n(-) (m) (m) (m) (-) (-)\n"
+        + "".join(f"{i} {x} {y} {z} 1 0\n" for i, x, y, z in sorted(joints))
+        + "-------- SIMPLE CYLINDRICAL-MEMBER HYDRODYNAMIC COEFFICIENTS (model 1) ----\n"
+        "SimplCd SimplCdMG SimplCa SimplCaMG\n(-) (-) (-) (-)\n0.8 1.0 1.0 0.9\n"
+        "---- MEMBERS\n16   NMembers   - members\n"
+        "MemberID MJointID1 MJointID2 MPropSetID1 MPropSetID2 MSecGeom Spin MDivSize MCoefMod\n"
+        "(-) (-) (-) (-) (-) (-) (deg) (m) (-)\n"
+        + "".join(f"{i} {a} {b} {p} {p} 1 0 1.0 1\n" for i, a, b, p in members)
+        + "---- FILLED MEMBERS\n1   NFillGroups   - groups\n"
+        "FillNumM FillMList FillFSLoc FillDens\n(-) (-) (m) (kg/m^3)\n"
+        "4 1 2 3 4 0.0 DEFAULT\n"
+        "---- MARINE GROWTH\n2   NMGDepths   - depths\nMGDpth MGThck MGDens\n(m) (m) (kg/m^3)\n"
+        "-20.0 0.05 1100\n-5.0 0.05 1100\n"
+    )
+    return fst

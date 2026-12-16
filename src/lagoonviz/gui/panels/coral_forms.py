@@ -106,6 +106,16 @@ class SpecForm(QWidget):
         """The table widget of a path (tests)."""
         return next(w for i, w in self._widgets if isinstance(i, Table) and i.path == path)
 
+    def text_of_notes(self) -> str:
+        """The notes' texts of the visible groups (tests)."""
+        out = []
+        for box, group in self._boxes:
+            if box.isVisible():
+                out += [
+                    w.text() for i, w in self._widgets if isinstance(i, Note) and i in group.items
+                ]
+        return "\n".join(out)
+
     def field(self, path: str) -> QWidget:
         return next(w for i, w in self._widgets if getattr(i, "path", None) == path)
 

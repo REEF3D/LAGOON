@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### CORAL: a jacket from OpenFAST, member by member
+
+- *Import* of an OpenFAST `.fst` whose SubDyn structure is a jacket (several
+  reaction joints) makes a *Wind turbine on a jacket* given member by member
+  (`Jacket.frame`, `jacket.Member`): SubDyn's circular members, NDiv and
+  Craig-Bampton modes, clamped reaction joints, interface joints on the
+  transition piece (ElastoDyn's platform), HydroDyn's simple coefficients, marine
+  growth and filled members (`importers._subdyn_jacket`).
+- The joints' fatigue of such a jacket: a sensor at every brace end on a chord,
+  each joint with its own tubes, angle and chord length (`Jacket.joints`,
+  `jacket_fatigue`); the long-term fatigue takes it as any jacket.
+- ElastoDyn's blade file read by its columns' names (OpenFAST 3.5 on has no
+  PitchAxis column: the blades' mass was taken from the flapwise stiffness); the
+  water depth from the `.fst` (OpenFAST 4's WtrDpth).
+
 ### CORAL: long-term fatigue from a scatter diagram
 
 - A turbine's scatter diagram of sea states (`coral_scatter.csv`, the

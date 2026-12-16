@@ -249,6 +249,21 @@ lines for a reference turbine).
   its windIO file (the tower's and the pile's diameters and walls; windIO has no
   nacelle mass, so the RNA stays). The pile is extended down to the case's seabed
   when it ends above it.
+- **A jacket from OpenFAST.** When SubDyn's structure has several reaction joints
+  (or members out of one line), Import makes a *Wind turbine on a jacket* given
+  member by member: each circular SubDyn member between its joints with NDiv
+  elements (Timoshenko tubes), clamped at the reaction joints, the interface joints
+  on the transition piece (ElastoDyn's platform mass and inertia, SubDyn's masses
+  there), SubDyn's Craig-Bampton modes as CORAL's superelement. From HydroDyn: the
+  simple Cd and Ca (with and without marine growth), the marine growth (the
+  members are cut where it starts and ends; its thickness widens the Morison
+  diameter, its mass goes into the section) and the water in filled members (its
+  mass, below the fill's surface). The members stay as imported when the case's
+  seabed differs (a warning). The joints' sensors go to every brace end on a chord:
+  a node where a thicker member goes straight through; Efthymiou's SCFs then use
+  each joint's own tubes, its angle and the chord's length between the next nodes
+  where other members meet it. CORAL's validation 59 checks this jacket against
+  SubDyn, ANSYS and OpenFAST.
 - **The rotor.** From OpenFAST the RNA comes as its parts: the nacelle with the yaw
   bearing, the hub, the blades (their mass from ElastoDyn's blade file), and the
   rotor's aerodynamics (AeroDyn's blade file and polars, the tower's diameters) and
@@ -281,7 +296,7 @@ lines for a reference turbine).
 | Kind | What the form holds | From files |
 | --- | --- | --- |
 | Floating wind turbine | the platform (mass, centre of mass, inertia; its hydrodynamics from WAMIT's files, CORAL's database or CORAL's panel solver; displaced volume, quadratic drag and linear damping per mode); the mooring lines (quasi-static or dynamic; one line type; each line from its anchor to its fairlead with its length); the tower, RNA and rotor as for the monopile (the controller with the floating compensation) | OpenFAST's `.fst` without SubDyn: ElastoDyn's platform, HydroDyn's PotFile, PtfmVol0, AddBQuad and AddBLin, MoorDyn's lines (the IEA 15 MW on the VolturnUS-S) |
-| Wind turbine on a jacket | legs (three or more) from their footprint to their top, the bays' levels, X braces, tubes of legs and braces, the transition piece, Morison's Cd and Ca; the jacket as frame members or one superelement | — |
+| Wind turbine on a jacket | legs (three or more) from their footprint to their top, the bays' levels, X braces, tubes of legs and braces, the transition piece, Morison's Cd and Ca; the jacket as frame members or one superelement; or any jacket member by member, imported | OpenFAST's `.fst` with a SubDyn jacket (several reaction joints): SubDyn's members, NDiv and Craig-Bampton modes, ElastoDyn's platform as the transition piece, HydroDyn's coefficients, marine growth and filled members (the NREL 5 MW on the OC4 jacket) |
 | Wave energy converter | a point absorber: the float (diameter, draft, mass from its displacement and the tether's pretension), its hydrodynamics from CORAL's panel solver (the float itself) or a database, heave only or free, the PTO (damper and spring, or tuned passive or reactive to a period, a force limit), the tether | — |
 | Moored boats | hull types (each one's database from the panel solver, size, mass, inertia, roll damping), the boats in their berths (x, y, heading), the ropes from the boat to a pile or a floating pontoon cleat; EA, slack, damping, breaking load | the Schilksee tables `berths.csv` and `hulls.csv` with the hulls' databases |
 

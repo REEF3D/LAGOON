@@ -274,11 +274,19 @@ def jacket_fatigue(
     keep = t >= start
     seconds = float(t[keep][-1] - t[keep][0]) if keep.sum() > 1 else 0.0
     result = JacketFatigue(seconds=seconds)
-    A, W = tube_properties(model.brace_D, model.brace_t)
     given = f.scf == "given"
-    joints = {} if given else model.joints()
+    # (a jacket given member by member: the tubes of each joint its own)
+    joints = model.joints() if (not given or getattr(model, "frame", None)) else {}
     outside_all = set()
     for sensor, (member, end), axes, plane in model.sensors():
+        dims = joints.get(sensor, {}).get("dims")
+        _D, T_chord, d_brace, t_brace = dims or (
+            model.leg_D,
+            model.leg_t,
+            model.brace_D,
+            model.brace_t,
+        )
+        A, W = tube_properties(d_brace, t_brace)
         cols = [f"{sensor}_{c}" for c in ("N", "My", "Mz")]
         if not all(c in columns for c in cols):
             result.notes.append(f"{sensor}: not in the output")
@@ -299,8 +307,8 @@ def jacket_fatigue(
         mop = My * float(np.dot(ey, across)) + Mz * float(np.dot(ez, across))
         sx, smip, smop = N / A, mip / W, mop / W
         for side, scf, t_wall in (
-            ("chord", chord_scf, model.leg_t),
-            ("brace", brace_scf, model.brace_t),
+            ("chord", chord_scf, T_chord),
+            ("brace", brace_scf, t_brace),
         ):
             for k, sigma in enumerate(hot_spots(sx, smip, smop, scf)):
                 r, _m, n = rainflow(sigma)
@@ -334,7 +342,7 @@ def _efthymiou_scfs(ef, model, sensor, joint, joints, columns, keep, N):
     T/Y joint."""
     f = model.fatigue
     here = joints[sensor]
-    D, T, d, t = model.leg_D, model.leg_t, model.brace_D, model.brace_t
+    D, T, d, t = here.get("dims") or (model.leg_D, model.leg_t, model.brace_D, model.brace_t)
     neighbours = [o for o in here["neighbours"] if f"{o}_N" in columns]
     gaps = dict(zip(here["neighbours"], here["gaps"], strict=False))
     zeta_g = gaps[neighbours[0]] if neighbours else 0.0

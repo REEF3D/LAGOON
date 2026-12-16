@@ -9,6 +9,13 @@
   reaction joint), the water depth from SeaState or HydroDyn, the RNA lumped into
   one rigid body from ElastoDyn: nacelle, yaw bearing, hub and blades (their mass
   per length from the blade file) with their centres of mass and inertias.
+  On a jacket (SubDyn with more than one reaction joint, or members not in one
+  line) a :class:`~.jacket.Jacket` given member by member: SubDyn's circular
+  members between its joints (NDiv elements each, its Craig-Bampton modes as
+  CORAL's superelement), clamped at the reaction joints, the interface joints on
+  the transition piece (ElastoDyn's platform mass and inertia, SubDyn's
+  concentrated masses there); HydroDyn's simple coefficients, marine growth and
+  filled members (the members cut where the growth starts and ends).
 - :func:`from_windio`: a windIO turbine (the IEA Wind reference turbines'
   ``.yaml``): the tower's and the pile's diameters and wall thicknesses along their
   axis, the steel, the outfitting factor and the transition piece's mass. windIO
@@ -28,6 +35,7 @@ from pathlib import Path
 import numpy as np
 
 from lagoonviz.core.coral.floating import WAMIT_EXTENSIONS, Floating, Line, LineType
+from lagoonviz.core.coral.jacket import Jacket, Member
 from lagoonviz.core.coral.monopile import Monopile, Rotor, Station, Steel
 
 
@@ -145,6 +153,177 @@ def _subdyn(path: Path) -> tuple[list[Station], Steel, float, float]:
     return stations, Steel(E, G, rho), tp, min(joints.values())
 
 
+def _circular(lines: list[str]) -> dict[int, list[float]]:
+    props = {}
+    start = next((i for i, line in enumerate(lines) if "CIRCULAR BEAM" in line.upper()), None)
+    if start is not None:
+        n = int(float(lines[start + 1].split()[0]))
+        for k in range(n):
+            r = lines[start + 4 + k].split()
+            props[int(r[0])] = [float(x) for x in r[1:6]]  # E, G, rho, D, t
+    return props
+
+
+def _is_jacket(path: Path) -> bool:
+    """SubDyn's structure is more than one pile: several reaction joints, or
+    members out of one vertical line."""
+    lines = _lines(path)
+    if len(_counted(lines, "NReact")) > 1:
+        return True
+    xy = {(round(float(r[1]), 3), round(float(r[2]), 3)) for r in _counted(lines, "NJoints") if r}
+    return len(xy) > 1
+
+
+def _hydrodyn_members(path: Path | None):
+    """HydroDyn's simple coefficients (Cd, CdMG, Ca, CaMG), marine growth (z,
+    thickness, density, rising z), the filled members (as pairs of their joints'
+    points) and the fill's density and free surface, and notes."""
+    coef, growth, filled, fill_rho, fill_z, notes = (1.0, 1.0, 1.0, 1.0), [], set(), 1025.0, 0.0, []
+    if path is None:
+        return (
+            coef,
+            growth,
+            filled,
+            fill_rho,
+            fill_z,
+            ["no HydroDyn file: Cd 1, Ca 1, no marine growth"],
+        )
+    lines = _lines(path)
+    k = next(
+        (i for i, line in enumerate(lines) if "SIMPLE CYLINDRICAL-MEMBER" in line.upper()), None
+    )
+    if k is not None:
+        c = [float(x) for x in lines[k + 3].split()[:4]]
+        coef = (c[0], c[1], c[2], c[3])
+    joints = {
+        int(r[0]): (float(r[1]), float(r[2]), float(r[3])) for r in _counted(lines, "NJoints") if r
+    }
+    members = {int(r[0]): (int(r[1]), int(r[2]), r) for r in _counted(lines, "NMembers") if r}
+    if any(len(r) > 8 and r[8] != "1" for _a, _b, r in members.values()):
+        notes.append("HydroDyn's depth- or member-based coefficients: the simple ones are taken")
+    growth = sorted(
+        (float(r[0]), float(r[1]), float(r[2])) for r in _counted(lines, "NMGDepths") if r
+    )
+    for r in _counted(lines, "NFillGroups"):
+        n = int(r[0])
+        for mid in r[1 : 1 + n]:
+            if int(mid) in members:
+                a, b, _r = members[int(mid)]
+                filled.add(frozenset((_point(joints[a]), _point(joints[b]))))
+        fill_z = float(r[1 + n])
+        fill_rho = 1025.0 if r[2 + n].strip('"').upper() == "DEFAULT" else float(r[2 + n])
+    return coef, growth, filled, fill_rho, fill_z, notes
+
+
+def _point(p) -> tuple:
+    return tuple(round(float(c), 3) for c in p)
+
+
+def _growth_at(growth: list[tuple[float, float, float]], z: float) -> tuple[float, float]:
+    """HydroDyn's marine growth at z: linear between its depths, none outside."""
+    if len(growth) < 2 or z < growth[0][0] or z > growth[-1][0]:
+        return 0.0, 0.0
+    zs = [g[0] for g in growth]
+    return (
+        float(np.interp(z, zs, [g[1] for g in growth])),
+        float(np.interp(z, zs, [g[2] for g in growth])),
+    )
+
+
+def _subdyn_jacket(path: Path, hydro: Path | None) -> tuple[list[Member], dict, list[str]]:
+    """SubDyn's jacket as members (module doc): the members, the settings (NDiv,
+    modes, the concentrated masses on the interface joints) and notes."""
+    lines = _lines(path)
+    joints = {
+        int(r[0]): (float(r[1]), float(r[2]), float(r[3])) for r in _counted(lines, "NJoints") if r
+    }
+    members = _counted(lines, "NMembers")
+    props = _circular(lines)
+    if not joints or not members or not props:
+        raise ImportError_(f"{path.name}: no joints, members or circular sections")
+    react = {int(r[0]): r for r in _counted(lines, "NReact") if r}
+    interf = {int(r[0]) for r in _counted(lines, "NInterf") if r}
+    keys = _keys(lines)
+    notes = []
+    if any(len(r) > 7 and r[7].strip('"') for r in react.values()):
+        notes.append("SubDyn's soil-structure files: the reaction joints are clamped")
+    if any("0" in r[1:7] for r in react.values()):
+        notes.append("reaction joints with free DOFs in SubDyn: clamped here")
+    coef, growth, filled, fill_rho, fill_z, hnotes = _hydrodyn_members(hydro)
+    notes += hnotes
+    out: list[Member] = []
+    skipped = []
+    levels = [g[0] for g in growth]
+    for r in members:
+        mid, j1, j2, p1, p2, mtype = int(r[0]), int(r[1]), int(r[2]), int(r[3]), int(r[4]), r[5]
+        if mtype.lower() not in ("1", "1c") or p1 not in props:
+            skipped.append(f"{mid} ({mtype})")
+            continue
+        E, G, rho, D, t = props[p1]
+        if p2 != p1:
+            notes.append(f"member {mid}: tapered in SubDyn, the first section taken")
+        a, b = np.asarray(joints[j1]), np.asarray(joints[j2])
+        is_filled = frozenset((_point(a), _point(b))) in filled
+        cuts = {0.0, 1.0}
+        for z in levels + ([fill_z] if is_filled else []):
+            if (a[2] - z) * (b[2] - z) < 0:
+                cuts.add((z - a[2]) / (b[2] - a[2]))
+        cuts = sorted(cuts)
+        for k in range(len(cuts) - 1):
+            pa, pb = a + cuts[k] * (b - a), a + cuts[k + 1] * (b - a)
+            zc = 0.5 * (pa[2] + pb[2])
+            tg, rg = _growth_at(growth, zc)
+            m = Member(
+                f"m{mid}" if len(cuts) == 2 else f"m{mid}_{k + 1}",
+                [float(c) for c in pa],
+                [float(c) for c in pb],
+                D,
+                t,
+                E,
+                G,
+                rho,
+                growth=float(tg),
+                growth_rho=rg or 1100.0,
+                filled=bool(is_filled and zc < fill_z),
+                Cd=coef[1] if tg > 0 else coef[0],
+                Ca=coef[3] if tg > 0 else coef[2],
+            )
+            if k == 0:
+                m.end1 = "ground" if j1 in react else ("tp" if j1 in interf else "")
+            if k == len(cuts) - 2:
+                m.end2 = "ground" if j2 in react else ("tp" if j2 in interf else "")
+            out.append(m)
+    if skipped:
+        notes.append(
+            "members left out (CORAL's import takes circular beams): " + ", ".join(skipped)
+        )
+    cmass = 0.0
+    for r in _counted(lines, "NCmass"):
+        if r and int(r[0]) in interf:
+            cmass += float(r[1])
+        elif r:
+            notes.append(f"SubDyn's concentrated mass at joint {r[0]} left out (not on the TP)")
+    settings = {
+        "ndiv": int(_num(keys, "NDiv", 1.0)),
+        "modes": int(_num(keys, "Nmodes", 0.0)),
+        "zeta": _num(keys, "JDampings", 1.0) if "JDampings" in keys else 1.0,
+        "cmass": cmass,
+        "fill_rho": fill_rho,
+        "steel": props[min(props)][:3],
+    }
+    grown = sum(1 for m in out if m.growth > 0)
+    notes.append(
+        f"jacket from {path.name}: {len(out)} members ({len(members)} in SubDyn"
+        + (f", cut where the marine growth starts and ends: {grown} with growth" if grown else "")
+        + f"), {settings['ndiv']} elements each, clamped at {len(react)} reaction joints, "
+        f"{len(interf)} interface joints on the transition piece; Morison Cd {coef[0]:g}, "
+        f"Ca {coef[2]:g}"
+        + (f" (with growth {coef[1]:g}, {coef[3]:g})" if grown else "")
+        + (f"; {sum(m.filled for m in out)} members filled with water" if filled else "")
+    )
+    return out, settings, notes
+
+
 def _blade_mass(
     path: Path, hub_r: float, tip_r: float, precone: float
 ) -> tuple[float, float, float]:
@@ -155,8 +334,12 @@ def _blade_mass(
     if table.shape[0] < 2 or table.shape[1] < 4:
         raise ImportError_(f"{path.name}: no distributed blade properties")
     adjust = _num(keys, "AdjBlMs", 1.0)
+    # the columns by the header's names: files of OpenFAST 3.5 on have no PitchAxis
+    start = next(i for i, line in enumerate(lines) if "DISTRIBUTED BLADE PROPERTIES" in line)
+    header = lines[start + 1].split()
+    col = header.index("BMassDen") if "BMassDen" in header else 3
     r = hub_r + table[:, 0] * (tip_r - hub_r)
-    m = table[:, 3] * adjust
+    m = table[:, col] * adjust
     c = math.cos(math.radians(precone))
     mass = float(np.trapezoid(m, r))
     first = float(np.trapezoid(m * r, r))
@@ -199,7 +382,8 @@ def from_openfast(path: str | Path, model=None):
     e = _keys(ed_lines)
     ed_dir = ed.parent
     floating = sub is None and (moor is not None or _num(e, "PtfmMass", 0.0) > 0)
-    model = _start(Floating if floating else Monopile, model)
+    jacket = sub is not None and _is_jacket(sub)
+    model = _start(Jacket if jacket else Floating if floating else Monopile, model)
     # ---- the tower
     twr = (ed_dir / e.get("TwrFile", "")).resolve()
     if not twr.is_file():
@@ -214,6 +398,29 @@ def from_openfast(path: str | Path, model=None):
     # ---- the pile
     if floating:
         lowest = None
+    elif jacket:
+        frame, got, jnotes = _subdyn_jacket(sub, hydro)
+        model.frame, model.frame_n, model.fill_rho = frame, max(1, got["ndiv"]), got["fill_rho"]
+        model.superelement = got["modes"]
+        model.steel = steel = Steel(*got["steel"])
+        model.tp_mass = _num(e, "PtfmMass", 0.0) + got["cmass"]
+        model.tp_z = _num(e, "PtfmCMzt", model.tp_z)
+        model.tp_Ixx, model.tp_Iyy, model.tp_Izz = (
+            _num(e, k, 1.0) for k in ("PtfmRIner", "PtfmPIner", "PtfmYIner")
+        )
+        lowest = min(min(m.p1[2], m.p2[2]) for m in frame)
+        notes += jnotes
+        notes.append(
+            f"transition piece {model.tp_mass / 1000:g} t at z = {model.tp_z:g} m "
+            "(ElastoDyn's platform"
+            + (", SubDyn's masses on the interface joints" if got["cmass"] else "")
+            + "); "
+            + (
+                f"the jacket as a superelement of SubDyn's {got['modes']} Craig-Bampton modes"
+                if got["modes"] > 0
+                else "the jacket as frame members (SubDyn: Guyan only)"
+            )
+        )
     elif sub is not None:
         pile, steel, tp, lowest = _subdyn(sub)
         model.pile, model.steel, model.tp_mass = pile, steel, tp
@@ -237,7 +444,9 @@ def from_openfast(path: str | Path, model=None):
     )
     # ---- the water depth
     depth = None
-    if sea is not None:
+    if "WtrDpth" in keys and keys["WtrDpth"].lower() != "default":  # the .fst (OpenFAST 4)
+        depth = float(keys["WtrDpth"])
+    if depth is None and sea is not None:
         sk = _keys(_lines(sea))
         if "WtrDpth" in sk and sk["WtrDpth"].lower() != "default":
             depth = float(sk["WtrDpth"])
@@ -615,8 +824,8 @@ def from_windio(
 
 
 def import_turbine(path: str | Path, model=None):
-    """A model from files: a turbine from OpenFAST (.fst, .dat: on a monopile or
-    floating) or windIO (.yaml, .yml), boats from the Schilksee tables (hulls.csv,
+    """A model from files: a turbine from OpenFAST (.fst, .dat: on a monopile, a
+    jacket or floating) or windIO (.yaml, .yml), boats from the Schilksee tables (hulls.csv,
     berths.csv)."""
     from lagoonviz.core.coral.boats import from_berths
 

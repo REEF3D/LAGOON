@@ -3,7 +3,7 @@
 checked with CORAL, removed."""
 
 import pytest
-from coral_fixtures import fake_coral, openfast_files
+from coral_fixtures import fake_coral, openfast_files, openfast_jacket_files
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QToolButton
 
@@ -94,6 +94,27 @@ def test_a_turbine_from_openfast_and_the_check(tab, tmp_path, monkeypatch):
     monkeypatch.setenv("LAGOON_CORAL", str(fake_coral(tmp_path)))
     tab.check()
     assert "CORAL" in tab.result.text() and "0.28 Hz (3.57 s) x" in tab.result.text()
+
+
+def test_a_jacket_from_openfast_member_by_member(tab, tmp_path):
+    source = tmp_path / "jacket"
+    source.mkdir()
+    tab.import_turbine(str(openfast_jacket_files(source)))
+    model = tab.session.coral_model()
+    assert model.kind == "jacket" and len(model.frame) == 32
+    form = tab.kind_forms["jacket"]
+    assert form.isVisible() and not tab.boxes["pile"].isVisible()
+    shown = [box.title() for box, group in form._boxes if box.isVisible()]
+    assert shown.count("Jacket") == 1
+    assert not form.field("legs").isVisible() and "32 members as imported" in form.text_of_notes()
+    # the case's water is 40 m, the jacket stands at -30 m (its files): said, kept
+    assert "stands on z = -30 m" in tab.findings.text()
+    fields = [w for i, w in form._widgets if getattr(i, "path", None) == "frame_n"]
+    _type(fields[0], "4")
+    assert tab.session.coral_model().frame_n == 4
+    assert " n 4 section jkt_p" in tab.session.coral_text()
+    tab.session.undo()
+    assert tab.session.coral_model().frame_n == 2
 
 
 def _choose(editor, keyword, name=""):
