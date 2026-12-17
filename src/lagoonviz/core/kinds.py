@@ -200,9 +200,10 @@ def _side_line(what: str) -> dict[str, PropertySpec]:
             "Line in side views [px]",
             minimum=0.0,
             maximum=20.0,
-            tip=f"In a 2D view from the front, back or a side: the outline of {what} drawn "
-            "as a line this wide, dark blue for the water and dark brown for the bed (0: off). "
-            "A 2D case, one cell across, is seen edge on there and shows only as this line",
+            tip=f"The outline of {what} drawn as a line this wide, dark blue for the water "
+            "and dark brown for the bed (0: off): in the 2D views from the front, back or a "
+            "side, and for a 2D case (one cell across, a thin strip) in the 3D view too; "
+            "not from the top",
         ),
     }
 

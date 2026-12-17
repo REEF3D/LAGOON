@@ -188,12 +188,13 @@ over their x range, so the CFD shows there and the two do not lie on each other.
 to*. Its solids, geo.dat and porous structures keep their own extent; the case
 set-up stays as computed.
 
-Seen from the front, back or a side in the 2D view, a strip one cell wide is edge
-on and shows nothing to see. The free surface's and the bed's *Line in side views
-[px]* (0, off, by default) draw their outline there as a line of that width, dark
+A strip one cell wide is edge on in the 2D views from the front, back or a side,
+and a thin band in the 3D view. The free surface's and the bed's *Line in side
+views [px]* (0, off, by default) draw their outline as a line of that width, dark
 blue for the water and dark brown for the bed: the water level and the bed (with a
-slide layer or sediment on it) as a section. Other views and the path traced films
-leave it out. In a 3D case it is the outline of the surface's edges.
+slide layer or sediment on it) as a section. A 2D strip has the line in the 3D view
+too, a 3D surface only in the 2D side views; never from the top, nor in path traced
+films.
 
 ## Calculated fields
 

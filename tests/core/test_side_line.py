@@ -30,7 +30,8 @@ def test_a_surface_is_a_line_of_its_width_in_side_views_only(reef3d_run, kind):
     _, counts = np.unique(edges, axis=0, return_counts=True)
     assert len(line.segments) == int((counts == 1).sum())
 
-    for on, side in ((True, "top"), (False, "right")):  # not from the top, not in 3D
+    # not from the top; not in 3D for a surface that is not a strip (the fixture's)
+    for on, side in ((True, "top"), (False, "right")):
         s.set_plan_view(on, side)
         assert s.data.side_line(item, mesh, shown) is None
     s.set_plan_view(True, "front")
@@ -44,3 +45,15 @@ def test_other_items_have_no_side_line(reef3d_run):
     mesh = s.data.load(item)
     s.set_plan_view(True, "right")
     assert s.data.side_line(item, mesh, s.data.display(item, mesh)) is None
+
+
+def test_a_2d_strip_has_its_line_in_the_3d_view_too():
+    from lagoonviz.core.data.manager import _strip
+
+    x = np.linspace(0.0, 30.0, 31)
+    strip = np.array([(xi, yi, 0.4) for yi in (0.0, 0.01) for xi in x])
+    assert _strip(strip)
+    assert _strip(strip[:, [1, 0, 2]])  # across x
+    wide = np.array([(xi, yi, 0.4) for yi in (0.0, 0.5, 1.0) for xi in x])
+    assert not _strip(wide)
+    assert not _strip(np.zeros((0, 3)))
