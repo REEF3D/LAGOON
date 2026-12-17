@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### The free surface and the bed as lines in 2D side views
+
+- A 2D case (one cell across) seen from the front, back or a side in the 2D view
+  showed nothing: the strip is edge on. The free surface and the bed have a new
+  *Line in side views [px]* (0, off, by default): there the outline of the surface
+  is drawn as a line of that width (dark blue for the water, dark brown for the
+  bed), in the window, in pictures and in films (`DataManager.side_line`; not in
+  path traced films).
+
 ### CORAL: long-term fatigue from a scatter diagram
 
 - A turbine's scatter diagram of sea states (`coral_scatter.csv`, the

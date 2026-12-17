@@ -20,6 +20,7 @@ QWidget
   Bar numbers: choice 'auto' of ['auto', 'integer', '1 decimal', '2 decimals', '3 decimals', 'scientific']
   Bar ticks: number 0 in [0, 11] decimals 0
   Grid lines: choice 'off' of ['off', 'dark', 'white']
+  Line in side views [px]: number 0 in [0, 20] decimals 3
   Contour lines of: choice 'none' of ['none', 'elevation', 'depth']
   Contour lines: number 10 in [2, 100] decimals 0
   Colour bands: checkbox '' off

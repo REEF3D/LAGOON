@@ -192,6 +192,21 @@ def _without_solids() -> dict[str, PropertySpec]:
     }
 
 
+def _side_line(what: str) -> dict[str, PropertySpec]:
+    """The surface drawn as a line in the 2D views from a side (its outline)."""
+    return {
+        "side_line": PropertySpec(
+            0.0,
+            "Line in side views [px]",
+            minimum=0.0,
+            maximum=20.0,
+            tip=f"In a 2D view from the front, back or a side: the outline of {what} drawn "
+            "as a line this wide, dark blue for the water and dark brown for the bed (0: off). "
+            "A 2D case, one cell across, is seen edge on there and shows only as this line",
+        ),
+    }
+
+
 def _grid_lines(what: str) -> dict[str, PropertySpec]:
     return {
         "grid_lines": PropertySpec(
@@ -401,6 +416,7 @@ KINDS: dict[str, KindSpec] = {
             **_data_source("free surface"),
             **_colouring("eta", "reef3d"),
             **_grid_lines("of the surface"),
+            **_side_line("the free surface"),
             **_contours(),
             **_vectors(),
             **_lic(),
@@ -449,6 +465,7 @@ KINDS: dict[str, KindSpec] = {
             **_data_source("bed"),
             **_colouring("depth", "seabed"),
             **_grid_lines("of the bed"),
+            **_side_line("the bed"),
             **_contours(),
             **_vectors(),
             **_lic(),
