@@ -14,5 +14,7 @@ QWidget
   2D not under 3D: checkbox '' on
   2D y from: number 0 in [-1e+09, 1e+09] decimals 3
   2D y to: number 0 in [-1e+09, 1e+09] decimals 3
+  Clock: choice 'automatic' of ['automatic', 'own', 'shifted']
+  Time shift [s]: number 0 in [-1e+09, 1e+09] decimals 3
   Calculated fields: text ''
   label 'NHFLOW bed: 3 frames / NHFLOW free surface: 3 frames / NHFLOW volume: 3 frames' (disabled)

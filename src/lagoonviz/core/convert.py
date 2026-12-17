@@ -258,8 +258,9 @@ def chosen_datasets(
 
 
 def _frame_times(case: Case, dataset: Dataset) -> list[float]:
-    if dataset.times is not None and len(dataset.times) == len(dataset.frames):
-        return [float(t) for t in dataset.times]
+    own = dataset.own_times  # the run's own clock, not the session's
+    if own is not None and len(own) == len(dataset.frames):
+        return [float(t) for t in own]
     times = []
     for frame in dataset.frames:
         value = read_time_value(frame.pieces[0])

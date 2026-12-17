@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -115,6 +115,9 @@ class SeriesFile:
         self._data: TimeSeries | None = None
         self._mtime = 0.0
         self._lock = threading.Lock()
+        #: seconds added to the table's times (its case's clock, Case.time_offset)
+        self.time_offset = 0.0
+        self._shifted: tuple | None = None
 
     @property
     def name(self) -> str:
@@ -153,7 +156,19 @@ class SeriesFile:
         return f"{self.solver} {self.name} ({self.path.name})"
 
     def read(self) -> TimeSeries:
-        """The table, read again if the file changed (a run still writing)."""
+        """The table on its case's clock (its own times plus :attr:`time_offset`),
+        read again if the file changed (a run still writing)."""
+        table = self.read_own()
+        offset = self.time_offset
+        if not offset:
+            return table
+        with self._lock:
+            if self._shifted is None or self._shifted[0] is not table or self._shifted[1] != offset:
+                self._shifted = (table, offset, replace(table, time=table.time + offset))
+            return self._shifted[2]
+
+    def read_own(self) -> TimeSeries:
+        """The table with the run's own times."""
         with self._lock:
             try:
                 mtime = self.path.stat().st_mtime

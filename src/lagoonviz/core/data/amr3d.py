@@ -709,7 +709,7 @@ class RefinedVolume(Dataset):
         super().__init__(base.key, base.solver, base.role, frames, base.folder)
         self.run_id = base.run_id
         self.run_started = base.run_started
-        self.times = base.times
+        self.times = base.own_times
         self.earlier_run = base.earlier_run
         self.source = getattr(base, "source", None)
 

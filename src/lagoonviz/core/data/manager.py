@@ -136,6 +136,9 @@ BED_ARRAYS = frozenset({"depth", "elevation"})
 #: what a 2D case's *2D width* does: as wide as the 3D cases open beside it, its own
 #: (a strip one cell wide), or a y range given
 WIDTH_2D = ("as the 3D cases", "own", "given")
+#: a case's *Clock*: automatic (a run coupled to another on that one's clock), its
+#: own times, or shifted by *Time shift*
+CLOCKS = ("automatic", "own", "shifted")
 #: datasets a 2D case does not stretch across y: its own geometry, with its own extent
 UNWIDENED_ROLES = frozenset(
     {"solid", "topo", "forcing", "porous", "geodat", "rocks", "boats", "marina"}
@@ -748,7 +751,8 @@ class DataManager:
         if dataset.times is not None:
             return np.asarray(dataset.times, np.float64)
         dt = self.print_interval() or 1.0
-        return np.array([frame.step * dt for frame in dataset.frames], np.float64)
+        steps = np.array([frame.step * dt for frame in dataset.frames], np.float64)
+        return steps + dataset.time_offset
 
     def error(self, item_id: str) -> str | None:
         """Why the case of an item could not be opened, if it could not."""
@@ -782,9 +786,32 @@ class DataManager:
         if case_item is None or not case_item.properties.get("path"):
             return None
         try:
-            return self.open(case_item.properties["path"])
+            case = self.open(case_item.properties["path"])
         except (OSError, ValueError):
             return None
+        self._set_clock(case_item, case)
+        return case
+
+    def _set_clock(self, case_item: SceneItem, case: Case) -> None:
+        """Put a case on the session's clock (its *Clock*): automatic, a run coupled
+        to another (a CFD taking its waves from FNPF) shifted by where it starts on
+        that one's clock (I 241); own: its own times; shifted: by *Time shift*."""
+        props = case_item.properties
+        mode = str(props.get("clock", CLOCKS[0]))
+        if mode == CLOCKS[1]:
+            offset = 0.0
+        elif mode == CLOCKS[2]:
+            offset = float(props.get("time_shift", 0.0) or 0.0)
+        else:
+            offset = case.coupled_offset
+        if offset != case.time_offset:
+            case.set_time_offset(offset)
+            self._logged = None  # the timeline's times move with it
+
+    def time_offset(self, item_id: str) -> float:
+        """Seconds the times of an item's case are shifted by on the session's clock."""
+        case = self.case(item_id)
+        return case.time_offset if case is not None else 0.0
 
     def dataset(self, item_id: str) -> Dataset | None:
         """The dataset an item shows: its ``dataset`` property, else the one for its role."""
@@ -800,6 +827,7 @@ class DataManager:
             case = self.open(case_item.properties["path"])
         except (OSError, ValueError):
             return None
+        self._set_clock(case_item, case)
         if kind == "statistics":
             return self._statistics_dataset(case_item, case, properties)
         on_surface = kind == "streamlines" and properties.get("lines_in") == "free surface"
@@ -984,7 +1012,7 @@ class DataManager:
             # beds and DIVEMesh's solids and bed are shown at any time: not part of it
             if dataset is not None and dataset.role not in ("bed", *CASE_ROLES):
                 datasets.append(dataset)
-        key = tuple((d.folder, d.key, len(d)) for d in datasets)
+        key = tuple((d.folder, d.key, len(d), d.time_offset) for d in datasets)
         if self._logged is not None and self._logged[0] == key:
             return self._logged[1]
         times = None
@@ -1043,6 +1071,8 @@ class DataManager:
             # its own times (DEM, written at its own interval) on a timeline in seconds
             index = dataset.index_at_time(time)
             return 0 if index is None and dataset.role == "bed" else index
+        # without times from the run: by output number, on the case's own clock
+        time -= dataset.time_offset
         output = time / dt if dt else time
         # before this run's first output (e.g. outputs left from a run that was
         # restarted): nothing to show. One output of slack: mooring output starts at 1.
@@ -1206,7 +1236,7 @@ class DataManager:
             clip,
             tuple(fields),
             self._made_bed_level(item, dataset),
-            self.widening(item_id) or (),
+            self.widening(item_id, time) or (),
         )
 
     def calculated(self, item_id: str) -> list:
@@ -1331,9 +1361,10 @@ class DataManager:
 
         return _interface_cells(dataset.folder) * height
 
-    def widening(self, item_id: str) -> tuple[float, ...] | None:
-        """How an item of a 2D case is stretched across y (its case's *2D width*):
-        (its y range, the wider one), or None. Not the case's own geometry (solids,
+    def widening(self, item_id: str, time: float | None = None) -> tuple[float, ...] | None:
+        """How an item of a 2D case is stretched across y (its case's *2D width*) at
+        a time (default the scene's): (its y range, the wider one[, the x range left
+        out]), or None. Not the case's own geometry (solids,
         geo.dat, porous structures, rocks), which has its own extent."""
         case_item = self.case_item(item_id)
         if case_item is None:
@@ -1341,9 +1372,9 @@ class DataManager:
         dataset = self.dataset(item_id)
         if dataset is None or getattr(dataset, "role", "") in UNWIDENED_ROLES:
             return None
-        return self.case_widening(case_item.id)
+        return self.case_widening(case_item.id, time)
 
-    def case_widening(self, case_id: str) -> tuple[float, ...] | None:
+    def case_widening(self, case_id: str, time: float | None = None) -> tuple[float, ...] | None:
         """A 2D case's y range and the one it is shown across (*2D width*: as wide as
         the 3D cases open beside it, as a coupled FNPF-CFD run's CFD; or a range
         given), and with *Not under 3D cases* the x range left out (where the 3D
@@ -1374,10 +1405,37 @@ class DataManager:
             return None
         found = (float(own[0]), float(own[1]), float(target[0]), float(target[1]))
         if mode == WIDTH_2D[0] and props.get("width_2d_gap", True):
-            lengths = [x for x in (self._x_span(o) for o in others) if x is not None]
+            # where the 3D cases are, while they show something (a coupled run's CFD
+            # starts later than its FNPF)
+            time = self.scene.time if time is None else time
+            showing = [o for o in others if self._shows_at(o, time)]
+            lengths = [x for x in (self._x_span(o) for o in showing) if x is not None]
             if lengths:
                 found += (min(a for a, _ in lengths), max(b for _, b in lengths))
         return found
+
+    def _shows_at(self, case_id: str, time: float) -> bool:
+        """Whether a case's run has output at a time on the session's clock (its
+        first output at or before it; True when its times are not known)."""
+        case = self.case(case_id)
+        if case is None:
+            return False
+        run = [
+            d for d in case.main_datasets().values() if d.role not in CASE_ROLES and d.role != "bed"
+        ]
+        if not run:
+            return True
+        dt = self.print_interval()
+        for dataset in run:
+            times = dataset.times
+            if times is not None:
+                if not len(times) or times[0] <= time + 1e-9:
+                    return True
+            elif not dt:
+                return True
+            elif round((time - dataset.time_offset) / dt) >= dataset.frames[0].step - 1:
+                return True  # (by output number, as frame_index)
+        return False
 
     def _x_span(self, case_id: str) -> tuple[float, float] | None:
         """A case's x range: control.txt's B 10, else its results'."""

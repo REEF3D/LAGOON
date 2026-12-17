@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### A coupled run's CFD on FNPF's clock
+
+- The CFD of a runtime-coupled FNPF-CFD run (ctrl.txt B 92 62, or B 92 61 from
+  FNPF's files) counts its time from 0 where FNPF is at I 241. LAGOON showed both
+  at their own times, so the CFD's wave came I 241 seconds before FNPF's. The
+  case's new *Clock* (automatic) shifts the CFD's outputs, time series and free
+  surface lines by I 241; *own* keeps its own times, *shifted* adds a *Time
+  shift*.
+- *2D not under 3D* leaves the FNPF out over the CFD only while the CFD has
+  output: before the CFD starts, the FNPF is shown across the whole flume.
+
 ### CORAL: a jacket from OpenFAST, member by member
 
 - *Import* of an OpenFAST `.fst` whose SubDyn structure is a jacket (several

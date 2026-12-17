@@ -16,6 +16,7 @@ files, merged across MPI ranks into one surface.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import re
 import threading
@@ -217,7 +218,7 @@ class Dataset:
         #: frames, when it started, and the simulation time of every frame
         self.run_id: str | None = None
         self.run_started = ""
-        self.times: np.ndarray | None = None
+        self.times = None
         self._lock = threading.Lock()  # one merge plan per dataset
         self._span: tuple[float, float] | None = None
 
@@ -237,6 +238,37 @@ class Dataset:
 
             components.update(derived_components(components))
         return kind, components
+
+    # ------------------------------------------------------------- the clock
+    @property
+    def times(self) -> np.ndarray | None:
+        """The simulation time of every frame on the session's clock: the run's own
+        (:attr:`own_times`, from its run log or its files) plus :attr:`time_offset`;
+        None when they are not known."""
+        own = getattr(self, "own_times", None)
+        offset = getattr(self, "_time_offset", 0.0)
+        if own is None or not offset:
+            return own
+        shifted = getattr(self, "_shifted", None)
+        if shifted is None or shifted[0] is not own or shifted[1] != offset:
+            shifted = self._shifted = (own, offset, np.asarray(own, np.float64) + offset)
+        return shifted[2]
+
+    @times.setter
+    def times(self, value) -> None:
+        self.own_times = value
+        self._shifted = None
+
+    @property
+    def time_offset(self) -> float:
+        """Seconds added to the run's own times (:attr:`Case.time_offset`): a CFD
+        coupled to FNPF starts its clock at 0 where FNPF's is at I 241."""
+        return getattr(self, "_time_offset", 0.0)
+
+    @time_offset.setter
+    def time_offset(self, value: float) -> None:
+        self._time_offset = float(value)
+        self._shifted = None
 
     @property
     def label(self) -> str:
@@ -914,6 +946,29 @@ class Case:
     ctrl_solver: str = ""
     #: outputs of the case folder left out because they do not read, and why
     skipped: list[str] = field(default_factory=list)
+    #: where the run's clock starts on the clock of the run it is coupled to: a CFD
+    #: coupled to FNPF (ctrl.txt B 92 61 or 62) starts at 0 where FNPF is at I 241
+    coupled_offset: float = 0.0
+    #: seconds added to every time of the run (outputs, time series, free surface
+    #: lines) to put it on the session's clock (see :meth:`set_time_offset`)
+    time_offset: float = 0.0
+
+    def set_time_offset(self, offset: float) -> None:
+        """Put the run on another clock: ``offset`` seconds added to the times of its
+        outputs, time series and free surface lines (its own times are kept)."""
+        offset = float(offset)
+        if offset == self.time_offset:
+            return
+        self.time_offset = offset
+        for dataset in self.datasets.values():
+            dataset.time_offset = offset
+        for series in self.series.values():
+            series.time_offset = offset
+        for profiles in self.profiles.values():
+            own = getattr(profiles, "own_times", None)
+            if own is None:
+                own = profiles.own_times = np.asarray(profiles.times, np.float64)
+            profiles.times = own + offset
 
     @property
     def solver(self) -> str:
@@ -2256,9 +2311,9 @@ def _with_refinement(datasets: list[Dataset], solver: str, blocks, folder: Path)
 def _times_by_step(base: Dataset, other: Dataset) -> np.ndarray | None:
     """The simulation times of another dataset's frames from a dataset with the same
     output numbers (None if unknown)."""
-    if base.times is None:
+    if base.own_times is None:
         return None
-    by_step = dict(zip(base.steps, base.times, strict=False))
+    by_step = dict(zip(base.steps, base.own_times, strict=False))
     times = [by_step.get(step) for step in other.steps]
     return None if any(t is None for t in times) else np.asarray(times, np.float64)
 
@@ -2639,7 +2694,30 @@ def open_case(path: str | Path, stores: bool = True) -> Case:
     started_with = _run_print_interval(case)
     if started_with is not None:
         case.print_interval = started_with[0]
+    case.coupled_offset = read_coupled_offset(case_dir)
     return case
+
+
+def read_coupled_offset(case_dir: Path) -> float:
+    """Where a run coupled to another starts on that one's clock: a CFD taking its
+    waves from FNPF (ctrl.txt B 92 62: in the same MPI job; B 92 61: from FNPF's
+    files) counts its time from 0 where FNPF is at I 241. 0 for any other run."""
+    ctrl = Path(case_dir) / "ctrl.txt"
+    if not ctrl.is_file():
+        return 0.0
+    coupled, start = False, 0.0
+    try:
+        for line in ctrl.read_text(errors="replace").splitlines():
+            fields = line.split("//")[0].split()
+            if len(fields) < 3:
+                continue
+            if fields[:2] == ["B", "92"]:
+                coupled = int(float(fields[2])) in (61, 62)
+            elif fields[:2] == ["I", "241"]:
+                start = float(fields[2])
+    except (OSError, ValueError):
+        return 0.0
+    return start if coupled and math.isfinite(start) else 0.0
 
 
 def _run_print_interval(case: Case) -> tuple[float | None] | None:
@@ -2677,8 +2755,8 @@ class VolumeBedDataset(Dataset):
         self.level_set = "topo" in volume.components
         frames = list(volume.frames) if self.level_set else list(volume.frames[:1])
         super().__init__(f"{volume.key}_bed", volume.solver, "bed", frames, volume.folder)
-        if volume.times is not None:
-            self.times = np.asarray(volume.times[: len(frames)], np.float64)
+        if volume.own_times is not None:  # (its own: the case's clock is added to both)
+            self.times = np.asarray(volume.own_times[: len(frames)], np.float64)
         self.run_id = volume.run_id
         self.run_started = volume.run_started
         self.earlier_run = volume.earlier_run

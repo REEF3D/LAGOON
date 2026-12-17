@@ -1122,7 +1122,7 @@ class VolumeTopDataset(Dataset):
         super().__init__(
             f"{volume.key}_top", volume.solver, "free_surface", list(volume.frames), volume.folder
         )
-        self.times = volume.times
+        self.times = volume.own_times
         self.run_id = volume.run_id
         self.run_started = volume.run_started
         self.earlier_run = volume.earlier_run
@@ -1142,7 +1142,7 @@ class VolumeTopDataset(Dataset):
     def refresh(self) -> bool:
         grown = self.volume.refresh()
         self.frames = list(self.volume.frames)
-        self.times = self.volume.times
+        self.times = self.volume.own_times
         self._step_array = None
         return grown
 
@@ -1255,7 +1255,7 @@ class StoreSeriesFile(SeriesFile):
     def label(self) -> str:
         return f"{self.solver} {self.name} (LAGOON)"
 
-    def read(self) -> TimeSeries:
+    def read_own(self) -> TimeSeries:
         with self._lock:
             if self._series is None:
                 time, columns = self.table.read()

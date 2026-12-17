@@ -383,6 +383,23 @@ KINDS: dict[str, KindSpec] = {
             ),
             "width_2d_from": PropertySpec(0.0, "2D y from", tip="2D width given: from y [m]"),
             "width_2d_to": PropertySpec(0.0, "2D y to", tip="2D width given: to y [m]"),
+            "clock": PropertySpec(
+                "automatic",
+                "Clock",
+                choices=("automatic", "own", "shifted"),
+                tip="The case's times on the session's timeline. Automatic: a run coupled "
+                "to another on that one's clock (a CFD taking its waves from FNPF, "
+                "ctrl.txt B 92 61 or 62, starts its time at 0 where FNPF is at I 241: "
+                "its times shifted by I 241), any other run its own; own: the run's "
+                "own times; shifted: its times plus Time shift",
+            ),
+            "time_shift": PropertySpec(
+                0.0,
+                "Time shift [s]",
+                tip="Clock shifted: seconds added to the case's times (outputs, time "
+                "series, free surface lines), e.g. 6 for a run that starts at 6 s of "
+                "another's",
+            ),
             "calculated": PropertySpec(
                 "",
                 "Calculated fields",

@@ -936,8 +936,8 @@ class AmrBedDataset(Dataset):
         self.amr = amr
         frames = list(amr.frames) if moving else list(amr.frames[:1])
         super().__init__(f"{amr.key}_bed", amr.solver, "bed", frames, amr.folder)
-        if amr.times is not None:
-            self.times = np.asarray(amr.times[: len(frames)], np.float64)
+        if amr.own_times is not None:
+            self.times = np.asarray(amr.own_times[: len(frames)], np.float64)
         self.run_id = amr.run_id
         self.run_started = amr.run_started
         self.earlier_run = amr.earlier_run
