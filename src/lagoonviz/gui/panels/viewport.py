@@ -926,6 +926,7 @@ class Viewport3D(QWidget):
                 self.view.update_trails(item_id, data.particle_trails(item_id, mesh))
                 self.view.update_outlines(item_id, data.patch_outlines(item_id, mesh, shown))
                 self.view.update_grid_lines(item_id, data.amr_grid_lines(item_id, mesh, shown))
+                self.view.update_side_line(item_id, data.side_line(item_id, mesh, shown))
                 self.view.update_box(item_id, data.volume_outline(item_id, mesh, shown))
             self.frameShown.emit(item_id)
         except Exception as error:  # noqa: BLE001 (a bad frame must not take the window down)

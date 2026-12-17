@@ -188,18 +188,13 @@ over their x range, so the CFD shows there and the two do not lie on each other.
 to*. Its solids, geo.dat and porous structures keep their own extent; the case
 set-up stays as computed.
 
-## Clock
-
-The cases of a session share one timeline. A run coupled to another counts its time
-from where it was started: the CFD of a runtime-coupled FNPF-CFD run (ctrl.txt
-`B 92 62`, or `B 92 61` from FNPF's files) starts at 0 where FNPF is at `I 241`.
-With the case's *Clock* *automatic* (the default) LAGOON puts it on FNPF's clock:
-its outputs, time series and free surface lines are shifted by `I 241`, so the
-wave FNPF hands over arrives in the CFD at the same moment, and before the CFD
-starts the FNPF is shown across the whole flume (*2D not under 3D* leaves it out
-only while the CFD has output). *own* keeps a run's own times; *shifted* adds
-*Time shift* seconds to them, for runs started at different times of the same
-event. The time series of the case (gauges, forces) move with it.
+A strip one cell wide is edge on in the 2D views from the front, back or a side,
+and a thin band in the 3D view. The free surface's and the bed's *Line in side
+views [px]* (0, off, by default) draw their outline as a line of that width, dark
+blue for the water and dark brown for the bed: the water level and the bed (with a
+slide layer or sediment on it) as a section. A 2D strip has the line in the 3D view
+too, a 3D surface only in the 2D side views; never from the top, nor in path traced
+films.
 
 ## Calculated fields
 

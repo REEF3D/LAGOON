@@ -2,31 +2,15 @@
 
 ## Unreleased
 
-### A coupled run's CFD on FNPF's clock
+### The free surface and the bed as lines in 2D side views
 
-- The CFD of a runtime-coupled FNPF-CFD run (ctrl.txt B 92 62, or B 92 61 from
-  FNPF's files) counts its time from 0 where FNPF is at I 241. LAGOON showed both
-  at their own times, so the CFD's wave came I 241 seconds before FNPF's. The
-  case's new *Clock* (automatic) shifts the CFD's outputs, time series and free
-  surface lines by I 241; *own* keeps its own times, *shifted* adds a *Time
-  shift*.
-- *2D not under 3D* leaves the FNPF out over the CFD only while the CFD has
-  output: before the CFD starts, the FNPF is shown across the whole flume.
-
-### CORAL: a jacket from OpenFAST, member by member
-
-- *Import* of an OpenFAST `.fst` whose SubDyn structure is a jacket (several
-  reaction joints) makes a *Wind turbine on a jacket* given member by member
-  (`Jacket.frame`, `jacket.Member`): SubDyn's circular members, NDiv and
-  Craig-Bampton modes, clamped reaction joints, interface joints on the
-  transition piece (ElastoDyn's platform), HydroDyn's simple coefficients, marine
-  growth and filled members (`importers._subdyn_jacket`).
-- The joints' fatigue of such a jacket: a sensor at every brace end on a chord,
-  each joint with its own tubes, angle and chord length (`Jacket.joints`,
-  `jacket_fatigue`); the long-term fatigue takes it as any jacket.
-- ElastoDyn's blade file read by its columns' names (OpenFAST 3.5 on has no
-  PitchAxis column: the blades' mass was taken from the flapwise stiffness); the
-  water depth from the `.fst` (OpenFAST 4's WtrDpth).
+- A 2D case (one cell across) seen from the front, back or a side in the 2D view
+  showed nothing (the strip is edge on), and in the 3D view only a hairline. The
+  free surface and the bed have a new *Line in side views [px]* (0, off, by
+  default): their outline drawn as a line of that width (dark blue for the water,
+  dark brown for the bed) in the 2D side views, and for a 2D strip in the 3D view as
+  well; never from the top. In the window, in pictures and in films
+  (`DataManager.side_line`; not in path traced films).
 
 ### CORAL: long-term fatigue from a scatter diagram
 

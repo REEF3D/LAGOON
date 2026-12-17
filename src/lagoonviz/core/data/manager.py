@@ -217,6 +217,21 @@ class ContourLines:
     facing: bool = False
 
 
+def _strip(positions: np.ndarray) -> bool:
+    """A surface one cell across: its points on two rows (or one) in y or in x."""
+    points = np.asarray(positions, np.float64)
+    if not len(points):
+        return False
+    for axis in (1, 0):
+        if np.unique(np.round(points[:, axis], 9)).size <= 2:
+            return True
+    return False
+
+
+#: the colour of a surface's line in side views and on 2D strips ("side_line")
+SIDE_LINE_COLOURS = {"free_surface": "#1f5fa8", "bathymetry": "#6b5536"}
+
+
 @dataclass
 class Trails:
     """Paths of particles (or element centres) over the outputs before: segments in 3D."""
@@ -228,6 +243,9 @@ class Trails:
     #: on their surface, moved towards the camera as they are drawn (a slice's grid
     #: lines: :meth:`~lagoonviz.render.scene3d.SceneRenderer.face_camera`), not lifted off it
     facing: bool = False
+    #: line width [px] for lines that carry their own (a surface's line in side views);
+    #: 0: the width the renderer gives that kind of line
+    width: float = 0.0
 
 
 @dataclass
@@ -1970,6 +1988,35 @@ class DataManager:
         if outlines is None and item.kind not in ("amr", "slice"):
             outlines = self._grid_lines(item_id, mesh)  # made when first asked for
         return self._lines_on(item_id, outlines, shown, colour)
+
+    def side_line(self, item_id: str, mesh: SurfaceMesh, shown: DisplaySurface) -> Trails | None:
+        """A free surface's or a bed's outline as a line (its "side_line" width): the
+        edges of the surface as shown that belong to one triangle (its rim, and the
+        borders of dry gaps). Drawn in the 2D views from the front, back or a side,
+        and for a 2D strip (one cell across: two rows of points in y or in x) in the
+        3D view as well, where it is a thin band seen from most angles; never from the
+        top. None for other items, from the top or with width 0."""
+        item = self.scene.get(item_id)
+        if item.kind not in SIDE_LINE_COLOURS:
+            return None
+        width = float(item.properties.get("side_line", 0.0) or 0.0)
+        if width <= 0.0 or self.scene.flat:
+            return None
+        triangles = np.asarray(shown.triangles, np.int64).reshape(-1, 3)
+        if not len(triangles):
+            return None
+        if not self.scene.plan_view and not _strip(shown.positions):
+            return None  # a 3D surface in the 3D view: it is seen as it is
+        edges = np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]])
+        edges.sort(axis=1)
+        unique, counts = np.unique(edges, axis=0, return_counts=True)
+        rim = unique[counts == 1]
+        if not len(rim):
+            return None
+        segments = np.array(shown.positions[rim], np.float32)
+        return Trails(
+            item_id, segments, shown.visible, SIDE_LINE_COLOURS[item.kind], width=min(width, 20.0)
+        )
 
     def volume_outline(
         self, item_id: str, mesh: SurfaceMesh, shown: DisplaySurface

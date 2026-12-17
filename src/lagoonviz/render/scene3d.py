@@ -1290,6 +1290,7 @@ class SceneRenderer:
         self.update_trails(item_id, None)
         self.update_outlines(item_id, None)
         self.update_grid_lines(item_id, None)
+        self.update_side_line(item_id, None)
         self.update_box(item_id, None)
 
     def update_contours(self, item_id: str, lines: ContourLines | None) -> None:
@@ -1374,6 +1375,16 @@ class SceneRenderer:
             f"{item_id}#box", lines, 1.6, lines.color if lines is not None else None
         )
 
+    def update_side_line(self, item_id: str, lines) -> None:
+        """A surface's outline in the 2D views from a side (None: none), as wide as
+        the item sets it, in its colour."""
+        self._update_overlay_lines(
+            f"{item_id}#side",
+            lines,
+            lines.width if lines is not None else 0.0,
+            lines.color if lines is not None else None,
+        )
+
     def update_grid_lines(self, item_id: str, lines) -> None:
         """An AMR surface's grid lines (None: none), thinner than its patch outlines."""
         self._update_overlay_lines(
@@ -1400,6 +1411,7 @@ class SceneRenderer:
             line.visible = lines.visible
             if color is not None:
                 line.material.color = color
+            line.material.thickness = thickness  # (a side line's width can change)
             return
         if line is not None:
             self.scene.remove(line)
