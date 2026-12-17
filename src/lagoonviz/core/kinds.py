@@ -447,6 +447,20 @@ KINDS: dict[str, KindSpec] = {
             ),
         },
     ),
+    "interface": KindSpec(
+        "Interface",
+        {
+            **_data_source("two-layer interface"),
+            **_colouring("eta_l", "balance"),
+            **_grid_lines("of the interface"),
+            **_contours(),
+            **_vectors(),
+            **_exaggeration(
+                "Scales heights about the still water level, as the free surface and bed, "
+                "so the layers keep their proportions (FNPF two-layer model, A 450)"
+            ),
+        },
+    ),
     "amr": KindSpec(
         "Free Surface AMR",
         {
