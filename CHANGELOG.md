@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+### A coupled run's CFD on FNPF's clock
+
+- The CFD of a runtime-coupled FNPF-CFD run (ctrl.txt B 92 62, or B 92 61 from
+  FNPF's files) counts its time from 0 where FNPF is at I 241. LAGOON showed both
+  at their own times, so the CFD's wave came I 241 seconds before FNPF's. The
+  case's new *Clock* (automatic) shifts the CFD's outputs, time series and free
+  surface lines by I 241; *own* keeps its own times, *shifted* adds a *Time
+  shift*.
+- Before it starts, a run on a shifted clock shows its first output (the
+  still water it starts from), and its geometry (DIVEMesh's solids, porous
+  structures) is there all along: the CFD's water and the cylinder of the LWF
+  cases from the first frame of a film.
+
+### CORAL: a jacket from OpenFAST, member by member
+
+- *Import* of an OpenFAST `.fst` whose SubDyn structure is a jacket (several
+  reaction joints) makes a *Wind turbine on a jacket* given member by member
+  (`Jacket.frame`, `jacket.Member`): SubDyn's circular members, NDiv and
+  Craig-Bampton modes, clamped reaction joints, interface joints on the
+  transition piece (ElastoDyn's platform), HydroDyn's simple coefficients, marine
+  growth and filled members (`importers._subdyn_jacket`).
+- The joints' fatigue of such a jacket: a sensor at every brace end on a chord,
+  each joint with its own tubes, angle and chord length (`Jacket.joints`,
+  `jacket_fatigue`); the long-term fatigue takes it as any jacket.
+- ElastoDyn's blade file read by its columns' names (OpenFAST 3.5 on has no
+  PitchAxis column: the blades' mass was taken from the flapwise stiffness); the
+  water depth from the `.fst` (OpenFAST 4's WtrDpth).
+
 ### The free surface and the bed as lines in 2D side views
 
 - A 2D case (one cell across) seen from the front, back or a side in the 2D view

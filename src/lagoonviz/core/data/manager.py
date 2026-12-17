@@ -1079,6 +1079,15 @@ class DataManager:
         if dataset.role == "statistics":
             return 0  # a map over a window: the same at any time
         time = self.scene.time if time is None else time
+        index = self._index_at(dataset, time)
+        if index is None and dataset.time_offset:
+            # a run started later on the session's clock (a coupled run's CFD, I 241):
+            # before it starts, its first output, the water it starts from
+            return 0
+        return index
+
+    def _index_at(self, dataset: Dataset, time: float) -> int | None:
+        """The frame of a dataset shown at a time, None before it has one."""
         if dataset.times is not None and self.logged_times() is not None:
             index = dataset.index_at_time(time)
             if index is None and dataset.role == "bed":
@@ -1443,16 +1452,10 @@ class DataManager:
         ]
         if not run:
             return True
-        dt = self.print_interval()
         for dataset in run:
-            times = dataset.times
-            if times is not None:
-                if not len(times) or times[0] <= time + 1e-9:
-                    return True
-            elif not dt:
+            # (a run on a shifted clock shows its first output before it starts)
+            if dataset.time_offset or self._index_at(dataset, time) is not None:
                 return True
-            elif round((time - dataset.time_offset) / dt) >= dataset.frames[0].step - 1:
-                return True  # (by output number, as frame_index)
         return False
 
     def _x_span(self, case_id: str) -> tuple[float, float] | None:

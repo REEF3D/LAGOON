@@ -961,7 +961,8 @@ class Case:
             return
         self.time_offset = offset
         for dataset in self.datasets.values():
-            dataset.time_offset = offset
+            if dataset.role not in CASE_ROLES:  # (its geometry is there at any time)
+                dataset.time_offset = offset
         for series in self.series.values():
             series.time_offset = offset
         for profiles in self.profiles.values():

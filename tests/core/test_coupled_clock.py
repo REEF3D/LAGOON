@@ -1,8 +1,9 @@
 # Architect: Hans Bihs
 """A runtime-coupled FNPF-CFD run on one clock: the CFD (ctrl.txt B 92 62) counts its
 time from 0 where FNPF is at I 241; LAGOON shifts its outputs, time series and free
-surface lines by I 241 (the case's *Clock*), and the 2D FNPF is left out under the
-CFD only while the CFD has output."""
+surface lines by I 241 (the case's *Clock*). Before it starts the CFD shows its
+first output (the still water it starts from) and its geometry (DIVEMesh's solids,
+porous structures) is there all along."""
 
 import numpy as np
 from reef3d_fixtures import make_run, write_run_log
@@ -48,8 +49,10 @@ def test_the_cfd_on_fnpfs_clock(tmp_path):
     data = s.data
     surface = _surface(s, cfd)
     assert data.time_offset(surface) == 6.0
-    # before FNPF's 6 s the CFD has nothing; then its outputs 0.5 s apart
-    assert data.frame_index(surface, 5.0) is None
+    # before FNPF's 6 s its first output (the water it starts from); then its
+    # outputs 0.5 s apart
+    assert data.frame_index(surface, 0.0) == 0
+    assert data.frame_index(surface, 5.0) == 0
     assert data.frame_index(surface, 6.0) == 0
     assert data.frame_index(surface, 6.5) == 1
     assert data.frame_index(surface, 7.2) == 2
@@ -68,7 +71,7 @@ def test_the_cfd_on_fnpfs_clock(tmp_path):
     assert gauges.read().time[0] == 0.0 and lines.times[0] == 0.0
     s.set_property(cfd, "clock", CLOCKS[2])
     s.set_property(cfd, "time_shift", 2.0)
-    assert data.frame_index(surface, 1.0) is None and data.frame_index(surface, 2.0) == 0
+    assert data.frame_index(surface, 1.0) == 0 and data.frame_index(surface, 2.6) == 1
     assert gauges.read().time[0] == 2.0
 
 
@@ -82,7 +85,7 @@ def test_run_log_times_are_shifted_too(tmp_path):
     np.testing.assert_allclose(dataset.own_times, [0.0, 0.5, 1.0])
     np.testing.assert_allclose(dataset.times, [6.0, 6.5, 7.0])
     np.testing.assert_allclose(data.dataset_times(dataset), [6.0, 6.5, 7.0])
-    assert data.frame_index(surface, 5.9) is None
+    assert data.frame_index(surface, 5.9) == 0  # (its first output until it starts)
     assert data.frame_index(surface, 6.6) == 1
     # a store made of the case keeps the run's own times
     from lagoonviz.core.convert import _frame_times
@@ -93,18 +96,24 @@ def test_run_log_times_are_shifted_too(tmp_path):
     assert _frame_times(plain, fsf) == [0.0, 0.5, 1.0]
 
 
-def test_the_fnpf_is_whole_until_the_cfd_starts(tmp_path):
+def test_the_cfd_is_there_from_the_start(tmp_path):
+    """Before the CFD starts: its still water over its part of the flume (the FNPF
+    left out there), and its geometry, here a porous structure from ctrl.txt."""
     s = Session()
     fnpf = s.open_case(_fnpf_2d(tmp_path / "fnpf", frames=20))
-    s.open_case(_coupled_cfd(tmp_path / "cfd"))
+    run = _coupled_cfd(tmp_path / "cfd")
+    with open(run / "ctrl.txt", "a") as ctrl:
+        ctrl.write("A 10 5\nB 201 0.4 0.2 1000.0 1.1\nB 210 3.5 4.5 1.0 3.0 0.0 1.0\n")
+    cfd = s.open_case(run)
     data = s.data
+    assert data.case_widening(fnpf, 0.0) == (-0.025, 0.025, 0.0, 4.0, 3.0, 5.0)
+    s.set_time(0.0)
     item = _surface(s, fnpf)
-    # before the CFD starts: the FNPF across the whole flume, nothing left out
-    assert data.case_widening(fnpf, 5.0) == (-0.025, 0.025, 0.0, 4.0)
-    s.set_time(5.0)
-    assert data.load(item).n_triangles == 16
-    # once the CFD has output: the FNPF left out over its x range
-    assert data.case_widening(fnpf, 6.0) == (-0.025, 0.025, 0.0, 4.0, 3.0, 5.0)
-    s.set_time(6.0)
     middle = data.load(item).points[data.load(item).triangles.astype(int)][..., 0].mean(axis=1)
     assert not ((middle > 3.0) & (middle < 5.0)).any()
+    assert data.load(_surface(s, cfd)).n_triangles
+    porous = next(i.id for i in s.scene if i.kind == "structure" and i.properties["case"] == cfd)
+    assert data.dataset(porous).time_offset == 0.0  # (the case's geometry: at any time)
+    for time in (0.0, 3.0, 6.0, 7.0):
+        assert data.frame_index(porous, time) == 0
+        assert data.load(porous, time).n_triangles
