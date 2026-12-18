@@ -76,6 +76,7 @@ ROLES = {
     "rods": "rods",
     "particles": "particles",
     "amr": "amr",
+    "interface": "interface",  # FNPF two-layer model (A 450): the layers' interface
     "amr_blocks": "amr_blocks",  # CFD's refined blocks: their outlines
     "solid": "structure",  # DIVEMesh's solids (a monopile, the blocks under a beach)
     "forcing": "structure",  # NHFLOW's direct forcing solids (A 581 - A 589)
@@ -171,6 +172,7 @@ ROLE_LABELS = {
     "particles": "particles",
     "cpm_bed": "CPM bed",
     "amr": "free surface AMR",
+    "interface": "two-layer interface",
     "amr_blocks": "AMR blocks",
     "solid": "solids",
     "forcing": "direct forcing solids",
@@ -297,6 +299,7 @@ class Dataset:
     def default_variable(self) -> str:
         preferred = {
             "free_surface": ("eta", "elevation", "WL"),
+            "interface": ("eta_l",),
             "bed": (),  # by depth (made where the output has none): blues and sand
             "volume": ("velocity", "pressure", "elevation"),
             "particles": ("velocity", "age"),
@@ -1183,6 +1186,10 @@ class Case:
                 options = [preferred(options)] if options else []
             if options:
                 chosen[role] = max(options, key=len)
+        # FNPF's two-layer model (A 450): the interface between the layers, same run
+        options = [d for d in pool if d.role == "interface" and d.same_run_as(lead)]
+        if options:
+            chosen["interface"] = max(options, key=len)
         # objects of the same run: bodies, mooring lines, structures
         for role in OBJECT_SHOWN:
             options = [d for d in pool if d.role == role and d.same_run_as(lead)]
@@ -1229,6 +1236,7 @@ class Case:
             "mooring",
             "net",
             "membrane",
+            "interface",
             "free_surface",
             "amr",
         )
