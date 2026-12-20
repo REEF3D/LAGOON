@@ -26,6 +26,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QDockWidget,
     QFileDialog,
     QInputDialog,
@@ -267,6 +268,12 @@ class MainWindow(QMainWindow):
             tip="Open a REEF3D case folder (or one of its REEF3D_* output folders)",
         )
         self.act_open_case.setIconText("Open case")
+        self.act_new_case_scenario = self._action(
+            "New case from a &scenario...",
+            self.new_case_from_scenario_dialog,
+            tip="Start a wave flume or an open channel from a few values: LAGOON writes "
+            "control.txt and ctrl.txt and checks them",
+        )
         self.act_new_case = self._action(
             "&New case...",
             self.new_case_dialog,
@@ -509,6 +516,7 @@ class MainWindow(QMainWindow):
         bar = self.menuBar()
         file_menu = bar.addMenu("&File")
         file_menu.addAction(self.act_open_case)
+        file_menu.addAction(self.act_new_case_scenario)
         file_menu.addAction(self.act_new_case)
         file_menu.addAction(self.act_new_case_map)
         file_menu.addAction(self.act_open_file)
@@ -1380,6 +1388,40 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             f"New case {Path(path).name}: add DIVEMesh's commands (control.txt: domain B 10, "
             "cells B 1) and REEF3D's (ctrl.txt) in the Set-up panel, then Save",
+            15000,
+        )
+        return case_id
+
+    def new_case_from_scenario_dialog(self) -> str | None:
+        """File → New case from a scenario: a wave flume or an open channel from a few
+        values (gui.panels.scenario_dialog), then the case in the set-up at its *Ready
+        to run?* page."""
+        from lagoonviz.gui.panels.scenario_dialog import ScenarioDialog
+
+        dialog = ScenarioDialog(self._last_dir(), self)
+        self._scenario_dialog = dialog  # (for tests and scripts while it is open)
+        if dialog.exec() != QDialog.Accepted:
+            return None
+        return self.create_scenario_case(dialog.scenario(), dialog.target())
+
+    def create_scenario_case(self, scenario, folder) -> str | None:
+        """A case from a scenario in ``folder``, shown in the set-up's Ready to run?"""
+        try:
+            case_id = self.session.new_case_from_scenario(scenario, folder)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Could not start the case", str(error))
+            return None
+        self._remember_dir(str(Path(folder).parent))
+        panel = self.setup_panel
+        panel.refresh()
+        dock = self.docks["setup"]
+        dock.show()
+        dock.raise_()
+        panel.tabs.setCurrentWidget(panel.guided)
+        panel.guided.select("ready")
+        self.statusBar().showMessage(
+            f"New case {Path(folder).name}: {scenario.title.lower()} for "
+            f"REEF3D::{scenario.solver}. Run DIVEMesh, then REEF3D (Ready to run?)",
             15000,
         )
         return case_id

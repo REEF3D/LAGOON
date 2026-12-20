@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### New cases from a scenario, the set-up in plain words, Ready to run?
+
+- *File → New case from a scenario…*: a wave flume (FNPF, NHFLOW or CFD) or an
+  open channel (NHFLOW or CFD) from a few values. LAGOON works out the wavelength
+  and wave theory, the zones, the Froude number and head loss, the grid, the time
+  step, the simulated time, the output size and a rough run time, says what is
+  likely not meant, and writes `control.txt` and `ctrl.txt` with a comment on
+  every line (`lagoonviz.core.scenarios`, `session.new_case_from_scenario`).
+  DIVEMesh makes the grids of all five as they are written.
+- The Guided tab names the settings a new case uses first in plain words, with a
+  line of help and their units (`catalog/plain.json`); the user guide's name stays
+  in the tooltip.
+- *12 Ready to run?*: the input check as the Guided tab's last page, the steps to
+  a run, and the command that starts REEF3D. The input check applies LAGOON's
+  rules of thumb to any case with regular waves (cells per wavelength and wave
+  height, zones in wavelengths, breaking, the waves' travel) or an open channel
+  (Froude number, cells over the depth, time to become steady).
+
 ### A coupled run's CFD on FNPF's clock
 
 - The CFD of a runtime-coupled FNPF-CFD run (ctrl.txt B 92 62, or B 92 61 from

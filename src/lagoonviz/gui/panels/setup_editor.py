@@ -63,6 +63,7 @@ from lagoonviz.gui.panels.map_setup import MapTab
 from lagoonviz.gui.panels.multiblock_setup import MultiblockTab
 from lagoonviz.gui.panels.sea_setup import SeaTab
 from lagoonviz.gui.panels.setup_guided import TOOLS, GuidedSetup
+from lagoonviz.gui.panels.setup_ready import ReadyPage
 from lagoonviz.gui.panels.structures_setup import StructuresTab
 from lagoonviz.gui.theme import COLORS
 
@@ -706,6 +707,7 @@ class SetupPanel(QWidget):
         self.map_tab = MapTab(self)
         self.sea_tab = SeaTab(self)
         self.coral_tab = CoralTab(self)
+        self.ready_tab = ReadyPage(self)
         for tab in self.tools():
             tab.message.connect(self.status)
         self.guided = GuidedSetup(self)
@@ -782,6 +784,8 @@ class SetupPanel(QWidget):
             self.coral_tab.refresh()
         if hasattr(self, "guided"):
             self.guided.refresh()
+        if hasattr(self, "ready_tab") and self.ready_tab.isVisible():
+            self.ready_tab.refresh()
         running = self.process is not None
         self.run_button.setEnabled(has_case or running)
         self.check_button.setEnabled(has_case)
@@ -863,6 +867,7 @@ class SetupPanel(QWidget):
             self.map_tab,
             self.sea_tab,
             self.coral_tab,
+            self.ready_tab,
         ]
 
     def show_tool(self, tool: QWidget) -> None:
@@ -1090,13 +1095,51 @@ class SetupPanel(QWidget):
         self.refresh()
 
 
+#: the colours of the findings of an input check
+FINDING_COLOURS = {"error": "#c0392b", "warning": "#b8860b", "note": "#2b6fb6"}
+
+
+def report_html(report, unsaved: list[str]) -> str:
+    """An input check's findings (errors first; a finding in a line of a file links
+    to it: ``line:<file>:<number>``) and what the run will be, as HTML."""
+    rows = []
+    for finding in report.problems:
+        colour = FINDING_COLOURS.get(finding.level, COLORS["dim"])
+        where = f"<code>{html.escape(finding.where)}</code>"
+        file, _, line = finding.where.partition(":")
+        if file in FILES and line.isdigit():
+            where = f'<a href="line:{file}:{line}">{where}</a>'
+        rows.append(
+            f'<tr><td style="color:{colour}"><b>{finding.level}</b></td>'
+            f"<td>{where}</td>"
+            f"<td>{html.escape(finding.message)}</td></tr>"
+        )
+    facts = "".join(
+        f'<tr><td style="color:{COLORS["dim"]}">{html.escape(name)}</td>'
+        f"<td>{html.escape(value)}</td></tr>"
+        for name, value in report.facts
+    )
+    note = (
+        f"<p><i>Not saved yet, not checked: {html.escape(', '.join(unsaved))}. "
+        "Save to check them.</i></p>"
+        if unsaved
+        else ""
+    )
+    return (
+        f"<p><b>{html.escape(report.summary())}</b> ({html.escape(report.solver)})</p>"
+        + note
+        + (f'<table cellspacing="6">{"".join(rows)}</table>' if rows else "")
+        + (f'<h4>The run</h4><table cellspacing="6">{facts}</table>' if facts else "")
+    )
+
+
 class InputCheckDialog(QDialog):
     """The findings of an input check, errors first, and what the run will cost. A
     finding in a line of an input file is a link to it (``lineChosen``)."""
 
     lineChosen = Signal(str, int)
 
-    COLOURS = {"error": "#c0392b", "warning": "#b8860b", "note": "#2b6fb6"}
+    COLOURS = FINDING_COLOURS
 
     def __init__(self, report, unsaved: list[str], parent: QWidget | None = None):
         super().__init__(parent)
@@ -1107,35 +1150,7 @@ class InputCheckDialog(QDialog):
         view.setOpenLinks(False)
         view.anchorClicked.connect(self._chosen)
         self.view = view
-        rows = []
-        for finding in report.problems:
-            colour = self.COLOURS.get(finding.level, COLORS["dim"])
-            where = f"<code>{html.escape(finding.where)}</code>"
-            file, _, line = finding.where.partition(":")
-            if file in FILES and line.isdigit():
-                where = f'<a href="line:{file}:{line}">{where}</a>'
-            rows.append(
-                f'<tr><td style="color:{colour}"><b>{finding.level}</b></td>'
-                f"<td>{where}</td>"
-                f"<td>{html.escape(finding.message)}</td></tr>"
-            )
-        facts = "".join(
-            f'<tr><td style="color:{COLORS["dim"]}">{html.escape(name)}</td>'
-            f"<td>{html.escape(value)}</td></tr>"
-            for name, value in report.facts
-        )
-        note = (
-            f"<p><i>Not saved yet, not checked: {html.escape(', '.join(unsaved))}. "
-            "Save to check them.</i></p>"
-            if unsaved
-            else ""
-        )
-        view.setHtml(
-            f"<p><b>{html.escape(report.summary())}</b> ({html.escape(report.solver)})</p>"
-            + note
-            + (f'<table cellspacing="6">{"".join(rows)}</table>' if rows else "")
-            + (f'<h4>The run</h4><table cellspacing="6">{facts}</table>' if facts else "")
-        )
+        view.setHtml(report_html(report, unsaved))
         close = QPushButton("Close")
         close.clicked.connect(self.close)
         if any(":" in f.where for f in report.problems):
