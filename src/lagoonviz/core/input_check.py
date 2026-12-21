@@ -18,6 +18,7 @@ and, when the last run in the folder had the same grid, from that run's log.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -168,6 +169,11 @@ def check_case(case_dir: str | Path) -> InputReport:
     if has_ctrl:
         _stl(report, ctrl, case_dir)
         _output_and_end(report, ctrl)
+        try:
+            _waves(report, setup)
+            _open_channel(report, setup)
+        except (ValueError, ZeroDivisionError, OverflowError):  # numbers that make no sense
+            pass
     _cost(report, setup, ranks)
     order = {level: k for k, level in enumerate(LEVELS)}
     report.problems.sort(key=lambda p: order.get(p.level, 9))
@@ -245,6 +251,220 @@ def _output_and_end(report: InputReport, ctrl) -> None:
                 "P 18",
                 "the LAGOON store is off: P 18 1 writes it instead of the VTK files (smaller, "
                 "faster to open)",
+            )
+        )
+
+
+def _depth(setup) -> float | None:
+    """The still water depth: F 60 above the bottom of the domain (the bed of a
+    flume); None without them."""
+    level = setup.ctrl.value("F 60")
+    if level is None or setup.domain is None:
+        return None
+    depth = level - setup.domain[4]
+    return depth if depth > 0 else None
+
+
+#: the regular wave theories of B 92 (not the solitary waves 9 and 10)
+REGULAR = (1, 2, 3, 4, 5, 6, 7, 8, 11)
+#: a zone or a time this much short of a rule still meets it (rounded numbers)
+SLACK = 0.97
+
+
+def _waves(report: InputReport, setup) -> None:
+    """Regular waves (B 92 1 - 8, 11): the wavelength and the theory, the cells per
+    wavelength and (CFD) over the wave height, the zones in wavelengths, breaking,
+    the simulated time against the waves' travel (the rules of
+    :mod:`lagoonviz.core.scenarios`)."""
+    from lagoonviz.core.scenarios import (
+        RULES,
+        breaking_height,
+        group_velocity,
+        wavelength,
+        wavenumber,
+    )
+
+    ctrl = setup.ctrl
+    theory = ctrl.int("B 92", 0)
+    if not setup.waves or theory not in REGULAR:  # (solitary waves have no period)
+        return
+    depth = ctrl.value("B 94") or _depth(setup)
+    given = ctrl.values("B 93")
+    if depth is None or not given or len(given) < 2 or min(given[:2]) <= 0:
+        given_l = ctrl.values("B 91")
+        if depth is None or not given_l or len(given_l) < 2 or min(given_l[:2]) <= 0:
+            return
+        height, length = given_l[:2]
+        k = 2 * math.pi / length
+        period = 2 * math.pi / math.sqrt(9.81 * k * math.tanh(k * depth))
+    else:
+        height, period = given[:2]
+        length = wavelength(period, depth)
+    add = report.problems.append
+    facts = report.facts
+    kd = wavenumber(period, depth) * depth
+    facts.append(
+        (
+            "Waves",
+            f"H {height:g} m, T {period:.3g} s, L {length:.3g} m in {depth:.3g} m of water "
+            f"(kd {kd:.2f}, H/L {height / length:.3f})",
+        )
+    )
+    limit = breaking_height(period, depth)
+    if height >= limit:
+        add(
+            Finding(
+                "note" if report.solver == "CFD" else "warning",
+                "B 93",
+                f"the wave breaks: {height:g} m is above the highest wave of this period in "
+                f"{depth:.3g} m of water ({limit:.3g} m)"
+                + ("" if report.solver == "CFD" else "; only CFD shows the breaking"),
+            )
+        )
+    spacing = setup.spacing
+    solver = report.solver if report.solver in ("FNPF", "NHFLOW", "CFD") else ""
+    if spacing is not None and solver and not _stretched_x(setup):
+        per_length = length / spacing[0]
+        low, good = RULES["cells_per_wavelength"][solver]
+        facts.append(("Cells per wavelength", f"{per_length:.0f} (LAGOON's rule: {good})"))
+        if per_length < low:
+            add(
+                Finding(
+                    "warning",
+                    "control.txt",
+                    f"{per_length:.0f} cells per wavelength: the wave loses height on its way "
+                    f"(at least {low}, better {good})",
+                )
+            )
+        if solver == "CFD" and not setup.stretched:
+            per_height = height / spacing[2]
+            low, good = RULES["cells_per_height"]
+            facts.append(("Cells over the wave height", f"{per_height:.1f}"))
+            if per_height < low:
+                add(
+                    Finding(
+                        "warning",
+                        "control.txt",
+                        f"{per_height:.1f} cells over the wave height: the free surface is two "
+                        f"or three cells thick, the wave is smeared (at least {low})",
+                    )
+                )
+    zones = ctrl.values("B 96")
+    if zones and len(zones) >= 2:
+        if ctrl.int("B 98", 0) == 2 and 0 < zones[0] < SLACK * RULES["generation_zone"] * length:
+            add(
+                Finding(
+                    "warning",
+                    "B 96",
+                    f"the generation zone is {zones[0]:g} m, {zones[0] / length:.2f} "
+                    "wavelengths: about one wavelength makes the waves cleanly and takes out "
+                    "those that come back",
+                )
+            )
+        low, good = RULES["beach"]
+        if ctrl.int("B 99", 0) in (1, 2) and zones[1] > 0:
+            if zones[1] < SLACK * low * length:
+                level = "warning"
+            elif zones[1] < SLACK * good * length:
+                level = "note"
+            else:
+                level = ""
+            if level:
+                add(
+                    Finding(
+                        level,
+                        "B 96",
+                        f"the beach is {zones[1]:g} m, {zones[1] / length:.2f} wavelengths: "
+                        f"waves come back from it; {good:g} wavelengths ({good * length:.3g} m) "
+                        "take them out",
+                    )
+                )
+    end_time = ctrl.value("N 41")
+    if setup.domain is not None and end_time and 0 < end_time < 1e8:
+        travel = (setup.domain[1] - setup.domain[0]) / group_velocity(period, depth)
+        if end_time < travel:
+            add(
+                Finding(
+                    "note",
+                    "N 41",
+                    f"the waves need about {travel:.3g} s to cross the domain, N 41 is "
+                    f"{end_time:g} s: they do not reach its end",
+                )
+            )
+    interval = ctrl.value("P 30")
+    if interval and interval > period / 2:
+        add(
+            Finding(
+                "note",
+                "P 30",
+                f"3D output every {interval:g} s, more than half a wave period: a film of it jumps",
+            )
+        )
+
+
+def _stretched_x(setup) -> bool:
+    return any(setup.control.int(f"B {c}", 0) > 0 for c in (101,))
+
+
+def _open_channel(report: InputReport, setup) -> None:
+    """An open channel (B 60 with W 10): the mean velocity and the Froude number from
+    the outflow level, the cells over the depth, the simulated time against the
+    time the water needs to pass through."""
+    from lagoonviz.core.scenarios import RULES
+
+    ctrl = setup.ctrl
+    discharge = ctrl.value("W 10")
+    if ctrl.int("B 60", 0) < 1 or not discharge or setup.domain is None:
+        return
+    xs, xe, ys, ye, zs, _ze = setup.domain
+    level = ctrl.value("F 62") or ctrl.value("F 60")
+    if level is None or level <= zs or ye <= ys:
+        return
+    depth = level - zs
+    velocity = discharge / ((ye - ys) * depth)
+    froude = velocity / math.sqrt(9.81 * depth)
+    passes = (xe - xs) / max(velocity, 1e-9)
+    regime = "subcritical" if froude < 1 else "supercritical"
+    report.facts.append(
+        (
+            "Open channel",
+            f"{velocity:.3g} m/s at {depth:.3g} m deep, Froude {froude:.2f} ({regime}); the "
+            f"water passes through in {passes:.3g} s",
+        )
+    )
+    add = report.problems.append
+    if froude >= 1:
+        add(
+            Finding(
+                "warning",
+                "W 10",
+                f"supercritical flow (Froude {froude:.2f}): a water level at the outflow does "
+                "not hold it",
+            )
+        )
+    spacing = setup.spacing
+    solver = report.solver
+    if spacing is not None and solver in RULES["cells_per_depth"]:
+        cells = depth / spacing[2] if solver == "CFD" else (setup.cells or (0, 0, 0))[2]
+        low, good = RULES["cells_per_depth"][solver]
+        report.facts.append(("Cells over the depth", f"{cells:.0f} (LAGOON's rule: {good})"))
+        if cells < low:
+            add(
+                Finding(
+                    "warning",
+                    "control.txt",
+                    f"{cells:.0f} cells over the depth: at least {low} for the velocity profile",
+                )
+            )
+    end_time = ctrl.value("N 41")
+    times = RULES["flow_throughs"]
+    if end_time and 0 < end_time < 1e8 and end_time < SLACK * times * passes:
+        add(
+            Finding(
+                "warning" if end_time < passes else "note",
+                "N 41",
+                f"N 41 {end_time:g} s: the water passes through {end_time / passes:.1f} times; "
+                f"about {times:g} times ({times * passes:.3g} s) make the flow steady",
             )
         )
 

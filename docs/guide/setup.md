@@ -5,6 +5,48 @@ LAGOON shows a case before it has run: open a folder with DIVEMesh's
 set up. The same signs can be laid over the results of a run, and drawn as a
 paper figure in plan and side view.
 
+## A new case from a scenario
+
+*File → New case from a scenario…* starts a case from a few values instead of
+empty files:
+
+- **Wave flume**: regular waves along a flume. It asks the water depth, the wave
+  height and period, the length of the test section (in wavelengths), the width
+  (0: a 2D slice), and the solver: FNPF (fast, waves that do not break), NHFLOW
+  (waves and currents with structures) or CFD (breaking, impacts, detail).
+- **Open channel**: a straight channel with a level bed. It asks the discharge, the
+  width, the depth at the outflow, the length, the bed roughness ks, and a 2D slice
+  or the whole width with its side walls; NHFLOW or CFD.
+
+As the values are typed, *What you get* shows what LAGOON works out: the
+wavelength (dispersion relation), the wave theory (linear, Stokes or cnoidal, by
+steepness and Ursell number), the zones (generation one wavelength, beach two),
+or the mean velocity, the Froude number, the critical depth and the head loss;
+then the grid, the time step, the simulated time (the waves across the flume plus
+ten periods; three times the water's passage through the channel), the size of
+the output and a rough run time. A wave that breaks, too few cells per wavelength
+or over the depth, or supercritical flow are said there. *Create* writes
+`control.txt` and `ctrl.txt` into the folder, a comment on every line, and opens
+the case in the set-up at *Ready to run?*. In a script:
+
+```python
+session.new_case_from_scenario("wave_flume", "~/runs/flume", solver="NHFLOW",
+                               depth=1.0, height=0.1, period=2.0)
+```
+
+## Ready to run?
+
+The Guided tab's last page, *12 Ready to run?*, is the input check of the case as
+a page: the steps before a run (save, no errors, DIVEMesh's grid for these
+files), what REEF3D or DIVEMesh would stop at, what is likely not meant and what
+the run will be. Besides the catalogue's checks it applies LAGOON's rules of
+thumb to any case with regular waves or an open channel: cells per wavelength
+(FNPF and NHFLOW 20 at least, 40 better; CFD 30 and 60) and, in CFD, over the wave
+height (3, better 5), a generation zone of a wavelength, a beach of two, a wave
+that breaks, a simulated time too short for the waves to cross the domain or for
+the channel to become steady, the Froude number and the cells over the depth.
+The command that starts REEF3D in the case folder is beside it, to copy.
+
 ## Set-up and results
 
 LAGOON works in one of two modes, switched with the two buttons in the toolbar
@@ -114,7 +156,10 @@ draws it again whenever it writes the file.
 ## The Guided tab
 
 The **Set-up** panel (beside *Properties*; it comes forward in the set-up) opens at
-its **Guided** tab: both input files by task rather than by key. On the left a
+its **Guided** tab: both input files by task rather than by key. The settings a new
+case uses first are named in plain words with a line of help and their units
+(*Side at x start* rather than *Boundary Condition on Surfside 1*); the user guide's
+name stays in the tooltip. On the left a
 tree - *1 Model*, *2 Domain and grid*, *3 Bed and terrain*, *4 Structures*,
 *5 Water and physics*, *6 Boundaries*, *7 Waves*, *8 Initial state*, *9 Modules*,
 *10 Output*, *11 Numerics (expert)* -, on the right the selected node's settings

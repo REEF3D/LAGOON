@@ -50,6 +50,7 @@ from PySide6.QtWidgets import (
 
 from lagoonviz.core.data.controlfile import CONTROL, CTRL, CommandInfo, catalog_for, format_value
 from lagoonviz.core.data.gui_schema import LEVELS, UNSORTED, Entry, Given, GuiSchema
+from lagoonviz.core.data.plain import plain
 from lagoonviz.gui.theme import COLORS
 
 log = logging.getLogger(__name__)
@@ -60,6 +61,7 @@ LEVEL_KEY = "setup/level"
 EXTRA_NODES = [
     ("waves.sea", "Sea from hindcasts", "waves", "waves.generation"),
     ("modules.coral", "CORAL structure (coral.txt)", "modules", "modules.fsi"),
+    ("ready", "12 Ready to run?", "", "numerics"),
 ]
 #: the set-up's tools by the node they sit in (attribute names of the SetupPanel)
 TOOLS = {
@@ -70,6 +72,7 @@ TOOLS = {
     "structures.solids": "solids_tab",
     "waves.sea": "sea_tab",
     "modules.coral": "coral_tab",
+    "ready": "ready_tab",
 }
 ERROR, WARNING = "#e5484d", "#d9822b"
 #: wider than this the tree is beside the page, narrower above it
@@ -107,15 +110,19 @@ class KeyRow(QWidget):
         count = self._count()
         names = info.names() if info else []
         default = list(info.default) if info else []
+        words = plain(entry.file, entry.code)
         grid = QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(4)
         columns = 1 if count == 1 else 2
         for index in range(count):
             name = names[index] if index < len(names) else f"value {index + 1}"
+            if words is not None:
+                name = words.name(index, name)
             field = self._field(index, name, default[index] if index < len(default) else "")
             self.fields.append(field)
-            grid.addWidget(field, index // columns, index % columns)
+            unit = words.unit(index) if words is not None else ""
+            grid.addWidget(_with_unit(field, unit), index // columns, index % columns)
         layout.addLayout(grid, 1)
         self.tag = QLabel(entry.code)
         self.tag.setObjectName("keyTag")
@@ -146,7 +153,7 @@ class KeyRow(QWidget):
             box.setMinimumContentsLength(8)
             box.setInsertPolicy(QComboBox.NoInsert)
             for key, label in info.options.items():
-                box.addItem(label or key, key)
+                box.addItem((label or key).rstrip(" *"), key)  # (the guide's footnote mark)
                 box.setItemData(box.count() - 1, f"{info.code} {key}", Qt.ToolTipRole)
             box.lineEdit().setPlaceholderText(info.options.get(default, default))
             box.activated.connect(lambda _i: self.commit())
@@ -796,7 +803,7 @@ class GuidedSetup(QWidget):
                 form.addRow(head)
             last_file = entry.file
             info = self.catalogs[entry.file].get(entry.code)
-            label = QLabel(_title(info, entry))
+            label = QLabel(_label_text(info, entry))
             label.setWordWrap(True)
             label.setToolTip(_tip(info, entry))
             if info is not None and info.repeat:
@@ -846,7 +853,8 @@ class GuidedSetup(QWidget):
                 more = len(parts[name]) - len(shown)
                 text.append(f"{name}: " + " · ".join(shown) + (f" · … {more} more" if more else ""))
         self.writes.setText("\n".join(text) if text else "Writes nothing yet: defaults apply.")
-        self.writes.setVisible(self.panel.case_id != "")
+        # (a page of the GUI only, as Ready to run?, writes nothing of its own)
+        self.writes.setVisible(self.panel.case_id != "" and self.schema.node(node_id) is not None)
 
     # -------------------------------------------------------------- search
     def _search_entries(self) -> list[str]:
@@ -915,17 +923,53 @@ class GuidedSetup(QWidget):
 
 
 def _title(info: CommandInfo | None, entry: Entry) -> str:
+    words = plain(entry.file, entry.code)
+    if words is not None:
+        return words.label
     title = info.title if info is not None and info.title else entry.code
     return title[:1].upper() + title[1:]
 
 
 def _tip(info: CommandInfo | None, entry: Entry) -> str:
-    parts = [f"{entry.file}: {entry.code}"]
+    words = plain(entry.file, entry.code)
+    parts = [words.help] if words is not None and words.help else []
+    head = f"{entry.file}: {entry.code}"
+    if words is not None and info is not None and info.title:
+        head += f" ({info.title})"  # the user guide's name
+    parts.append(head)
     if entry.conditions:
         parts.append("Applies with " + ", ".join(entry.conditions))
     if info is not None and info.text:
         parts.append(info.text)
     return "\n\n".join(parts)
+
+
+def _label_text(info: CommandInfo | None, entry: Entry) -> str:
+    """A row's title, and below it its line of help where there are plain words."""
+    title = html.escape(_title(info, entry))
+    words = plain(entry.file, entry.code)
+    if words is None or not words.help:
+        return title
+    return (
+        f"{title}<br><span style='color:{COLORS['dim']}; font-size:small'>"
+        f"{html.escape(words.help)}</span>"
+    )
+
+
+def _with_unit(field: QWidget, unit: str) -> QWidget:
+    """A value's field with its unit after it (m, s, m³/s)."""
+    if not unit:
+        return field
+    holder = QWidget()
+    row = QHBoxLayout(holder)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(3)
+    row.addWidget(field, 1)
+    label = QLabel(unit)
+    label.setObjectName("guidedUnit")
+    label.setStyleSheet(f"color: {COLORS['dim']};")
+    row.addWidget(label)
+    return holder
 
 
 __all__ = ["GuidedSetup", "KeyRow", "KeyTable", "TOOLS", "UNSORTED"]

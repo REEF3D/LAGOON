@@ -342,6 +342,33 @@ class Session:
                 target.write_text(f"// {program} input of {folder.name}, started in LAGOON\n")
         return self.open_case(folder, name)
 
+    def new_case_from_scenario(
+        self, scenario, path: str | Path, name: str | None = None, **values
+    ) -> str:
+        """Start a case from a scenario (:mod:`lagoonviz.core.scenarios`): its
+        control.txt and ctrl.txt written into the folder ``path`` (made if needed; files
+        already there are not overwritten), the case opened in the set-up. ``scenario``
+        is a Scenario, or its name ("wave_flume", "open_channel") with ``values``::
+
+            session.new_case_from_scenario("wave_flume", "~/runs/flume", solver="CFD",
+                                           depth=0.5, height=0.05, period=1.5)
+
+        Returns the case id."""
+        from lagoonviz.core.scenarios import scenario as make
+
+        if isinstance(scenario, str):
+            scenario = make(scenario, **values)
+        elif values:
+            scenario = scenario.with_values(**values)
+        folder = Path(path).expanduser()
+        if folder.suffix == ".lagoon" or (folder / "zarr.json").is_file():
+            raise ValueError(f"{folder.name} is a LAGOON store, not a case folder")
+        scenario.write(folder)
+        case_id = self.open_case(folder, name)
+        if self.scene.mode != "setup":
+            self.set_mode("setup")
+        return case_id
+
     # ------------------------------------------------------------- a case from the map
     def new_case_from_map(
         self,
