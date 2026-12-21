@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Map and data sources: only what any use may have
+
+- *Sentinel-2 (satellite)* is EOX's 2016 world mosaic everywhere, the one year of
+  Sentinel-2 cloudless under CC BY 4.0 (commercial use too). The Europe-only
+  `s2cloudless-2017` layer used in Europe until now is not in EOX's licence list,
+  and EOX's 2018 - 2025 mosaics are for non-commercial use only (CC BY-NC-SA 4.0),
+  so neither is offered. Its credit is now the one EOX asks for ("EOxCloudless …
+  Copernicus Sentinel data 2016 & 2017"). Sessions, scripts and case folders that
+  name the old layer get the 2016 mosaic; a test keeps non-commercial sources out.
+- Open-Meteo's servers for commercial use: an API key of theirs in the environment
+  variable `LAGOON_OPENMETEO_KEY` (without it, the free servers, for non-commercial
+  use only).
+
 ### A coupled run's CFD on FNPF's clock
 
 - The CFD of a runtime-coupled FNPF-CFD run (ctrl.txt B 92 62, or B 92 61 from
