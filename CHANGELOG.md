@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### The wide set-up
+
+- In the set-up the Set-up panel takes the left half of the window, its tasks
+  beside their page, and the 3D view the right half as the live sketch (*View →
+  Wide set-up*, Ctrl+Shift+W, or *Wide* in the panel; on by default,
+  remembered). The Scene and Properties make way and come back with the results;
+  off, the panel is a side panel as before. A window closed in the wide set-up
+  keeps the side panels for the next start.
+- The Guided page puts the tasks beside the page from 720 px wide (900 before),
+  and each setting's line of help below it across the page, where it is read
+  in full.
+
 ### New cases from a scenario, the set-up in plain words, Ready to run?
 
 - *File → New case from a scenario…*: a wave flume (FNPF, NHFLOW or CFD) or an

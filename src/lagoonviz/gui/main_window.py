@@ -69,6 +69,9 @@ LAYOUT_VERSION = 6  # 5: the Run monitor; 6: the timeline alone at the bottom
 #: the panels at the bottom that start hidden (View shows them; ticking time series or
 #: free surface lines shows theirs): the timeline alone below the 3D view
 HIDDEN_AT_START = ("plots", "profiles", "run", "console")
+#: the settings key of View → Wide set-up, and the share of the window it takes
+WIDE_SETUP_KEY = "setup/wide"
+WIDE_SETUP_SHARE = 0.56
 #: the items the toolbar adds (the Add menu has them all)
 #: items that cut a case's volume (made for the case of the selected item)
 VOLUME_TOOLS = ("slice", "iso_surface", "iso_volume", "streamlines", "volume")
@@ -228,6 +231,8 @@ class MainWindow(QMainWindow):
         self.bridge.timeChanged.connect(self._plots_time)
 
         self._build_actions()
+        self.act_wide_setup.setIconText("Wide")
+        self.wide_button = self.setup_panel.add_action_button(self.act_wide_setup)
         self._build_menus()
         self._build_toolbar()
         self._restore_layout()
@@ -428,6 +433,15 @@ class MainWindow(QMainWindow):
             tip="Two 3D views, one case each; cameras and time move together",
         )
         self.act_compare.setCheckable(True)
+        self.act_wide_setup = self._action(
+            "&Wide set-up",
+            self.set_wide_setup,
+            "Ctrl+Shift+W",
+            tip="In the set-up, the Set-up panel takes the left half of the window (tasks "
+            "beside their page), the 3D view the right half; off: a side panel",
+        )
+        self.act_wide_setup.setCheckable(True)
+        self.act_wide_setup.setChecked(_truthy(self.settings.value(WIDE_SETUP_KEY, True)))
         self.act_full_screen = self._action(
             "&Full screen viewer",
             self.toggle_full_screen,
@@ -555,6 +569,7 @@ class MainWindow(QMainWindow):
         view_menu.addAction(self.act_mode_setup)
         view_menu.addAction(self.act_mode_results)
         view_menu.addAction(self.act_mode_plots)
+        view_menu.addAction(self.act_wide_setup)
         view_menu.addSeparator()
         for dock in self.docks.values():
             view_menu.addAction(dock.toggleViewAction())
@@ -875,12 +890,17 @@ class MainWindow(QMainWindow):
         if self.plots_mode:
             pass  # the panels come back as they were when the plots are left
         elif setup and not self.full_screen:
+            if self.act_wide_setup.isChecked():
+                self._enter_wide_setup()
+            else:
+                self._leave_wide_setup()
             dock = self.docks["setup"]
             dock.show()
             dock.raise_()
         elif switched and not self.full_screen:
             # back to the results: the Set-up panel makes way for Properties (View →
             # Set-up shows it again, e.g. to edit the input files of a case that has run)
+            self._leave_wide_setup()
             self.docks["setup"].hide()
             dock = self.docks["properties"]
             dock.show()
@@ -894,6 +914,63 @@ class MainWindow(QMainWindow):
                 6000,
             )
         self._shown_mode = self.session.mode
+
+    # ------------------------------------------------------------- wide set-up
+    @property
+    def wide_setup(self) -> bool:
+        """The Set-up panel takes the left half of the window (View → Wide set-up)."""
+        return getattr(self, "_before_wide", None) is not None
+
+    def set_wide_setup(self, on: bool | None = None) -> None:
+        """View → Wide set-up: in the set-up, the Set-up panel on the left, wide (its
+        tasks beside their page), the 3D view on the right as the live sketch; the
+        Scene and Properties make way (View brings them back). Off: the Set-up panel
+        is a side panel as before. Remembered."""
+        on = self.act_wide_setup.isChecked() if on is None else bool(on)
+        self.act_wide_setup.setChecked(on)
+        self.settings.setValue(WIDE_SETUP_KEY, on)
+        if self.session.mode == "setup" and not self.plots_mode and not self.full_screen:
+            if on:
+                self._enter_wide_setup()
+            else:
+                self._leave_wide_setup()
+            self.docks["setup"].show()
+            self.docks["setup"].raise_()
+
+    def _enter_wide_setup(self) -> None:
+        if self.wide_setup:
+            return
+        self._before_wide = self.saveState(LAYOUT_VERSION)
+        setup = self.docks["setup"]
+        setup.setFloating(False)
+        self.addDockWidget(Qt.LeftDockWidgetArea, setup)
+        # the Scene and Properties make way (View brings them back; they come back
+        # with the results). Not tabbed with the Scene: Qt kept a tab for the Set-up
+        # there after the panels were restored
+        self.docks["scene"].hide()
+        self.docks["properties"].hide()
+        setup.show()
+        setup.raise_()
+        width = max(int(self.width() * WIDE_SETUP_SHARE), 480)
+        self.resizeDocks([setup], [width], Qt.Horizontal)
+        # once more when the window has its size (shown, or a layout restored first)
+        QTimer.singleShot(0, self, lambda: self._size_wide_setup(width))
+
+    def _size_wide_setup(self, width: int) -> None:
+        if self.wide_setup:
+            self.resizeDocks(
+                [self.docks["setup"]],
+                [max(int(self.width() * WIDE_SETUP_SHARE), min(width, 480))],
+                Qt.Horizontal,
+            )
+
+    def _leave_wide_setup(self) -> None:
+        """The panels as they were before the wide set-up."""
+        state = getattr(self, "_before_wide", None)
+        if state is None:
+            return
+        self._before_wide = None
+        self.restoreState(state, LAYOUT_VERSION)
 
     def _switch_view(self, old: str, new: str) -> None:
         """Each mode keeps its own view: the set-up its 2D map, the results their 3D
@@ -1278,12 +1355,15 @@ class MainWindow(QMainWindow):
 
     def reset_layout(self) -> None:
         self.leave_plots()
+        self._before_wide = None
         self.restoreState(self._default_state, LAYOUT_VERSION)
         setup = self.session.mode == "setup"
         for name, dock in self.docks.items():
             dock.setVisible(name not in HIDDEN_AT_START and (name != "setup" or setup))
         self.docks["setup" if setup else "properties"].raise_()
         self._apply_default_sizes()
+        if setup and self.act_wide_setup.isChecked():
+            self._enter_wide_setup()
 
     def _show_plot_panel(self, event: str, item_id: str) -> None:
         """Time series or free surface lines ticked while their panel is hidden (the
@@ -1316,6 +1396,8 @@ class MainWindow(QMainWindow):
             state, _maximized, geometry, _shown = self._before_full_screen
         elif self.plots_mode:  # the panels as they were before the 2D plots
             state, geometry = self._before_plots[0], self.saveGeometry()
+        elif self.wide_setup:  # the panels as they are without the wide set-up
+            state, geometry = self._before_wide, self.saveGeometry()
         else:
             state, geometry = self.saveState(LAYOUT_VERSION), self.saveGeometry()
         self.settings.setValue("window/geometry", geometry)
@@ -1907,3 +1989,10 @@ def _free_width(widget: QWidget) -> QScrollArea:
     area.setMinimumWidth(80)
     area.setWidget(widget)
     return area
+
+
+def _truthy(value) -> bool:
+    """A setting as a bool (QSettings hands back "true"/"false" from an ini file)."""
+    if isinstance(value, str):
+        return value.strip().lower() not in ("false", "0", "no", "")
+    return bool(value)

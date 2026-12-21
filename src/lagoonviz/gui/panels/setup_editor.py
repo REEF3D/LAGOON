@@ -691,6 +691,7 @@ class SetupPanel(QWidget):
         top.addWidget(self.save_button)
         top.addWidget(self.run_button)
         top.addWidget(self.check_button)
+        self.top = top
 
         self.tabs = QTabWidget()
         # arrows when the panel is narrow (macOS would make it as wide as all tabs)
@@ -733,6 +734,14 @@ class SetupPanel(QWidget):
 
         bridge.sceneChanged.connect(self._on_scene)
         self._fill_cases()
+
+    def add_action_button(self, action) -> QToolButton:
+        """A button for a window's action at the end of the top row (Wide set-up)."""
+        button = QToolButton()
+        button.setDefaultAction(action)
+        button.setObjectName("setup_" + action.text().replace("&", "").replace(" ", "_").lower())
+        self.top.addWidget(button)
+        return button
 
     # ------------------------------------------------------------- cases
     def solver(self) -> str:

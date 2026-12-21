@@ -155,8 +155,15 @@ draws it again whenever it writes the file.
 
 ## The Guided tab
 
-The **Set-up** panel (beside *Properties*; it comes forward in the set-up) opens at
-its **Guided** tab: both input files by task rather than by key. The settings a new
+In the set-up the **Set-up** panel takes the left half of the window, the tasks
+beside their page, and the 3D view the right half, as the live sketch of the case
+(*View → Wide set-up*, ++ctrl+shift+w++, or *Wide* in the panel's top row; on by
+default and remembered). The Scene and Properties make way (*View* brings them
+back) and return with the results; turned off, the Set-up panel is a side panel
+beside *Properties* again.
+
+The **Set-up** panel opens at its **Guided** tab: both input files by task rather
+than by key. The settings a new
 case uses first are named in plain words with a line of help and their units
 (*Side at x start* rather than *Boundary Condition on Surfside 1*); the user guide's
 name stays in the tooltip. On the left a
@@ -184,7 +191,8 @@ foot of the page lists the lines the node writes.
 A line already in a file is always shown, whatever the level or the solver (one
 the solver does not use in orange), so nothing in the files is hidden. The tree
 counts each node's lines in the files and colours a node whose lines the program
-would stumble over. Narrow, the tree stands above the page; wide, beside it.
+would stumble over. Narrow, the tree stands above the page; wide, beside it, and
+each setting's line of help spans the page below it.
 
 The set-up's tools sit in their nodes: *Map* in *Bed and terrain › Bathymetry
 from data*, *River* in *River corridor*, *Blocks* in *Domain and grid ›

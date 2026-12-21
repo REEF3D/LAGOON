@@ -75,8 +75,9 @@ TOOLS = {
     "ready": "ready_tab",
 }
 ERROR, WARNING = "#e5484d", "#d9822b"
-#: wider than this the tree is beside the page, narrower above it
-WIDE = 900
+#: wider than this the tree is beside the page, narrower above it (the wide set-up,
+#: half a laptop's window, is wider)
+WIDE = 720
 
 
 def switch_text(switch: str) -> str:
@@ -580,7 +581,7 @@ class GuidedSetup(QWidget):
         if self.split.orientation() != orientation:
             self.split.setOrientation(orientation)
             self.split.setSizes(
-                [230, self.width() - 230] if wide else [190, max(self.height() - 190, 200)]
+                [260, self.width() - 260] if wide else [190, max(self.height() - 190, 200)]
             )
             if self._node and self._shown_keys:
                 self._rebuild_soon()
@@ -803,7 +804,7 @@ class GuidedSetup(QWidget):
                 form.addRow(head)
             last_file = entry.file
             info = self.catalogs[entry.file].get(entry.code)
-            label = QLabel(_label_text(info, entry))
+            label = QLabel(_title(info, entry))
             label.setWordWrap(True)
             label.setToolTip(_tip(info, entry))
             if info is not None and info.repeat:
@@ -813,6 +814,14 @@ class GuidedSetup(QWidget):
             else:
                 row = KeyRow(self, entry, info)
                 form.addRow(label, row)
+            words = plain(entry.file, entry.code)
+            if words is not None and words.help:
+                # its line of help below it, across the page (read, not hovered for)
+                help_label = QLabel(words.help)
+                help_label.setObjectName("guidedHelp")
+                help_label.setWordWrap(True)
+                help_label.setStyleSheet(f"color: {COLORS['dim']}; font-size: small;")
+                form.addRow(help_label)
             self._rows[entry.key] = row
             self._labels[entry.key] = label
         # the old form goes later: a field of it may be the one whose signal led here
@@ -942,18 +951,6 @@ def _tip(info: CommandInfo | None, entry: Entry) -> str:
     if info is not None and info.text:
         parts.append(info.text)
     return "\n\n".join(parts)
-
-
-def _label_text(info: CommandInfo | None, entry: Entry) -> str:
-    """A row's title, and below it its line of help where there are plain words."""
-    title = html.escape(_title(info, entry))
-    words = plain(entry.file, entry.code)
-    if words is None or not words.help:
-        return title
-    return (
-        f"{title}<br><span style='color:{COLORS['dim']}; font-size:small'>"
-        f"{html.escape(words.help)}</span>"
-    )
 
 
 def _with_unit(field: QWidget, unit: str) -> QWidget:
