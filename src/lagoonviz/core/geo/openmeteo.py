@@ -15,9 +15,10 @@
   from Open-Meteo's flood API.
 
 Plain HTTPS with JSON answers, no account. Open-Meteo is free for non-commercial use;
-commercial use needs an API key of theirs (:data:`API_KEY`, the ``customer-``
-servers). Attribution: Open-Meteo.com (CC BY 4.0), with ERA5 and GloFAS by
-Copernicus/ECMWF and the currents and tides by Météo-France / Copernicus Marine.
+commercial use needs an API key of theirs (:data:`API_KEY`, from the environment
+variable ``LAGOON_OPENMETEO_KEY``; the ``customer-`` servers). Attribution:
+Open-Meteo.com (CC BY 4.0), with ERA5 and GloFAS by Copernicus/ECMWF and the currents
+and tides by Météo-France / Copernicus Marine.
 
 Directions as everywhere in LAGOON's sea: waves and wind where they come from,
 currents where they go, clockwise from north; :mod:`lagoonviz.core.sea` turns them
@@ -29,6 +30,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
+import os
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -49,8 +51,9 @@ ATTRIBUTION = (
     "Open-Meteo.com (CC BY 4.0): ERA5 and GloFAS by Copernicus/ECMWF, sea level and "
     "currents by Météo-France / Copernicus Marine"
 )
-#: an Open-Meteo API key for commercial use (empty: the free servers)
-API_KEY = ""
+#: an Open-Meteo API key for commercial use (``LAGOON_OPENMETEO_KEY``; empty: the
+#: free servers, for non-commercial use only)
+API_KEY = os.environ.get("LAGOON_OPENMETEO_KEY", "")
 
 Fetch = Callable[[str], bytes]
 Progress = Callable[[float, str], None]

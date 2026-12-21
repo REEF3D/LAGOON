@@ -31,8 +31,8 @@ SOURCE_CHOICES = {
     "Kartverket topo": "kartverket_topo",
     "Kartverket grey": "kartverket_grey",
     "Kartverket nautical chart": "kartverket_chart",
-    # Europe from 2017, elsewhere the 2016 world mosaic (tiles.SOURCES)
-    "Sentinel-2 (satellite)": "sentinel2_2017",
+    # EOX's 2016 world mosaic, the one year under CC BY 4.0 (tiles.SOURCES)
+    "Sentinel-2 (satellite)": "sentinel2_2016",
     "OpenStreetMap": "openstreetmap",
     "GeoTIFF file": "file",
     "Tile server URL": "url",

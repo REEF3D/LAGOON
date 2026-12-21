@@ -85,29 +85,18 @@ SOURCES: dict[str, TileSource] = {
             kind="chart",
             region=(-10.0, 56.0, 35.0, 82.0),
         ),
-        # the 2017 mosaic has images of Europe only (elsewhere a white land and a
-        # blue sea); the 2016 one covers the world (both CC BY 4.0, unlike the later
-        # years, which are for non-commercial use only)
-        TileSource(
-            "sentinel2_2017",
-            "Sentinel-2 cloudless 2017 (EOX, satellite, Europe)",
-            "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2017_3857/default/"
-            "GoogleMapsCompatible/{z}/{y}/{x}.jpg",
-            "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH "
-            "(Contains modified Copernicus Sentinel data 2016 & 2017)",
-            "CC BY 4.0",
-            max_zoom=15,
-            kind="imagery",
-            region=(-25.0, 34.0, 45.0, 72.0),
-            elsewhere="sentinel2_2016",
-        ),
+        # EOX's 2016 world mosaic: the only year of Sentinel-2 cloudless under CC BY
+        # 4.0 (any use, commercial too). 2018 - 2025 are CC BY-NC-SA 4.0
+        # (non-commercial only; commercial use is sold by EOX), and the Europe-only
+        # "s2cloudless-2017" layer is not in EOX's licence list at all, so neither is
+        # offered here (https://cloudless.eox.at/license-non-commercial).
         TileSource(
             "sentinel2_2016",
             "Sentinel-2 cloudless 2016 (EOX, satellite, world)",
             "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/"
             "GoogleMapsCompatible/{z}/{y}/{x}.jpg",
-            "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH "
-            "(Contains modified Copernicus Sentinel data 2016)",
+            "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH "
+            "(Contains modified Copernicus Sentinel data 2016 & 2017)",
             "CC BY 4.0",
             max_zoom=15,
             kind="imagery",
@@ -122,6 +111,9 @@ SOURCES: dict[str, TileSource] = {
         ),
     )
 }
+#: keys of sources no longer offered -> the source used in their place (sessions,
+#: scripts and case folders that name them keep working)
+ALIASES = {"sentinel2_2017": "sentinel2_2016"}
 #: the source a new background map starts with
 DEFAULT_SOURCE = "kartverket_topo"
 
@@ -135,9 +127,9 @@ def custom_source(url: str, attribution: str = "") -> TileSource:
 
 
 def source_for(lon: float, lat: float, wanted: str | None = None) -> TileSource:
-    """The source wanted (or the one it hands over to there: Sentinel-2 2017 outside
-    Europe the 2016 world mosaic), else the default one if it covers the place, else
-    OpenStreetMap."""
+    """The source wanted (or the one it hands over to there), else the default one if
+    it covers the place, else OpenStreetMap."""
+    wanted = ALIASES.get(wanted, wanted) if wanted else wanted
     if wanted in SOURCES:
         return here(SOURCES[wanted], lon, lat)
     source = SOURCES[DEFAULT_SOURCE]
