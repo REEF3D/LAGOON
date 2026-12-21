@@ -59,7 +59,7 @@ TREE = [
     ("grid.refinement", "Mesh refinement", ""),
     ("grid.multiblock", "Multi-block and curvilinear grids", ""),
     ("bed", "3 Bed and terrain", ""),
-    ("bed.bathymetry", "Bathymetry from data", "control:G 10"),
+    ("bed.bathymetry", "Map and bathymetry", "control:G 10"),
     ("bed.data_interpolation", "Data interpolation", "control:D 10"),
     ("bed.topo_objects", "Terrain from shapes and STL", ""),
     ("bed.river", "River corridor", "control:R 1"),

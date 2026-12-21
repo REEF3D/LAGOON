@@ -10,6 +10,9 @@
   remembered). The Scene and Properties make way and come back with the results;
   off, the panel is a side panel as before. A window closed in the wide set-up
   keeps the side panels for the next start.
+- The Map tool is easy to find again: a *Map* button in the Set-up panel's top
+  row, and its node is *Map and bathymetry* (was *Bathymetry from data*), no
+  longer greyed while G 10 is off. A node that holds a tool is never greyed.
 - The Guided page puts the tasks beside the page from 720 px wide (900 before),
   and each setting's line of help below it across the page, where it is read
   in full.

@@ -638,12 +638,15 @@ class GuidedSetup(QWidget):
                 1, f"{given} command{'s' if given != 1 else ''} in the files" if given else ""
             )
             off = node.switch and not self.schema.switched_on(node.id, given_files)
+            # a node with a tool (Map, River, ...) is not greyed: its tool works with
+            # the switch off too (the Map places the case before G 10 is on)
+            dim = off and node.id not in self._tool_pages
             found = problems[node.id]
             if found:
                 colour = ERROR if any(p.level == "error" for p in found) else WARNING
                 item.setForeground(0, QBrush(QColor(colour)))
                 item.setToolTip(0, "\n".join(sorted({p.message for p in found}))[:600])
-            elif off:
+            elif dim:
                 item.setForeground(0, QBrush(QColor(COLORS["dim"])))
                 item.setToolTip(0, f"Off: {switch_text(node.switch)} switches it on")
             else:

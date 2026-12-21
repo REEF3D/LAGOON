@@ -691,6 +691,14 @@ class SetupPanel(QWidget):
         top.addWidget(self.save_button)
         top.addWidget(self.run_button)
         top.addWidget(self.check_button)
+        self.map_button = QPushButton("Map")
+        self.map_button.setObjectName("setupMap")
+        self.map_button.setToolTip(
+            "The Map tool: find the place, georeference the case, draw its domain on a "
+            "background map (Guided › Bed and terrain › Map and bathymetry)"
+        )
+        self.map_button.clicked.connect(lambda: self.show_tool(self.map_tab))
+        top.addWidget(self.map_button)
         self.top = top
 
         self.tabs = QTabWidget()

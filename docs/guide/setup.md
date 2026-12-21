@@ -194,8 +194,8 @@ counts each node's lines in the files and colours a node whose lines the program
 would stumble over. Narrow, the tree stands above the page; wide, beside it, and
 each setting's line of help spans the page below it.
 
-The set-up's tools sit in their nodes: *Map* in *Bed and terrain › Bathymetry
-from data*, *River* in *River corridor*, *Blocks* in *Domain and grid ›
+The set-up's tools sit in their nodes: *Map* in *Bed and terrain › Map and
+bathymetry* (and behind the *Map* button in the panel's top row), *River* in *River corridor*, *Blocks* in *Domain and grid ›
 Multi-block and curvilinear grids*, *Porous* and *Solids* in *Structures*, *Sea*
 in *Waves › Sea from hindcasts*, *CORAL* in *Modules › CORAL structure*. Where
 each key goes is LAGOON's
@@ -816,7 +816,7 @@ session.make_multiblock_grid()
 
 ## On the map
 
-The *Map* tool (Guided tab, *Bed and terrain › Bathymetry from data*) places the
+The *Map* tool (Guided tab, *Bed and terrain › Map and bathymetry*, or the *Map* button in the Set-up panel) places the
 case on the Earth: its georeference
 (`georef.json`), the domain drawn on a background map, and `geo.dat` made from a
 bathymetry survey ([Maps and the place of a case](maps.md)).

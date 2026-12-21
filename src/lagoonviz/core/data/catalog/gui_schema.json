@@ -75,7 +75,7 @@
   },
   {
    "id": "bed.bathymetry",
-   "title": "Bathymetry from data",
+   "title": "Map and bathymetry",
    "switch": "control:G 10",
    "parent": "bed"
   },

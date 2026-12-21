@@ -59,3 +59,20 @@ def test_closed_while_wide_keeps_the_side_panels(window, tmp_path):
     narrow = window._before_wide
     window.close()
     assert window.settings.value("window/state") == narrow
+
+
+def test_the_map_is_easy_to_find(window, tmp_path):
+    """The Map button goes to the Map tool; its node says Map and is not greyed while
+    G 10 is off (the Map works before the bathymetry is on)."""
+    from lagoonviz.gui.theme import COLORS
+
+    window.create_scenario_case(WaveFlume(), tmp_path / "flume")
+    panel = window.setup_panel
+    guided = panel.guided
+    item = guided._items["bed.bathymetry"]
+    assert item.text(0) == "Map and bathymetry"
+    assert item.foreground(0).color().name() != COLORS["dim"].lower()
+    guided.select("ready")
+    panel.map_button.click()
+    assert guided.current_node() == "bed.bathymetry"
+    assert panel.map_tab.isVisible()
