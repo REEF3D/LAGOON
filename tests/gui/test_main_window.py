@@ -764,6 +764,21 @@ def test_viewport_look_is_remembered(window):
     assert window.look_actions["ocean"].isChecked()
 
 
+def test_the_sky_is_the_sea_looks_only(window):
+    """View > Sun and sky: the weather, shown for the look that has one."""
+    dialog = window.show_sun_dialog()
+    window.set_viewport_look("studio")
+    assert dialog.sky.isHidden()
+    dialog.look = lambda: "sea"  # (no 3D view here to have a look)
+    dialog.show_sun()
+    assert not dialog.sky.isHidden() and dialog.sky.currentData() == "fair"
+    assert window.session.scene.sky is None
+    dialog.sky.setCurrentIndex(dialog.sky.findData("overcast"))
+    assert window.session.scene.sky == "overcast"
+    dialog.sky.setCurrentIndex(dialog.sky.findData("fair"))
+    assert window.session.scene.sky is None  # the look's own again
+
+
 def test_sun_dialog_moves_the_light(window):
     dialog = window.show_sun_dialog()
     assert window.session.scene.sun is None

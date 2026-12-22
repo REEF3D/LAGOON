@@ -594,6 +594,7 @@ class Viewport3D(QWidget):
             self.controller.sync()  # (moved by LAGOON: the controller follows)
         if self.session.scene.sun is not None:
             self.view.set_sun_direction(self.session.sun_direction())
+        self.view.set_sky(self.session.scene.sky)
         self.refresh()
 
     # ------------------------------------------------------------- state

@@ -75,6 +75,11 @@ gloss. Bodies in their default colour are painted hulls.
   It is carried along by the surface's velocity and fades in some seconds. *White water*
   (none, light, medium, heavy) of the free surface sets how much; no breaking in the
   results, no whitecaps in the picture.
+- **Light on bodies, structures, stones and land:** wet and darker up to where the waves
+  reach (sand and stone more than paint; a height from the waves' own, not a run-up from the
+  results), light from the water on what faces down, darker corners, the haze of the air. The
+  shadows are aimed at what you see from near, so a boat throws its shadow in a harbour a
+  kilometre long.
 - **Sky:** computed from the light the air scatters, so a low sun turns it and the light on
   the scene warm. *View → Sun and sky...* sets the weather (clear, fair, cloudy, overcast,
   hazy): the clouds, how strong the sun and its shadows are, and what the water mirrors. The

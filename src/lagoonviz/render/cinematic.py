@@ -131,7 +131,7 @@ SEA = Preset(
     contours="#e8eef5",
     world="coast",
     water="sea",
-    body="#e6e8e5",
+    body="#d3d7d5",
     sky_size=1024,
 )
 WAVE_FLUME = Preset(
@@ -680,11 +680,16 @@ def pbr_material(surface: str, preset: Preset):
     colour map and opacity are set by the caller, as for the other looks)."""
     import pygfx as gfx
 
+    from lagoonviz.render import solids
+
     s = SURFACES.get(surface, SURFACES["plain"])
     roughness = preset.water_roughness if surface == "water" else s.roughness
-    material = gfx.MeshPhysicalMaterial(
-        side="both", roughness=roughness, metalness=s.metalness, ior=s.ior
-    )
+    kwargs = dict(side="both", roughness=roughness, metalness=s.metalness, ior=s.ior)
+    if preset.water == "sea" and solids.available():
+        wet = solids.WET.get(surface, solids.WET_ELSE)
+        material = solids.solid_classes()[0](wet=wet, **kwargs)
+    else:
+        material = gfx.MeshPhysicalMaterial(**kwargs)
     if s.clearcoat:
         material.clearcoat = s.clearcoat
         material.clearcoat_roughness = 0.1

@@ -25,6 +25,8 @@
 - A sky of its own (`lagoonviz.render.sky`): the air's scattered light by the sun's height
   and lit clouds. *View → Sun and sky...* (was *Sun...*) sets the weather: clear, fair, cloudy,
   overcast or hazy; `session.set_sky`. Light, water and path tracing follow it.
+- Light on bodies, structures and land (`lagoonviz.render.solids`): wet at the waterline,
+  light from the water, haze, darker corners; the shadow map covers what is seen from near.
 
 ### CORAL: long-term fatigue runs start settled
 

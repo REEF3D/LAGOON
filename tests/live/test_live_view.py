@@ -242,6 +242,20 @@ def test_the_sea_look_in_the_window(live):
     assert live.view._shown["free_surface-1"].display.values is not None
 
 
+def test_the_weather_in_the_window(live):
+    """The Sea look's sky: the light and what the water mirrors follow it at once."""
+    live.window.look_actions["sea"].trigger()
+    live.wait_for_data()
+    sun, sky = live.view.sun.intensity, live.view._seas()[0][1].mesh.material.surroundings
+    live.window.session.set_sky("overcast")
+    live.settle()
+    assert live.view.sun.intensity < 0.1 * sun
+    assert live.view._seas()[0][1].mesh.material.surroundings is not sky
+    live.window.look_actions["studio"].trigger()
+    live.wait_for_data()
+    assert live.view.sun.intensity == pytest.approx(2.4)  # the engineering looks have no weather
+
+
 def test_white_water_in_the_window(live, tmp_path, monkeypatch):
     """Made in a thread for the time shown, the newest one asked for; off with its
     setting and with the look."""

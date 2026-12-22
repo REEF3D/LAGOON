@@ -1,0 +1,288 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Architect: Hans Bihs
+"""Light on what stands and floats in the Sea look: bodies, structures, stones, land.
+
+pygfx's physical material lights a surface by the sun, its shadow and the sky it mirrors.
+Outdoors by the sea there is more to it, added here to that material's own shader:
+
+- **wet** up to where the waves reach: darker and glossier, by the material (sand and
+  stone drink water in, paint hardly). Only near water of the results (:func:`shore`): low
+  land that is dry there stays dry;
+- light **from the water** on what faces down to it, in the water's colour;
+- the **haze** of the air over a distance, the same as over the water.
+
+:func:`solid_classes` also has a pass over the finished picture that darkens **corners**:
+where a surface is hemmed in by others less of the sky reaches it (under a jetty, between
+stones, where a pile meets the water). It works from the depth picture.
+
+The shader's code is pygfx's with lines put in at places it is known by; where a pygfx
+version does not have them, :func:`available` says so and the look uses the plain material.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+import numpy as np
+
+#: how much darker wet surfaces are (1: black), by material; others (paint) a little
+WET = {"sand": 0.36, "rock": 0.36, "concrete": 0.34, "wood": 0.34, "steel": 0.10, "plain": 0.2}
+WET_ELSE = 0.08
+
+_FUNCTIONS = """
+fn solid_hash(p: vec2<f32>) -> f32 {
+    let q = fract(p * vec2<f32>(0.1031, 0.1030));
+    let r = q + dot(q, q.yx + 33.33);
+    return fract((r.x + r.y) * r.x);
+}
+fn solid_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    var f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(solid_hash(i), solid_hash(i + vec2<f32>(1.0, 0.0)), f.x),
+        mix(solid_hash(i + vec2<f32>(0.0, 1.0)), solid_hash(i + vec2<f32>(1.0, 1.0)), f.x), f.y);
+}
+"""
+
+#: (a line of pygfx's shader, what it becomes)
+_CHANGES = (
+    (
+        "let physical_albedo = diffuse_color.rgb;",
+        """
+    // wet from the water up to where the waves reach, with an uneven edge
+    let solid_over = varyings.world_pos.z - u_material.sea_level;
+    let solid_reach = max(u_material.wave_reach, 1e-6);
+    let solid_edge = solid_noise(varyings.world_pos.xy / solid_reach * 0.7) - 0.5;
+    let solid_at = (varyings.world_pos.xy - u_material.shore_box.xy) / u_material.shore_box.zw;
+    let solid_wet = u_material.has_sea * textureSampleLevel(t_shore, s_shore, solid_at, 0.0).r
+        * (1.0 - smoothstep(0.55, 1.0, solid_over / solid_reach + 0.5 * solid_edge));
+    let physical_albedo = diffuse_color.rgb * (1.0 - u_material.wet * solid_wet);
+""",
+    ),
+    (
+        "// Punctual light",
+        """
+        material.roughness = mix(material.roughness, 0.30, 1.3 * u_material.wet * solid_wet);
+        // Punctual light""",
+    ),
+    (
+        "// Combine direct and indirect light",
+        """
+    $$ if lighting
+    // light that comes back up from the water, on what looks down to it
+    let solid_down = clamp(0.10 - 0.90 * normal.z, 0.0, 1.0);
+    reflected_light.indirect_diffuse += u_material.has_sea * physical_albedo * solid_down
+        * u_material.from_water.rgb * exp(-max(solid_over, 0.0) / (12.0 * solid_reach));
+    $$ endif
+    // Combine direct and indirect light""",
+    ),
+    (
+        "// Environment mapping",
+        """
+    $$ if USE_IBL is defined
+    if (u_material.has_sea > 0.5 && !is_orthographic()) {
+        let solid_way = u_stdinfo.cam_transform_inv[3].xyz - varyings.world_pos;
+        let solid_haze = 1.0 - exp(-length(solid_way) / u_material.haze);
+        let solid_far = normalize(vec3<f32>(solid_way.x, -solid_way.y, 0.03 * length(solid_way)));
+        let solid_air = srgb2physical(textureSampleLevel(t_env_map, s_env_map, solid_far, 3.0).rgb);
+        physical_color = mix(physical_color, solid_air * 0.94, solid_haze);
+    }
+    $$ endif
+    // Environment mapping""",
+    ),
+)
+
+_CORNERS = """
+    fn solid_point(at: vec2<i32>, size: vec2<f32>) -> vec3<f32> {
+        let inside = clamp(at, vec2<i32>(0), vec2<i32>(size) - 1);
+        let d = textureLoad(depthTex, inside, 0);
+        let ndc = vec2<f32>((vec2<f32>(inside) + 0.5) / size * 2.0 - 1.0);
+        let p = u_effect.back * vec4<f32>(ndc.x, -ndc.y, d, 1.0);
+        return p.xyz / p.w;
+    }
+
+    @fragment
+    fn fs_main(varyings: Varyings) -> @location(0) vec4<f32> {
+        let at = vec2<i32>(varyings.position.xy);
+        let color = textureLoad(colorTex, at, 0);
+        let size = vec2<f32>(textureDimensions(depthTex));
+        if (textureLoad(depthTex, at, 0) >= 0.999999) { return color; }
+        let p = solid_point(at, size);  // in the camera's frame: it looks along -z
+        // the surface's normal from the nearer neighbours (no slope across an edge)
+        let r = solid_point(at + vec2<i32>(1, 0), size) - p;
+        let l = p - solid_point(at - vec2<i32>(1, 0), size);
+        let u = p - solid_point(at + vec2<i32>(0, 1), size);
+        let o = solid_point(at - vec2<i32>(0, 1), size) - p;
+        let dx = select(l, r, abs(r.z) < abs(l.z));
+        let dy = select(o, u, abs(u.z) < abs(o.z));
+        let n = normalize(cross(dx, dy));
+        // as far as some pixels show, but no more than the largest corner
+        let away = select(-p.z, 1.0, u_effect.parallel > 0.5);
+        let metre = u_effect.pixels / max(away, 1e-6);  // pixels of a metre here
+        let reach = min(u_effect.reach, 0.055 * size.y / metre);
+        let wide = reach * metre;
+        if (wide < 2.0) { return color; }
+        let turn = 6.2831853 * fract(52.9829189 * fract(dot(
+            varyings.position.xy, vec2<f32>(0.06711056, 0.00583715))));
+        var hidden = 0.0;
+        for (var i = 0; i < 18; i++) {
+            let share = (f32(i) + 0.5) / 18.0;
+            let angle = f32(i) * 2.3999632 + turn;
+            let step = vec2<f32>(cos(angle), sin(angle)) * wide * sqrt(share);
+            let v = solid_point(at + vec2<i32>(round(step)), size) - p;
+            let far = length(v);
+            let near = clamp(1.0 - far / reach, 0.0, 1.0);
+            hidden += max(dot(v, n) / max(far, 1e-9) - 0.12, 0.0) * near;
+        }
+        let open = clamp(1.0 - u_effect.strength * hidden / 18.0, 0.25, 1.0);
+        return vec4<f32>(color.rgb * open, color.a);
+    }
+"""
+
+
+#: the map of where water is: cells across its longer side
+SHORE_CELLS = 512
+
+
+def shore(positions, triangles) -> tuple[tuple[float, float, float, float], np.ndarray]:
+    """(box, map) of where the results have water, and close by: the box as x, y, width and
+    height, the map as float16 (rows along y), 1 at the water and 0 two cells from it."""
+    from scipy import ndimage
+
+    p = np.asarray(positions)
+    used = np.zeros(len(p), bool)
+    used[np.asarray(triangles).ravel()] = True
+    xy = p[used, :2]
+    xy = xy[np.isfinite(xy).all(axis=1)]
+    if not len(xy):
+        return (0.0, 0.0, 1.0, 1.0), np.zeros((1, 1, 1), np.float16)
+    low, size = xy.min(axis=0), np.maximum(np.ptp(xy, axis=0), 1e-9)
+    spacing = float(np.sqrt(size.prod() / len(xy)))  # of the grid: no holes in the map
+    cell = max(float(size.max()) / SHORE_CELLS, 1.5 * spacing)
+    low = low - 4 * cell
+    n = np.ceil(size / cell).astype(int) + 8
+    i, j = ((xy - low) / cell).astype(int).T
+    water = np.zeros((n[1], n[0]), np.float32)
+    water[np.minimum(j, n[1] - 1), np.minimum(i, n[0] - 1)] = 1.0
+    near = ndimage.maximum_filter(water, size=5)
+    near = ndimage.gaussian_filter(near, 0.8)
+    near[[0, -1]] = near[:, [0, -1]] = 0.0  # what lies past the map is dry
+    box = (*map(float, low), *map(float, n * cell))
+    return box, near[..., None].astype(np.float16)
+
+
+@lru_cache(maxsize=1)
+def _no_shore():
+    import pygfx as gfx
+
+    return gfx.Texture(np.zeros((1, 1, 1), np.float16), dim=2, colorspace="physical")
+
+
+@lru_cache(maxsize=1)
+def solid_classes():
+    """(the solid material, the corners' pass), made when first used: pygfx is only
+    imported then."""
+    import pygfx as gfx
+    from pygfx.renderers.wgpu import (
+        Binding,
+        EffectPass,
+        GfxSampler,
+        GfxTextureView,
+        register_wgpu_render_function,
+    )
+    from pygfx.renderers.wgpu.shaders.meshshader import MeshPhysicalShader
+
+    class SolidMaterial(gfx.MeshPhysicalMaterial):
+        """A physical material by the sea; :meth:`set` its settings before a draw."""
+
+        uniform_type = dict(
+            gfx.MeshPhysicalMaterial.uniform_type,
+            from_water="4xf4",
+            shore_box="4xf4",
+            sea_level="f4",
+            wave_reach="f4",
+            wet="f4",
+            haze="f4",
+            has_sea="f4",
+        )
+
+        from_the_sea = True  # it wants the settings of the sea it stands in
+
+        def __init__(self, *args, wet: float = WET_ELSE, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._store.shore = _no_shore()
+            self.set(wet=wet, has_sea=0.0, haze=1.0, wave_reach=1.0)
+
+        @property
+        def shore(self):
+            """The map of where water is near (a texture over ``shore_box``)."""
+            return self._store.shore
+
+        @shore.setter
+        def shore(self, texture) -> None:
+            if self._store.shore is not texture:
+                self._store.shore = texture
+
+        def set(self, **values) -> None:
+            for name, value in values.items():
+                self.uniform_buffer.data[name] = value
+            self.uniform_buffer.update_full()
+
+    @register_wgpu_render_function(gfx.Mesh, SolidMaterial)
+    class SolidShader(MeshPhysicalShader):
+        def get_bindings(self, wobject, shared, scene):
+            result = super().get_bindings(wobject, shared, scene)
+            view = GfxTextureView(wobject.material._store.shore, view_dim="2d")
+            sampler = GfxSampler("linear", "clamp-to-edge")
+            group = dict(result.get(3, {}))  # (after the physical material's own)
+            first = max(group, default=-1) + 1
+            bindings = {
+                first: Binding("s_shore", "sampler/filtering", sampler, "FRAGMENT"),
+                first + 1: Binding("t_shore", "texture/auto", view, "FRAGMENT"),
+            }
+            self.define_bindings(3, bindings)
+            result[3] = {**group, **bindings}
+            return result
+
+        def get_code(self):
+            code = super().get_code()
+            for line, instead in _CHANGES:
+                code = code.replace(line, instead, 1)
+            return code.replace("@fragment", _FUNCTIONS + "\n@fragment", 1)
+
+    class CornersPass(EffectPass):
+        USES_DEPTH = True
+        uniform_type = dict(
+            EffectPass.uniform_type,
+            back="4x4xf4",
+            pixels="f4",
+            reach="f4",
+            strength="f4",
+            parallel="f4",
+        )
+        wgsl = _CORNERS
+
+        def set(self, camera, height: float, reach: float, strength: float = 3.6) -> None:
+            """For ``camera`` and a picture ``height`` pixels high: corners up to ``reach``
+            metres wide."""
+            projection = np.asarray(camera.projection_matrix, np.float64)
+            self._uniform_data["back"] = np.linalg.inv(projection).T
+            self._uniform_data["pixels"] = 0.5 * height * abs(projection[1, 1])
+            self._uniform_data["reach"] = reach
+            self._uniform_data["strength"] = strength
+            self._uniform_data["parallel"] = float(projection[3, 2] == 0.0)
+
+    return SolidMaterial, CornersPass
+
+
+@lru_cache(maxsize=1)
+def available() -> bool:
+    """This pygfx's shader has the places the light is put in at."""
+    try:
+        from pygfx.renderers.wgpu import load_wgsl
+
+        code = load_wgsl("mesh.wgsl")
+        solid_classes()
+    except (ImportError, AttributeError, TypeError, OSError):
+        return False
+    return all(line in code for line, _ in _CHANGES)
