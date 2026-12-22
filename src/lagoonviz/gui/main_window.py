@@ -841,12 +841,15 @@ class MainWindow(QMainWindow):
             self.docks[name].show()
 
     def _open_case_folders(self) -> list[str]:
-        """The folders of the cases open in the session (for Add the open cases)."""
+        """The folders of the cases open in the session (for Add the open cases), those
+        on another computer left out: they do not run here."""
+        from lagoonviz.core.remote.mirror import address_of
+
         out = []
         for item in self.session.scene:
             if item.kind == "case":
                 folder = self.session.data.case_folder(item.id)
-                if folder is not None:
+                if folder is not None and address_of(folder) is None:
                     out.append(str(folder))
         return out
 

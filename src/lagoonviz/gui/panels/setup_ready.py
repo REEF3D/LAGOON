@@ -119,7 +119,12 @@ class ReadyPage(QWidget):
         folder = self.session.data.case_folder(case)
         ranks = _ranks(self.session, case)
         launch = f"mpirun -np {ranks} REEF3D" if ranks > 1 else "REEF3D"
-        self.command.setText(f"Then, in a terminal in {folder}: <code>{launch}</code>")
+        there = self.session.data.case(case)
+        where = f"in {folder}"
+        if getattr(there, "address", None) is not None:  # a case on another computer
+            folder = there.folder
+            where = f"on {there.address.host} in {folder}"
+        self.command.setText(f"Then, in a terminal {where}: <code>{launch}</code>")
         self._launch = f'cd "{folder}" && {launch}'
 
     # ------------------------------------------------------------- the steps

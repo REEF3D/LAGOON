@@ -300,7 +300,8 @@ the connection drops; one connection serves all cases on the computer.
   million points coarser while the time moves. Frames shown before come from memory.
 - **Nothing is written there.** The small input files (`ctrl.txt`, `control.txt`,
   the run log, ... up to 2 MB each) are copied for the session, so the set-up is
-  shown; saving it, running DIVEMesh or converting the case is refused.
+  shown; saving it, running DIVEMesh or REEF3D or converting the case is
+  refused.
 - *Reload case* and *Follow running simulation* work as for a case here. After a lost
   connection, *Reload case* connects again; what was shown stays until then.
 - If your cluster asks for a password or a second factor, LAGOON has no terminal to

@@ -77,3 +77,16 @@ def test_why_it_could_not_be_opened(qtbot, window, tmp_path, monkeypatch):
     qtbot.waitUntil(lambda: len(said) > 1, timeout=10000)
     assert "resolve" in said[1] and not list(window.session.scene)
     assert not earlier_addresses(window.settings)
+
+
+def test_a_case_there_does_not_run_here(qtbot, window, tmp_path, monkeypatch):
+    """The Run mode's queue: its folder here is only a copy of the input files."""
+    folder = make_run(tmp_path / "flume", print_interval=0.5)
+    opened, said = [], []
+    window.open_remote(f"idun:{folder}", opened.append)
+    qtbot.waitUntil(lambda: bool(opened), timeout=10000)
+    monkeypatch.setattr(QMessageBox, "warning", lambda _w, _t, text, *a: said.append(text))
+    copy = window.session.data.case_folder(opened[0])
+    assert window.run_page.add(copy) is None and "idun" in said[0]
+    assert window._open_case_folders() == [] and window.run_page.add_open() == []
+    assert not (folder / "LAGOON_Run").exists()

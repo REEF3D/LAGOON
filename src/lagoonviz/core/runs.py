@@ -281,8 +281,10 @@ class RunQueue:
         """A case folder at the end of the queue (its name, solver, processes and grid
         from its files)."""
         from lagoonviz.core.data.setup import read_setup
+        from lagoonviz.core.remote import refuse_to_write
 
         folder = Path(case).expanduser().resolve()
+        refuse_to_write(folder / "ctrl.txt")  # (a case on another computer runs there)
         if not (folder / "ctrl.txt").is_file():
             raise FileNotFoundError(f"{folder} has no ctrl.txt")
         setup = read_setup(folder)
