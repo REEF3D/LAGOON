@@ -30,6 +30,7 @@ from typing import Any, BinaryIO
 import numpy as np
 
 import lagoonviz
+from lagoonviz.core.data.cutters import cut_apart
 from lagoonviz.core.data.mesh import SurfaceMesh
 from lagoonviz.core.remote import mirror, protocol
 
@@ -48,6 +49,11 @@ METHODS = frozenset(
         "bounds",
         "point_series",
         "smallest_cell_height",
+        # volumes, cut here
+        "read_slice",
+        "read_iso",
+        "read_iso_volume",
+        "read_streamlines",
         # solids and geo.dat
         "triangles",
         "plan_extent",
@@ -79,6 +85,8 @@ class Server:
 
         self.reader, self.writer = reader, writer
         self.cases: dict[int, Any] = {}
+        #: what each was opened as (the processes that cut open it themselves)
+        self.paths: dict[int, str] = {}
         self.cache = FrameCache(CACHE_BYTES)
         self._opened = 0
         self._met = False
@@ -155,11 +163,13 @@ class Server:
         """Open a case; what a LAGOON elsewhere needs to stand for it."""
         from lagoonviz.core.data.reef3d import open_case
 
-        case = open_case(Path(str(request["path"])).expanduser())
+        path = Path(str(request["path"])).expanduser().resolve()
+        case = open_case(path)
         with self._lock:
             self._opened += 1
             number = self._opened
             self.cases[number] = case
+            self.paths[number] = str(path)
         return {"case": number, **describe_case(case)}
 
     def do_close(self, request: dict) -> None:
@@ -167,6 +177,7 @@ class Server:
 
         def drop() -> None:
             self.cases.pop(number, None)
+            self.paths.pop(number, None)
             self.cache.drop_case(number)  # type: ignore[arg-type]
 
         later = threading.Timer(GRACE, drop)
@@ -193,16 +204,17 @@ class Server:
         found = self.cache.get(key)  # type: ignore[arg-type]
         if found is not None:
             return found
-        found = self._call(case, dataset, method, args, kwargs)
+        found = None
+        if method in ("read_iso", "read_iso_volume"):
+            # a large volume: in a process of its own, as for a case opened here
+            found = cut_apart(self.paths.get(key.case, ""), dataset, method, *args, **kwargs)
+        if found is None:
+            found = getattr(dataset, method)(*args, **kwargs)
         if isinstance(found, SurfaceMesh):
             self.cache.put(key, found)  # type: ignore[arg-type]
         elif method == "sample_values" and found is not None:
             found = _thinned(np.asarray(found))
         return found
-
-    @staticmethod
-    def _call(case, dataset, method: str, args: list, kwargs: dict) -> Any:
-        return getattr(dataset, method)(*args, **kwargs)
 
     def do_series(self, request: dict) -> dict:
         table = self._case(request).series[str(request["key"])].read_own()

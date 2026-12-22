@@ -278,7 +278,7 @@ uv tool install lagoon-viz        # or: pip install --user lagoon-viz
 LAGOON then starts `lagoon serve --stdio` on that computer through your own `ssh`,
 with your keys and your `~/.ssh/config` (jump hosts, user names, a shared
 connection). It reads the output next to the disks and sends what the 3D view
-draws. It listens on no port, needs no tunnel, and ends with the session or when
+draws: a volume is sliced, and CFD's free surface cut from it, there. It listens on no port, needs no tunnel, and ends with the session or when
 the connection drops; one connection serves all cases on the computer.
 
 - Colours, exaggeration, mirror images, calculated fields, cameras and films are

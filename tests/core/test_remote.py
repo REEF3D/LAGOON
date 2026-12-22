@@ -5,6 +5,7 @@ pipe in place of SSH (lagoonviz.core.remote)."""
 import io
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -487,3 +488,175 @@ def test_the_server_logs_no_arrays(cluster, run, caplog):
     with caplog.at_level(logging.DEBUG, "lagoonviz.core.remote"):
         Session().open_case(f"ssh://idun{run}")
     assert "connected to LAGOON" in caplog.text
+
+
+# ------------------------------------------------------------------ volumes, cut there
+def cfd(tmp_path, **more):
+    """A CFD run: its volume (with phi) and its bodies, no surfaces of its own."""
+    folder = make_run(tmp_path / "cfd", solver="CFD", frames=3, print_interval=0.5, **more)
+    for name in ("REEF3D_CFD_VTP_FSF", "REEF3D_CFD_VTP_BED"):
+        shutil.rmtree(folder / name)
+    return folder
+
+
+def cfd_bodies(tmp_path):
+    return cfd(tmp_path, objects=True)
+
+
+def cfd_plic(tmp_path):
+    return cfd(tmp_path, plic=True)
+
+
+def cfd_refined(tmp_path):
+    from test_cfd_amr import cfd_amr_case
+
+    return cfd_amr_case(tmp_path)
+
+
+def sigma_store(tmp_path):
+    folder = make_run(tmp_path / "sigma", frames=3, print_interval=0.5)
+    convert(folder)
+    return folder
+
+
+def cfd_store(tmp_path):
+    folder = cfd(tmp_path)
+    convert(folder)
+    return folder
+
+
+CUTS = {
+    "slice y": ("slice", {"normal": "y", "position": 1.7, "variable": "velocity"}),
+    "slice x": ("slice", {"normal": "x", "position": 3.2, "variable": "velocity.x"}),
+    "slice z": ("slice", {"normal": "z", "position": 1.1, "variable": "pressure"}),
+    "the water of a slice": ("slice", {"normal": "y", "position": 2.0, "water_only": True}),
+    "free surface": ("iso_surface", {"iso_by": "phi", "iso_value": 0.0, "variable": "velocity"}),
+    "with grid lines": ("iso_surface", {"iso_by": "phi", "iso_value": 0.1, "grid_lines": "dark"}),
+    "a speed": ("iso_surface", {"iso_by": "velocity", "iso_value": 0.9}),
+    "a calculated field": ("iso_surface", {"iso_by": "ke", "iso_value": 300.0, "variable": "ke"}),
+    "water": ("iso_volume", {"iso_by": "phi", "iso_min": 0.0, "iso_max": 1e3}),
+    "a calculated part": ("iso_volume", {"iso_by": "ke", "iso_min": 100.0, "iso_max": 400.0}),
+    "streamlines": ("streamlines", {"streamlines_of": "velocity", "seeds": 20}),
+    "in a plane": (
+        "streamlines",
+        {"streamlines_of": "velocity", "seeds": 20, "lines_in": "seed plane", "seed_position": 2.0},
+    ),
+    "on the free surface": (
+        "streamlines",
+        {"streamlines_of": "velocity", "seeds": 20, "lines_in": "free surface"},
+    ),
+}
+
+
+@pytest.mark.parametrize("make", [cfd_bodies, cfd_plic, cfd_refined, sigma_store, cfd_store])
+def test_volumes_cut_there(cluster, tmp_path, make):
+    """Every kind of cut of every kind of volume: the surface cut here, to the bit."""
+    (here, a), (there, b) = both(make(tmp_path))
+    names = set(here.data.case(a).by_role("volume").components)
+    items = {}
+    for session, case in ((here, a), (there, b)):
+        session.set_property(case, "calculated", "ke = 0.5 * rho * mag(velocity)**2")
+        for what, (kind, properties) in CUTS.items():
+            by = properties.get("iso_by", "velocity")
+            if properties.get("variable", "none").partition(".")[0] not in names | {"none", "ke"}:
+                properties = {**properties, "variable": "none"}
+            if by in names | {"ke"}:
+                items[what] = session.add_item(kind, what, case=case, **properties)
+    found = 0
+    for time_ in (0.0, 1.0):
+        here.set_time(time_), there.set_time(time_)
+        for what, item in items.items():
+            keys = here.data.frame_key(item), there.data.frame_key(item)
+            assert [k and (k.extra, k.arrays, k.detail) for k in keys[:1]] == [
+                k and (k.extra, k.arrays, k.detail) for k in keys[1:]
+            ], what
+            one, two = _tried(here, item), _tried(there, item)
+            if isinstance(one, Exception):  # (no free surface to trace on, ...): the same
+                assert type(one) is type(two) and str(one) == str(two), what
+                continue
+            same_mesh(one, two)
+            found += one is not None and one.n_points > 0
+    assert found >= 10
+    # what is chosen for a new item, from a sample of the volume
+    volume = {"case": a}
+    assert here.data.iso_default(volume) == there.data.iso_default(volume)
+    assert here.data.iso_volume_default(volume) == there.data.iso_volume_default(volume)
+    assert here.data.domain_center("slice", volume) == there.data.domain_center("slice", volume)
+
+
+def _tried(session, item):
+    try:
+        return session.data.load(item)
+    except (OSError, ValueError, KeyError) as error:
+        return error
+
+
+def test_without_the_solids_and_within_a_part(cluster, tmp_path):
+    folder = cfd_bodies(tmp_path)
+    (here, a), (there, b) = both(folder)
+    meshes = []
+    for session, case in ((here, a), (there, b)):
+        part = session.add_item("iso_volume", None, case=case, iso_by="phi", iso_min=0.2)
+        cut = session.add_item("slice", None, case=case, normal="y", position=2.0, within=part)
+        free = session.add_item(
+            "iso_surface", None, case=case, iso_by="phi", iso_value=0.0, without_solids=True
+        )
+        assert session.data.frame_key(free).clip  # its floating body
+        meshes.append([session.data.load(cut), session.data.load(free)])
+    for one, two in zip(*meshes, strict=True):
+        assert one.n_points
+        same_mesh(one, two)
+
+
+def test_probed_there(cluster, tmp_path):
+    """The Probe tool: every variable at the point clicked."""
+    (here, a), (there, b) = both(cfd(tmp_path))
+    probes = []
+    for session, case in ((here, a), (there, b)):
+        cut = session.add_item("slice", None, case=case, normal="y", position=2.0)
+        session.data.load(cut)  # drawn
+        probes.append(session.data.probe(cut, 3, (0.2, 0.3, 0.5)))
+    one, two = probes
+    assert one.complete and len(one.values) >= 4
+    assert one.rows() == two.rows()
+
+
+def test_a_large_volume_cut_in_processes_there(cluster, tmp_path, monkeypatch):
+    from lagoonviz.core.data import cutters
+
+    folder = cfd_store(tmp_path)
+    monkeypatch.setenv("LAGOON_CUT_PROCESSES", "0")
+    shown = opened(folder)
+    item = next(i.id for i in shown.scene if i.kind == "iso_surface")
+    monkeypatch.setenv("LAGOON_CUT_PROCESSES", "2")
+    monkeypatch.setattr(cutters, "MIN_POINTS", 1)
+    asked = []
+    cut = cutters.cut
+    monkeypatch.setattr(cutters, "cut", lambda *a, **k: asked.append(a[0]) or cut(*a, **k))
+    try:
+        session = Session()
+        session.open_case(f"ssh://idun{folder}")
+        for time_ in (0.0, 0.5, 1.0):
+            session.set_time(time_), shown.set_time(time_)
+            monkeypatch.setattr(cutters, "MIN_POINTS", 1)
+            there = session.data.load(item)
+            monkeypatch.setattr(cutters, "MIN_POINTS", 10**9)
+            same_mesh(there, shown.data.load(item))
+    finally:
+        cutters.shutdown()
+    assert asked == [str(folder.resolve())] * 3  # there, each once; none here
+
+
+def test_kept_near_the_data(cluster, tmp_path):
+    """A frame asked for again (its place in the cache here taken by others) is not cut
+    again there."""
+    folder = cfd(tmp_path)
+    session = Session()
+    case = session.data.case(session.open_case(f"ssh://idun{folder}"))
+    item = next(i.id for i in session.scene if i.kind == "iso_surface")
+    first = session.data.load(item)
+    server = case.link.connection.its_server
+    hits = server.cache.hits
+    session.data.cache.clear()
+    same_mesh(session.data.load(item), first)
+    assert server.cache.hits == hits + 1

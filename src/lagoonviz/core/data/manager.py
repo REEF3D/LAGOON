@@ -1760,11 +1760,7 @@ class DataManager:
         None: cut it here."""
         from lagoonviz.core.data import cutters
 
-        if dataset.kind != "UnstructuredGrid" or getattr(dataset, "remote", False):
-            return None  # (on another computer: it is cut there)
-        if (dataset.points_per_frame() or 0) < cutters.MIN_POINTS:
-            return None
-        return cutters.cut(key.case, key.dataset, method, *args, **options)
+        return cutters.cut_apart(key.case, dataset, method, *args, **options)
 
     def load(self, item_id: str, time: float | None = None) -> SurfaceMesh | None:
         """Read (or fetch from the cache) the mesh an item shows at a time. Blocking."""

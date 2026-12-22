@@ -25,6 +25,9 @@
   tunnel, nothing that runs on after the session. Free surfaces, beds, bodies and
   structures, particles, gauges, free surface lines and the set-up
   (`lagoonviz.core.remote`).
+- Volumes are cut on the cluster: slices, iso-surfaces (CFD's free surface),
+  iso-volumes and streamlines, probes and calculated fields; a large CFD volume in
+  processes of their own there, as here.
 - The same LAGOON version is needed on both computers; it is checked. On the
   cluster neither Qt nor a GPU is loaded.
 - Nothing is written there: saving the input files, a georeference or a DIVEMesh

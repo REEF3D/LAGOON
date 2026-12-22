@@ -116,10 +116,24 @@ class RemoteDataset(Dataset):
     def smallest_cell_height(self, index: int) -> float | None:
         return self._once("smallest_cell_height", int(index))
 
-    def _not_yet(self, *_args: Any, **_kwargs: Any) -> SurfaceMesh:
-        raise RemoteError("a volume on another computer is not cut there yet")
+    # cut there, next to the volume: only the surface (or the lines) comes
+    def read_slice(
+        self, index: int, axis: int, position: float, variables: list[str] | None = None
+    ) -> SurfaceMesh:
+        return self._ask("read_slice", int(index), int(axis), float(position), variables)
 
-    read_slice = read_iso = read_iso_volume = read_streamlines = _not_yet
+    def read_iso(self, index: int, variable: str, value: float, *args, **options) -> SurfaceMesh:
+        return self._ask("read_iso", int(index), variable, float(value), *args, **options)
+
+    def read_iso_volume(
+        self, index: int, variable: str, low: float, high: float, *args, **options
+    ) -> SurfaceMesh:
+        return self._ask(
+            "read_iso_volume", int(index), variable, float(low), float(high), *args, **options
+        )
+
+    def read_streamlines(self, index: int, vector: str, *args, **options) -> SurfaceMesh:
+        return self._ask("read_streamlines", int(index), vector, *args, **options)
 
     def triangles(self) -> tuple[np.ndarray, np.ndarray]:
         """Solids as they are, with their faces in the bed."""

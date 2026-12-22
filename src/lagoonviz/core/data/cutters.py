@@ -112,6 +112,16 @@ def cut(case: str, dataset: str, method: str, *args, **kwargs):
     return result
 
 
+def cut_apart(case: str, dataset, method: str, *args, **kwargs):
+    """:func:`cut` for a dataset of a case opened as ``case``, if its volume is large;
+    None: cut it here."""
+    if dataset.kind != "UnstructuredGrid" or getattr(dataset, "remote", False):
+        return None  # (on another computer: it is cut there)
+    if (dataset.points_per_frame() or 0) < MIN_POINTS:
+        return None
+    return cut(case, dataset.key, method, *args, **kwargs)
+
+
 # ------------------------------------------------------------------ in the process
 _CASES: dict[str, object] = {}
 
