@@ -1,5 +1,6 @@
 File
   Open case...  [Ctrl+O]
+  New case from a scenario...
   New case...
   New case from map...
   Open output file...
@@ -47,6 +48,7 @@ Add
   AMR blocks
   Mooring lines
   Nets
+  Membranes
   Structures
   DEM elements
   Ice floes
@@ -62,8 +64,10 @@ Add
   Particles
 View
   [ ] Set-up  [Ctrl+Shift+U]
+  [ ] Run  [Ctrl+Shift+N]
   [x] Results  [Ctrl+Shift+R]
   [ ] 2D plots  [Ctrl+Shift+D]
+  [x] Wide set-up  [Ctrl+Shift+W]
   ----
   [x] Scene
   [x] Properties

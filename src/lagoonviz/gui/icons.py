@@ -313,7 +313,31 @@ def _plots(p: QPainter) -> None:
     p.restore()
 
 
+def _run(p: QPainter) -> None:
+    """Run: a queue of runs, the first one going."""
+    p.save()
+    p.setPen(QPen(QColor(COLORS["dim"]), 4, Qt.SolidLine, Qt.RoundCap))
+    for y in (34, 46):
+        p.drawLine(QPointF(10, y), QPointF(54, y))
+    p.restore()
+    p.drawLine(QPointF(10, 22), QPointF(30, 22))
+    p.save()
+    p.setPen(QPen(QColor(COLORS["accent"]), 4, Qt.SolidLine, Qt.RoundCap))
+    p.drawLine(QPointF(10, 22), QPointF(22, 22))
+    p.restore()
+    p.save()
+    p.setBrush(QColor(COLORS["accent"]))
+    p.setPen(Qt.NoPen)
+    path = QPainterPath(QPointF(38, 10))
+    path.lineTo(56, 22)
+    path.lineTo(38, 34)
+    path.closeSubpath()
+    p.drawPath(path)
+    p.restore()
+
+
 DRAWINGS: dict[str, Draw] = {
+    "run": _run,
     "setup": _setup,
     "results": _results,
     "plots": _plots,

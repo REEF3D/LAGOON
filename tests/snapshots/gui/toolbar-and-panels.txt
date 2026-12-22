@@ -3,6 +3,7 @@ Open case...
 Reload case
 ----
 [ ] Set-up
+[ ] Run
 [x] Results
 [ ] 2D plots
 Run DIVEMesh

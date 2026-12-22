@@ -6,8 +6,9 @@ The input check of the case (``lagoonviz.core.input_check``) as a page: what REE
 or DIVEMesh would stop at, what is likely not meant (too few cells per wavelength
 or over the depth, a beach shorter than two wavelengths, a channel run too short
 to be steady ...), and what the run will be (the waves or the flow, the grid, the
-cost). Below it the steps: save, run DIVEMesh, then start REEF3D in the case folder
-with the command shown (copied with a click). A finding in a line of a file goes
+cost). Below it the steps: save, run DIVEMesh, then *Run REEF3D* (into the Run
+mode's queue on this Mac), or start REEF3D in a terminal with the command shown
+(copied with a click). A finding in a line of a file goes
 to that line.
 """
 
@@ -51,6 +52,13 @@ class ReadyPage(QWidget):
         self.divemesh_button = QPushButton("Run DIVEMesh")
         self.divemesh_button.setToolTip("Make the grid for these files (control.txt)")
         self.divemesh_button.clicked.connect(self._divemesh)
+        self.run_button = QPushButton("Run REEF3D")
+        self.run_button.setObjectName("readyRun")
+        self.run_button.setToolTip(
+            "Into the Run mode's queue: DIVEMesh first if the grid is missing or old, then "
+            "REEF3D on this Mac (the run goes on when LAGOON closes)"
+        )
+        self.run_button.clicked.connect(self._run)
         self.copy_button = QPushButton("Copy the REEF3D command")
         self.copy_button.setToolTip(
             "The command that starts REEF3D in the case folder, for a terminal"
@@ -65,6 +73,7 @@ class ReadyPage(QWidget):
         for button in (self.save_button, self.divemesh_button, self.check_button):
             buttons.addWidget(button)
         buttons.addStretch(1)
+        buttons.addWidget(self.run_button)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.view, 1)
@@ -86,7 +95,7 @@ class ReadyPage(QWidget):
 
         case = self.panel.case_id
         has_case = bool(case) and case in self.session.scene
-        for button in (self.check_button, self.divemesh_button, self.copy_button):
+        for button in (self.check_button, self.divemesh_button, self.copy_button, self.run_button):
             button.setEnabled(has_case)
         unsaved = self.session.inputs_modified(case) if has_case else []
         self.save_button.setEnabled(bool(unsaved))
@@ -120,6 +129,18 @@ class ReadyPage(QWidget):
 
     def _divemesh(self) -> None:
         self.panel.run_divemesh()
+
+    def _run(self) -> None:
+        """The case into the Run mode's queue (saved first), the Run mode shown."""
+        case = self.panel.case_id
+        if not case:
+            return
+        if self.session.inputs_modified(case):
+            self.panel.save()
+        folder = self.session.data.case_folder(case)
+        window = self.window()
+        if folder is not None and hasattr(window, "run_case"):
+            window.run_case(folder)
 
     def _copy(self) -> None:
         text = getattr(self, "_launch", "")

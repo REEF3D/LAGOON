@@ -179,6 +179,39 @@ Open more cases into the same session; each item has a *Case* property naming th
 case it shows. *View → Compare side by side* (++ctrl+shift+2++) shows two cases in
 two 3D views with linked cameras and time ([The 3D view](viewport.md#compare)).
 
+## The Run mode
+
+**Run** in the toolbar (between *Set-up* and *Results*; *View → Run*,
+++ctrl+shift+n++) fills the window with the runs of this Mac:
+
+- **Machines**: this Mac, its cores as blocks (filled while busy), its memory and
+  GPU.
+- **The queue** in four columns: *Waiting*, *Running*, *Done*, *Needs a look*. A card
+  per run with its solver, processes (M 10) and cells; while it runs a progress bar,
+  the simulation time and the time left; when it went wrong, why in words (REEF3D
+  stopped with a code, NaN, the input check, a program not found).
+- **The selected run**: how far it is, its time step over the last iterations, the
+  Run monitor's warnings, the end of its output; *Stop*, *Retry* (*Run again*),
+  *Remove* (out of the queue; its folder stays), *Show folder* and *Open in Results*.
+
+*Add case…* takes a case folder, *Add the open cases* the cases open in LAGOON, and
+in the set-up *Ready to run?* › *Run REEF3D* adds its case (saved first) and shows
+the Run mode. The waiting runs start in their order as long as their processes fit
+on the Mac's free cores (a run bigger than the Mac when nothing else runs), one run
+per case folder at a time; *Pause queue* starts no more. Where the grid is missing
+or older than control.txt, DIVEMesh makes it first; a case the input check stops
+(M 10 differing between the files, say) does not start and says why.
+
+A run is a small script in the case's `LAGOON_Run` folder (`run.sh`, its output
+`run.log`, its exit code `exit`), started on its own: it goes on when LAGOON closes,
+and the queue (kept in LAGOON's application data, `runs.json`) finds it again when
+LAGOON opens. The Mac stays awake while it runs (`caffeinate`). *Programs…* says
+where REEF3D, DIVEMesh and mpirun are: found on the PATH, in `~/Codelite`
+(`REEF3D/bin`, `DIVEMesh/bin`) or Homebrew's `/opt/homebrew/bin`, or chosen once.
+
+Campaigns (many runs from one case and a table of parameters), other Macs and a
+table of the results come in the next versions.
+
 ## A running simulation
 
 *File → Reload case* (++f5++) reads the case folders again: new outputs of a

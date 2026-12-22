@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### The Run mode: runs on this Mac
+
+- **Run** between *Set-up* and *Results* (Ctrl+Shift+N): the queue of runs on this
+  Mac in four columns (*Waiting*, *Running*, *Done*, *Needs a look*), the Mac's cores
+  as blocks, the selected run's progress, time step, warnings and output; *Stop*,
+  *Retry*, *Remove*, *Show folder*, *Open in Results*. *Ready to run?* › *Run
+  REEF3D* adds a case.
+- The queue (`lagoonviz.core.runs`) starts the runs up to the Mac's cores, DIVEMesh
+  first where the grid is missing or old; runs go on when LAGOON closes and are
+  found again when it opens. REEF3D, DIVEMesh and mpirun are found or chosen once
+  (*Programs…*). Progress from the run monitor's logs, or from REEF3D's output for
+  FNPF.
+- Tests never touch the user's queue (`LAGOON_RUNS`).
+
 ### The wide set-up
 
 - In the set-up the Set-up panel takes the left half of the window, its tasks

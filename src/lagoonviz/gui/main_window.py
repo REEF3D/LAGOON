@@ -153,6 +153,14 @@ class MainWindow(QMainWindow):
         self.central.setObjectName("central")
         self.central.addWidget(self.viewports)
         self.setCentralWidget(self.central)
+        # the Run mode's page: the queue of runs on this Mac (followed in every mode)
+        from lagoonviz.gui.run_page import RunPage
+
+        self.run_page = RunPage(self.settings)
+        self.run_page.open_cases = self._open_case_folders
+        self.run_page.openRequested.connect(self.open_run_results)
+        self.run_page.message.connect(lambda text: self.statusBar().showMessage(text, 8000))
+        self.central.addWidget(self.run_page)
         self.plots_editor = None  # made when the 2D plots are first shown
         self.viewport2 = None
         self.scene_tree = SceneTreePanel(self.bridge)
@@ -340,9 +348,20 @@ class MainWindow(QMainWindow):
             "columns from expressions, fits; paper figures kept as templates",
         )
         self.act_mode_plots.setIconText("2D plots")
+        self.act_mode_run = self._action(
+            "R&un",
+            lambda: self.set_mode("run"),
+            "Ctrl+Shift+N",
+            tip="Run the cases: the queue of runs on this Mac, how they go, their output",
+        )
         self.mode_group = QActionGroup(self)
         self.mode_group.setExclusive(True)
-        for action in (self.act_mode_setup, self.act_mode_results, self.act_mode_plots):
+        for action in (
+            self.act_mode_setup,
+            self.act_mode_run,
+            self.act_mode_results,
+            self.act_mode_plots,
+        ):
             action.setCheckable(True)
             self.mode_group.addAction(action)
         self.act_mode_results.setChecked(True)
@@ -567,6 +586,7 @@ class MainWindow(QMainWindow):
 
         view_menu = bar.addMenu("&View")
         view_menu.addAction(self.act_mode_setup)
+        view_menu.addAction(self.act_mode_run)
         view_menu.addAction(self.act_mode_results)
         view_menu.addAction(self.act_mode_plots)
         view_menu.addAction(self.act_wide_setup)
@@ -660,6 +680,7 @@ class MainWindow(QMainWindow):
         bar.addAction(self.act_reload)
         bar.addSeparator()
         bar.addAction(self.act_mode_setup)
+        bar.addAction(self.act_mode_run)
         bar.addAction(self.act_mode_results)
         bar.addAction(self.act_mode_plots)
         # only in the set-up: QToolBar hides the action's button with the action
@@ -718,6 +739,7 @@ class MainWindow(QMainWindow):
             (self.act_screenshot, "screenshot"),
             (self.act_reload, "reload"),
             (self.act_mode_setup, "setup"),
+            (self.act_mode_run, "run"),
             (self.act_mode_results, "results"),
             (self.act_mode_plots, "plots"),
         ):
@@ -746,9 +768,15 @@ class MainWindow(QMainWindow):
         """Set-up, results or 2D plots (the toolbar's mode buttons, View menu). The 2D
         plots are the window's: the session stays in the set-up or results it was in."""
         if mode == "plots":
+            self.leave_run()
             self.show_plots()
             return
+        if mode == "run":
+            self.leave_plots()
+            self.show_run()
+            return
         self.leave_plots()
+        self.leave_run()
         if mode != self.session.mode:
             self.session.set_mode(mode)
         self._apply_mode()
@@ -768,7 +796,74 @@ class MainWindow(QMainWindow):
     @property
     def plots_mode(self) -> bool:
         """The 2D plots fill the window's middle (instead of the 3D views)."""
-        return self.central.currentIndex() == 1
+        editor = getattr(self, "plots_editor", None)
+        return editor is not None and self.central.currentWidget() is editor
+
+    # ------------------------------------------------------------- Run mode
+    @property
+    def run_mode(self) -> bool:
+        """The Run mode's page fills the window (the queue of runs)."""
+        return self.central.currentWidget() is self.run_page
+
+    def show_run(self):
+        """The Run mode: the queue of runs fills the window; the panels make way and
+        come back as they were when it is left."""
+        if self.full_screen:
+            self.toggle_full_screen(False)
+        if not self.run_mode:
+            self._before_run = (
+                self.saveState(LAYOUT_VERSION),
+                [name for name, dock in self.docks.items() if not dock.isHidden()],
+            )
+            for dock in self.docks.values():
+                dock.hide()
+            self.central.setCurrentWidget(self.run_page)
+            self.run_page.refresh()
+        self.act_mode_run.setChecked(True)
+        return self.run_page
+
+    def leave_run(self) -> None:
+        """Back to the 3D views, with the panels as they were."""
+        if not self.run_mode:
+            return
+        self.central.setCurrentWidget(self.viewports)
+        state, shown = self._before_run
+        self._before_run = None
+        self.restoreState(state, LAYOUT_VERSION)
+        for name in shown:
+            self.docks[name].show()
+
+    def _open_case_folders(self) -> list[str]:
+        """The folders of the cases open in the session (for Add the open cases)."""
+        out = []
+        for item in self.session.scene:
+            if item.kind == "case":
+                folder = self.session.data.case_folder(item.id)
+                if folder is not None:
+                    out.append(str(folder))
+        return out
+
+    def run_case(self, folder) -> None:
+        """A case into the Run mode's queue, and the Run mode shown (Ready to run? ›
+        Run REEF3D)."""
+        self.set_mode("run")
+        self.run_page.add(folder)
+
+    def open_run_results(self, folder: str) -> None:
+        """A run's case in the Results (opened when it is not open yet; reloaded when
+        it is, for the outputs written since)."""
+        resolved = Path(folder).expanduser().resolve()
+        case_id = None
+        for item in self.session.scene:
+            if item.kind == "case":
+                known = self.session.data.case_folder(item.id)
+                if known is not None and Path(known).resolve() == resolved:
+                    case_id = item.id
+        self.set_mode("results")
+        if case_id is None:
+            self.open_case(resolved)
+        else:
+            self.reload_cases()  # the outputs written since it was opened
 
     def _make_plots_editor(self):
         """The figure editor as the 2D plots page; the last figure comes back."""
@@ -875,6 +970,8 @@ class MainWindow(QMainWindow):
         setup = self.session.mode == "setup"
         if self.plots_mode:
             self.act_mode_plots.setChecked(True)
+        elif self.run_mode:
+            self.act_mode_run.setChecked(True)
         else:
             self.act_mode_setup.setChecked(setup)
             self.act_mode_results.setChecked(not setup)
@@ -887,8 +984,8 @@ class MainWindow(QMainWindow):
         self.act_fit_range.setEnabled(not setup)
         self.act_run_divemesh.setVisible(setup)
         switched = getattr(self, "_shown_mode", "results") != self.session.mode
-        if self.plots_mode:
-            pass  # the panels come back as they were when the plots are left
+        if self.plots_mode or self.run_mode:
+            pass  # the panels come back as they were when the page is left
         elif setup and not self.full_screen:
             if self.act_wide_setup.isChecked():
                 self._enter_wide_setup()
@@ -1396,6 +1493,8 @@ class MainWindow(QMainWindow):
             state, _maximized, geometry, _shown = self._before_full_screen
         elif self.plots_mode:  # the panels as they were before the 2D plots
             state, geometry = self._before_plots[0], self.saveGeometry()
+        elif self.run_mode:  # the panels as they were before the Run mode
+            state, geometry = self._before_run[0], self.saveGeometry()
         elif self.wide_setup:  # the panels as they are without the wide set-up
             state, geometry = self._before_wide, self.saveGeometry()
         else:
@@ -1678,6 +1777,7 @@ class MainWindow(QMainWindow):
     def open_figure_editor(self):
         """File → Figure editor: the 2D plots, a figure built by hand, kept as a
         template."""
+        self.leave_run()
         return self.show_plots()
 
     def export_image(self, path: str | Path | None = None, **settings) -> str | None:
@@ -1704,8 +1804,9 @@ class MainWindow(QMainWindow):
         if on == self.full_screen:
             self.act_full_screen.setChecked(on)
             return
-        if on and self.plots_mode:  # the 3D view's full screen: from the 2D plots too
+        if on and (self.plots_mode or self.run_mode):  # from the 2D plots, the Run mode too
             self.leave_plots()
+            self.leave_run()
             self._apply_mode()
         if on:
             self._before_full_screen = (

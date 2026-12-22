@@ -1,4 +1,5 @@
 import os
+import tempfile
 
 # GUI tests run without a display (CI, clusters).
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -6,10 +7,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("LAGOON_OFFLINE", "1")
 # the same frame cache and read-ahead whatever the window was last set to
 os.environ.setdefault("LAGOON_MEMORY", "balanced")
+# the Run mode's queue of the tests, never the user's (its timer would start their runs)
+if "LAGOON_RUNS" not in os.environ:
+    os.environ["LAGOON_RUNS"] = os.path.join(tempfile.mkdtemp(prefix="lagoon-runs-"), "runs.json")
 # cases started on the map go to a folder of the test run, not the user's drafts
 if "LAGOON_DRAFTS" not in os.environ:
-    import tempfile
-
     os.environ["LAGOON_DRAFTS"] = tempfile.mkdtemp(prefix="lagoon-drafts-")
 
 import pytest  # noqa: E402
