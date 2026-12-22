@@ -3631,6 +3631,12 @@ class Session:
             )
         )
 
+    def set_sky(self, sky: str | None = None) -> None:
+        """The sky of the Sea look: "clear", "fair", "cloudy", "overcast" or "hazy" (None:
+        the look's own, fair). It sets the clouds, the light on the scene and what the
+        water mirrors. View state: not an undo step."""
+        self.scene.set_sky(sky)
+
     def set_play_range(self, start: float | None = None, end: float | None = None) -> None:
         """Play only the part of the timeline from ``start`` to ``end`` (times); both
         None: all of it. Playback, films and the export dialog keep to it. View state:
@@ -3788,6 +3794,8 @@ class Session:
         if self.scene.sun is not None:
             azimuth, elevation = self.scene.sun
             lines.append(f"session.set_sun({azimuth!r}, {elevation!r})")
+        if self.scene.sky is not None:
+            lines.append(f"session.set_sky({self.scene.sky!r})")
         if self.scene.play_range is not None:
             start, end = self.scene.play_range
             lines.append(f"session.set_play_range({start!r}, {end!r})")

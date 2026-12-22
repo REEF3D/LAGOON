@@ -63,7 +63,7 @@ variable, colour map, range or colour of your own and it is kept, the water's un
 gloss. Bodies in their default colour are painted hulls.
 
 - **Light on the water:** the sky mirrored in it, more the flatter the view, with the
-  sun's glitter (*View → Sun...* moves the sun and its glitter). Crests let light
+  sun's glitter (*View → Sun and sky...* moves the sun and its glitter). Crests let light
   through in green-blue. From high above, where water mirrors little, slopes turned to the
   sun are lighter, more so in low waves: this shows the waves and does not measure them.
 - **Mirror images** of bodies, structures and land over the water.
@@ -75,6 +75,10 @@ gloss. Bodies in their default colour are painted hulls.
   It is carried along by the surface's velocity and fades in some seconds. *White water*
   (none, light, medium, heavy) of the free surface sets how much; no breaking in the
   results, no whitecaps in the picture.
+- **Sky:** computed from the light the air scatters, so a low sun turns it and the light on
+  the scene warm. *View → Sun and sky...* sets the weather (clear, fair, cloudy, overcast,
+  hazy): the clouds, how strong the sun and its shadows are, and what the water mirrors. The
+  weather is a picture and changes nothing in the results; clouds stand still in a film.
 - **Sea around:** the sea goes on from the domain to the horizon, the waves at the
   domain's edge dying out in it. Switch it off with the free surface's *Sea around*.
 
@@ -118,7 +122,7 @@ The **Open ocean**, **Wave flume** and **Diorama** looks are path traced as
 ÆgirFrames shows a case: the domain as a model floating in ÆgirFrames' sky
 picture, a panorama of a clear sky over the sea with a low sun, which lights the
 model and is seen behind it. The picture is turned so that its sun stands in the
-sun's direction (*View → Sun...*); its sun's height is the picture's own, about
+sun's direction (*View → Sun and sky...*); its sun's height is the picture's own, about
 30°. A bed in its default colour is ÆgirFrames' dark rock in the Wave flume and
 Diorama looks, and structures and bodies in their default colours are
 ÆgirFrames' red (half metallic, matte); colours you choose are kept.

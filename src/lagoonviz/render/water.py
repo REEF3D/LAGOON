@@ -621,8 +621,10 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         + m.scatter.rgb * relief
         * ((0.04 + 0.50 * crest * crest) * (0.45 + 0.55 * behind) * light + 0.03);
 
+    body *= m.daylight.rgb;
+
     // air beaten into it makes it pale and green
-    let pale = m.scatter.rgb * (0.55 + 0.75 * lit) + vec3<f32>(0.02, 0.05, 0.05);
+    let pale = m.scatter.rgb * (0.55 + 0.75 * lit) + vec3<f32>(0.02, 0.05, 0.05) * m.daylight.rgb;
     body = mix(body, pale, 0.6 * thick);
 
     $$ if use_map
@@ -681,7 +683,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         shine *= 0.3;  // its colours stay readable
         $$ endif
         shine *= 1.0 - foam;
-        color = mix(color, vec3<f32>(0.93, 0.955, 0.97) * foam_light, 0.94 * foam);
+        color = mix(color, vec3<f32>(0.93, 0.955, 0.97) * m.daylight.rgb * foam_light, 0.94 * foam);
         color += m.sun_color.rgb * shine;
         // bright light runs into white softly
         let soft = 1.0 - exp(-(color - 0.55) / 0.45) * 0.45;
@@ -756,6 +758,7 @@ def water_classes():
             absorb="4xf4",
             sun_direction="4xf4",
             sun_color="4xf4",
+            daylight="4xf4",  # the light in the water and on the foam (1: the look's own)
             level="f4",
             wave_height="f4",
             ripple_tile="f4",

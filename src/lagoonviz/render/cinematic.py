@@ -33,7 +33,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from lagoonviz.core.looks import LOOK_SUNS
+from lagoonviz.core.looks import DEFAULT_SKY, LOOK_SUNS
 
 # ======================================================================== presets
 
@@ -87,6 +87,8 @@ class Preset:
     #: the colour of floating bodies in their default colour and material (a painted hull)
     body: str | None = None
     sky_size: int = 256  # texels across a face of the surroundings' cube map
+    #: a made sky's weather (lagoonviz.render.sky.SKIES); the light follows it
+    sky: str = DEFAULT_SKY
     extra: dict = field(default_factory=dict)
 
 
@@ -130,7 +132,7 @@ SEA = Preset(
     world="coast",
     water="sea",
     body="#e6e8e5",
-    sky_size=512,
+    sky_size=1024,
 )
 WAVE_FLUME = Preset(
     "wave_flume",
@@ -334,64 +336,33 @@ def sky_colours(d: np.ndarray, preset: Preset, light: float = 1.0) -> np.ndarray
     return rgb + light * glow * _rgb(preset.sun_color) * (z >= -0.02)
 
 
-def _lattice(x: np.ndarray, y: np.ndarray) -> np.ndarray:
-    """A random number in [0, 1] for every whole (x, y), always the same."""
-    h = x.astype(np.uint32) * np.uint32(374761393) + y.astype(np.uint32) * np.uint32(668265263)
-    h = (h ^ (h >> np.uint32(13))) * np.uint32(1274126177)
-    return ((h ^ (h >> np.uint32(16))) & np.uint32(0xFFFF)).astype(np.float32) / 65535.0
-
-
-def _cloud_noise(u: np.ndarray, v: np.ndarray, octaves: int) -> np.ndarray:
-    """Smooth noise of ``octaves`` sizes, each half as large and half as strong."""
-    total, weight = np.zeros(u.shape, np.float32), 0.5
-    for _ in range(octaves):
-        i, j = np.floor(u), np.floor(v)
-        f, g = (u - i).astype(np.float32), (v - j).astype(np.float32)
-        f, g = f * f * (3 - 2 * f), g * g * (3 - 2 * g)
-        i, j = i.astype(np.int64), j.astype(np.int64)
-        near = _lattice(i, j) * (1 - f) + _lattice(i + 1, j) * f
-        far = _lattice(i, j + 1) * (1 - f) + _lattice(i + 1, j + 1) * f
-        total += weight * (near * (1 - g) + far * g)
-        u, v, weight = u * 2.03 + 17.1, v * 2.03 + 5.3, 0.5 * weight
-    return total
-
-
-def _step(a: float, b: float, x: np.ndarray) -> np.ndarray:
-    t = np.clip((x - a) / (b - a), 0.0, 1.0)
-    return t * t * (3.0 - 2.0 * t)
-
-
 def clouded_colours(d: np.ndarray, preset: Preset, light: float = 1.0) -> np.ndarray:
-    """The sky of the sailing yacht film: deep blue overhead, pale at the horizon, thin
-    clouds in long streaks lit by the sun, a warm glow around it (``light`` times as
-    bright); below the horizon the far sea in the haze."""
-    d = np.asarray(d, np.float64)
-    z = d[..., 2]
+    """The Sea look's sky (:mod:`lagoonviz.render.sky`): the air's light by the sun's
+    height, and the clouds of the preset's ``sky``; below the horizon the far sea in the
+    haze. ``light``: how bright the sun's glow is."""
+    from lagoonviz.render.sky import daylight, sky_picture
+
+    d = np.asarray(d, np.float32)
+    flat = d.reshape(-1, 3)
     sun = np.asarray(preset.sun_direction, float)
     sun = sun / np.linalg.norm(sun)
-    facing = np.clip(d @ sun, 0.0, 1.0)
-    zenith, horizon, ground = _rgb(preset.zenith), _rgb(preset.horizon), _rgb(preset.ground)
-    warm = _rgb(preset.sun_color)
-    up = _step(0.0, 1.0, 1.4 * np.clip(z, 0.0, 1.0)) ** 0.55
-    rgb = horizon + (zenith - horizon) * up[..., None]
-    # clouds on a flat layer, seen ever flatter towards the horizon
-    over = z > 0.015
+    out = np.empty(flat.shape, np.float32)
+    over = flat[:, 2] >= 0.0
     if over.any():
-        k = 0.95 / (z[over] + 0.09)
-        u, v = d[..., 0][over] * k + 3.1, d[..., 1][over] * k - 1.7
-        cover = _step(0.50, 0.76, _cloud_noise(u, 1.5 * v, 5))
-        cover = cover * _step(0.015, 0.14, z[over]) * 0.72
-        # their sunny side: less cloud towards the sun is more light
-        shade = _step(0.42, 0.80, _cloud_noise(u + 0.18 * sun[0], 1.5 * v + 0.27 * sun[1], 4))
-        cloud = np.array([0.985, 0.975, 0.965]) + shade[..., None] * np.array([-0.17, -0.12, -0.06])
-        rgb[over] += (cloud - rgb[over]) * cover[..., None]
-    glow = 0.20 * facing**7 + 0.30 * facing**60
-    disc = _step(0.9994, 0.9998, d @ sun)
-    rgb = (
-        rgb + (light * (glow[..., None] * warm * warm + disc[..., None])) * (z >= -0.02)[..., None]
-    )
-    sea = horizon * 0.90 + (ground - horizon * 0.90) * (np.clip(-z, 0.0, 1.0) ** 0.4)[..., None]
-    return np.where((z >= 0.0)[..., None], rgb, sea)
+        out[over] = sky_picture(flat[over], sun, preset.sky, light)
+    under = ~over
+    if under.any():
+        # the haze over the horizon all around, darker down into the sea's own colour
+        side = np.arctan2(flat[under, 1], flat[under, 0])
+        ring = np.linspace(-np.pi, np.pi, 181)
+        rim = np.stack([np.cos(ring), np.sin(ring), np.full(ring.shape, 0.004)], -1)
+        rim = np.clip(sky_picture(rim, sun, preset.sky, 0.0), 0, 1)
+        haze = np.stack([np.interp(side, ring, rim[:, c]) for c in range(3)], -1)
+        direct, around = daylight(sun[2], preset.sky)
+        bright = min(float(0.5 * direct.mean() + 0.5 * around.mean()), 1.2) ** 0.45
+        down = (np.clip(-flat[under, 2], 0.0, 1.0) ** 0.4)[:, None]
+        out[under] = haze * 0.90 + (_rgb(preset.ground) * bright - haze * 0.90) * down
+    return out.reshape(d.shape)
 
 
 def sky_faces(size: int, preset: Preset) -> np.ndarray:
@@ -460,7 +431,14 @@ def environment_faces(preset: Preset, size: int = 256) -> np.ndarray:
     d = cube_directions(size)
     if uses_picture(preset):
         return _to_uint8(picture_colours(d, preset))
-    return _to_uint8(ENVIRONMENTS[preset.environment](d, preset))
+    colours = ENVIRONMENTS[preset.environment]
+    if preset.environment != "clouds":
+        return _to_uint8(colours(d, preset))
+    from concurrent.futures import ThreadPoolExecutor
+
+    colours(d[:, :1, :1], preset)  # the clouds' tile, made once for all faces
+    with ThreadPoolExecutor(6) as pool:
+        return np.stack(list(pool.map(lambda face: _to_uint8(colours(face, preset)), d)))
 
 
 def uses_picture(preset: Preset) -> bool:
@@ -640,22 +618,48 @@ def sun_key(direction) -> tuple[float, float, float]:
     return tuple(round(float(v), 3) for v in d)
 
 
-def with_sun(preset: Preset, direction=None) -> Preset:
-    """The preset with its sun towards ``direction`` (None: its own)."""
-    if direction is None:
-        return preset
-    return replace(preset, sun_direction=sun_key(direction))
+def with_sun(preset: Preset, direction=None, sky: str | None = None) -> Preset:
+    """The preset with its sun towards ``direction`` and its ``sky`` (None: its own)."""
+    if direction is not None:
+        preset = replace(preset, sun_direction=sun_key(direction))
+    return preset if sky is None else replace(preset, sky=sky)
 
 
-@lru_cache(maxsize=12)
-def environment_texture(name: str, size: int | None = None, sun: tuple | None = None):
+def scene_light(preset: Preset) -> tuple[tuple, float, tuple, float]:
+    """(sun's colour, sun's strength, sky light's colour, its strength) of a look, colours
+    as sRGB in 0..1: the preset's, and under a made sky by its weather and the sun's
+    height (warm and weak from a low sun, almost only sky light when it is overcast)."""
+    warm = tuple(_rgb(preset.sun_color))
+    if preset.environment != "clouds":
+        return warm, preset.sun, (1.0, 1.0, 1.0), preset.ambient
+    from lagoonviz.render.sky import daylight
+
+    z = preset.sun_direction[2] / float(np.linalg.norm(preset.sun_direction))
+    sun, sky = daylight(z, preset.sky)
+    most, mean = max(float(sun.max()), 1e-6), max(float(sky.mean()), 1e-6)
+    # (what the eye makes of it: white light looks white, so half the colour)
+    tint = (np.asarray(sun) / most) ** (0.5 / 2.4)
+    cool = np.clip((np.asarray(sky) / mean) ** (0.35 / 2.4), 0.0, 1.1)
+    return (
+        tuple(map(float, tint)),
+        preset.sun * most,
+        tuple(map(float, cool / cool.max())),
+        preset.ambient * mean,
+    )
+
+
+@lru_cache(maxsize=5)  # (25 MB each for the Sea look)
+def environment_texture(
+    name: str, size: int | None = None, sun: tuple | None = None, sky: str | None = None
+):
     """The preset's surroundings as a pygfx cube texture (mipmapped: rough materials
-    reflect it blurred), with the sun's glow towards ``sun`` (None: the preset's)."""
+    reflect it blurred), with the sun's glow towards ``sun`` and its weather ``sky``
+    (None: the preset's)."""
     import pygfx as gfx
 
     preset = PRESETS[name]
     size = preset.sky_size if size is None else size
-    faces = environment_faces(with_sun(preset, sun), size)
+    faces = environment_faces(with_sun(preset, sun, sky), size)
     return gfx.Texture(faces, dim=2, size=(size, size, 6), generate_mipmaps=True)
 
 
@@ -684,7 +688,9 @@ def pbr_material(surface: str, preset: Preset):
     if s.clearcoat:
         material.clearcoat = s.clearcoat
         material.clearcoat_roughness = 0.1
-    material.env_map = environment_texture(preset.name, sun=sun_key(preset.sun_direction))
+    material.env_map = environment_texture(
+        preset.name, sun=sun_key(preset.sun_direction), sky=preset.sky
+    )
     material.env_map_intensity = preset.env_intensity
     if s.grain:
         material.normal_map = grain_texture(s.grain, s.relief)

@@ -27,6 +27,7 @@ from lagoonviz.render.cinematic import (
     PRESETS,
     grain_coords,
     look_colour,
+    scene_light,
     surface_of,
     uses_picture,
 )
@@ -144,16 +145,16 @@ def _background(colors: tuple[str, str]) -> gfx.Background:
     return gfx.Background(None, gfx.BackgroundMaterial(*colors))
 
 
-def _look_background(look: dict, sun=None) -> gfx.Background:
+def _look_background(look: dict, sun=None, weather: str | None = None) -> gfx.Background:
     """A look's background: its colour gradient, or a cinematic look's surroundings
-    (with the sun's glow towards ``sun``, None: the look's own)."""
+    (with the sun's glow towards ``sun`` and its ``weather``, None: the look's own)."""
     name = look.get("cinematic")
     preset = PRESETS.get(name) if name else None
     if preset is not None and preset.background is None:
         from lagoonviz.render.cinematic import environment_texture, sun_key
 
         key = sun_key(sun if sun is not None else preset.sun_direction)
-        texture = environment_texture(name, sun=key)
+        texture = environment_texture(name, sun=key, sky=weather or preset.sky)
         return gfx.Background(None, gfx.BackgroundSkyboxMaterial(map=texture))
     return _background(look["background"])
 
@@ -336,8 +337,10 @@ class SceneRenderer:
         self.sun = gfx.DirectionalLight(intensity=look["sun"])
         #: the session's sun (a unit vector towards it), or None for the look's own
         self.sun_override: np.ndarray | None = None
+        #: the session's sky (the Sea look's weather), or None for the look's own
+        self.sky_override: str | None = None
         self.sun_direction = _sun_direction(look)
-        self._sun_colour(look)
+        self._light()
         self.sun.local.position = tuple(self.sun_direction)
         self._fog = None
         self.sun.cast_shadow = bool(look.get("shadows", False))
@@ -432,14 +435,20 @@ class SceneRenderer:
         preset = PRESETS.get(STYLES[self.style_name].get("cinematic") or "")
         if preset is None:
             return None
-        return with_sun(preset, getattr(self, "sun_override", None))
+        return with_sun(
+            preset, getattr(self, "sun_override", None), getattr(self, "sky_override", None)
+        )
 
-    def _sun_colour(self, look: dict) -> None:
-        preset = PRESETS.get(look.get("cinematic") or "")
-        try:
-            self.sun.color = preset.sun_color if preset is not None else "#ffffff"
-        except (AttributeError, ValueError):
-            pass
+    def _light(self) -> None:
+        """The sun's and the sky's light of the look: colours and strengths."""
+        look = STYLES[self.style_name]
+        preset = self.preset
+        if preset is None:
+            colour, strength, tint, around = (1, 1, 1), look["sun"], (1, 1, 1), look["ambient"]
+        else:
+            colour, strength, tint, around = scene_light(preset)
+        self.sun.intensity, self.ambient.intensity = strength, around
+        self.sun.color, self.ambient.color = tuple(colour), tuple(tint)
 
     def _surface(self, kind: str, shown: DisplaySurface) -> tuple[str, str]:
         """The colour and surface an item is drawn with in the look: the look's own
@@ -645,7 +654,8 @@ class SceneRenderer:
 
         if self._water is None:
             self._water = WaterView()
-        sky = environment_texture(self.preset.name, sun=sun_key(self.preset.sun_direction))
+        preset = self.preset
+        sky = environment_texture(preset.name, sun=sun_key(preset.sun_direction), sky=preset.sky)
         return self._water.material(sky)
 
     def _seas(self) -> list[tuple[str, _Shown]]:
@@ -759,13 +769,20 @@ class SceneRenderer:
             for thing in hidden:
                 thing.visible = True
         deep, light = water.water_colours(self.preset.water_color)
-        sun = np.asarray(gfx.Color(self.preset.sun_color).rgb) ** 2.2
+        colour, strength, tint, around = scene_light(self.preset)
+        sun = np.asarray(colour) ** 2.2 * strength / self.preset.sun
+        # the light in the water: the sun's and the sky's, 1 in the look's own light
+        sky_light = np.asarray(tint) ** 2.2 * around / self.preset.ambient
+        dull = 0.45 * (1.0 - min(strength / self.preset.sun, 1.0))  # grey under clouds
+        deep, light = (c + (float(np.mean(c)) - c) * dull for c in (deep, light))
+        daylight = 0.55 * sun * max(self.sun_direction[2], 0.0) ** 0.3 / 0.7625 + 0.45 * sky_light
         values.update(
             deep=(*deep, 1.0),
             scatter=(*light, 1.0),
             absorb=(*(water.ABSORB / clear), 1.0 / clear),
             sun_direction=(*self.sun_direction, 0.0),
             sun_color=(*sun, 1.0),
+            daylight=(*daylight, 1.0),
             level=level,
             wave_height=max(4.0 * float(np.std(z)) if len(z) else 0.0, 0.04 * tile),
             ripple_tile=tile,
@@ -995,10 +1012,20 @@ class SceneRenderer:
             d = np.asarray(direction, float)
             self.sun_override = d / max(float(np.linalg.norm(d)), 1e-12)
             self.sun_direction = self.sun_override
+        self._light()
         self._shadow_fit = None
         self._fit_shadow()
         if surroundings:
             self.refresh_surroundings()
+
+    def set_sky(self, sky: str | None) -> None:
+        """The Sea look's weather (lagoonviz.core.looks.SKIES; None: its own): the light,
+        the background and what the water and the materials reflect."""
+        if sky == self.sky_override:
+            return
+        self.sky_override = sky
+        self._light()
+        self.refresh_surroundings()
 
     def refresh_surroundings(self) -> None:
         """A cinematic look's surroundings again, with the sun's glow where the sun is
@@ -1008,10 +1035,12 @@ class SceneRenderer:
             return
         from lagoonviz.render.cinematic import environment_texture, sun_key
 
-        texture = environment_texture(preset.name, sun=sun_key(self.sun_direction))
+        texture = environment_texture(preset.name, sun=sun_key(self.sun_direction), sky=preset.sky)
         if preset.background is None:
             self.scene.remove(self.background)
-            self.background = _look_background(STYLES[self.style_name], self.sun_direction)
+            self.background = _look_background(
+                STYLES[self.style_name], self.sun_direction, preset.sky
+            )
             self.scene.add(self.background)
         for shown in self._shown.values():
             material = getattr(shown.mesh, "material", None)
@@ -1171,14 +1200,12 @@ class SceneRenderer:
         self.style_name = style if style in STYLES else DEFAULT_STYLE
         look = STYLES[self.style_name]
         self.scene.remove(self.background)
-        self.background = _look_background(look, self.sun_override)
+        self.background = _look_background(look, self.sun_override, self.sky_override)
         self.scene.add(self.background)
-        self.ambient.intensity = look["ambient"]
-        self.sun.intensity = look["sun"]
         self.sun_direction = (
             self.sun_override if self.sun_override is not None else _sun_direction(look)
         )
-        self._sun_colour(look)
+        self._light()
         self.sun.cast_shadow = self._shadows(look)
         self._shadow_fit = None
         self._fit_shadow()

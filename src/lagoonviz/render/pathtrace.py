@@ -49,6 +49,7 @@ from lagoonviz.render.cinematic import (
     environment_panorama,
     look_colour,
     panorama_directions,
+    scene_light,
     surface_of,
     with_sun,
 )
@@ -1792,7 +1793,7 @@ def export_scene(
     ``scene.json``."""
     folder = Path(folder).expanduser()
     folder.mkdir(parents=True, exist_ok=True)
-    preset = look_preset(look)
+    preset = with_sun(look_preset(look), sky=session.scene.sky)
     times = [float(t) for t in times]
     if not times:
         raise ValueError("nothing to render: no times")
@@ -1902,6 +1903,7 @@ def export_scene(
             "high": (high + margin).tolist(),
         }
     picture = bool(preset.sky_picture)
+    light = scene_light(with_sun(preset, sun))
     scene = {
         "version": VERSION,
         "look": preset.name,
@@ -1916,9 +1918,9 @@ def export_scene(
         "sun": {
             "rotation_wxyz": _wxyz(_track_z(sun)),
             "direction": sun.tolist(),
-            "color": linear_hex(preset.sun_color),
+            "color": [round(float(v), 6) for v in linear(light[0])],
             # the picture's own sun lights the scene; the lamp only adds a little
-            "strength": SKY_PICTURE_SUN if picture else preset.sun,
+            "strength": SKY_PICTURE_SUN if picture else round(light[1], 4),
             "angle": 0.53 if picture else preset.sun_angle,  # degrees: soft edges
             "shadows": preset.shadows,
         },
@@ -1930,6 +1932,8 @@ def export_scene(
     keys = ("version", "look", "size", "samples", "view_transform", "look_contrast", "exposure")
     common = {k: scene[k] for k in keys}
     common.update(world=world, sun=scene["sun"])
+    if preset.environment == "clouds":
+        common["sky"] = preset.sky  # (drawn into the environment's picture)
     for frame in frames:
         used = {o["material"]: materials[o["material"]] for o in frame["objects"]}
         text = json.dumps(

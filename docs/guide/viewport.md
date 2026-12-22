@@ -73,9 +73,9 @@ above the view counts its tiles while they come.
   default colours, by depth in `seabed`: dark rock, or land by height). Diorama classic keeps the earlier Diorama: a blue backdrop. See
   [Cinematic looks and path tracing](cinematic.md).
 
-## The sun
+## The sun and the sky
 
-*View → Sun...* moves the light: **Direction** turns it around the vertical
+*View → Sun and sky...* moves the light: **Direction** turns it around the vertical
 (0° from +x, 90° from +y) and **Height** lifts it from just over the horizon
 (long shadows) to straight overhead. The 3D view follows while the sliders move.
 Your sun is saved with the session and used by films and by path tracing too;
@@ -85,6 +85,9 @@ Your sun is saved with the session and used by films and by path tracing too;
 session.set_sun(azimuth=200, elevation=20)  # degrees
 session.set_sun()                           # the look's own sun again
 ```
+
+In the Sea look the window also has a **Sky**: *clear*, *fair* (its own), *cloudy*,
+*overcast* or *hazy* (`session.set_sky("overcast")`), see [The Sea look](cinematic.md#the-sea-look).
 
 The sun casts shadows in the 3D view (in the looks that have them), not in 2D: a
 2D view, from the top, the front or the side, is a drawing straight at the items.

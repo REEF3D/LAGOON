@@ -195,6 +195,7 @@ class OffscreenView:
         self._show_foam()
         if session.scene.sun is not None or self.scene.sun_override is not None:
             self.scene.set_sun_direction(session.sun_direction())  # the session's sun
+        self.scene.set_sky(session.scene.sky)
         # the camera path through the keyframes, when it is on: the camera of this time
         state = session.camera_at()
         if state is not None:

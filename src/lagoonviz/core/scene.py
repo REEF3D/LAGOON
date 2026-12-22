@@ -34,7 +34,7 @@ PLAN_SIDES = ("top", "front", "back", "right", "left")
 DATA_RESET = "data"
 
 #: events of view state, not of the items (panels that only show items skip them)
-VIEW_EVENTS = ("camera_keys", "sun", "play_range", "highlight", "legend", "georef_tried")
+VIEW_EVENTS = ("camera_keys", "sun", "sky", "play_range", "highlight", "legend", "georef_tried")
 
 #: what the session works on: the results of a run, or its set-up (the input files,
 #: DIVEMesh's grid); each mode shows its own items
@@ -103,6 +103,8 @@ class Scene:
         #: where the sun is: (azimuth, elevation) in degrees, azimuth from +x towards
         #: +y, elevation above the horizon; None: where the look puts it
         self.sun: tuple[float, float] | None = None
+        #: the sky of the Sea look (lagoonviz.core.looks.SKIES); None: the look's own
+        self.sky: str | None = None
         #: the part of the timeline that plays (start, end times); None: all of it
         self.play_range: tuple[float, float] | None = None
         #: the legend layout of films and saved images (lagoonviz.core.legend.LAYOUT):
@@ -249,6 +251,16 @@ class Scene:
         self.sun = sun
         self._notify("sun", None)
 
+    def set_sky(self, sky: str | None) -> None:
+        """The Sea look's sky (lagoonviz.core.looks.SKIES), or None for its own;
+        observers get "sky"."""
+        from lagoonviz.core.looks import SKIES
+
+        if sky is not None and sky not in SKIES:
+            raise ValueError(f"unknown sky {sky!r}: {', '.join(SKIES)}")
+        self.sky = sky
+        self._notify("sky", None)
+
     def set_play_range(self, play_range: tuple[float, float] | None) -> None:
         """The part of the timeline that plays (start, end times), or None for all of
         it; observers get "play_range"."""
@@ -305,6 +317,7 @@ class Scene:
             "camera_keys": copy.deepcopy(self.camera_keys),
             "camera_path": self.camera_path,
             "sun": list(self.sun) if self.sun is not None else None,
+            "sky": self.sky,
             "play_range": list(self.play_range) if self.play_range is not None else None,
             "legend": dict(self.legend),
             "mode": self.mode,
@@ -341,6 +354,10 @@ class Scene:
         self.camera_path = bool(data.get("camera_path", False)) and bool(self.camera_keys)
         sun = data.get("sun")
         self.sun = (float(sun[0]), float(sun[1])) if isinstance(sun, list | tuple) else None
+        from lagoonviz.core.looks import SKIES
+
+        sky = data.get("sky")
+        self.sky = sky if sky in SKIES else None
         played = data.get("play_range")
         self.play_range = (
             (float(played[0]), float(played[1])) if isinstance(played, list | tuple) else None

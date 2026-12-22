@@ -22,6 +22,9 @@
 - White water (`lagoonviz.render.foam_layer`): at crests REEF3D flags as breaking, along
   the waterlines of bodies, structures and stones, and in the wake of moving hulls;
   carried by the surface's velocity. New setting of a free surface: *White water*.
+- A sky of its own (`lagoonviz.render.sky`): the air's scattered light by the sun's height
+  and lit clouds. *View → Sun and sky...* (was *Sun...*) sets the weather: clear, fair, cloudy,
+  overcast or hazy; `session.set_sky`. Light, water and path tracing follow it.
 
 ### CORAL: long-term fatigue runs start settled
 

@@ -1113,6 +1113,10 @@ class Viewport3D(QWidget):
             self._sun_timer.start()
             self.redraw()
             return
+        if event == "sky":
+            self.view.set_sky(self.session.scene.sky)
+            self.redraw()
+            return
         if event == "legend":  # the bars under the view on or off
             self._update_overlays()
             return
@@ -1142,6 +1146,7 @@ class Viewport3D(QWidget):
                 self.view.set_camera_state(self.session.scene.camera)
                 self.controller.sync()  # (moved by LAGOON: the controller follows)
             self.view.set_sun_direction(self.session.sun_direction())  # a loaded session's
+            self.view.set_sky(self.session.scene.sky)
             self.refresh()
         elif event == "view":  # 2D or 3D, or the 2D side: everything is drawn again
             self.refresh()

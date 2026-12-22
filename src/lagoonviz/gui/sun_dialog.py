@@ -1,16 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Architect: Hans Bihs
-"""View → Sun: where the light comes from, for the 3D view, films and path tracing.
+"""View → Sun and sky: where the light comes from, for the 3D view, films and path tracing.
 
 Two sliders, the direction (azimuth, measured from +x towards +y) and the height
 above the horizon (elevation); the 3D view follows while they move. *Look's own*
-puts the sun back where the look has it. The dialog stays open beside the window.
+puts the sun back where the look has it. The *Sky* is the weather of the Sea look: its
+clouds, how much of the sun comes through, and what the water mirrors. The dialog stays
+open beside the window.
 """
 
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
@@ -23,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from lagoonviz.core import Session
+from lagoonviz.core.looks import DEFAULT_SKY, SKIES, SKY_LOOKS
 
 OWN = "The look's own sun."
 YOURS = "Your sun: films and path tracing use it too."
@@ -31,7 +35,7 @@ YOURS = "Your sun: films and path tracing use it too."
 class SunDialog(QDialog):
     def __init__(self, parent: QWidget, session: Session, look=lambda: None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Sun")
+        self.setWindowTitle("Sun and sky")
         self.session = session
         self.look = look  # the viewport's look now (its own sun)
         self._quiet = False
@@ -42,6 +46,13 @@ class SunDialog(QDialog):
         )
         form.addRow("Direction", azimuth_row)
         form.addRow("Height", elevation_row)
+        self.sky = QComboBox()
+        for sky in SKIES:
+            self.sky.addItem(sky.capitalize(), sky)
+        self.sky.setToolTip("The Sea look's weather: clouds, light and what the water mirrors")
+        self.sky.currentIndexChanged.connect(lambda _i: self._sky_changed())
+        form.addRow("Sky", self.sky)
+        self.sky_label = form.labelForField(self.sky)
         self.note = QLabel()
         self.note.setWordWrap(True)
         form.addRow("", self.note)
@@ -81,6 +92,9 @@ class SunDialog(QDialog):
         self._quiet = True
         self.azimuth.setValue(azimuth)
         self.elevation.setValue(max(elevation, 1.0))
+        self.sky.setCurrentIndex(self.sky.findData(self.session.scene.sky or DEFAULT_SKY))
+        for widget in (self.sky, self.sky_label):  # (the other looks have no made sky)
+            widget.setVisible(self.look() in SKY_LOOKS)
         self._quiet = False
         own = self.session.scene.sun is None
         self.note.setText(OWN if own else YOURS)
@@ -92,6 +106,11 @@ class SunDialog(QDialog):
         self.session.set_sun(self.azimuth.value() % 360.0, self.elevation.value())
         self.note.setText(YOURS)
         self.own.setEnabled(True)
+
+    def _sky_changed(self) -> None:
+        if not self._quiet:
+            sky = self.sky.currentData()
+            self.session.set_sky(None if sky == DEFAULT_SKY else sky)
 
     def reset(self) -> None:
         self.session.set_sun(None, None)

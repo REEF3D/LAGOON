@@ -530,9 +530,9 @@ class MainWindow(QMainWindow):
         self.bridge.sceneChanged.connect(self._on_camera_keys)
         self._on_camera_keys("reset", "")
         self.act_sun = self._action(
-            "S&un...",
+            "S&un and sky...",
             self.show_sun_dialog,
-            tip="Where the light comes from: the 3D view, films and path tracing",
+            tip="Where the light comes from, and the Sea look's weather; films use them too",
         )
         self.sun_dialog = None
         self.act_legend = self._action(
@@ -1437,6 +1437,8 @@ class MainWindow(QMainWindow):
         for view in (self.viewport, self.viewport2):
             if view is not None:
                 view.set_style(name)
+        if self.sun_dialog is not None:  # another look: its own sun, a sky or none
+            self.sun_dialog.show_sun()
 
     def set_theme(self, name: str) -> None:
         """Switch the whole window to the light or dark theme, viewport included."""

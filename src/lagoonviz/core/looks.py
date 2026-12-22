@@ -17,6 +17,12 @@ LOOK_SUNS: dict[str, tuple[float, float, float]] = {
     "diorama_classic": (-0.5, -0.6, 1.0),
 }
 
+#: the skies a look with a made sky can have (the Sea look), and its own
+SKIES: tuple[str, ...] = ("clear", "fair", "cloudy", "overcast", "hazy")
+DEFAULT_SKY = "fair"
+#: the looks whose sky it is
+SKY_LOOKS: tuple[str, ...] = ("sea",)
+
 #: where the engineering looks (studio, ocean) put the sun
 DEFAULT_SUN: tuple[float, float, float] = (-0.9, -0.4, 0.6)
 
