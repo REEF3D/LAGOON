@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### CORAL: long-term fatigue runs start settled
+
+- Each sea state's run begins with CORAL's static equilibrium (*Start settled*,
+  `Settings.settle`, on by default): `static thrust` with an operating rotor (its
+  mean thrust, the rotor held; CORAL patch 0179), else `static`. The transient
+  left out is 30 s instead of 100 s (`TRANSIENT_SETTLED`, `TRANSIENT_UNSETTLED`;
+  switching it off puts 100 s back): 70 s less to run per sea state (10 % of a 10 min one).
+  On the OC4 jacket at 12 m/s the tower base's damage counted from 30 s is 4 %
+  above the count from 100 s (82 % without the settled start).
+
 ### The Run mode: runs on this Mac
 
 - **Run** between *Set-up* and *Results* (Ctrl+Shift+N): the queue of runs on this

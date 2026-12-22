@@ -77,6 +77,22 @@ def test_each_run_is_the_model_in_its_sea_state():
     assert "member_sensor" in jacket.text()
 
 
+def test_each_run_starts_settled():
+    """CORAL's static equilibrium first, with an operating rotor's mean thrust."""
+    assert lt.Settings().settle and lt.Settings().transient == lt.TRANSIENT_SETTLED == 30.0
+    model = KINDS["monopile"].example()
+    state = lt.SeaState(2.5, 9.0, 0.0, 12.0, 0.1)
+    lines = lt.case_text(model, state, lt.Settings(), 1).splitlines()
+    assert lines[-1] == "static"  # a lumped RNA: gravity and the mean of the waves' loads
+    # a modelled rotor, operating in the wind of the sea state: its mean thrust
+    model.rotor.blade, model.rotor.airfoils, model.rotor.structure = "b.dat", ["a.dat"], "s.dat"
+    assert lt.start_line(lt.run_model(model, state, lt.Settings(), 1)) == "static thrust"
+    above = lt.run_model(model, lt.SeaState(2.5, 9.0, 0.0, 30.0, 0.1), lt.Settings(), 1)
+    assert lt.start_line(above) == "static"  # above cut-out: idling
+    text = lt.case_text(model, state, lt.Settings(settle=False), 1)
+    assert not any(line.startswith("static") for line in text.splitlines())
+
+
 def test_a_section_under_a_known_moment():
     D, t = 6.0, 0.06
     time = np.arange(0, 100, 0.05)

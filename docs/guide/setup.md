@@ -374,7 +374,13 @@ jacket's joints (below). Each sea state's damage per second, weighted by its
 probability, adds up to the damage per year; the life is 1/(DFF D_year). The
 results list the worst places with their life and the sea states that cause most
 of it. A lumped RNA has no aerodynamic damping: model the rotor (an OpenFAST
-import) for the operating loads.
+import) for the operating loads. *Start settled* (on by default) begins each run
+with CORAL's static equilibrium (`static`; with an operating rotor `static thrust`,
+which holds the rotor and puts its mean thrust on the structure; CORAL patch 0179),
+so 30 s of transient do instead of 100 s: on the NREL 5 MW on the OC4 jacket at
+12 m/s, the tower base's damage counted from 30 s is 4 % above the count from
+100 s when the run starts settled, 82 % above when it does not (from 20 s: 12 %
+against 16 times). Switching it off sets the transient back to 100 s.
 
 **The joints' fatigue of a jacket.** With *Section forces at the braces' ends*
 on, coral.txt has a `member_sensor` at both ends of every brace (CORAL patch 0171:

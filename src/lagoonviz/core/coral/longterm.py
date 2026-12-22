@@ -74,13 +74,21 @@ class SeaState:
     gamma: float = 3.3
 
 
+#: the transient left out of a run that starts settled, and of one that does not (s)
+TRANSIENT_SETTLED = 30.0
+TRANSIENT_UNSETTLED = 100.0
+
+
 @dataclass
 class Settings:
     """How the sea states are run and counted."""
 
     #: time counted per run (s), after the transient
     duration: float = 600.0
-    transient: float = 100.0
+    transient: float = TRANSIENT_SETTLED
+    #: each run starts settled: CORAL's static equilibrium first, with an operating rotor's
+    #: mean thrust ("static thrust", CORAL patch 0179), so the transient is short
+    settle: bool = True
     #: random seeds per sea state (their damage averaged)
     seeds: int = 1
     #: wave components of each sea (0: CORAL's 200); fewer run faster
@@ -284,8 +292,18 @@ def run_model(model, state: SeaState, settings: Settings, seed: int):
     return m
 
 
+def start_line(model) -> str:
+    """CORAL's static equilibrium at the start of a run: with an operating rotor its
+    aerodynamic loads at the initial speed (the mean thrust: CORAL holds the rotor,
+    patch 0179), else gravity, buoyancy and the mean of the other loads."""
+    rotor = getattr(model, "rotor", None)
+    operating = rotor is not None and rotor.modelled and rotor.mode == "operating"
+    return "static thrust" if operating else "static"
+
+
 def case_text(model, state: SeaState, settings: Settings, seed: int, files: str = "") -> str:
-    text = run_model(model, state, settings, seed).text(files=files)
+    m = run_model(model, state, settings, seed)
+    text = m.text(files=files, extra=[start_line(m)] if settings.settle else None)
     if settings.components > 0:
         lines = text.splitlines()
         for i, line in enumerate(lines):

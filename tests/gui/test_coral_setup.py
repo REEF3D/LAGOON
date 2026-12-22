@@ -312,6 +312,12 @@ def test_the_long_term_fatigue_of_a_turbine(tab, tmp_path):
     assert "Scale to 100 %" in box.note.text()
     box.normalize()
     assert session.coral_scatter().total == pytest.approx(1.0)
+    # settled starts: 30 s of transient; unsettled 100 s, back to 30 s with it
+    assert box.settle.isChecked() and session.coral_scatter().settings.transient == 30
+    box.settle.setChecked(False)
+    assert session.coral_scatter().settings.transient == 100
+    session.undo()
+    assert session.coral_scatter().settings.settle and box.settle.isChecked()
     _type(box.fields["duration"], "200")
     _type(box.fields["transient"], "20")
     _type(box.fields["dff"], "3")

@@ -122,6 +122,14 @@ class LongTermBox(QGroupBox):
             lambda on: self._commit_setting_value("rotor", "auto" if on else "model")
         )
         self.form.addRow(self.auto_rotor)
+        self.settle = QCheckBox("Start settled (with the mean thrust when operating)")
+        self.settle.setObjectName("coralLongterm_settle")
+        self.settle.setToolTip(
+            "CORAL's static equilibrium before each run: an operating rotor's thrust and the "
+            "structure's weight at rest, so a short transient does (CORAL patch 0179)"
+        )
+        self.settle.toggled.connect(self._toggle_settle)
+        self.form.addRow(self.settle)
 
         run = QHBoxLayout()
         run.setContentsMargins(0, 0, 0, 0)
@@ -186,6 +194,7 @@ class LongTermBox(QGroupBox):
         for key, field in self.fields.items():
             field.setText(f"{getattr(settings, key):g}")
         self.auto_rotor.setChecked(settings.rotor == "auto")
+        self.settle.setChecked(settings.settle)
         self._filling = False
         total = 100 * scatter.total
         self.note.setText(
@@ -246,6 +255,24 @@ class LongTermBox(QGroupBox):
             self.refresh()
             return
         self._commit_setting_value(key, int(value) if key in INTEGERS else value)
+
+    def _toggle_settle(self, on: bool) -> None:
+        """Settled or not, one undo step; a transient at the other choice's default
+        follows it."""
+        if self._filling:
+            return
+        s = self._current()
+        if s.settings.settle == bool(on):
+            return
+        values = {**s.settings.__dict__, "settle": bool(on)}
+        before, after = (
+            (lt.TRANSIENT_UNSETTLED, lt.TRANSIENT_SETTLED)
+            if on
+            else (lt.TRANSIENT_SETTLED, lt.TRANSIENT_UNSETTLED)
+        )
+        if s.settings.transient == before:
+            values["transient"] = after
+        self._set(lt.Scatter(s.states, lt.Settings(**values), s.source))
 
     def _commit_setting_value(self, key: str, value) -> None:
         if self._filling:
