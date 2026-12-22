@@ -453,7 +453,8 @@ KINDS: dict[str, KindSpec] = {
                 choices=("none", "light", "medium", "heavy"),
                 tip="The Sea look (View, Viewport look): foam where REEF3D flags breaking, "
                 "and where hulls and structures pass through the water (their waterline "
-                "and wake). It needs the surface's velocity in the output",
+                "and wake), and spray where they hit hard. It needs the surface's velocity "
+                "in the output",
             ),
             "sea_around": PropertySpec(
                 True,
@@ -492,7 +493,8 @@ KINDS: dict[str, KindSpec] = {
                 choices=("none", "light", "medium", "heavy"),
                 tip="The Sea look (View, Viewport look): foam where REEF3D flags breaking, "
                 "and where hulls and structures pass through the water (their waterline "
-                "and wake). It needs the surface's velocity in the output",
+                "and wake), and spray where they hit hard. It needs the surface's velocity "
+                "in the output",
             ),
             "sea_around": PropertySpec(
                 True,

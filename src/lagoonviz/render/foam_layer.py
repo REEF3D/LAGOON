@@ -31,6 +31,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from lagoonviz.render.pathtrace import WhiteWater
+from lagoonviz.render.spray import Sources, Spray, fly, longest, slowest, throw
 
 G = 9.81
 #: the foam's strength and life by the free surface's "foam" setting
@@ -55,6 +56,8 @@ HULL_LENGTH = 10.0
 #: what stands still in the waves (a pile, a mole's stones) throws white water at this
 #: share of that speed: the water runs up it and falls back
 STANDING = 0.35
+#: how high a breaking crest and a wave at a wall throw water, in their own heights
+CREST_THROW, WALL_THROW = 1.7, 2.5
 #: item kinds that stand or float in the water
 BODIES = ("body", "structure", "dem")
 
@@ -62,11 +65,12 @@ BODIES = ("body", "structure", "dem")
 @dataclass
 class FoamPicture:
     """Foam on the water: ``density`` (rows along y, columns along x; 0 none, 1 white)
-    over the rectangle from ``low`` (x, y) of ``size``."""
+    over the rectangle from ``low`` (x, y) of ``size``; and the ``spray`` over it."""
 
     low: tuple[float, float]
     size: tuple[float, float]
     density: np.ndarray
+    spray: Spray | None = None
 
     @property
     def cell(self) -> float:
@@ -186,6 +190,17 @@ class Flow:
             mean = (total / np.maximum(count, 1)).reshape(self.shape)
             self.fields.append(mean[nearest].astype(np.float32) if nearest is not None else mean)
         self._on: tuple | None = None
+        self._over: np.ndarray | None = None
+
+    def over(self, xy: np.ndarray) -> np.ndarray:
+        """How high the water stands at points over that around them (a crest's height)."""
+        from scipy.ndimage import gaussian_filter, map_coordinates
+
+        if self._over is None:
+            z = np.asarray(self.fields[0], np.float32)
+            self._over = z - gaussian_filter(z, 0.05 * max(self.shape), mode="nearest")
+        at = ((np.asarray(xy, float)[:, :2] - self.low) / self.cell - 0.5).T[::-1]
+        return np.maximum(map_coordinates(self._over, at, order=1, mode="nearest"), 0.0)
 
     def sample(self, xy: np.ndarray) -> np.ndarray:
         """(n, 3): height, velocity in x and y at points."""
@@ -195,6 +210,20 @@ class Flow:
         return np.stack(
             [map_coordinates(f, at, order=1, mode="nearest") for f in self.fields], axis=1
         )
+
+    def above(self, points: np.ndarray) -> np.ndarray:
+        """The points' height over the water. Only where it can matter for a waterline is
+        the water looked up: what is over all of it, or under, is that at least."""
+        from scipy.ndimage import map_coordinates
+
+        z = np.asarray(points[:, 2], float)
+        lowest, highest = float(self.fields[0].min()), float(self.fields[0].max())
+        over = np.where(z > highest, z - highest, z - lowest)
+        near = np.flatnonzero((z <= highest) & (z >= lowest))
+        if len(near):
+            at = ((points[near, :2] - self.low) / self.cell - 0.5).T[::-1]
+            over[near] = z[near] - map_coordinates(self.fields[0], at, order=1, mode="nearest")
+        return over
 
     def on(self, canvas: Canvas) -> tuple[np.ndarray, np.ndarray]:
         """The velocity in every cell of the canvas."""
@@ -290,6 +319,8 @@ class FoamLayer(WhiteWater):
         self._ticks: OrderedDict = OrderedDict()  # tick -> the foam at it
         self._since: tuple | None = None  # (tick, last output, what came since)
         self._bodies: OrderedDict = OrderedDict()
+        self._cuts: OrderedDict = OrderedDict()  # (body, flow) -> its waterline
+        self._thrown: OrderedDict = OrderedDict()  # (output, the next) -> what was thrown
 
     # ------------------------------------------------------------- reading
     def signature(self) -> tuple:
@@ -410,7 +441,7 @@ class FoamLayer(WhiteWater):
                 return None
             points = np.asarray(data.placed(item_id, mesh.points), np.float64)
             self._bodies[key] = _Body(points, mesh.triangles)
-            while len(self._bodies) > 8:
+            while len(self._bodies) > 24:
                 self._bodies.popitem(last=False)
         return self._bodies[key]
 
@@ -433,18 +464,28 @@ class FoamLayer(WhiteWater):
         before = None
         for k in range(steps + 1):
             s = k / steps
-            made = self._cut(a.points + s * travel, b.triangles, flow0 if s < 0.5 else flow1)
+            flow = flow0 if s < 0.5 else flow1
+            if far == 0 or s == 1:
+                made = self._cut_once(b, flow)
+            else:
+                made = self._cut(a.points + s * travel, b.triangles, flow)
             if made is None:
                 before = None
                 continue
-            where, ends, share, normal, water, box = made
+            where, ends, share, normal, water, box, _ = made
             speed = _between(travel[:, :2], ends, share).mean(axis=1) / dt if dt > 0 else 0.0
             past = speed - water  # the body past the water
             v = np.linalg.norm(past, axis=1)
+            climbs = 0.0
+            if far == 0 and dt > 0:  # against a wall the water's speed turns upwards
+                climbs = flow1.sample(where)[:, 0] - flow0.sample(where)[:, 0]
+                climbs = np.maximum(climbs, 0.0) / dt
+            v = np.maximum(v, climbs)
             length = self._length(box)
             strength = hull_strength(v if far > 0 else v / STANDING, length)
             # most where it pushes into the water, less along its sides and behind it
-            push = np.clip((normal * past).sum(axis=1) / np.maximum(v, 1e-9), 0.0, 1.0)
+            push = np.maximum((normal * past).sum(axis=1), climbs)
+            push = np.clip(push / np.maximum(v, 1e-9), 0.0, 1.0)
             wide = v * v / (2 * G)  # as far out as the water piles up
             # (narrower than a cell: that much less of it; what stands is washed over)
             thin = np.clip(wide / self.canvas.cell, 0.3 if far > 0 else 0.6, 1.0)
@@ -461,12 +502,23 @@ class FoamLayer(WhiteWater):
                 self._paint_wake(field, before, (mask, corner), 0.85 * float(np.median(strength)))
             before = (mask, corner)
 
+    def _cut_once(self, body: _Body, flow: Flow):
+        """:meth:`_cut` of a body as it is at an output, kept: what stands is cut by each
+        output's water once, for foam and spray, as the end of a step and as the next
+        one's start."""
+        key = (id(body), id(flow))
+        kept = self._cuts.get(key)
+        if kept is None:
+            # (with the two themselves, so their ids stay theirs)
+            kept = self._cuts[key] = (body, flow, self._cut(body.points, body.triangles, flow))
+            while len(self._cuts) > 48:
+                self._cuts.popitem(last=False)
+        return kept[2]
+
     def _cut(self, points, triangles, flow: Flow):
         """The waterline of a body: middles of its pieces, how they come from the corners,
-        the outward direction, the water's velocity there, and its box."""
-        # (only corners near the water's level can be in it: most of a tall one are not)
-        water = flow.sample(points)
-        ends, share, index = waterline(points, triangles, points[:, 2] - water[:, 0])
+        the outward direction, the water's velocity there, its box, and the pieces' length."""
+        ends, share, index = waterline(points, triangles, flow.above(points))
         if not len(ends):
             return None
         pieces = _between(points, ends, share)
@@ -477,14 +529,20 @@ class FoamLayer(WhiteWater):
         # long pieces (a box's sides) as many points, a cell apart
         span = pieces[:, 1, :2] - pieces[:, 0, :2]
         n = np.clip(np.ceil(np.linalg.norm(span, axis=1) / self.canvas.cell), 1, 4096).astype(int)
+        long = np.linalg.norm(span, axis=1) / n
         if (n > 1).any():
             again = np.repeat(np.arange(len(n)), n)
             k = np.arange(len(again)) - np.repeat(np.cumsum(n) - n, n)
             where = pieces[again, 0, :2] + span[again] * ((k + 0.5) / n[again])[:, None]
-            ends, share, normal = ends[again], share[again], normal[again]
+            ends, share, normal, long = ends[again], share[again], normal[again], long[again]
+        # the water's speed right at a wall is held near none in some solvers: that a cell
+        # or two in front of it counts where it is faster
         here = flow.sample(where)[:, 1:]
+        ahead = flow.sample(where + 1.5 * flow.cell * normal)[:, 1:]
+        faster = np.linalg.norm(ahead, axis=1) > np.linalg.norm(here, axis=1)
+        here[faster] = ahead[faster]
         box = (where.min(axis=0), where.max(axis=0))
-        return where, ends, share, normal, here, box
+        return where, ends, share, normal, here, box, long
 
     @staticmethod
     def _length(box) -> float:
@@ -517,6 +575,90 @@ class FoamLayer(WhiteWater):
         if len(left):
             xy = self.canvas.low + self.canvas.cell * (left + 0.5)
             self.canvas.paint(field, xy, strength, 0.0)
+
+    # ------------------------------------------------------------- spray
+    def _throws(self, last: float, now: float):
+        """What is thrown between two outputs next to each other (kept)."""
+        key = (last, now)
+        if key not in self._thrown:
+            start, end = self._output(last), self._output(now)
+            parts = []
+            if start is not None and end is not None:
+                parts = [self._crest_sources(end), *self._body_sources(start, end, last, now)]
+            sources = Sources.together(parts)
+            # (of a long time between outputs only what can still be in the air)
+            up = float(sources.up.max()) if len(sources) else 0.0
+            seed = int(np.searchsorted(self.outputs, now))
+            self._thrown[key] = throw(sources, max(last, now - longest(up)), now, seed)
+            while len(self._thrown) > 64:
+                self._thrown.popitem(last=False)
+        return self._thrown[key]
+
+    def _crest_sources(self, output) -> Sources:
+        """A breaking crest throws water ahead by its own speed, and up about as high
+        again as it stands over the water around it."""
+        flow, (points, crest) = output
+        if not len(points):
+            return Sources.none()
+        speed = np.linalg.norm(crest, axis=1)
+        at = np.column_stack([points, flow.sample(points)[:, 0]])
+        long = np.full(len(points), 0.8 * self.finest)
+        up = np.sqrt(2 * G * CREST_THROW * flow.over(points) + (0.3 * speed) ** 2)
+        up[up < slowest(self.finest)] = 0.0
+        return Sources(at, up, 0.85 * crest, long, crest)
+
+    def _body_sources(self, start, end, t0: float, t1: float) -> list[Sources]:
+        """Water that runs into something goes up it: the faster and the higher the wave,
+        the higher, while it still rises there; and a hull pushes it aside at its bow."""
+        parts = []
+        for item_id in self._body_items():
+            try:
+                a, b = self._body_at(item_id, t0), self._body_at(item_id, t1)
+            except (OSError, ValueError, KeyError):
+                continue
+            made = self._cut_once(b, end[0]) if b is not None else None
+            if made is None:
+                continue
+            where, ends, share, normal, water, box, long = made
+            moves = np.zeros_like(where)
+            if a is not None and a.points.shape == b.points.shape and t1 > t0:
+                moves = _between((b.points - a.points)[:, :2], ends, share).mean(axis=1) / (t1 - t0)
+            into = np.einsum("ij,ij->i", normal, moves - water)
+            level = end[0].sample(where)[:, 0]
+            still = np.linalg.norm(moves, axis=1) <= 0.1 * np.linalg.norm(water, axis=1)
+            # at a wall what comes in goes up: how fast the water climbs it says so, too
+            climbs = (level - start[0].sample(where)[:, 0]) / max(t1 - t0, 1e-9)
+            hits = np.maximum(np.where(still, np.maximum(into, climbs), into), 0.0)
+            strength = hull_strength(hits / STANDING, self._length(box))
+            wall = np.sqrt(2 * G * WALL_THROW * end[0].over(where) + (1.5 * hits) ** 2)
+            wall = wall * _smooth(0.0, 0.5, climbs / np.maximum(hits, 1e-9))
+            up = np.where(still, wall, 0.9 * hits) * strength
+            keep = up > slowest(self.finest)
+            parts.append(
+                Sources(
+                    np.column_stack([where, level])[keep],
+                    up[keep],
+                    (0.35 * into[:, None] * normal + 0.5 * moves)[keep],
+                    1.5 * long[keep],
+                    moves[keep],
+                )
+            )
+        return parts
+
+    def spray(self, time: float) -> Spray:
+        """All that is in the air at a time."""
+        # (up to the output that ends the step the time is in)
+        k = min(int(np.searchsorted(self.outputs, time - 1e-9)), len(self.outputs) - 1)
+        thrown = []
+        while k > 0:  # back as long as something thrown there can still fly
+            last, now = float(self.outputs[k - 1]), float(self.outputs[k])
+            made = self._throws(last, now)
+            thrown.append(made)
+            highest = max((float(t.rise.max()) for t in thrown if len(t.rise)), default=0.0)
+            if time - last > max(longest(G * highest), 0.5 * self.life / TICKS) or len(thrown) > 40:
+                break
+            k -= 1
+        return fly(thrown, time)
 
     # ------------------------------------------------------------- in time
     @property
@@ -599,4 +741,9 @@ class FoamLayer(WhiteWater):
         else:  # what breaks and splashes right now
             self._paint_breaking(field, now, now, 0.0)
         low, size = self.canvas.low, self.canvas.size
-        return FoamPicture(tuple(map(float, low)), tuple(map(float, size)), np.clip(field, 0, 1))
+        return FoamPicture(
+            tuple(map(float, low)),
+            tuple(map(float, size)),
+            np.clip(field, 0, 1),
+            self.spray(time),
+        )

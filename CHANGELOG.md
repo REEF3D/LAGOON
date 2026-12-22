@@ -27,6 +27,10 @@
   overcast or hazy; `session.set_sky`. Light, water and path tracing follow it.
 - Light on bodies, structures and land (`lagoonviz.render.solids`): wet at the waterline,
   light from the water, haze, darker corners; the shadow map covers what is seen from near.
+- Spray (`lagoonviz.render.spray`) off breaking crests, where waves run into walls, piles
+  and stones, and at hulls' bows, by the crest's height and the water's speed; as much as
+  *White water* says. Foam also where water climbs a wall it cannot get past. AMR patch
+  borders are not drawn on natural water.
 
 ### CORAL: long-term fatigue runs start settled
 

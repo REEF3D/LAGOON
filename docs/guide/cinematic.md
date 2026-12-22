@@ -69,6 +69,11 @@ gloss. Bodies in their default colour are painted hulls.
 - **Mirror images** of bodies, structures and land over the water.
 - **Under water:** the bed and hulls are seen through the water and fade with the
   length of the way through it. The free surface's *Opacity* below 1 makes the water clearer.
+- **Spray** from the same places as the white water: off breaking crests, up walls, piles and
+  stones the waves run into, and at a moving hull's bow. Its height follows from the crest's
+  height and the water's speed in the results, so gentle waves and slow model hulls throw
+  next to none. The drops themselves are drawn, not computed: do not read a splash height
+  or overtopping from them.
 - **White water** where the results have it: at the crests REEF3D flags as breaking (in
   CFD, where the surface is steep, fast and churned), along the waterline of bodies, structures and
   stones that move past the water or are washed by it, and in the wake of a moving hull.
@@ -95,7 +100,7 @@ the same every time. With outputs far apart the ripples run slower than they wou
 nature, so they do not jump from frame to frame.
 
 The first picture with white water takes a few seconds in a large case (the outputs before
-it are read); the view shows the water without it until then. Spray and bubbles are in
+it are read); the view shows the water without it until then. Bubbles are in
 path tracing only.
 Path traced, the Sea look is a coast under the same sky.
 

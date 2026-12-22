@@ -3,6 +3,8 @@
 """The Sea look's white water (lagoonviz.render.foam_layer): where it comes from, how it
 is carried along and fades, and that a time has one picture."""
 
+from collections import OrderedDict
+
 import numpy as np
 import pytest
 
@@ -42,6 +44,7 @@ def layer():
     foam = FoamLayer.__new__(FoamLayer)
     foam.canvas = Canvas((0, 0), (100, 60), 1.0)
     foam.finest = 1.0
+    foam._cuts = OrderedDict()
     return foam
 
 
@@ -83,6 +86,16 @@ def test_the_waterline_of_a_box():
     ring = points[ends[..., 0]] + share[..., None] * (points[ends[..., 1]] - points[ends[..., 0]])
     assert np.allclose(ring[..., 2], 0.0)
     assert np.linalg.norm(ring[:, 1] - ring[:, 0], axis=1).sum() == pytest.approx(60.0)
+
+
+def test_heights_over_the_water_are_looked_up_only_near_it(layer):
+    sea = _sea(layer.canvas, eta=1.0)
+    sea.fields[0][:, :10] = 0.0
+    z = np.array([-5.0, 0.2, 0.7, 6.0])
+    points = np.column_stack([np.full(4, 80.0), np.full(4, 30.0), z])
+    over = sea.above(points)
+    assert np.allclose(over[1:3], z[1:3] - 1.0)
+    assert (np.sign(over) == np.sign(z - 1.0)).all()
 
 
 def test_only_a_fast_hull_throws_white_water():

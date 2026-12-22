@@ -373,6 +373,8 @@ class SceneRenderer:
         self._fog = None
         self._corners = None
         self._shore: tuple | None = None
+        self._spray = None
+        self._borders: dict = {}  # item -> its patch borders as given
         self.sun.cast_shadow = bool(look.get("shadows", False))
         self.plan = False
         self.two_d = False
@@ -661,9 +663,22 @@ class SceneRenderer:
         self._water_time = (float(time), interval)
 
     def set_foam(self, picture) -> None:
-        """The white water on the Sea look's water (a FoamPicture, None: none)."""
+        """The white water on the Sea look's water and the spray over it (a FoamPicture,
+        None: none)."""
         if self._water is not None:
             self._water.set_foam(picture)
+        spray = picture.spray if picture is not None else None
+        if self._spray is None and spray is not None and len(spray):
+            from lagoonviz.render.spray import SprayView
+
+            self._spray = SprayView()
+            self.scene.add(self._spray.group)
+        if self._spray is not None:
+            from lagoonviz.render.foam_layer import FOAM_AMOUNTS
+
+            item = self.wants_foam()
+            amount = FOAM_AMOUNTS.get(self._shown[item].display.foam, 0.0) if item else 0.0
+            self._spray.set(spray if amount else None, amount)
 
     def wants_foam(self) -> str | None:
         """The free surface that is drawn as the sea, uncoloured and with foam on (None:
@@ -814,6 +829,11 @@ class SceneRenderer:
                     haze=haze,
                     from_water=(*(0.45 * light * daylight), 1.0),
                 )
+        if self._spray is not None:
+            # bright against the sun: it shines through the drops
+            ahead = np.asarray(self.camera.world.forward, float) @ np.asarray(self.sun_direction)
+            shine = 1.0 + 0.35 * max(float(ahead), 0.0) ** 3
+            self._spray.light(np.clip(shine * daylight, 0.0, 1.0) ** (1 / 2.2))
         hidden = self._hide_for_pictures()
         try:
             values = self._water.prepare(
@@ -1323,6 +1343,10 @@ class SceneRenderer:
                 wanted = self.as_look(shown.kind, shown.given)
                 if (wanted.values is None) != (shown.display.values is None):
                     self.update(shown.kind, shown.given)
+        for item_id, borders in list(self._borders.items()):
+            self.update_outlines(item_id, borders)
+        if self._spray is not None and not self.sea:
+            self._spray.set(None)
         self._refresh_stand()
         self._refresh_around()
 
@@ -1666,6 +1690,7 @@ class SceneRenderer:
         self.update_vectors(item_id, None)
         self.update_trails(item_id, None)
         self.update_outlines(item_id, None)
+        self._borders.pop(item_id, None)
         self.update_grid_lines(item_id, None)
         self.update_side_line(item_id, None)
         self.update_box(item_id, None)
@@ -1741,7 +1766,12 @@ class SceneRenderer:
         )
 
     def update_outlines(self, item_id: str, outlines) -> None:
-        """Borders of an AMR surface's refined patches (None: none), in their colour."""
+        """Borders of an AMR surface's refined patches (None: none), in their colour; not
+        on the Sea look's natural water, where they would lie on it like ropes."""
+        self._borders[item_id] = outlines
+        shown = self._shown.get(item_id)
+        if shown is not None and self._is_sea(shown.mesh.material) and shown.display is not None:
+            outlines = outlines if shown.display.values is not None else None
         self._update_overlay_lines(
             f"{item_id}#outlines", outlines, 1.3, outlines.color if outlines is not None else None
         )
