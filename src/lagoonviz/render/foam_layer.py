@@ -323,6 +323,8 @@ class FoamLayer(WhiteWater):
         self._cuts: OrderedDict = OrderedDict()  # (body, flow) -> its waterline
         self._thrown: OrderedDict = OrderedDict()  # (output, the next) -> what was thrown
         self._places: OrderedDict = OrderedDict()  # output -> the places that throw
+        #: how high the spray is thrown, in what follows from the results
+        self.strength = 1.0
 
     # ------------------------------------------------------------- reading
     def signature(self) -> tuple:
@@ -629,6 +631,7 @@ class FoamLayer(WhiteWater):
         at = np.column_stack([points, flow.sample(points)[:, 0]])
         long = np.full(len(points), 0.8 * self.finest)
         up = np.sqrt(2 * G * CREST_THROW * flow.over(points) + (0.3 * speed) ** 2)
+        up *= np.sqrt(self.strength)
         up[up < slowest(self.finest)] = 0.0
         return Sources(at, up, 0.85 * crest, long, crest)
 
@@ -658,6 +661,7 @@ class FoamLayer(WhiteWater):
             wall = np.sqrt(2 * G * WALL_THROW * end[0].over(where) + (1.5 * hits) ** 2)
             wall = wall * _smooth(0.0, 0.5, climbs / np.maximum(hits, 1e-9))
             up = np.where(still, wall, 0.9 * hits) * strength
+            up = up * np.sqrt(self.strength)
             keep = up > slowest(self.finest)
             parts.append(
                 Sources(
@@ -669,6 +673,18 @@ class FoamLayer(WhiteWater):
                 )
             )
         return parts
+
+    def _wanted_spray(self, time: float) -> Spray | None:
+        """The spray as the session wants it: off, or this strong."""
+        options = sea_options(self.session.scene.sea_look)
+        strength = options["spray_strength"] if options["spray"] else 0.0
+        if strength <= 0:
+            return None
+        if strength != self.strength:
+            self.strength = strength
+            self._places.clear()
+            self._thrown.clear()
+        return self.spray(time)
 
     def spray(self, time: float) -> Spray:
         """All that is in the air at a time."""
@@ -772,5 +788,5 @@ class FoamLayer(WhiteWater):
             tuple(map(float, low)),
             tuple(map(float, size)),
             np.clip(field, 0, 1),
-            self.spray(time) if sea_options(self.session.scene.sea_look)["spray"] else None,
+            self._wanted_spray(time),
         )

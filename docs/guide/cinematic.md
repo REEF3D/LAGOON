@@ -98,11 +98,12 @@ gloss. Bodies in their default colour are painted hulls.
   water's largest depth. The grass is drawn, not data: it says nothing of what grows there.
 
 *View → Sea look...* turns the background ocean, the spray and the grass on or off, and
-sets how strong the **short waves** on the water are (0 to 200 %); the view follows at once.
+sets how strong the **short waves** on the water are and how high the **spray** is thrown
+(0 to 200 %; 100 % for the spray is what follows from the results); the view follows at once.
 The settings are saved with the session and films use them too. In a script:
 
 ```python
-session.set_sea_look(ocean=False, grass=True, ripples=0.5)
+session.set_sea_look(ocean=False, grass=True, ripples=0.5, spray_strength=1.5)
 ```
 
 What is REEF3D's and what is drawn: the surface's shape and its waves inside the domain

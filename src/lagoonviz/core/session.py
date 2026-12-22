@@ -3643,15 +3643,22 @@ class Session:
         spray: bool | None = None,
         grass: bool | None = None,
         ripples: float | None = None,
+        spray_strength: float | None = None,
     ) -> dict[str, bool | float]:
         """What the Sea look draws besides the results: the ``ocean`` round the domain out
-        to the horizon, the ``spray``, ``grass`` on land above the beach, and how strong the
-        ``ripples`` are, the short waves drawn on the water (1: as by default, 0: none, at
-        most 2). None: as it is. Returns all as they are then. View state: not an undo
-        step."""
+        to the horizon, the ``spray``, ``grass`` on land above the beach; how strong the
+        ``ripples`` are, the short waves drawn on the water, and how high the spray is
+        thrown, its ``spray_strength`` (both 1: as by default, 0: none, at most 2). None:
+        as it is. Returns all as they are then. View state: not an undo step."""
         from lagoonviz.core.looks import sea_options
 
-        given = {"ocean": ocean, "spray": spray, "grass": grass, "ripples": ripples}
+        given = {
+            "ocean": ocean,
+            "spray": spray,
+            "grass": grass,
+            "ripples": ripples,
+            "spray_strength": spray_strength,
+        }
         given = {name: value for name, value in given.items() if value is not None}
         if given:
             self.scene.set_sea_look(self.scene.sea_look | given)

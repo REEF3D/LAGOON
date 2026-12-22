@@ -33,8 +33,8 @@
   *White water* says. Foam also where water climbs a wall it cannot get past. AMR patch
   borders are not drawn on natural water.
 - *View → Sea look...* (`session.set_sea_look`): the background ocean, the spray and grass on
-  land on or off, and a slider for how strong the short waves on the water are; saved with
-  the session. The free surface's *Sea around* and *Ripples* went there (older sessions keep
+  land on or off, and sliders for how strong the short waves on the water and the spray are;
+  saved with the session. The free surface's *Sea around* and *Ripples* went there (older sessions keep
   what they had).
 
 ### CORAL: long-term fatigue runs start settled

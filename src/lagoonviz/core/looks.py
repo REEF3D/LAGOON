@@ -50,6 +50,12 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "resolves. They only tilt the light: the surface keeps its heights. 0 %: none",
         1.0,
     ),
+    "spray_strength": (
+        "Spray strength",
+        "How high the spray is thrown. 100 %: as follows from the crest's height and the "
+        "water's speed in the results; 200 %: twice as high; 0 %: none",
+        1.0,
+    ),
 }
 SEA_MOST = 2.0
 

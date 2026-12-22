@@ -1120,9 +1120,9 @@ class Viewport3D(QWidget):
             self.redraw()
             return
         if event == "sea_look":
-            before = self.view.sea_options["spray"]
+            before = self.view.sea_options
             self.view.set_sea_look(self.session.scene.sea_look)
-            if self.view.sea_options["spray"] != before:
+            if any(self.view.sea_options[k] != before[k] for k in ("spray", "spray_strength")):
                 self._update_foam()
             self.redraw()
             return

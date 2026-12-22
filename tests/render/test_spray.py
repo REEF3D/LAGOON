@@ -115,7 +115,7 @@ def test_light_comes_from_the_suns_side():
 def _layer():
     layer = FoamLayer.__new__(FoamLayer)
     layer.canvas, layer.finest = Canvas((0, 0), (100, 60), 1.0), 1.0
-    layer._cuts = OrderedDict()
+    layer._cuts, layer.strength = OrderedDict(), 1.0
     return layer
 
 
@@ -139,6 +139,32 @@ def test_water_that_climbs_a_wall_is_thrown_up(monkeypatch):
 def test_falling_and_quiet_water_throws_none(monkeypatch):
     assert len(_at_wall(monkeypatch, {"eta": 1.0, "u": 2.0}, {"eta": 0.0, "u": 2.0})) == 0
     assert len(_at_wall(monkeypatch, {"eta": 0.0}, {"eta": 0.02})) == 0
+
+
+def test_the_spray_is_as_strong_as_wished():
+    """Its strength is its height; what was thrown before is thrown again by it."""
+    from lagoonviz.core import Session
+
+    layer = _layer()
+    layer.session, layer._places, layer._thrown = Session(), OrderedDict(), OrderedDict()
+    layer.outputs, layer.life = np.array([0.0, 0.1]), 8.0
+    flow = _sea(layer.canvas)
+    at = (np.arange(flow.shape[1]) + 0.5) * flow.cell - 50
+    flow.fields[0] = 2.0 * np.exp(-((at / 4) ** 2)) * np.ones((flow.shape[0], 1))
+    flow._over = None
+    crest = np.column_stack([np.full(20, 50.0), np.linspace(20, 40, 20)]), np.zeros((20, 2))
+    layer._output = lambda _time: (flow, crest)
+    layer._body_sources = lambda *_: []
+    tops = {}
+    for strength in (1.0, 2.0, 0.5):
+        layer.session.set_sea_look(spray_strength=strength)
+        assert len(layer._wanted_spray(0.1))
+        tops[strength] = float(np.max(layer._sources(0.1).up)) ** 2
+    assert tops[2.0] == pytest.approx(2 * tops[1.0]) == pytest.approx(4 * tops[0.5])
+    layer.session.set_sea_look(spray_strength=0)
+    assert layer._wanted_spray(0.1) is None
+    layer.session.set_sea_look(spray_strength=1, spray=False)
+    assert layer._wanted_spray(0.1) is None
 
 
 def test_a_higher_crest_throws_higher():

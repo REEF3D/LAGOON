@@ -2,8 +2,8 @@
 # Architect: Hans Bihs
 """View → Sea look: what the Sea look draws besides the results, for the 3D view and films.
 
-The background ocean, the spray and the grass on land on or off, and a slider for how
-strong the short waves on the water are; the 3D view follows at once. The dialog stays open
+The background ocean, the spray and the grass on land on or off, and sliders for how strong
+the short waves on the water and the spray are; the 3D view follows at once. The dialog stays open
 beside the window. In the other looks its settings are grey, with a button to the Sea look.
 """
 
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QDialogButtonBox,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -48,6 +49,9 @@ class SeaDialog(QDialog):
         inner.setContentsMargins(0, 0, 0, 0)
         self.boxes: dict[str, QCheckBox] = {}
         self.amounts: dict[str, QSpinBox] = {}
+        self.sliders: dict[str, QSlider] = {}
+        rows = QGridLayout()
+        rows.setColumnStretch(1, 1)
         for name, (label, tip, own) in SEA_OPTIONS.items():
             if isinstance(own, bool):
                 check = self.boxes[name] = QCheckBox(label)
@@ -55,7 +59,8 @@ class SeaDialog(QDialog):
                 check.toggled.connect(lambda on, n=name: self._changed(n, on))
                 inner.addWidget(check)
             else:
-                inner.addWidget(self._amount(name, label, tip))
+                self._amount(rows, name, label, tip)
+        inner.addLayout(rows)
         box.addWidget(self.settings)
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         self.own = QPushButton("Defaults")
@@ -66,9 +71,9 @@ class SeaDialog(QDialog):
         box.addWidget(buttons)
         self.show_options()
 
-    def _amount(self, name: str, label: str, tip: str) -> QWidget:
+    def _amount(self, rows: QGridLayout, name: str, label: str, tip: str) -> None:
         most = round(100 * SEA_MOST)
-        slider = QSlider(Qt.Horizontal)
+        slider = self.sliders[name] = QSlider(Qt.Horizontal)
         slider.setRange(0, most)
         slider.setMinimumWidth(160)
         spin = self.amounts[name] = QSpinBox()
@@ -80,13 +85,9 @@ class SeaDialog(QDialog):
         slider.valueChanged.connect(spin.setValue)
         spin.valueChanged.connect(slider.setValue)
         spin.valueChanged.connect(lambda v: self._changed(name, v / 100))
-        holder = QWidget()
-        row = QHBoxLayout(holder)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(QLabel(label))
-        row.addWidget(slider, 1)
-        row.addWidget(spin)
-        return holder
+        row = rows.rowCount()
+        for column, widget in enumerate((QLabel(label), slider, spin)):
+            rows.addWidget(widget, row, column)
 
     def on_scene(self, event: str, _item: str = "") -> None:
         if event in ("sea_look", "reset"):
@@ -100,6 +101,8 @@ class SeaDialog(QDialog):
             check.setChecked(options[name])
         for name, spin in self.amounts.items():
             spin.setValue(round(100 * options[name]))
+        for widget in (self.amounts["spray_strength"], self.sliders["spray_strength"]):
+            widget.setEnabled(options["spray"])
         self._quiet = False
         sea = self.look() in SKY_LOOKS
         self.settings.setEnabled(sea)
