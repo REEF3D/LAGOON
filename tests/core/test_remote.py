@@ -476,6 +476,29 @@ def test_why_it_does_not_connect(tmp_path, run, monkeypatch, body, said):
         Session().open_case(f"ssh://idun{run}")
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux keeps processes to cores")
+def test_it_keeps_to_a_few_cores():
+    """A login node is shared: also what starts a thread per core stays on a few."""
+    code = (
+        "import os; from lagoonviz.core.remote.server import _keep_to; "
+        "_keep_to(1); print(len(os.sched_getaffinity(0)))"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert done.stdout.strip() == "1"
+
+
+def test_only_numpy_and_scipy_are_loaded():
+    """What `lagoon serve` starts with, on a cluster without the window's libraries."""
+    code = (
+        "import sys; import lagoonviz.__main__, lagoonviz.core.remote.server; "
+        "from lagoonviz.core.data import manager, reef3d; "
+        "print([m for m in ('PySide6', 'wgpu', 'pygfx', 'matplotlib', 'PIL', 'openpyxl', "
+        "'rendercanvas', 'imageio_ffmpeg') if m in sys.modules])"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert done.stdout.strip() == "[]", done.stderr
+
+
 def test_serve_is_no_window():
     """``lagoon serve`` without --stdio says what it is for."""
     done = subprocess.run(

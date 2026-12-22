@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import random
 import socket
 import sys
 import threading
@@ -36,7 +37,8 @@ from lagoonviz.core.remote import mirror, packing, protocol
 
 log = logging.getLogger(__name__)
 
-#: threads that work on requests (a login node is shared with others)
+#: threads that work on requests, and the cores all of this may use (a login node is
+#: shared with others); LAGOON_SERVE_WORKERS or --workers gives another number
 WORKERS = 4
 #: frames kept near the data, for when they are asked for again
 CACHE_BYTES = 1 << 30
@@ -388,7 +390,10 @@ def main(argv: list[str] | None = None) -> int:
         "--stdio", action="store_true", help="talk over stdin and stdout (the only way there is)"
     )
     parser.add_argument(
-        "--workers", type=int, default=WORKERS, help=f"threads that read (default {WORKERS})"
+        "--workers",
+        type=int,
+        default=_workers(),
+        help=f"threads that read, and the cores used at most (default {WORKERS})",
     )
     parser.add_argument("--verbose", action="store_true", help="log every request")
     args = parser.parse_args(argv)
@@ -401,6 +406,7 @@ def main(argv: list[str] | None = None) -> int:
         force=True,
     )
     reader, writer = _own_streams()
+    _keep_to(args.workers)
     server = Server(reader, writer, args.workers)
     log.info("LAGOON %s on %s", lagoonviz.__version__, socket.gethostname())
     try:
@@ -412,6 +418,24 @@ def main(argv: list[str] | None = None) -> int:
     _stop_processes()
     sys.stderr.flush()
     os._exit(0)
+
+
+def _workers() -> int:
+    raw = os.environ.get("LAGOON_SERVE_WORKERS", "").strip()
+    return max(1, int(raw)) if raw.isdigit() else WORKERS
+
+
+def _keep_to(cores: int) -> None:
+    """Use at most so many of the computer's cores (some, not always the first): parts
+    of the reading, and libraries under it, otherwise start a thread on every one."""
+    if not hasattr(os, "sched_setaffinity"):
+        return  # (not Linux)
+    try:
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) > max(1, cores):
+            os.sched_setaffinity(0, random.sample(allowed, max(1, cores)))
+    except OSError:
+        pass
 
 
 def _own_streams() -> tuple[BinaryIO, BinaryIO]:

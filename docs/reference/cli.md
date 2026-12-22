@@ -30,7 +30,7 @@ lagoon serve --stdio [--workers WORKERS] [--verbose]
 | | |
 | --- | --- |
 | `--stdio` | talk over stdin and stdout (the only way there is) |
-| `--workers WORKERS` | threads that read (default 4) |
+| `--workers WORKERS` | threads that read, and the most cores used (default 4) |
 | `--verbose` | log every request, its time and size |
 
 ## lagoon-render
@@ -118,5 +118,6 @@ lagoon-setup ~/runs/flume --describe
 | `LAGOON_LOG` | write the application's log to this file (default: `~/Library/Logs/LAGOON/lagoon.log` on macOS, `~/.cache/lagoon/lagoon.log` on Linux, `%LOCALAPPDATA%\LAGOON\lagoon.log` on Windows; the run before is kept as `lagoon-previous.log`, with the trace of a crash) |
 | `LAGOON_MEMORY` | memory use: `performance`, `balanced` (the default), `low` or `streaming` (see [The 3D view](../guide/viewport.md#speed-or-memory)) |
 | `LAGOON_REMOTE_COMMAND` | what starts LAGOON on another computer, run by `sh` there (default: `lagoon`, on the `PATH` or in `~/.local/bin`), e.g. `module load Python && ~/venv/bin/lagoon` |
+| `LAGOON_SERVE_WORKERS` | on the other computer: threads and cores `lagoon serve` uses (default 4) |
 | `LAGOON_SSH` | the ssh program, with arguments, that connects to other computers (default `ssh`) |
 | `LAGOON_NO_GPU` | start the window without the 3D view (e.g. over a remote desktop) |

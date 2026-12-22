@@ -275,6 +275,17 @@ ssh idun
 uv tool install lagoon-viz        # or: pip install --user lagoon-viz
 ```
 
+That brings the libraries of the window too (some 600 MB), which are not used there.
+Where there is no room for them, or the cluster's system is too old for Qt, the
+server needs only NumPy and SciPy (180 MB):
+
+```bash
+uv venv ~/lagoon
+uv pip install --python ~/lagoon numpy scipy lagoon-format
+uv pip install --python ~/lagoon --no-deps lagoon-viz
+mkdir -p ~/.local/bin && ln -s ~/lagoon/bin/lagoon ~/.local/bin/lagoon
+```
+
 LAGOON then starts `lagoon serve --stdio` on that computer through your own `ssh`,
 with your keys and your `~/.ssh/config` (jump hosts, user names, a shared
 connection). It reads the output next to the disks and sends what the 3D view
@@ -297,7 +308,8 @@ the connection drops; one connection serves all cases on the computer.
   (`ControlMaster auto`, `ControlPath` and `ControlPersist` in `~/.ssh/config`, then
   `ssh idun` once): LAGOON's `ssh` goes through it without asking.
 
-The server works with four threads, which suits a login node. `LAGOON_REMOTE_COMMAND`
+The server keeps to four threads and four cores, which suits a login node
+(`LAGOON_SERVE_WORKERS` there changes it). `LAGOON_REMOTE_COMMAND`
 says what starts LAGOON there when it is not on the `PATH` or in `~/.local/bin`, and
 `LAGOON_SSH` names another ssh program ([Command
 line](../reference/cli.md#environment-variables)).
