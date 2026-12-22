@@ -34,7 +34,19 @@ PLAN_SIDES = ("top", "front", "back", "right", "left")
 DATA_RESET = "data"
 
 #: events of view state, not of the items (panels that only show items skip them)
-VIEW_EVENTS = ("camera_keys", "sun", "sky", "play_range", "highlight", "legend", "georef_tried")
+VIEW_EVENTS = (
+    "camera_keys",
+    "sun",
+    "sky",
+    "sea_look",
+    "play_range",
+    "highlight",
+    "legend",
+    "georef_tried",
+)
+
+#: the Sea look's ripples as sessions had them on a free surface -> its "ripples" now
+OLD_RIPPLES = {"none": 0.0, "light": 0.5, "strong": 1.6}
 
 #: what the session works on: the results of a run, or its set-up (the input files,
 #: DIVEMesh's grid); each mode shows its own items
@@ -105,6 +117,9 @@ class Scene:
         self.sun: tuple[float, float] | None = None
         #: the sky of the Sea look (lagoonviz.core.looks.SKIES); None: the look's own
         self.sky: str | None = None
+        #: what the Sea look draws besides the results (lagoonviz.core.looks.SEA_OPTIONS):
+        #: only the options changed from their defaults
+        self.sea_look: dict[str, bool | float] = {}
         #: the part of the timeline that plays (start, end times); None: all of it
         self.play_range: tuple[float, float] | None = None
         #: the legend layout of films and saved images (lagoonviz.core.legend.LAYOUT):
@@ -261,6 +276,15 @@ class Scene:
         self.sky = sky
         self._notify("sky", None)
 
+    def set_sea_look(self, options: dict[str, bool | float]) -> None:
+        """What the Sea look draws besides the results (lagoonviz.core.looks.SEA_OPTIONS);
+        observers get "sea_look"."""
+        from lagoonviz.core.looks import sea_options
+
+        own = sea_options()
+        self.sea_look = {k: v for k, v in sea_options(options).items() if v != own[k]}
+        self._notify("sea_look", None)
+
     def set_play_range(self, play_range: tuple[float, float] | None) -> None:
         """The part of the timeline that plays (start, end times), or None for all of
         it; observers get "play_range"."""
@@ -318,6 +342,7 @@ class Scene:
             "camera_path": self.camera_path,
             "sun": list(self.sun) if self.sun is not None else None,
             "sky": self.sky,
+            "sea_look": dict(self.sea_look),
             "play_range": list(self.play_range) if self.play_range is not None else None,
             "legend": dict(self.legend),
             "mode": self.mode,
@@ -354,10 +379,19 @@ class Scene:
         self.camera_path = bool(data.get("camera_path", False)) and bool(self.camera_keys)
         sun = data.get("sun")
         self.sun = (float(sun[0]), float(sun[1])) if isinstance(sun, list | tuple) else None
-        from lagoonviz.core.looks import SKIES
+        from lagoonviz.core.looks import SEA_OPTIONS, SKIES, sea_options
 
         sky = data.get("sky")
         self.sky = sky if sky in SKIES else None
+        look = data.get("sea_look") or {}
+        look = {k: v for k, v in look.items() if k in SEA_OPTIONS}
+        for item in items:  # (two were settings of each free surface once)
+            if item.properties.pop("sea_around", True) is False:
+                look["ocean"] = False
+            ripples = item.properties.pop("ripples", "medium")
+            if ripples in OLD_RIPPLES:
+                look["ripples"] = OLD_RIPPLES[ripples]
+        self.sea_look = {k: v for k, v in sea_options(look).items() if v != SEA_OPTIONS[k][2]}
         played = data.get("play_range")
         self.play_range = (
             (float(played[0]), float(played[1])) if isinstance(played, list | tuple) else None

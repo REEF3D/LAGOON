@@ -535,6 +535,12 @@ class MainWindow(QMainWindow):
             tip="Where the light comes from, and the Sea look's weather; films use them too",
         )
         self.sun_dialog = None
+        self.act_sea = self._action(
+            "S&ea look...",
+            self.show_sea_dialog,
+            tip="The Sea look's background ocean, spray, grass on land and short waves",
+        )
+        self.sea_dialog = None
         self.act_legend = self._action(
             "&Legend...",
             self.show_legend_dialog,
@@ -651,6 +657,7 @@ class MainWindow(QMainWindow):
             action.triggered.connect(lambda _=False, n=name: set_white_water(self, n))
             self.white_water_actions[name] = action
         view_menu.addAction(self.act_sun)
+        view_menu.addAction(self.act_sea)
         view_menu.addAction(self.act_legend)
         view_menu.addSeparator()
         view_menu.addAction(self.act_compare)
@@ -1429,11 +1436,30 @@ class MainWindow(QMainWindow):
         self.legend_dialog.raise_()
         return self.legend_dialog
 
+    def show_sea_dialog(self):
+        """View → Sea look: what is drawn besides the results."""
+        from lagoonviz.gui.sea_dialog import SeaDialog
+
+        if self.sea_dialog is None:
+            self.sea_dialog = SeaDialog(
+                self,
+                self.session,
+                look=lambda: str(self.settings.value("view/look", "studio")),
+                choose=lambda: self.set_viewport_look("sea"),
+            )
+            self.bridge.sceneChanged.connect(self.sea_dialog.on_scene)
+        self.sea_dialog.show_options()
+        self.sea_dialog.show()
+        self.sea_dialog.raise_()
+        return self.sea_dialog
+
     def set_viewport_look(self, name: str) -> None:
         """Background and lighting of the 3D view; remembered for the next start."""
         self.settings.setValue("view/look", name)
         for key, action in self.look_actions.items():
             action.setChecked(key == name)
+        if self.sea_dialog is not None:
+            self.sea_dialog.show_options()
         for view in (self.viewport, self.viewport2):
             if view is not None:
                 view.set_style(name)

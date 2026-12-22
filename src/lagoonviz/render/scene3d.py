@@ -22,7 +22,7 @@ from lagoonviz.core.data.manager import (
     Trails,
     VectorArrows,
 )
-from lagoonviz.core.looks import DEFAULT_SUN
+from lagoonviz.core.looks import DEFAULT_SUN, sea_options
 from lagoonviz.render.cinematic import (
     PRESETS,
     grain_coords,
@@ -414,6 +414,8 @@ class SceneRenderer:
         #: each free surface, and the data's time and output interval for the ripples
         self._water = None
         self._around: dict[str, tuple[object, gfx.Mesh | None]] = {}
+        #: what this look draws besides the results (lagoonviz.core.looks.SEA_OPTIONS)
+        self.sea_options = sea_options()
         self._water_time: tuple[float, float | None] = (0.0, None)
         self._bed_heights: tuple[np.ndarray, object] | None = None  # bed positions -> heights
         #: background maps: a textured rectangle (or frame round the domain) per item,
@@ -677,6 +679,7 @@ class SceneRenderer:
             from lagoonviz.render.foam_layer import FOAM_AMOUNTS
 
             item = self.wants_foam()
+            item = item if self.sea_options["spray"] else None
             amount = FOAM_AMOUNTS.get(self._shown[item].display.foam, 0.0) if item else 0.0
             self._spray.set(spray if amount else None, amount)
 
@@ -730,7 +733,7 @@ class SceneRenderer:
             or self.plan
             or self.two_d
             or shown.kind not in WATER_KINDS
-            or not getattr(shown.display, "sea_around", True)
+            or not self.sea_options["ocean"]
             or not self._is_sea(getattr(shown.mesh, "material", None))
         ):
             self._remove_around(item_id)
@@ -788,9 +791,6 @@ class SceneRenderer:
         z = positions[:: max(len(positions) // 20000, 1), 2]
         z = z[np.isfinite(z)]
         tile = water.ripple_tile(water.cell_size(positions, lead.display.triangles))
-        amount = water.RIPPLE_AMOUNTS.get(
-            getattr(lead.display, "ripples", ""), water.RIPPLE_AMOUNTS[water.DEFAULT_RIPPLES]
-        )
         self._water.set_ripples(water.ripple_time(*self._water_time, tile), tile)
         low, high = np.min([s.low for _, s in seas], 0), np.max([s.high for _, s in seas], 0)
         extent = max(float(np.ptp([low[:2], high[:2]], axis=0).max()), 1e-6)
@@ -817,8 +817,10 @@ class SceneRenderer:
         wave_height = max(4.0 * float(np.std(z)) if len(z) else 0.0, 0.04 * tile)
         haze = water.HAZE_EXTENTS * extent
         box, shore = self._shore_map(lead)
-        solid = [s.mesh for s in others] + list(self._stand.values())
-        for material in (getattr(mesh, "material", None) for mesh in solid):
+        solid = [(s.mesh, self._grass_from(s, depth)) for s in others]
+        solid += [(mesh, 0.0) for mesh in self._stand.values()]
+        for mesh, grass_from in solid:
+            material = getattr(mesh, "material", None)
             if hasattr(material, "from_the_sea"):
                 material.shore = shore
                 material.set(
@@ -828,6 +830,7 @@ class SceneRenderer:
                     wave_reach=0.25 * wave_height,
                     haze=haze,
                     from_water=(*(0.45 * light * daylight), 1.0),
+                    grass_from=grass_from,
                 )
         if self._spray is not None:
             self._spray.light(self.sun_direction, 0.55 * sun, 0.42 * sky_light)
@@ -849,7 +852,7 @@ class SceneRenderer:
             level=level,
             wave_height=wave_height,
             ripple_tile=tile,
-            ripple_slope=amount * water.ripple_slope(tile),
+            ripple_slope=self.sea_options["ripples"] * water.ripple_slope(tile),
             haze=haze,
             mirror_height=max((s.high[2] - level for s in others), default=0.0),
             relief=water.relief_gain(lead.display.normals),
@@ -861,6 +864,16 @@ class SceneRenderer:
         for material in (*(s.mesh.material for _, s in seas), *around):
             material.pictures(*self._water.pictures)
             material.set(**values)
+
+    def _grass_from(self, shown: _Shown, depth: float) -> float:
+        """How high over the still water an item gets green (0: never): the bed drawn as
+        sand, above a beach whose height goes with the water's depth, so a time has one
+        picture and a flume a small beach."""
+        from lagoonviz.render import solids
+
+        display = shown.display
+        sand = shown.kind == "bathymetry" and display.values is None and not display.solid
+        return solids.BEACH_SHARE * depth if self.sea_options["grass"] and sand else 0.0
 
     def _shore_map(self, lead: _Shown):
         """Where the results have water, for what gets wet (made again when it changes)."""
@@ -1100,6 +1113,18 @@ class SceneRenderer:
         self.sky_override = sky
         self._light()
         self.refresh_surroundings()
+
+    def set_sea_look(self, changed: dict[str, bool | float] | None = None) -> None:
+        """What the Sea look draws besides the results (lagoonviz.core.looks.SEA_OPTIONS;
+        ``changed``: those that are not as by default)."""
+        options = sea_options(changed)
+        if options == self.sea_options:
+            return
+        before, self.sea_options = self.sea_options, options
+        if before["ocean"] != options["ocean"]:
+            self._refresh_around()
+        if self._spray is not None and not options["spray"]:
+            self._spray.set(None)
 
     def refresh_surroundings(self) -> None:
         """A cinematic look's surroundings again, with the sun's glow where the sun is

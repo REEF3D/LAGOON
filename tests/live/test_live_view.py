@@ -256,6 +256,31 @@ def test_the_weather_in_the_window(live):
     assert live.view.sun.intensity == pytest.approx(2.4)  # the engineering looks have no weather
 
 
+def test_the_sea_looks_settings_in_the_window(live):
+    """View > Sea look: the open window's boxes and slider change the 3D view at once."""
+    live.window.look_actions["sea"].trigger()
+    live.wait_for_data()
+    dialog = live.window.show_sea_dialog()
+    live.settle()
+
+    def slope():
+        material = live.view._seas()[0][1].mesh.material
+        return float(material.uniform_buffer.data["ripple_slope"])
+
+    before = slope()
+    assert before > 0 and live.view._around
+    dialog.boxes["ocean"].click()
+    dialog.amounts["ripples"].setValue(50)
+    live.settle()
+    assert not live.view._around and slope() == pytest.approx(0.5 * before, rel=1e-4)
+    dialog.own.click()
+    live.settle()
+    assert "free_surface-1" in live.view._around and slope() == pytest.approx(before)
+    dialog.close()
+    live.window.look_actions["studio"].trigger()
+    live.wait_for_data()
+
+
 def test_white_water_in_the_window(live, tmp_path, monkeypatch):
     """Made in a thread for the time shown, the newest one asked for; off with its
     setting and with the look."""

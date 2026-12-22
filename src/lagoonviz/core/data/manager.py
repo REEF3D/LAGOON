@@ -203,15 +203,11 @@ class DisplaySurface:
     #: water: a free surface, or CFD's (an iso-surface of the level set phi at 0, of
     #: VOF at 0.5; an iso-volume of the water), drawn as water by the looks
     water: bool = False
-    #: water: the still water level as drawn (None: not known), and how strong the
-    #: ripples are that the Sea look draws on it ("none", "light", "medium", "strong")
+    #: water: the still water level as drawn (None: not known)
     level: float | None = None
-    ripples: str = "medium"
     #: water: how much white water the Sea look draws where it breaks and at hulls
     #: ("none", "light", "medium", "heavy")
     foam: str = "medium"
-    #: water: the Sea look draws the sea on beyond the domain
-    sea_around: bool = True
 
 
 @dataclass
@@ -2583,9 +2579,7 @@ class DataManager:
             bands=bands,
             water=is_water(item),
             level=self.still_water_level(item_id, mesh) if item.kind in WATER_KINDS else None,
-            ripples=str(props.get("ripples", "medium")),
             foam=str(props.get("foam", "medium")),
-            sea_around=bool(props.get("sea_around", True)),
         )
 
     def has_default_colours(self, item_id: str) -> bool:

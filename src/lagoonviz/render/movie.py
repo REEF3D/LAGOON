@@ -112,6 +112,7 @@ class OffscreenView:
         session = self.session
         if time is not None:
             session.set_time(time)
+        self.scene.set_sea_look(session.scene.sea_look)
         if self.scene.sea:
             self.scene.set_water_time(session.scene.time, session.data.output_interval())
         for item_id in session.data.data_items():

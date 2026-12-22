@@ -30,6 +30,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from lagoonviz.core.looks import sea_options
 from lagoonviz.render.pathtrace import WhiteWater
 from lagoonviz.render.spray import Sources, Spray, fly, longest, slowest, throw
 
@@ -771,5 +772,5 @@ class FoamLayer(WhiteWater):
             tuple(map(float, low)),
             tuple(map(float, size)),
             np.clip(field, 0, 1),
-            self.spray(time),
+            self.spray(time) if sea_options(self.session.scene.sea_look)["spray"] else None,
         )

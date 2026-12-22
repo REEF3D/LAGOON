@@ -387,7 +387,7 @@ class TimelinePanel(QWidget):
     def _on_scene(self, event: str, _item: str) -> None:
         if event == "play_range":
             self.show_play_range()
-        elif event in ("camera_keys", "sun", "sky"):
+        elif event in ("camera_keys", "sun", "sky", "sea_look"):
             self.update_keys()
         elif event not in ("inputs", "highlight"):  # the input files: same outputs
             self.update_range()

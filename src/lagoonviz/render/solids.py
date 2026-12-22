@@ -8,6 +8,8 @@ Outdoors by the sea there is more to it, added here to that material's own shade
 - **wet** up to where the waves reach: darker and glossier, by the material (sand and
   stone drink water in, paint hardly). Only near water of the results (:func:`shore`): low
   land that is dry there stays dry;
+- **grass** on land above the beach, where it is wished for (the bed drawn as sand): in
+  patches, drier towards the beach, earth where it is too steep;
 - light **from the water** on what faces down to it, in the water's colour;
 - the **haze** of the air over a distance, the same as over the water.
 
@@ -29,6 +31,9 @@ import numpy as np
 WET = {"sand": 0.36, "rock": 0.36, "concrete": 0.34, "wood": 0.34, "steel": 0.10, "plain": 0.2}
 WET_ELSE = 0.08
 
+#: how high over the still water grass begins, in shares of the water's largest depth
+BEACH_SHARE = 0.05
+
 _FUNCTIONS = """
 fn solid_hash(p: vec2<f32>) -> f32 {
     let q = fract(p * vec2<f32>(0.1031, 0.1030));
@@ -41,6 +46,17 @@ fn solid_noise(p: vec2<f32>) -> f32 {
     f = f * f * (3.0 - 2.0 * f);
     return mix(mix(solid_hash(i), solid_hash(i + vec2<f32>(1.0, 0.0)), f.x),
         mix(solid_hash(i + vec2<f32>(0.0, 1.0)), solid_hash(i + vec2<f32>(1.0, 1.0)), f.x), f.y);
+}
+// noise of a size [m], about 0; none where a pixel is larger (it would flicker)
+fn solid_patches(p: vec2<f32>, size: f32, pixel: f32) -> f32 {
+    let turned = vec2<f32>(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y);
+    let seen = 1.0 - smoothstep(0.25, 0.7, pixel / size);
+    return (solid_noise(turned / size + 17.3 * size) - 0.5) * seen;
+}
+// tufts and hummocks: heights of the grass [m]
+fn solid_tufts(p: vec2<f32>, pixel: f32) -> f32 {
+    return 0.55 * solid_patches(p, 3.1, pixel) + 0.22 * solid_patches(p, 0.9, pixel)
+        + 0.07 * solid_patches(p, 0.23, pixel);
 }
 """
 
@@ -56,12 +72,50 @@ _CHANGES = (
     let solid_at = (varyings.world_pos.xy - u_material.shore_box.xy) / u_material.shore_box.zw;
     let solid_wet = u_material.has_sea * textureSampleLevel(t_shore, s_shore, solid_at, 0.0).r
         * (1.0 - smoothstep(0.55, 1.0, solid_over / solid_reach + 0.5 * solid_edge));
-    let physical_albedo = diffuse_color.rgb * (1.0 - u_material.wet * solid_wet);
+    // grass above the beach
+    let solid_xy = varyings.world_pos.xy - u_material.shore_box.xy;
+    let solid_pixel = max(length(dpdx(solid_xy)), length(dpdy(solid_xy)));
+    var solid_green = 0.0;
+    var solid_ground = diffuse_color.rgb;
+    if (u_material.grass_from > 0.0) {
+        let large = solid_patches(solid_xy, 71.0, solid_pixel)
+            + 0.6 * solid_patches(solid_xy, 23.0, solid_pixel);
+        let small = solid_patches(solid_xy, 6.7, solid_pixel)
+            + 0.7 * solid_patches(solid_xy, 1.9, solid_pixel);
+        let fine = solid_patches(solid_xy, 0.47, solid_pixel)
+            + 0.8 * solid_patches(solid_xy, 0.11, solid_pixel);
+        let above = solid_over / u_material.grass_from - 1.0;
+        solid_green = smoothstep(-0.15, 0.25, above + 0.9 * large + 0.9 * small + 0.5 * fine);
+        let dry = clamp(0.32 + 0.9 * large + 0.6 * small + 0.55 * exp(-2.0 * max(above, 0.0)),
+            0.0, 1.0);
+        var grass = mix(vec3<f32>(0.070, 0.125, 0.026), vec3<f32>(0.200, 0.190, 0.075), dry);
+        grass *= clamp(1.0 + 0.7 * small + 1.1 * fine, 0.35, 1.8);
+        // too steep for it: earth
+        let steep = 1.0 - smoothstep(0.55, 0.75, abs(surface_normal.z) + 0.15 * small);
+        grass = mix(grass, vec3<f32>(0.150, 0.110, 0.070) * (1.0 + fine), steep);
+        solid_ground = mix(solid_ground, grass, solid_green);
+    }
+    let physical_albedo = solid_ground * (1.0 - u_material.wet * solid_wet);
 """,
+    ),
+    (
+        "geometry.normal = normal;",
+        """
+        if (solid_green > 0.0) {
+            let e = max(solid_pixel, 0.03);
+            let here = solid_tufts(solid_xy, solid_pixel);
+            let slope = vec2<f32>(
+                solid_tufts(solid_xy + vec2<f32>(e, 0.0), solid_pixel) - here,
+                solid_tufts(solid_xy + vec2<f32>(0.0, e), solid_pixel) - here) / e;
+            let up = select(-surface_normal, surface_normal, surface_normal.z > 0.0);
+            normal = normalize(mix(normal, normalize(up - vec3<f32>(slope, 0.0)), solid_green));
+        }
+        geometry.normal = normal;""",
     ),
     (
         "// Punctual light",
         """
+        material.roughness = mix(material.roughness, 1.0, solid_green);
         material.roughness = mix(material.roughness, 0.30, 1.3 * u_material.wet * solid_wet);
         // Punctual light""",
     ),
@@ -204,6 +258,7 @@ def solid_classes():
             wet="f4",
             haze="f4",
             has_sea="f4",
+            grass_from="f4",
         )
 
         from_the_sea = True  # it wants the settings of the sea it stands in

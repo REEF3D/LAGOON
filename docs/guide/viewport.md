@@ -87,7 +87,8 @@ session.set_sun()                           # the look's own sun again
 ```
 
 In the Sea look the window also has a **Sky**: *clear*, *fair* (its own), *cloudy*,
-*overcast* or *hazy* (`session.set_sky("overcast")`), see [The Sea look](cinematic.md#the-sea-look).
+*overcast* or *hazy* (`session.set_sky("overcast")`), see [The Sea look](cinematic.md#the-sea-look). *View → Sea look...*
+sets what else that look draws: the background ocean, spray, grass on land and the short waves.
 
 The sun casts shadows in the 3D view (in the looks that have them), not in 2D: a
 2D view, from the top, the front or the side, is a drawing straight at the items.

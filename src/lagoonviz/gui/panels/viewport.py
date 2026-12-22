@@ -595,6 +595,7 @@ class Viewport3D(QWidget):
         if self.session.scene.sun is not None:
             self.view.set_sun_direction(self.session.sun_direction())
         self.view.set_sky(self.session.scene.sky)
+        self.view.set_sea_look(self.session.scene.sea_look)
         self.refresh()
 
     # ------------------------------------------------------------- state
@@ -1118,6 +1119,13 @@ class Viewport3D(QWidget):
             self.view.set_sky(self.session.scene.sky)
             self.redraw()
             return
+        if event == "sea_look":
+            before = self.view.sea_options["spray"]
+            self.view.set_sea_look(self.session.scene.sea_look)
+            if self.view.sea_options["spray"] != before:
+                self._update_foam()
+            self.redraw()
+            return
         if event == "legend":  # the bars under the view on or off
             self._update_overlays()
             return
@@ -1148,6 +1156,7 @@ class Viewport3D(QWidget):
                 self.controller.sync()  # (moved by LAGOON: the controller follows)
             self.view.set_sun_direction(self.session.sun_direction())  # a loaded session's
             self.view.set_sky(self.session.scene.sky)
+            self.view.set_sea_look(self.session.scene.sea_look)
             self.refresh()
         elif event == "view":  # 2D or 3D, or the 2D side: everything is drawn again
             self.refresh()

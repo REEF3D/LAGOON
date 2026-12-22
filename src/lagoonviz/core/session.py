@@ -3637,6 +3637,26 @@ class Session:
         water mirrors. View state: not an undo step."""
         self.scene.set_sky(sky)
 
+    def set_sea_look(
+        self,
+        ocean: bool | None = None,
+        spray: bool | None = None,
+        grass: bool | None = None,
+        ripples: float | None = None,
+    ) -> dict[str, bool | float]:
+        """What the Sea look draws besides the results: the ``ocean`` round the domain out
+        to the horizon, the ``spray``, ``grass`` on land above the beach, and how strong the
+        ``ripples`` are, the short waves drawn on the water (1: as by default, 0: none, at
+        most 2). None: as it is. Returns all as they are then. View state: not an undo
+        step."""
+        from lagoonviz.core.looks import sea_options
+
+        given = {"ocean": ocean, "spray": spray, "grass": grass, "ripples": ripples}
+        given = {name: value for name, value in given.items() if value is not None}
+        if given:
+            self.scene.set_sea_look(self.scene.sea_look | given)
+        return sea_options(self.scene.sea_look)
+
     def set_play_range(self, start: float | None = None, end: float | None = None) -> None:
         """Play only the part of the timeline from ``start`` to ``end`` (times); both
         None: all of it. Playback, films and the export dialog keep to it. View state:
@@ -3796,6 +3816,9 @@ class Session:
             lines.append(f"session.set_sun({azimuth!r}, {elevation!r})")
         if self.scene.sky is not None:
             lines.append(f"session.set_sky({self.scene.sky!r})")
+        if self.scene.sea_look:
+            options = ", ".join(f"{k}={v!r}" for k, v in self.scene.sea_look.items())
+            lines.append(f"session.set_sea_look({options})")
         if self.scene.play_range is not None:
             start, end = self.scene.play_range
             lines.append(f"session.set_play_range({start!r}, {end!r})")

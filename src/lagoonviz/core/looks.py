@@ -23,6 +23,49 @@ DEFAULT_SKY = "fair"
 #: the looks whose sky it is
 SKY_LOOKS: tuple[str, ...] = ("sea",)
 
+#: what the Sea look draws besides the results: (label, tip, as by default). True or False
+#: is on or off, a number an amount (1: as by default, 0: none, at most SEA_MOST). The
+#: session keeps them (Scene.sea_look); films use them too
+SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
+    "ocean": (
+        "Background ocean",
+        "The sea drawn on beyond the domain, out to the horizon; the waves at the domain's "
+        "edge die out in it. Off: the domain alone",
+        True,
+    ),
+    "spray": (
+        "Spray",
+        "Water thrown up where crests break and waves hit walls, piles, stones and hulls. "
+        "Off: the foam on the water stays",
+        True,
+    ),
+    "grass": (
+        "Grass on land",
+        "Land above the beach drawn as grass, not as sand (the bed in its default colours)",
+        False,
+    ),
+    "ripples": (
+        "Short waves",
+        "How strong the short waves are that are drawn on the water, below what the grid "
+        "resolves. They only tilt the light: the surface keeps its heights. 0 %: none",
+        1.0,
+    ),
+}
+SEA_MOST = 2.0
+
+
+def sea_options(changed: dict[str, bool | float] | None = None) -> dict[str, bool | float]:
+    """All of :data:`SEA_OPTIONS`, with what was changed of them."""
+    options = {name: own for name, (_, _, own) in SEA_OPTIONS.items()}
+    unknown = set(changed or {}) - set(options)
+    if unknown:
+        raise ValueError(f"unknown {', '.join(sorted(unknown))}: {', '.join(options)}")
+    for name, value in (changed or {}).items():
+        amount = not isinstance(options[name], bool)
+        options[name] = min(max(float(value), 0.0), SEA_MOST) if amount else bool(value)
+    return options
+
+
 #: where the engineering looks (studio, ocean) put the sun
 DEFAULT_SUN: tuple[float, float, float] = (-0.9, -0.4, 0.6)
 

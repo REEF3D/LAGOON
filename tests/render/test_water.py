@@ -195,19 +195,26 @@ def test_the_sea_look_fills_the_view_and_repeats(sea_session):
 
 
 @gpu
-def test_ripples_and_the_sea_around_can_be_switched_off(sea_session):
+def test_the_short_waves_go_by_the_slider_and_the_ocean_can_be_switched_off(sea_session):
     rough = _view(sea_session).render(1.0)[..., :3].astype(float)
-    sea_session.set_property("free_surface-1", "ripples", "none")
-    smooth = _view(sea_session).render(1.0)[..., :3].astype(float)
+    view = _view(sea_session)
+    smooth, light, strong = (
+        (sea_session.set_sea_look(ripples=r), view.render(1.0)[..., :3].astype(float))[1]
+        for r in (0.0, 0.5, 2.0)
+    )
 
     def detail(image):
         return np.abs(np.diff(image.mean(axis=2), axis=1)).mean()
 
     assert detail(smooth) < 0.5 * detail(rough)
-    sea_session.set_property("free_surface-1", "sea_around", False)
-    view = _view(sea_session)
+    assert detail(smooth) < detail(light) < detail(rough) < detail(strong)
+    assert view.scene._around
+    sea_session.set_sea_look(ocean=False)
     view.render(1.0)
     assert not view.scene._around
+    sea_session.set_sea_look(ocean=True)  # and there again
+    view.render(1.0)
+    assert view.scene._around
 
 
 @gpu

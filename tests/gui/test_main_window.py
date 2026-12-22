@@ -779,6 +779,29 @@ def test_the_sky_is_the_sea_looks_only(window):
     assert window.session.scene.sky is None  # the look's own again
 
 
+def test_the_sea_looks_settings(window):
+    """View > Sea look: on, off and the short waves, grey in the other looks."""
+    window.set_viewport_look("studio")
+    dialog, scene = window.show_sea_dialog(), window.session.scene
+    assert not dialog.settings.isEnabled() and not dialog.other.isHidden()
+    dialog.choose.click()
+    assert window.settings.value("view/look") == "sea"
+    assert dialog.settings.isEnabled() and dialog.other.isHidden()
+    boxes = dialog.boxes
+    assert boxes["ocean"].isChecked() and boxes["spray"].isChecked()
+    assert not boxes["grass"].isChecked() and dialog.amounts["ripples"].value() == 100
+    assert not dialog.own.isEnabled()
+    boxes["ocean"].click()
+    boxes["grass"].click()
+    dialog.amounts["ripples"].setValue(40)
+    assert scene.sea_look == {"ocean": False, "grass": True, "ripples": 0.4}
+    window.session.set_sea_look(ocean=True)  # a script: the window follows
+    assert boxes["ocean"].isChecked()
+    dialog.own.click()
+    assert scene.sea_look == {} and dialog.amounts["ripples"].value() == 100
+    dialog.close()
+
+
 def test_sun_dialog_moves_the_light(window):
     dialog = window.show_sun_dialog()
     assert window.session.scene.sun is None

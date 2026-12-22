@@ -35,9 +35,6 @@ from functools import lru_cache
 
 import numpy as np
 
-#: how strong the ripples are, by the free surface's "ripples" setting
-RIPPLE_AMOUNTS = {"none": 0.0, "light": 0.5, "medium": 1.0, "strong": 1.6}
-DEFAULT_RIPPLES = "medium"
 #: the ripples' tile: texels across, grid cells across, and at most this many metres
 RIPPLE_TEXELS = 256
 RIPPLE_CELLS = 24.0

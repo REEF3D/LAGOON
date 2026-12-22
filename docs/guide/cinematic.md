@@ -91,11 +91,22 @@ gloss. Bodies in their default colour are painted hulls.
   the scene warm. *View → Sun and sky...* sets the weather (clear, fair, cloudy, overcast,
   hazy): the clouds, how strong the sun and its shadows are, and what the water mirrors. The
   weather is a picture and changes nothing in the results; clouds stand still in a film.
-- **Sea around:** the sea goes on from the domain to the horizon, the waves at the
-  domain's edge dying out in it. Switch it off with the free surface's *Sea around*.
+- **Background ocean:** the sea goes on from the domain to the horizon, the waves at the
+  domain's edge dying out in it.
+- **Grass on land:** off by itself. On, land above the beach is grass and not sand, while
+  the bed has its default colours. The beach is as high over the still water as 5 % of the
+  water's largest depth. The grass is drawn, not data: it says nothing of what grows there.
+
+*View → Sea look...* turns the background ocean, the spray and the grass on or off, and
+sets how strong the **short waves** on the water are (0 to 200 %); the view follows at once.
+The settings are saved with the session and films use them too. In a script:
+
+```python
+session.set_sea_look(ocean=False, grass=True, ripples=0.5)
+```
 
 What is REEF3D's and what is drawn: the surface's shape and its waves inside the domain
-are the results. The *Ripples* (none, light, medium, strong) are small waves below what
+are the results. The *short waves* (*View → Sea look...*) are small waves below what
 the grid resolves; they only tilt the light and leave the heights as they are. The sea
 around the domain is drawn too. Both follow the time of the data, so a film comes out
 the same every time. With outputs far apart the ripples run slower than they would in
@@ -104,7 +115,7 @@ nature, so they do not jump from frame to frame.
 The first picture with white water takes a few seconds in a large case (the outputs before
 it are read); the view shows the water without it until then. Bubbles are in
 path tracing only.
-Path traced, the Sea look is a coast under the same sky.
+Path traced, the Sea look is a coast under the same sky, without these settings.
 
 ## Path tracing with Blender
 
