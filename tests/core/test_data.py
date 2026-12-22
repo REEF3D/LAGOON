@@ -1015,6 +1015,19 @@ def test_ice_floes_and_rod_trees(tmp_path):
     np.testing.assert_allclose(tube.point_data["hydro_force"][16:32, 0], 2.0)
 
 
+@pytest.mark.parametrize("solver", ["NHFLOW", "SFLOW", "CFD", "SEASTATE"])
+def test_ice_floes_of_the_other_solvers(tmp_path, solver):
+    """REEF3D_<SOLVER>_ICE is the ice of that run, in the folder and in its store."""
+    from lagoonviz.core.data.reef3d import open_case
+    from reef3d_fixtures import write_ice
+
+    run = tmp_path / "ice"
+    run.mkdir()
+    write_ice(run, 1.0, 0.25, solver=solver)
+    ice = [d for d in open_case(run).datasets.values() if d.role == "ice"]
+    assert len(ice) == 1 and len(ice[0]) == 5
+
+
 def test_an_empty_store_folder_says_so(tmp_path):
     """A .lagoon folder REEF3D has not written into: a message that says what it is."""
     from lagoonviz.core.data.reef3d import open_case

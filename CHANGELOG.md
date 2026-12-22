@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Ice floes of all solvers
+
+- The ice floes (A 380) of REEF3D's NHFLOW, SFLOW, CFD and SEASTATE
+  (`REEF3D_<SOLVER>_ICE`, in the store `nhflow_ice`, `sflow_ice`, `cfd_ice`,
+  `seastate_ice`) are found and shown like those of FNPF. The set-up offers
+  *Modules > Ice floes* for every solver, and A 381 0 (planar floes) is in the
+  catalogue.
+
 ### The wide set-up
 
 - In the set-up the Set-up panel takes the left half of the window, its tasks

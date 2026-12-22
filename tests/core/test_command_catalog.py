@@ -67,6 +67,8 @@ def test_the_ice_commands_are_in_the_catalogue():
     for code in ("A 413", "A 414", "A 415", "A 416", "A 417"):
         assert commands[code]["title"].startswith("Ice") and commands[code]["values"] == 1, code
     assert commands["A 414"]["default"] == ["0"] and commands["A 416"]["default"] == ["1.0"]
+    # the floes of all solvers, not of FNPF alone
+    assert commands["A 380"]["modules"] == commands["A 381"]["modules"] == "SFNC"
 
 
 def test_titles_and_value_names_from_the_heads():
