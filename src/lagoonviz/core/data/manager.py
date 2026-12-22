@@ -87,6 +87,7 @@ PLAN_LAYERS = {
     "net": 2.0,
     "membrane": 1.8,
     "amr_blocks": 2.0,
+    "interface": 2.8,  # under the free surface, over the bed and objects
     "free_surface": 3.0,
     "amr": 3.0,
     "statistics": 3.2,  # over the water: a map of it
@@ -3503,6 +3504,7 @@ def shows(kind: str, dataset) -> bool:
         return volume or getattr(dataset, "surface_like", False) or dataset.role == "amr"
     roles = {
         "free_surface": ("free_surface",),
+        "interface": ("interface",),
         "bathymetry": ("bed", "topo"),
         "amr": ("amr",),
         "statistics": ("free_surface", "bed", "seastate"),

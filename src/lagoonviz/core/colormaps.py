@@ -234,6 +234,7 @@ def colors(values: np.ndarray, name: str, vmin: float, vmax: float, bands=None) 
 PLAIN_COLORS = {
     "free_surface": "#4f8fcf",
     "amr": "#4f8fcf",
+    "interface": "#c0504d",
     "bathymetry": "#c4ae86",  # sand
     "volume": "#9aa7b4",
     "slice": "#9aa7b4",
