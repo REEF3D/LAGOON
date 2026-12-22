@@ -104,6 +104,8 @@ class OffscreenView:
         #: the background maps' credits in the corner of the image (figures put
         #: them in their axes instead)
         self.credit = True
+        #: the Sea look's white water (lagoonviz.render.foam_layer), made when wanted
+        self._foam = None
 
     def show(self, time: float | None = None) -> None:
         """Bring the scene to a time: load the frames, update meshes and gauges."""
@@ -190,12 +192,25 @@ class OffscreenView:
             else:
                 self.scene.frame("perspective")
             self._camera_set = True
+        self._show_foam()
         if session.scene.sun is not None or self.scene.sun_override is not None:
             self.scene.set_sun_direction(session.sun_direction())  # the session's sun
         # the camera path through the keyframes, when it is on: the camera of this time
         state = session.camera_at()
         if state is not None:
             self.scene.set_camera_state(state)
+
+    def _show_foam(self) -> None:
+        """The Sea look's white water at the session's time."""
+        if self.scene.wants_foam() is None:
+            self.scene.set_foam(None)
+            return
+        from lagoonviz.render.foam_layer import FoamLayer
+
+        fresh = FoamLayer(self.session)
+        if self._foam is None or self._foam.signature() != fresh.signature():
+            self._foam = fresh
+        self.scene.set_foam(self._foam.picture(self.session.scene.time))
 
     def render(self, time: float | None = None) -> np.ndarray:
         """The (h, w, 4) uint8 RGBA image at a time (default: the session's time)."""
@@ -252,7 +267,7 @@ def write_movie(
     if legend and overlay is None:
         from lagoonviz.render.legend_overlay import LegendOverlay
 
-        overlay = LegendOverlay(session)
+        overlay = LegendOverlay(session, style)
     times = frame_times(session) if times is None else list(times)
     if not times:
         raise ValueError("nothing to film: no frames in the session")

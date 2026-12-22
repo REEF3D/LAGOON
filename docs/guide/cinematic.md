@@ -57,16 +57,24 @@ coloured by nothing, it takes the look's water colour.
 ## The Sea look
 
 *View → Viewport look → Sea* draws the water as the REEF3D::CORAL films show it, on
-the graphics card and without Blender, in the 3D view, saved images and films. Set the
-free surface's *Colour by* to *Solid colour* for natural water; coloured by a variable,
-the surface keeps its colours under a thin gloss.
+the graphics card and without Blender, in the 3D view, saved images and films. Water and
+bed in their default colours are drawn as water and sand, without a colour bar. Choose a
+variable, colour map, range or colour of your own and it is kept, the water's under a thin
+gloss. Bodies in their default colour are painted hulls.
 
 - **Light on the water:** the sky mirrored in it, more the flatter the view, with the
   sun's glitter (*View → Sun...* moves the sun and its glitter). Crests let light
-  through in green-blue.
+  through in green-blue. From high above, where water mirrors little, slopes turned to the
+  sun are lighter, more so in low waves: this shows the waves and does not measure them.
 - **Mirror images** of bodies, structures and land over the water.
 - **Under water:** the bed and hulls are seen through the water and fade with the
-  length of the way through it.
+  length of the way through it. The free surface's *Opacity* below 1 makes the water clearer.
+- **White water** where the results have it: at the crests REEF3D flags as breaking (in
+  CFD, where the surface is steep, fast and churned), along the waterline of bodies, structures and
+  stones that move past the water or are washed by it, and in the wake of a moving hull.
+  It is carried along by the surface's velocity and fades in some seconds. *White water*
+  (none, light, medium, heavy) of the free surface sets how much; no breaking in the
+  results, no whitecaps in the picture.
 - **Sea around:** the sea goes on from the domain to the horizon, the waves at the
   domain's edge dying out in it. Switch it off with the free surface's *Sea around*.
 
@@ -77,7 +85,9 @@ around the domain is drawn too. Both follow the time of the data, so a film come
 the same every time. With outputs far apart the ripples run slower than they would in
 nature, so they do not jump from frame to frame.
 
-White water (foam, spray) and wakes are not part of this look yet; path tracing has them.
+The first picture with white water takes a few seconds in a large case (the outputs before
+it are read); the view shows the water without it until then. Spray and bubbles are in
+path tracing only.
 Path traced, the Sea look is a coast under the same sky.
 
 ## Path tracing with Blender

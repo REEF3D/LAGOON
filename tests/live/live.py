@@ -70,6 +70,16 @@ class LiveView:
             time.sleep(0.02)
         raise TimeoutError("the 3D view did not show the data")
 
+    def wait_for_foam(self, timeout: float = 60.0) -> None:
+        """Until the Sea look's white water for the time shown is there."""
+        end = time.monotonic() + timeout
+        while self.viewport._foam_busy:
+            if time.monotonic() > end:
+                raise TimeoutError("no white water")
+            QApplication.instance().processEvents()
+            time.sleep(0.02)
+        self.settle()
+
     # ------------------------------------------------------------- places
     @property
     def size(self) -> tuple[float, float]:

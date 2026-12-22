@@ -39,6 +39,7 @@ QWidget
       number 1 in [0.1, 100] decimals 3
       button 'Sync' [x] tip='On: one vertical scale for the whole case (every item follows this slider). Off: each item has its own.'
   Ripples: choice 'medium' of ['none', 'light', 'medium', 'strong']
+  White water: choice 'medium' of ['none', 'light', 'medium', 'heavy']
   Sea around: checkbox '' on
   Hide dry land: checkbox '' on
   label 'NHFLOW free surface · 3 frames · REEF3D_NHFLOW_VTP_FSF' (disabled)

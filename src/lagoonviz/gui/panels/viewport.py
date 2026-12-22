@@ -35,6 +35,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPixmap
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QDoubleSpinBox,
     QHBoxLayout,
@@ -319,6 +320,7 @@ class Viewport3D(QWidget):
     _loaded = Signal(object, object, object)
     #: (item, texture or None, error) of a flow texture made in its thread
     _lic_made = Signal(object, object, object)
+    _foam_made = Signal(object, object, object)
     #: the same for the frame a probe reads (every array)
     _probed = Signal(object, object, object)
     #: a background map item's map was made in a worker thread
@@ -574,6 +576,13 @@ class Viewport3D(QWidget):
         #: the request (mesh, shown) it was made for, the latest wins
         self._lic_wanted: dict[str, object] = {}
         self._lic_pool = None
+        # the Sea look's white water, made in a thread of its own: (its layer, the time
+        # it is wanted for, whether one is being made)
+        self._foam_made.connect(self._on_foam_made)
+        self._foam_layer = None
+        self._foam_wanted: float | None = None
+        self._foam_busy = False
+        self._foam_pool = None
         self._probed.connect(self._on_probed)
         self._background_made.connect(self._on_background_made)
         self._background_progress.connect(self._on_background_progress)
@@ -941,9 +950,72 @@ class Viewport3D(QWidget):
         self._failed_keys.pop(item_id, None)
         if item.kind in ("free_surface", "amr"):
             self._reshow_exaggerated_beds()
+        self._update_foam()
         if not self.session.scene.camera:
             self.view.frame_once(self._home_view)
             self.controller.sync()  # (moved by LAGOON: the controller follows)
+
+    def _update_foam(self) -> None:
+        """The Sea look's white water for the time shown: made in a thread (the first
+        one reads some outputs before it), the picture before it stays meanwhile. While
+        one is made the newest time asked for waits; those between are left out."""
+        if self.view.wants_foam() is None:
+            self._foam_wanted = None
+            self.view.set_foam(None)
+            return
+        self._foam_wanted = float(self.session.scene.time)
+        if self._foam_busy:
+            return
+        from lagoonviz.render.foam_layer import FoamLayer
+
+        try:
+            fresh = FoamLayer(self.session)
+            if self._foam_layer is None or self._foam_layer.signature() != fresh.signature():
+                self._foam_layer = fresh
+        except (OSError, ValueError, KeyError) as error:
+            log.warning("no white water: %s", error)
+            return
+        layer, time = self._foam_layer, self._foam_wanted
+        if not layer.ok:
+            self.view.set_foam(None)
+            return
+        if self._foam_pool is None:
+            from concurrent.futures import ThreadPoolExecutor
+
+            self._foam_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lagoon-foam")
+            self._foam_quit = quitting = threading.Event()
+            QApplication.instance().aboutToQuit.connect(quitting.set)
+        self._foam_busy = True
+        quitting = self._foam_quit
+
+        def on(_step: str) -> None:
+            if quitting.is_set():  # LAGOON closes: it does not wait for the outputs left
+                raise RuntimeError("closing")
+
+        def make() -> None:
+            try:
+                picture, error = layer.picture(time, on), None
+            except Exception as failed:  # noqa: BLE001 (said, the window goes on)
+                picture, error = None, failed
+            try:
+                self._foam_made.emit((layer, time), picture, error)
+            except RuntimeError:  # the view was closed meanwhile
+                pass
+
+        self._foam_pool.submit(make)
+
+    def _on_foam_made(self, key, picture, error) -> None:
+        layer, time = key
+        self._foam_busy = False
+        if error is not None:
+            log.error("white water failed: %s", error)
+            layer.ok = False  # not tried again until something changes
+        if self.view.wants_foam() is None:
+            return
+        self.view.set_foam(picture if layer is self._foam_layer else None)
+        self.redraw()
+        if self._foam_wanted is not None and self._foam_wanted != time:
+            self._update_foam()
 
     def _update_lic(self, item_id: str, mesh, shown) -> None:
         """An item's flow texture: at once when it is made already, else made in a
@@ -1116,7 +1188,7 @@ class Viewport3D(QWidget):
                     bar.marks(),
                     bar.extend,
                 )
-                for bar in colour_bars(self.session, loaded)
+                for bar in colour_bars(self.session, loaded, self.view.style_name)
             ]
         self.colorbars.set_entries(entries)
         loading = " · loading…" if self.busy else ""
@@ -1149,6 +1221,8 @@ class Viewport3D(QWidget):
         """Switch the viewport look ("studio" or "ocean")."""
         self.view.set_style(style)
         self._time_the_water()
+        self._update_foam()
+        self._update_overlays()  # what the look draws in natural colours has no bar
         self.redraw()
 
     def _time_the_water(self) -> None:

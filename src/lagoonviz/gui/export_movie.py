@@ -262,12 +262,12 @@ class ExportAnimationDialog(QDialog):
         }
 
 
-def make_overlay(session: Session):
+def make_overlay(session: Session, look: str | None = None):
     """The time and the colour bars on the frames, as the session's legend layout
     puts them (View → Legend…)."""
     from lagoonviz.render.legend_overlay import LegendOverlay
 
-    return LegendOverlay(session)
+    return LegendOverlay(session, look)
 
 
 def movie_folder(session: Session | None) -> Path:
@@ -355,7 +355,7 @@ def export_animation(window) -> str | None:
             settings["size"],
             settings["fps"],
             style,
-            overlay=make_overlay(session) if settings["overlay"] else None,
+            overlay=make_overlay(session, style) if settings["overlay"] else None,
             progress=report,
         )
     except Exception as error:  # noqa: BLE001 (report, keep the window)

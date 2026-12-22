@@ -42,15 +42,16 @@ class LegendOverlay:
     """``overlay(image, time) -> image`` for :func:`lagoonviz.render.movie.write_movie`:
     the time and the colour bars on an RGBA frame."""
 
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, look: str | None = None) -> None:
         self.session = session
+        self.look = look  # the 3D view's: what it draws in natural colours has no bar
 
     def __call__(self, image: np.ndarray, time: float) -> np.ndarray:
         from PIL import Image, ImageDraw
 
         session = self.session
         settings = session.legend_layout()
-        bars = colour_bars(session)
+        bars = colour_bars(session, look=self.look)
         height, width = image.shape[:2]
         seconds = session.data.time_in_seconds()
         label = f"t = {time:.2f} s" if seconds else f"output {round(time)}"

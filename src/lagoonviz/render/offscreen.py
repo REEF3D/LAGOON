@@ -73,7 +73,7 @@ def render_image(
     if legend:
         from lagoonviz.render.legend_overlay import LegendOverlay
 
-        image = LegendOverlay(session)(image, session.scene.time)
+        image = LegendOverlay(session, style)(image, session.scene.time)
     write_image(path, image, dpi)
     return path
 

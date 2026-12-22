@@ -207,6 +207,9 @@ class DisplaySurface:
     #: ripples are that the Sea look draws on it ("none", "light", "medium", "strong")
     level: float | None = None
     ripples: str = "medium"
+    #: water: how much white water the Sea look draws where it breaks and at hulls
+    #: ("none", "light", "medium", "heavy")
+    foam: str = "medium"
     #: water: the Sea look draws the sea on beyond the domain
     sea_around: bool = True
 
@@ -2581,8 +2584,13 @@ class DataManager:
             water=is_water(item),
             level=self.still_water_level(item_id, mesh) if item.kind in WATER_KINDS else None,
             ripples=str(props.get("ripples", "medium")),
+            foam=str(props.get("foam", "medium")),
             sea_around=bool(props.get("sea_around", True)),
         )
+
+    def has_default_colours(self, item_id: str) -> bool:
+        """Whether an item is coloured as its kind is by default (a free surface by eta)."""
+        return _default_colours(self.scene.get(item_id))
 
     def _plan_layer(self, item_id: str) -> float:
         """The height of an item's flat layer in 2D: its kind's, and for an iso-line

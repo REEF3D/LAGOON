@@ -1,0 +1,602 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Architect: Hans Bihs
+"""White water of the Sea look: how much foam lies where on the water, as a picture the
+water's shader draws (:mod:`lagoonviz.render.water`). NumPy and SciPy, no GPU.
+
+Foam comes only from what the results show:
+
+* **breaking**: where REEF3D flags it (the free surface's ``breaking``: FNPF, NHFLOW,
+  SFLOW). CFD writes no flag; there it is where its water breaks by the criterion of the
+  path traced white water (:func:`lagoonviz.core.foam.potentials`);
+* **hulls and structures**: along the waterline where the water and the body pass each
+  other fast enough, most at the bow, and the water a hull leaves behind it: its wake.
+  Slow against what a body of its size needs to throw white water, there is none.
+
+It is then carried along by the water's surface velocity and fades. How much there is
+does not depend on how often REEF3D writes output: foam is painted (the most of what is
+there and what comes), and between two outputs the breaking crests and the hulls are
+followed along their way.
+
+A time has one picture, however it is reached: time runs in **ticks** (a fraction of the
+foam's life). The foam at a tick follows from the tick before, or, after a jump, from
+clear water a few lives earlier, and what came since the tick lies over it.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import OrderedDict
+from dataclasses import dataclass
+
+import numpy as np
+
+from lagoonviz.render.pathtrace import WhiteWater
+
+G = 9.81
+#: the foam's strength and life by the free surface's "foam" setting
+FOAM_AMOUNTS = {"none": 0.0, "light": 0.55, "medium": 1.0, "heavy": 1.6}
+DEFAULT_FOAM = "medium"
+#: cells of the picture along the domain's longer side
+CELLS = 768
+#: cells of the coarser grid with the water's height and velocity
+FLOW_CELLS = 256
+#: the foam's life [s] (to 1/e) in water of 15 m or more; less in shallow (small) water
+LIFE = 4.5
+LIFE_DEPTH = 15.0
+#: ticks to a life, how many lives before a time it starts from clear water, and at most
+#: so many outputs read for a tick
+TICKS = 6.0
+LIVES = 4.0
+READS = 3
+#: a hull of 10 m or more throws white water fully at this speed [m/s], none at a quarter
+#: of it; smaller ones as models of it (Froude)
+HULL_SPEED = 3.5
+HULL_LENGTH = 10.0
+#: what stands still in the waves (a pile, a mole's stones) throws white water at this
+#: share of that speed: the water runs up it and falls back
+STANDING = 0.35
+#: item kinds that stand or float in the water
+BODIES = ("body", "structure", "dem")
+
+
+@dataclass
+class FoamPicture:
+    """Foam on the water: ``density`` (rows along y, columns along x; 0 none, 1 white)
+    over the rectangle from ``low`` (x, y) of ``size``."""
+
+    low: tuple[float, float]
+    size: tuple[float, float]
+    density: np.ndarray
+
+    @property
+    def cell(self) -> float:
+        return self.size[0] / self.density.shape[1]
+
+
+def _smooth(a: float, b: float, x):
+    t = np.clip((np.asarray(x, float) - a) / (b - a), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def foam_life(depth: float | None) -> float:
+    """The foam's life [s] over water ``depth`` deep (Froude: a flume's is short)."""
+    if depth is None or not depth > 0:
+        return LIFE
+    return LIFE * float(np.clip(math.sqrt(depth / LIFE_DEPTH), 0.08, 1.3))
+
+
+def hull_strength(speed, length):
+    """How much white water a body ``length`` long makes at ``speed`` past the water."""
+    full = HULL_SPEED * np.sqrt(np.clip(np.asarray(length, float), 1e-6, HULL_LENGTH) / HULL_LENGTH)
+    return _smooth(0.25, 1.0, np.asarray(speed, float) / full)
+
+
+# ======================================================================== the canvas
+class Canvas:
+    """The foam's grid over a domain: painting on it and carrying it along."""
+
+    def __init__(self, low, high, finest: float) -> None:
+        low, high = np.asarray(low, float)[:2], np.asarray(high, float)[:2]
+        extent = np.maximum(high - low, 1e-6)
+        self.cell = max(float(extent.max()) / CELLS, 0.25 * float(finest))
+        n = np.maximum(np.ceil(extent / self.cell).astype(int), 4)
+        self.shape = (int(n[1]), int(n[0]))  # rows along y
+        self.low = low
+        self.size = self.cell * n
+
+    def empty(self) -> np.ndarray:
+        return np.zeros(self.shape, np.float32)
+
+    def cells(self, xy: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(row, column, inside) of points."""
+        ij = np.floor((np.asarray(xy, float)[:, :2] - self.low) / self.cell)
+        ok = np.isfinite(ij).all(axis=1)
+        ij = np.where(ok[:, None], ij, -1).astype(np.int64)
+        ok &= (ij >= 0).all(axis=1) & (ij[:, 0] < self.shape[1]) & (ij[:, 1] < self.shape[0])
+        return ij[:, 1], ij[:, 0], ok
+
+    def paint(self, field: np.ndarray, xy, strength, radius: float) -> None:
+        """Dabs of ``strength`` and ``radius`` at the points: the most of what is there
+        and what comes. Only the part of the grid around them is touched."""
+        from scipy.ndimage import gaussian_filter, maximum_filter
+
+        row, column, ok = self.cells(xy)
+        if not ok.any():
+            return
+        row, column = row[ok], column[ok]
+        strength = np.broadcast_to(np.asarray(strength, np.float32), ok.shape)[ok]
+        r = max(float(radius) / self.cell, 0.0)
+        reach = int(math.ceil(1.6 * r)) + 2
+        r0, c0 = max(row.min() - reach, 0), max(column.min() - reach, 0)
+        r1 = min(row.max() + reach + 1, self.shape[0])
+        c1 = min(column.max() + reach + 1, self.shape[1])
+        part = np.zeros((r1 - r0, c1 - c0), np.float32)
+        np.maximum.at(part, (row - r0, column - c0), strength)
+        if r >= 0.75:
+            disc = (
+                np.hypot(
+                    *np.mgrid[-int(r + 0.5) : int(r + 0.5) + 1, -int(r + 0.5) : int(r + 0.5) + 1]
+                )
+                <= r + 0.25
+            )
+            part = maximum_filter(part, footprint=disc, mode="constant")
+        part = gaussian_filter(part, 0.7 + 0.25 * r, mode="nearest")
+        view = field[r0:r1, c0:c1]
+        np.maximum(view, part, out=view)
+
+    def carried(self, field: np.ndarray, flow: Flow, dt: float, life: float) -> np.ndarray:
+        """The foam ``dt`` later: carried along by the water, faded and a little spread."""
+        from scipy.ndimage import gaussian_filter, map_coordinates
+
+        fade = math.exp(-dt / life)
+        if not field.any():
+            return field.copy()
+        rows, columns = np.nonzero(field > 2e-3)
+        if not len(rows):
+            return self.empty()
+        # the part with foam, and as far as it can get
+        u, v = flow.on(self)
+        reach = int(math.ceil(dt * max(np.abs(u).max(), np.abs(v).max()) / self.cell)) + 3
+        r0, r1 = max(rows.min() - reach, 0), min(rows.max() + reach + 1, self.shape[0])
+        c0, c1 = max(columns.min() - reach, 0), min(columns.max() + reach + 1, self.shape[1])
+        rr, cc = np.mgrid[r0:r1, c0:c1].astype(np.float32)
+        back = dt / self.cell
+        at = [rr - back * v[r0:r1, c0:c1], cc - back * u[r0:r1, c0:c1]]
+        part = map_coordinates(field, at, order=1, mode="constant", output=np.float32)
+        part = gaussian_filter(part, 0.35) * fade
+        out = self.empty()
+        out[r0:r1, c0:c1] = part
+        return out
+
+
+class Flow:
+    """The water's height and velocity on a coarse grid over the canvas, from a free
+    surface's points in any order (holes filled from the nearest water)."""
+
+    def __init__(self, canvas: Canvas, points: np.ndarray, velocity: np.ndarray, plan) -> None:
+        self.low, self.cell, self.shape = plan.low, plan.cell, plan.shape
+        ok = np.isfinite(points).all(axis=1) & np.isfinite(velocity).all(axis=1)
+        where = np.where(ok, plan.where, plan.size)
+        count = np.bincount(where, minlength=plan.size + 1)[:-1]
+        self.fields = []
+        filled = count > 0
+        nearest = plan.nearest(filled)
+        for values in (points[:, 2], velocity[:, 0], velocity[:, 1]):
+            total = np.bincount(where, np.where(ok, values, 0.0), plan.size + 1)[:-1]
+            mean = (total / np.maximum(count, 1)).reshape(self.shape)
+            self.fields.append(mean[nearest].astype(np.float32) if nearest is not None else mean)
+        self._on: tuple | None = None
+
+    def sample(self, xy: np.ndarray) -> np.ndarray:
+        """(n, 3): height, velocity in x and y at points."""
+        from scipy.ndimage import map_coordinates
+
+        at = ((np.asarray(xy, float)[:, :2] - self.low) / self.cell - 0.5).T[::-1]
+        return np.stack(
+            [map_coordinates(f, at, order=1, mode="nearest") for f in self.fields], axis=1
+        )
+
+    def on(self, canvas: Canvas) -> tuple[np.ndarray, np.ndarray]:
+        """The velocity in every cell of the canvas."""
+        if self._on is None:
+            from scipy.ndimage import map_coordinates
+
+            y = (canvas.cell * (np.arange(canvas.shape[0]) + 0.5)) / self.cell - 0.5
+            x = (canvas.cell * (np.arange(canvas.shape[1]) + 0.5)) / self.cell - 0.5
+            at = np.meshgrid(y, x, indexing="ij")
+            self._on = tuple(
+                map_coordinates(f, at, order=1, mode="nearest", output=np.float32)
+                for f in self.fields[1:]
+            )
+        return self._on
+
+
+class _Plan:
+    """Which coarse cell each point of the free surface lies in (kept while x and y of the
+    points stay, as they do from output to output)."""
+
+    def __init__(self, canvas: Canvas, points: np.ndarray, finest: float) -> None:
+        self.xy = points[:, :2].copy()
+        self.low = canvas.low
+        self.cell = max(float(canvas.size.max()) / FLOW_CELLS, 1.2 * float(finest))
+        n = np.maximum(np.ceil(canvas.size / self.cell - 1e-9).astype(int), 1)
+        self.shape = (int(n[1]), int(n[0]))
+        self.size = self.shape[0] * self.shape[1]
+        ij = np.nan_to_num((points[:, :2] - self.low) / self.cell).astype(np.int64)
+        ij = np.clip(ij, 0, n - 1)
+        self.where = ij[:, 1] * self.shape[1] + ij[:, 0]
+        self._nearest: tuple | None = None
+
+    def fits(self, points: np.ndarray) -> bool:
+        return len(points) == len(self.xy) and np.array_equal(
+            points[:, :2], self.xy, equal_nan=True
+        )
+
+    def nearest(self, filled: np.ndarray):
+        """The nearest cell with water, for every cell (None: all have)."""
+        if filled.all():
+            return None
+        if self._nearest is None or not np.array_equal(self._nearest[0], filled):
+            from scipy.ndimage import distance_transform_edt
+
+            index = distance_transform_edt(
+                ~filled.reshape(self.shape), return_distances=False, return_indices=True
+            )
+            self._nearest = (filled, tuple(index))
+        return self._nearest[1]
+
+
+# ======================================================================== bodies
+def waterline(points, triangles, heights) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Where a body's surface meets the water: per triangle through it the two ends as
+    edges (corner a, corner b) with the share of b, (k, 2, 2) and (k, 2), and the
+    triangle's index. ``heights``: the corners' height over the water."""
+    t = np.asarray(triangles, np.int64).reshape(-1, 3)
+    over = heights[t] > 0
+    crossed = np.flatnonzero(over.any(axis=1) & ~over.all(axis=1) & np.isfinite(heights[t]).all(1))
+    t, over = t[crossed], over[crossed]
+    # the corner alone on its side, and the two others
+    alone = np.where(over.sum(axis=1) == 1, over.argmax(axis=1), (~over).argmax(axis=1))
+    k = np.arange(len(t))
+    a = t[k, alone]
+    ends = np.stack([np.stack([a, t[k, (alone + s) % 3]], 1) for s in (1, 2)], 1)
+    ha, hb = heights[ends[..., 0]], heights[ends[..., 1]]
+    return ends, ha / np.where(ha == hb, 1.0, ha - hb), crossed
+
+
+def _between(values: np.ndarray, ends: np.ndarray, share: np.ndarray) -> np.ndarray:
+    return values[ends[..., 0]] + share[..., None] * (values[ends[..., 1]] - values[ends[..., 0]])
+
+
+@dataclass
+class _Body:
+    """A body at one time: its corners, and what of it is in the water."""
+
+    points: np.ndarray
+    triangles: np.ndarray
+
+
+# ======================================================================== the layer
+class FoamLayer(WhiteWater):
+    """The foam on a session's free surface at any time (:meth:`picture`)."""
+
+    def __init__(self, session) -> None:
+        super().__init__(session)
+        self.canvas: Canvas | None = None
+        self.life = LIFE
+        self.finest = 1.0
+        self._plan: _Plan | None = None
+        self._flows: OrderedDict = OrderedDict()  # output -> (flow, breaking dabs)
+        self._ticks: OrderedDict = OrderedDict()  # tick -> the foam at it
+        self._since: tuple | None = None  # (tick, last output, what came since)
+        self._bodies: OrderedDict = OrderedDict()
+
+    # ------------------------------------------------------------- reading
+    def signature(self) -> tuple:
+        """What the foam is made from: another one needs another layer."""
+        data = self.session.data
+        items = [i for i in self._body_items()]
+        dataset = data.dataset(self.item) if self.item else None
+        return (
+            self.item,
+            (dataset.folder, dataset.key) if dataset is not None else None,
+            len(self.outputs),
+            float(self.outputs[-1]) if len(self.outputs) else 0.0,
+            data.exaggeration(self.item) if self.item else 1.0,
+            tuple(items),
+        )
+
+    def _body_items(self) -> list[str]:
+        data = self.session.data
+        return [
+            i
+            for i in data.data_items()
+            if self.session.scene.get(i).kind in BODIES and data.shown(i)
+        ]
+
+    def _output(self, time: float):
+        """(flow, dabs) of the output at a time: the water, and where it breaks: points,
+        the crest's velocity there; None without a surface."""
+        key = round(float(time), 9)
+        if key in self._flows:
+            self._flows.move_to_end(key)
+            return self._flows[key]
+        raw, points = self.raw(time)
+        if raw is None or not len(points):
+            return None
+        points = np.asarray(points, np.float64)
+        velocity = np.asarray(raw.point_data["velocity"], np.float64).reshape(-1, 3)
+        if self.canvas is None:
+            self._start(raw, points)
+        if self._plan is None or not self._plan.fits(points):
+            self._plan = _Plan(self.canvas, points, self.finest)
+        flow = Flow(self.canvas, points, velocity, self._plan)
+        made = (flow, self._breaking(raw, points, velocity))
+        self._flows[key] = made
+        while len(self._flows) > 8:
+            self._flows.popitem(last=False)
+        return made
+
+    def _start(self, raw, points: np.ndarray) -> None:
+        from lagoonviz.render.water import cell_size
+
+        finite = points[np.isfinite(points).all(axis=1)]
+        low, high = finite.min(axis=0), finite.max(axis=0)
+        self.finest = cell_size(points, raw.triangles)
+        self.canvas = Canvas(low, high, self.finest)
+        self.life = foam_life(self._depth(raw))
+
+    def _depth(self, raw) -> float | None:
+        for name in ("WL", "depth"):
+            if name in raw.point_data:
+                values = np.asarray(raw.point_data[name], float)
+                values = values[np.isfinite(values) & (values > 0)]
+                if len(values):
+                    return float(np.quantile(values, 0.8))
+        return None
+
+    def _breaking(self, raw, points, velocity) -> tuple[np.ndarray, np.ndarray]:
+        """Where the water breaks: points (x, y) and the speed the crest moves on with."""
+        nothing = np.zeros((0, 2)), np.zeros((0, 2))
+        flag = raw.point_data.get("breaking")
+        if flag is not None:
+            at = np.flatnonzero(np.nan_to_num(np.asarray(flag, float)) > 0)
+            if not len(at):
+                return nothing
+            p, u = points[at, :2], np.nan_to_num(velocity[at, :2])
+            crest = 1.2 * u  # the water at a breaking crest nearly keeps up with it
+            depth = raw.point_data.get("WL")
+            if depth is not None:  # the bores of shallow water run ahead of theirs
+                speed = np.maximum(np.linalg.norm(u, axis=1), 1e-9)
+                wave = np.sqrt(G * np.maximum(np.nan_to_num(np.asarray(depth, float)[at]), 0.0))
+                crest = u / speed[:, None] * np.clip(wave, 1.0 * speed, 2.2 * speed)[:, None]
+            return p, crest
+        if self.session.scene.get(self.item).kind not in ("iso_surface", "iso_volume"):
+            return nothing  # no flag written: nothing said about breaking
+        from lagoonviz.core.foam import SurfaceGrid, potentials
+
+        grid = SurfaceGrid.from_scattered(
+            points, velocity, triangles=raw.triangles, like=self.scattered, most=self.settings.grid
+        )
+        if grid is None:
+            return nothing
+        self.scattered = self.scattered or grid
+        depth = max(float(np.nanmax(grid.z) - np.nanmin(grid.z)) * 5.0, 10 * grid.h)
+        i, j = np.nonzero(potentials(grid, depth)[0] > 0.5)
+        p = np.stack([grid.xs[i], grid.ys[j]], 1)
+        return p, 1.2 * np.nan_to_num(np.stack([grid.u[i, j], grid.v[i, j]], 1))
+
+    # ------------------------------------------------------------- painting
+    def _paint_breaking(self, field, start, end, dt: float) -> None:
+        """The breaking crests between two outputs, followed half way from each."""
+        radius = 0.8 * self.finest  # (points a cell apart: no gaps between)
+        for (points, crest), sign in ((start[1], 1.0), (end[1], -1.0)):
+            if not len(points):
+                continue
+            way = 0.5 * dt * float(np.quantile(np.linalg.norm(crest, axis=1), 0.95))
+            steps = int(min(math.ceil(way / max(self.finest, 1e-9)), 12))
+            for k in range(steps + 1):
+                s = sign * 0.5 * dt * (k / steps if steps else 0.0)
+                self.canvas.paint(field, points + s * crest, 1.0, radius)
+
+    def _body_at(self, item_id: str, time: float) -> _Body | None:
+        data = self.session.data
+        key = data.frame_key(item_id, time)
+        if key is None:
+            return None
+        if key not in self._bodies:
+            mesh = data.load_key(key)
+            if mesh is None or not mesh.n_points or not len(mesh.triangles):
+                return None
+            points = np.asarray(data.placed(item_id, mesh.points), np.float64)
+            self._bodies[key] = _Body(points, mesh.triangles)
+            while len(self._bodies) > 8:
+                self._bodies.popitem(last=False)
+        return self._bodies[key]
+
+    def _paint_bodies(self, field, start, end, t0: float, t1: float) -> None:
+        for item_id in self._body_items():
+            try:
+                a, b = self._body_at(item_id, t0), self._body_at(item_id, t1)
+            except (OSError, ValueError, KeyError):
+                continue
+            if a is not None and b is not None:
+                self._paint_body(field, a, b, start[0], end[0], t1 - t0)
+
+    def _paint_body(self, field, a: _Body, b: _Body, flow0: Flow, flow1: Flow, dt: float) -> None:
+        """A body's white water on its way from ``a`` to ``b``: along its waterline, and
+        where it has been: its wake."""
+        moving = dt > 0 and a.points.shape == b.points.shape
+        travel = b.points - a.points if moving else np.zeros_like(b.points)
+        far = float(np.abs(travel[:, :2]).max()) if moving and len(travel) else 0.0
+        steps = int(min(max(math.ceil(far / (2 * self.canvas.cell)), 1), 12))
+        before = None
+        for k in range(steps + 1):
+            s = k / steps
+            made = self._cut(a.points + s * travel, b.triangles, flow0 if s < 0.5 else flow1)
+            if made is None:
+                before = None
+                continue
+            where, ends, share, normal, water, box = made
+            speed = _between(travel[:, :2], ends, share).mean(axis=1) / dt if dt > 0 else 0.0
+            past = speed - water  # the body past the water
+            v = np.linalg.norm(past, axis=1)
+            length = self._length(box)
+            strength = hull_strength(v if far > 0 else v / STANDING, length)
+            # most where it pushes into the water, less along its sides and behind it
+            push = np.clip((normal * past).sum(axis=1) / np.maximum(v, 1e-9), 0.0, 1.0)
+            wide = v * v / (2 * G)  # as far out as the water piles up
+            # (narrower than a cell: that much less of it; what stands is washed over)
+            thin = np.clip(wide / self.canvas.cell, 0.3 if far > 0 else 0.6, 1.0)
+            loud = strength * (0.35 + 0.65 * push) * thin
+            keep = loud > 0.02
+            if keep.any():
+                out = (
+                    where[keep] + normal[keep] * (0.5 * np.minimum(wide, 0.1 * length))[keep, None]
+                )
+                radius = 0.5 * float(np.median(np.minimum(wide, 0.1 * length)[keep]))
+                self.canvas.paint(field, out, loud[keep], radius)
+            mask, corner = self._footprint(where, box)
+            if before is not None and float(np.median(strength)) > 0.02:
+                self._paint_wake(field, before, (mask, corner), 0.85 * float(np.median(strength)))
+            before = (mask, corner)
+
+    def _cut(self, points, triangles, flow: Flow):
+        """The waterline of a body: middles of its pieces, how they come from the corners,
+        the outward direction, the water's velocity there, and its box."""
+        # (only corners near the water's level can be in it: most of a tall one are not)
+        water = flow.sample(points)
+        ends, share, index = waterline(points, triangles, points[:, 2] - water[:, 0])
+        if not len(ends):
+            return None
+        pieces = _between(points, ends, share)
+        where = pieces.mean(axis=1)[:, :2]
+        corners = points[np.asarray(triangles)[index]]
+        normal = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])[:, :2]
+        normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
+        # long pieces (a box's sides) as many points, a cell apart
+        span = pieces[:, 1, :2] - pieces[:, 0, :2]
+        n = np.clip(np.ceil(np.linalg.norm(span, axis=1) / self.canvas.cell), 1, 4096).astype(int)
+        if (n > 1).any():
+            again = np.repeat(np.arange(len(n)), n)
+            k = np.arange(len(again)) - np.repeat(np.cumsum(n) - n, n)
+            where = pieces[again, 0, :2] + span[again] * ((k + 0.5) / n[again])[:, None]
+            ends, share, normal = ends[again], share[again], normal[again]
+        here = flow.sample(where)[:, 1:]
+        box = (where.min(axis=0), where.max(axis=0))
+        return where, ends, share, normal, here, box
+
+    @staticmethod
+    def _length(box) -> float:
+        return max(float(np.max(box[1] - box[0])), 1e-6)
+
+    def _footprint(self, where: np.ndarray, box):
+        """The water a body covers: its waterline filled, on the canvas's cells."""
+        from scipy.ndimage import binary_closing, binary_fill_holes
+
+        cell = self.canvas.cell
+        first = np.floor((box[0] - self.canvas.low) / cell).astype(int) - 2
+        last = np.floor((box[1] - self.canvas.low) / cell).astype(int) + 3
+        if (last - first).max() > 2048:
+            return np.zeros((0, 0), bool), first
+        mask = np.zeros((last - first)[::-1], bool)
+        ij = np.floor((where - self.canvas.low) / cell).astype(int) - first
+        mask[ij[:, 1], ij[:, 0]] = True
+        return binary_fill_holes(binary_closing(mask, iterations=1) | mask), first
+
+    def _paint_wake(self, field, before, now, strength: float) -> None:
+        """The water a body covered and has left."""
+        (old, corner), (new, moved) = before, now
+        rows, columns = np.nonzero(old)
+        if not len(rows):
+            return
+        c, r = columns + corner[0] - moved[0], rows + corner[1] - moved[1]
+        still = (r >= 0) & (c >= 0) & (r < new.shape[0]) & (c < new.shape[1])
+        still[still] = new[r[still], c[still]]
+        left = np.stack([columns + corner[0], rows + corner[1]], 1)[~still]
+        if len(left):
+            xy = self.canvas.low + self.canvas.cell * (left + 0.5)
+            self.canvas.paint(field, xy, strength, 0.0)
+
+    # ------------------------------------------------------------- in time
+    @property
+    def tick(self) -> float:
+        """The time from tick to tick: a fraction of the foam's life, an output at least."""
+        steps = np.diff(self.outputs)
+        steps = steps[steps > 0]
+        least = float(np.median(steps)) if len(steps) else 0.0
+        return max(self.life / TICKS, least)
+
+    def _stops(self, t0: float, t1: float) -> list[float]:
+        """The outputs from t0 (left out) up to t1, at most READS of them, the last one
+        among them."""
+        between = self.outputs[(self.outputs > t0 + 1e-9) & (self.outputs <= t1 + 1e-9)]
+        if len(between) > READS:
+            chosen = np.linspace(0, len(between), READS + 1)[1:].round().astype(int) - 1
+            between = between[chosen]
+        return [float(t) for t in between]
+
+    def _came(self, field, t0: float, stops: list[float]) -> float:
+        """Paint what comes from t0 through the outputs; the time reached."""
+        last = self._before(t0)
+        for t in stops:
+            start, end = self._output(last), self._output(t)
+            if start is not None and end is not None:
+                self._paint_breaking(field, start, end, t - last)
+                self._paint_bodies(field, start, end, last, t)
+            last = t
+        return last
+
+    def _before(self, time: float) -> float:
+        """The last output at or before a time (the first one before all)."""
+        k = int(np.searchsorted(self.outputs, time + 1e-9)) - 1
+        return float(self.outputs[max(k, 0)])
+
+    def _at_tick(self, k: int, status=None) -> np.ndarray:
+        """The foam at tick ``k``: from the tick before, or from clear water LIVES lives
+        earlier."""
+        first = max(k - int(math.ceil(LIVES * self.life / self.tick)), self._first_tick)
+        known = [j for j in range(k, first - 1, -1) if j in self._ticks]
+        j = known[0] if known else first
+        field = self._ticks[j] if known else self.canvas.empty()
+        for i in range(j, k):
+            if status is not None and k - j > 1:
+                status(f"foam: {i - j + 1} of {k - j} steps before it")
+            t0, t1 = i * self.tick, (i + 1) * self.tick
+            flow = self._output(self._before(t0))
+            if flow is not None:
+                field = self.canvas.carried(field, flow[0], t1 - t0, self.life)
+                self._came(field, t0, self._stops(t0, t1))
+            self._ticks[i + 1] = field
+            while len(self._ticks) > 48:
+                self._ticks.popitem(last=False)
+        return field
+
+    @property
+    def _first_tick(self) -> int:
+        return int(math.floor(self.outputs[0] / self.tick + 1e-9))
+
+    def picture(self, time: float, status=None) -> FoamPicture | None:
+        """The foam at a time, or None (no velocity, no times in seconds)."""
+        if not self.ok:
+            return None
+        time = float(np.clip(time, self.outputs[0], self.outputs[-1]))
+        output = self._before(time)
+        now = self._output(output)
+        if now is None or self.canvas is None:
+            self.ok = False
+            return None
+        k = max(int(math.floor(time / self.tick + 1e-9)), self._first_tick)
+        t0 = k * self.tick
+        field = self._at_tick(k, status)
+        if time > t0:
+            field = self.canvas.carried(field, now[0], time - t0, self.life)
+        else:
+            field = field.copy()
+        stops = self._stops(t0, output)
+        if stops:
+            self._came(field, t0, stops)
+        else:  # what breaks and splashes right now
+            self._paint_breaking(field, now, now, 0.0)
+        low, size = self.canvas.low, self.canvas.size
+        return FoamPicture(tuple(map(float, low)), tuple(map(float, size)), np.clip(field, 0, 1))

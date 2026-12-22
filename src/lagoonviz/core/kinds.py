@@ -447,6 +447,14 @@ KINDS: dict[str, KindSpec] = {
                 "resolves, drawn for their light alone. They are not results; the "
                 "surface keeps its heights",
             ),
+            "foam": PropertySpec(
+                "medium",
+                "White water",
+                choices=("none", "light", "medium", "heavy"),
+                tip="The Sea look (View, Viewport look): foam where REEF3D flags breaking, "
+                "and where hulls and structures pass through the water (their waterline "
+                "and wake). It needs the surface's velocity in the output",
+            ),
             "sea_around": PropertySpec(
                 True,
                 "Sea around",
@@ -477,6 +485,14 @@ KINDS: dict[str, KindSpec] = {
                 tip="The Sea look (View, Viewport look): small waves below what the grid "
                 "resolves, drawn for their light alone. They are not results; the "
                 "surface keeps its heights",
+            ),
+            "foam": PropertySpec(
+                "medium",
+                "White water",
+                choices=("none", "light", "medium", "heavy"),
+                tip="The Sea look (View, Viewport look): foam where REEF3D flags breaking, "
+                "and where hulls and structures pass through the water (their waterline "
+                "and wake). It needs the surface's velocity in the output",
             ),
             "sea_around": PropertySpec(
                 True,

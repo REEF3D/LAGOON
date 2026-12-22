@@ -9,6 +9,7 @@ A real 3D view is needed (conftest.py); ``tools/check_live_view.sh`` runs these.
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
+from reef3d_fixtures import make_run
 
 from lagoonviz.render.scene3d import VIEWS
 
@@ -218,11 +219,10 @@ def test_a_session_brings_its_view_back(live, tmp_path):
 def test_the_sea_look_in_the_window(live):
     """The Sea look (22 Dec 2026): on from the menu, the water picked as before, its
     ripples moving with the time, 2D and back, and off again without a trace."""
-    live.window.session.set_property("free_surface-1", "variable", "none")
-    live.wait_for_data()
     before = live.surface_at()
     live.window.look_actions["sea"].trigger()
     live.wait_for_data()
+    assert live.view._shown["free_surface-1"].display.values is None  # natural water
     assert live.view.sea and "free_surface-1" in live.view._around
     np.testing.assert_allclose(live.surface_at(), before, atol=1e-2 * np.linalg.norm(before))
     time = live.view._water_time
@@ -239,3 +239,38 @@ def test_the_sea_look_in_the_window(live):
     live.window.look_actions["studio"].trigger()
     live.wait_for_data()
     assert not live.view._around and not live.view._seas()
+    assert live.view._shown["free_surface-1"].display.values is not None
+
+
+def test_white_water_in_the_window(live, tmp_path, monkeypatch):
+    """Made in a thread for the time shown, the newest one asked for; off with its
+    setting and with the look."""
+    from lagoonviz.render.foam_layer import FoamLayer
+
+    def breaking(_layer, field, *_):  # (nothing breaks in the test run)
+        field[:] = np.maximum(field, 0.5)
+
+    monkeypatch.setattr(FoamLayer, "_paint_breaking", breaking)
+    live.window.new_session()
+    live.window.open_case(make_run(tmp_path / "timed", frames=8, print_interval=0.5))
+    live.wait_for_data()
+    live.window.look_actions["sea"].trigger()
+    live.wait_for_data()
+    live.wait_for_foam()
+    assert live.viewport._foam_layer.ok
+    assert live.view._water.has_foam
+    for _ in range(3):  # stepping on faster than they are made
+        live.key(Qt.Key_Right, Qt.ControlModifier)
+    live.wait_for_data()
+    live.wait_for_foam()
+    assert live.viewport._foam_wanted == live.window.session.scene.time
+    live.window.session.set_property("free_surface-1", "foam", "none")
+    live.wait_for_data()
+    assert not live.view._water.has_foam
+    live.window.session.set_property("free_surface-1", "foam", "heavy")
+    live.wait_for_data()
+    live.wait_for_foam()
+    assert live.view._water.has_foam
+    live.window.look_actions["studio"].trigger()
+    live.wait_for_data()
+    assert live.view.wants_foam() is None

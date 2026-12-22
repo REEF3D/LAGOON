@@ -257,3 +257,56 @@ def test_a_body_is_mirrored_in_the_water(sea_session):
     view.canvas.request_draw(lambda: view.scene.render(view.renderer))
     view.canvas.draw()
     assert view.scene._water.mirror is not None
+
+
+# ======================================================================== natural colours
+def test_an_outline_with_bays_gets_the_flat_sea_not_rings():
+    """A harbour or a coast: rings out from its edge crossed and lay over the results as
+    dark patches in the wave troughs (Schilksee, 22 Dec 2026)."""
+    points, triangles, normals = _surface(61, 41)
+    middle = points[triangles][:, :, :2].mean(axis=1)
+    bay = (middle[:, 0] > 20) & (np.abs(middle[:, 1] - 10) < 4)  # cut in from the side
+    q, faces, _ = SeaAround()(points, triangles[~bay], normals, 3.0)
+    crest = points[:, 2].max()
+    edge = np.abs(q[:, 2] - 3.0) > 1e-6  # flat, but where a crest runs out of the domain
+    assert edge.any() and q[:, 2].max() <= crest + 1e-6
+    at = q[faces].mean(axis=1)
+    over = (at[:, 0] > 1.5) & (at[:, 0] < 18) & (at[:, 1] > 1.5) & (at[:, 1] < 18.5)
+    assert not over.any()
+
+
+def test_natural_colours_only_for_the_default_ones():
+    from lagoonviz.core.looks import drawn_natural
+
+    assert drawn_natural("sea", "free_surface", True)
+    assert drawn_natural("sea", "bathymetry", True)
+    assert not drawn_natural("sea", "free_surface", False)  # a variable or map chosen
+    assert not drawn_natural("sea", "body", True)
+    assert not drawn_natural("studio", "free_surface", True)
+    assert not drawn_natural(None, "free_surface", True)
+
+
+@gpu
+def test_the_sea_look_is_natural_by_itself(reef3d_run):
+    """No setting needed (it was not: water in eta's colours, 22 Dec 2026); back in studio
+    the colours are there again; and what is natural has no colour bar."""
+    from lagoonviz.core import Session
+    from lagoonviz.core.legend import colour_bars
+
+    session = Session()
+    session.open_case(reef3d_run)
+    view = _view(session)
+    view.render(1.0)
+    shown = view.scene._shown
+    assert shown["free_surface-1"].display.values is None
+    assert [b.item_id for b in colour_bars(session, look="sea")] == []
+    assert "free_surface-1" in [b.item_id for b in colour_bars(session, look="studio")]
+    view.scene.set_style("studio")
+    assert shown["free_surface-1"].display.values is not None
+    studio = _view(session, "studio").render(1.0)
+    assert np.array_equal(view.render(1.0), studio)
+    session.set_property("free_surface-1", "colormap", "rainbow")  # chosen: kept
+    view = _view(session)
+    view.render(1.0)
+    assert view.scene._shown["free_surface-1"].display.values is not None
+    assert "free_surface-1" in [b.item_id for b in colour_bars(session, look="sea")]

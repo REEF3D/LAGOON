@@ -1,0 +1,185 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Architect: Hans Bihs
+"""The Sea look's white water (lagoonviz.render.foam_layer): where it comes from, how it
+is carried along and fades, and that a time has one picture."""
+
+import numpy as np
+import pytest
+
+from lagoonviz.render.foam_layer import (
+    HULL_LENGTH,
+    HULL_SPEED,
+    Canvas,
+    Flow,
+    FoamLayer,
+    _Body,
+    _Plan,
+    foam_life,
+    hull_strength,
+    waterline,
+)
+from lagoonviz.render.water import foam_pattern
+
+
+def _sea(canvas, u=0.0, v=0.0, eta=0.0, step=1.0):
+    x, y = np.meshgrid(np.arange(0, 100 + step, step), np.arange(0, 60 + step, step))
+    points = np.stack([x, y, np.full_like(x, eta)], -1).reshape(-1, 3)
+    velocity = np.tile(np.array([u, v, 0.0]), (len(points), 1))
+    return Flow(canvas, points, velocity, _Plan(canvas, points, step))
+
+
+def _box(low, high):
+    corners = np.array([(x, y, z) for z in (0, 1) for y in (0, 1) for x in (0, 1)], float)
+    points = np.asarray(low) + corners * (np.asarray(high) - np.asarray(low))
+    faces = [(0, 2, 3), (0, 3, 1), (4, 5, 7), (4, 7, 6), (0, 1, 5), (0, 5, 4)]
+    faces += [(2, 6, 7), (2, 7, 3), (0, 4, 6), (0, 6, 2), (1, 3, 7), (1, 7, 5)]
+    return points, np.array(faces)
+
+
+@pytest.fixture
+def layer():
+    """A layer on open water without a session."""
+    foam = FoamLayer.__new__(FoamLayer)
+    foam.canvas = Canvas((0, 0), (100, 60), 1.0)
+    foam.finest = 1.0
+    return foam
+
+
+# ======================================================================== the canvas
+def test_dabs_are_the_most_of_what_is_there_and_what_comes(layer):
+    canvas = layer.canvas
+    field = canvas.empty()
+    canvas.paint(field, np.array([[50.0, 30.0]]), 1.0, 3.0)
+    once = field.copy()
+    canvas.paint(field, np.array([[50.0, 30.0]]), 1.0, 3.0)
+    assert np.array_equal(field, once)  # however often: outputs do not add up
+    row, column, ok = canvas.cells(np.array([[50.0, 30.0], [500.0, 0.0], [np.nan, 1.0]]))
+    assert ok.tolist() == [True, False, False]
+    assert field[row[0], column[0]] == pytest.approx(1.0, abs=0.05)
+    area = (field > 0.5).sum() * canvas.cell**2
+    assert area == pytest.approx(np.pi * 9, rel=0.3)
+
+
+def test_foam_goes_with_the_water_and_fades(layer):
+    canvas = layer.canvas
+    field = canvas.empty()
+    canvas.paint(field, np.array([[30.0, 30.0]]), 1.0, 3.0)
+    later = canvas.carried(field, _sea(canvas, u=2.0, v=-1.0), 5.0, 4.0)
+    y, x = np.indices(field.shape)
+    centre = [canvas.cell * ((later * a).sum() / later.sum() + 0.5) for a in (x, y)]
+    assert centre == pytest.approx([40.0, 25.0], abs=0.2)
+    assert later.sum() == pytest.approx(field.sum() * np.exp(-5 / 4), rel=0.02)
+
+
+def test_small_water_has_short_lived_foam():
+    assert foam_life(0.4) < 0.3 * foam_life(15.0)
+    assert foam_life(None) == foam_life(15.0)
+
+
+# ======================================================================== hulls
+def test_the_waterline_of_a_box():
+    points, faces = _box((40, 25, -2), (60, 35, 3))
+    ends, share, index = waterline(points, faces, points[:, 2])
+    ring = points[ends[..., 0]] + share[..., None] * (points[ends[..., 1]] - points[ends[..., 0]])
+    assert np.allclose(ring[..., 2], 0.0)
+    assert np.linalg.norm(ring[:, 1] - ring[:, 0], axis=1).sum() == pytest.approx(60.0)
+
+
+def test_only_a_fast_hull_throws_white_water():
+    assert hull_strength(0.2 * HULL_SPEED, HULL_LENGTH) == 0
+    assert hull_strength(HULL_SPEED, HULL_LENGTH) == 1
+    # a model at a hundredth of the size does as much at a tenth of the speed
+    assert hull_strength(0.05 * HULL_SPEED, HULL_LENGTH / 100) == pytest.approx(
+        hull_strength(0.5 * HULL_SPEED, HULL_LENGTH)
+    )
+
+
+def _wake(layer, u=0.0, speed=4.0, dt=2.0):
+    points, faces = _box((40, 25, -2), (60, 35, 3))
+    ahead = points + np.array([speed * dt, 0, 0])
+    field = layer.canvas.empty()
+    sea = _sea(layer.canvas, u=u)
+    layer._paint_body(field, _Body(points, faces), _Body(ahead, faces), sea, sea, dt)
+    return field, lambda x, y: field[
+        tuple(a[0] for a in layer.canvas.cells(np.array([[x, y]]))[:2])
+    ]
+
+
+def test_a_moving_hull_leaves_a_wake_behind_it(layer):
+    field, at = _wake(layer)  # 4 m/s along x, for 2 s: from x = 40-60 to 48-68
+    assert at(44.0, 30.0) > 0.5  # the water it has left, right behind it
+    assert at(68.4, 30.0) > 0.3  # at the bow
+    assert at(30.0, 30.0) == 0 and at(80.0, 30.0) == 0 and at(44.0, 45.0) == 0
+
+
+def test_a_hull_drifting_with_the_water_leaves_none(layer):
+    assert _wake(layer, u=4.0)[0].max() < 0.02
+    assert _wake(layer, speed=0.3)[0].max() < 0.02
+
+
+def test_a_pile_in_the_waves_throws_white_water_where_they_hit_it(layer):
+    points, faces = _box((48, 28, -10), (52, 32, 10))
+    body, field = _Body(points, faces), layer.canvas.empty()
+    sea = _sea(layer.canvas, u=2.0)
+    layer._paint_body(field, body, body, sea, sea, 0.5)
+    row, column, _ = layer.canvas.cells(np.array([[47.8, 30.0], [52.2, 30.0]]))
+    front, back = field[row, column]
+    assert front > 2 * back > 0  # the water comes along x
+
+
+# ======================================================================== breaking
+def test_breaking_crests_are_followed_between_outputs(layer):
+    """Two outputs, the crest 12 m further on: foam all the way, not two stripes."""
+    y = np.arange(20.0, 41.0)
+    sea = _sea(layer.canvas)
+    start = (sea, (np.stack([np.full_like(y, 40.0), y], 1), np.tile([6.0, 0.0], (len(y), 1))))
+    end = (sea, (np.stack([np.full_like(y, 52.0), y], 1), np.tile([6.0, 0.0], (len(y), 1))))
+    field = layer.canvas.empty()
+    layer._paint_breaking(field, start, end, 2.0)
+    along = np.array([[x, 30.0] for x in np.arange(40.0, 52.5, 0.5)])
+    row, column, _ = layer.canvas.cells(along)
+    assert field[row, column].min() > 0.6
+
+
+def test_foam_from_a_run(tmp_path):
+    """A run of LAGOON's test case with REEF3D's breaking flag set in a strip: foam there
+    only, and the same picture however the time is reached."""
+    from reef3d_fixtures import make_run
+
+    from lagoonviz.core import Session
+
+    session = Session()
+    session.open_case(make_run(tmp_path / "run", frames=9, print_interval=0.5, volume=False))
+    foam = FoamLayer(session)
+    if not foam.ok:
+        pytest.skip(foam.reason)
+    read = foam.raw
+
+    def flagged(layer):
+        def raw(time):
+            mesh, points = read(time)
+            if mesh is not None:
+                x = points[:, 0]
+                strip = (x > np.quantile(x, 0.4)) & (x < np.quantile(x, 0.6))
+                mesh.point_data["breaking"] = strip.astype(np.float32)
+            return mesh, points
+
+        layer.raw = raw
+        return layer
+
+    foam = flagged(foam)
+    played = [foam.picture(t).density for t in (2.0, 2.5, 3.0, 3.5)][-1]
+    jumped = flagged(FoamLayer(session)).picture(3.5).density
+    assert np.abs(played - jumped).max() < 0.05
+    assert played.max() > 0.8
+    columns = np.flatnonzero(played.max(axis=0) > 0.5) / played.shape[1]
+    assert 0.2 < columns.min() and columns.max() < 0.75
+
+
+# ======================================================================== the pattern
+def test_the_pattern_covers_just_what_it_is_asked_to():
+    pattern = foam_pattern(128)
+    for channel in (0, 1):
+        values = pattern[..., channel]
+        for share in (0.1, 0.5, 0.9):
+            assert (values > 1 - share).mean() == pytest.approx(share, abs=0.01)

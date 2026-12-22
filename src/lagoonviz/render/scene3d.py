@@ -9,7 +9,7 @@ on screen and an image made headless on a cluster look the same.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pygfx as gfx
@@ -297,6 +297,8 @@ class _Shown:
     high: np.ndarray | None = None
     #: the display data last shown (to make the material again for another look)
     display: DisplaySurface | None = None
+    #: and as it was given, before the look had its say (:meth:`SceneRenderer.as_look`)
+    given: DisplaySurface | None = None
 
 
 def _north_angle(north) -> float:
@@ -503,8 +505,20 @@ class SceneRenderer:
             except (ValueError, TypeError):
                 pass
 
+    def as_look(self, kind: str, shown: DisplaySurface) -> DisplaySurface:
+        """An item as the look shows it: in the Sea look water and bed in their default
+        colours by a variable are natural water and sand."""
+        from lagoonviz.core.looks import drawn_natural
+
+        natural = self.sea and drawn_natural(self.style_name, kind, shown.default_colours)
+        if not natural or shown.values is None:
+            return shown
+        return replace(shown, values=None, variable="none", bands=())
+
     def update(self, kind: str, shown: DisplaySurface) -> None:
         """Create or update the mesh (or lines) of an item from its display data."""
+        given = shown
+        shown = self.as_look(kind, shown)
         if shown.point_size is not None:
             self._update_points(kind, shown)
             return
@@ -573,7 +587,7 @@ class SceneRenderer:
         current.mesh.visible = shown.visible
         current.colormap = shown.colormap
         current.has_values = shown.values is not None
-        current.display = shown
+        current.display, current.given = shown, given
         self._update_stand(shown.item_id)
         self._update_around(shown.item_id)
         self._fit_shadow()
@@ -606,6 +620,24 @@ class SceneRenderer:
         """The time of the data shown and that between its outputs: the Sea look's
         ripples move with it."""
         self._water_time = (float(time), interval)
+
+    def set_foam(self, picture) -> None:
+        """The white water on the Sea look's water (a FoamPicture, None: none)."""
+        if self._water is not None:
+            self._water.set_foam(picture)
+
+    def wants_foam(self) -> str | None:
+        """The free surface that is drawn as the sea, uncoloured and with foam on (None:
+        none is): the item to ask :class:`~lagoonviz.render.foam_layer.FoamLayer` for."""
+        if not self.sea or self.plan or self.two_d:
+            return None
+        from lagoonviz.render.foam_layer import FOAM_AMOUNTS
+
+        for item_id, shown in self._seas():
+            display = shown.display
+            if shown.mesh.visible and display.values is None and FOAM_AMOUNTS.get(display.foam):
+                return item_id
+        return None
 
     def _sea_material(self):
         from lagoonviz.render.cinematic import environment_texture, sun_key
@@ -740,11 +772,22 @@ class SceneRenderer:
             ripple_slope=amount * water.ripple_slope(tile),
             haze=water.HAZE_EXTENTS * extent,
             mirror_height=max((s.high[2] - level for s in others), default=0.0),
+            relief=water.relief_gain(lead.display.normals),
+            foam_box=self._water.foam_box,
+            foam_amount=self._foam_amount(lead),
+            foam_tile=min(water.FOAM_SHARE * tile, water.FOAM_TILE_MOST),
         )
         around = [mesh.material for _, mesh in self._around.values() if mesh is not None]
         for material in (*(s.mesh.material for _, s in seas), *around):
             material.pictures(*self._water.pictures)
             material.set(**values)
+
+    def _foam_amount(self, lead: _Shown) -> float:
+        from lagoonviz.render.foam_layer import FOAM_AMOUNTS
+
+        if not self._water.has_foam or lead.display.values is not None:
+            return 0.0
+        return FOAM_AMOUNTS.get(getattr(lead.display, "foam", ""), 0.0)
 
     def _hide_for_pictures(self) -> list:
         """Hide all but the solid things of the scene (the water, the background, lines
@@ -1163,6 +1206,11 @@ class SceneRenderer:
                 shown.mesh.cast_shadow = self._casts(shown.mesh, shown.kind, shown.display)
             elif hasattr(material, "shininess"):
                 self._gloss(material, shown.kind, _is_water(shown.kind, shown.display))
+        for shown in list(self._shown.values()):  # coloured in one look, natural in the other
+            if shown.given is not None and shown.display is not None:
+                wanted = self.as_look(shown.kind, shown.given)
+                if (wanted.values is None) != (shown.display.values is None):
+                    self.update(shown.kind, shown.given)
         self._refresh_stand()
         self._refresh_around()
 

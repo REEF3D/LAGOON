@@ -37,6 +37,7 @@ QWidget
       number 1 in [0.1, 100] decimals 3
       button 'Sync' [x] tip='On: one vertical scale for the whole case (every item follows this slider). Off: each item has its own.'
   Ripples: choice 'medium' of ['none', 'light', 'medium', 'strong']
+  White water: choice 'medium' of ['none', 'light', 'medium', 'heavy']
   Sea around: checkbox '' on
   AMR patches: checkbox '' on
   Patch outlines: choice 'dark' of ['dark', 'white', 'off']

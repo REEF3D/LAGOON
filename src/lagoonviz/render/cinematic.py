@@ -84,6 +84,8 @@ class Preset:
     #: or "sea" (ripples, glitter, the view into the water, mirror images and the sea to
     #: the horizon: lagoonviz.render.water)
     water: str = "smooth"
+    #: the colour of floating bodies in their default colour and material (a painted hull)
+    body: str | None = None
     sky_size: int = 256  # texels across a face of the surroundings' cube map
     extra: dict = field(default_factory=dict)
 
@@ -127,6 +129,7 @@ SEA = Preset(
     contours="#e8eef5",
     world="coast",
     water="sea",
+    body="#e6e8e5",
     sky_size=512,
 )
 WAVE_FLUME = Preset(
@@ -231,6 +234,7 @@ SURFACES = {
     "ice": Surface(0.18, ior=1.31, clearcoat=0.6),
     "wood": Surface(0.7),
     "plain": Surface(0.6),
+    "hull": Surface(0.38, clearcoat=0.35),  # a painted hull: light, glossy
     "painted": Surface(1.0, metalness=0.5),  # ÆgirFrames' solids: half metallic, matte
 }
 #: the material of an item kind that names none
@@ -262,7 +266,12 @@ def look_colour(preset: Preset | None, kind: str, color, material: str = "", vie
     for path tracing)."""
     from lagoonviz.core.colormaps import PLAIN_COLORS
 
-    if preset is None or material or not isinstance(color, str):
+    if preset is None or not isinstance(color, str):
+        return None
+    if kind == "body" and preset.body and material in ("", "steel"):
+        if color.lower() == PLAIN_COLORS["body"].lower():
+            return preset.body, "hull"
+    if material:
         return None
     if color.lower() != PLAIN_COLORS.get(kind, "").lower():
         return None

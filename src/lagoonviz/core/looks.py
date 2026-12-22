@@ -19,3 +19,14 @@ LOOK_SUNS: dict[str, tuple[float, float, float]] = {
 
 #: where the engineering looks (studio, ocean) put the sun
 DEFAULT_SUN: tuple[float, float, float] = (-0.9, -0.4, 0.6)
+
+#: looks that show things as they are in nature: item kinds that such a look draws in
+#: natural colours (water, sand) while they have their default colours by a variable.
+#: Any other variable, colour map or solid colour chosen is kept
+NATURAL_KINDS: dict[str, tuple[str, ...]] = {"sea": ("free_surface", "amr", "bathymetry")}
+
+
+def drawn_natural(look: str | None, kind: str, default_colours: bool) -> bool:
+    """Whether a look draws an item in natural colours, not by its variable (so it has no
+    colour bar either)."""
+    return default_colours and kind in NATURAL_KINDS.get(look or "", ())

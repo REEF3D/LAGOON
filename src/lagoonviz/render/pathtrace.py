@@ -1648,10 +1648,10 @@ class WhiteWater:
         elif not len(self.outputs):
             self.reason = "the output times are not in seconds"
 
-    def _surface(self, time: float):
-        """The free surface's grid at a time (heights as drawn, velocity, breaking)."""
-        from lagoonviz.core.foam import SurfaceGrid
-
+    def raw(self, time: float):
+        """The free surface at a time as REEF3D wrote it, placed as drawn: its mesh (the
+        velocity, REEF3D's breaking flag and the water depth with it) and its points;
+        (None, None) without a velocity."""
         data = self.session.data  # read directly: the session's time stays
         dataset = data.dataset(self.item)
         index = data.frame_index(self.item, time)
@@ -1675,7 +1675,15 @@ class WhiteWater:
             wanted = [n for n in ("velocity", "breaking", "WL", "depth") if n in dataset.components]
             # placed as shown: a 2D case widened, the case with its mirror image
             raw = data.in_case_frame(self.item, dataset.read(index, wanted))
-        points = data.placed(self.item, raw.points)  # exaggerated as drawn
+        return raw, data.placed(self.item, raw.points)  # exaggerated as drawn
+
+    def _surface(self, time: float):
+        """The free surface's grid at a time (heights as drawn, velocity, breaking)."""
+        from lagoonviz.core.foam import SurfaceGrid
+
+        raw, points = self.raw(time)
+        if raw is None:
+            return None, None
         velocity = raw.point_data["velocity"]
         grid = None
         most = self.settings.grid

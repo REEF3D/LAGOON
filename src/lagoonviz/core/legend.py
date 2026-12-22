@@ -203,10 +203,13 @@ def bar_title(item) -> str:
     return title or f"{item.name} · {props.get('variable', 'none')}"
 
 
-def colour_bars(session, loaded: dict | None = None) -> list[ColourBar]:
+def colour_bars(session, loaded: dict | None = None, look: str | None = None) -> list[ColourBar]:
     """The colour bars of the visible coloured items that have one (``legend``), in
     the scene's order. ``loaded``: item id -> mesh already at hand (the 3D view's);
-    items missing there are read (blocking)."""
+    items missing there are read (blocking). ``look``: the 3D view's: an item it draws
+    in natural colours (:func:`lagoonviz.core.looks.drawn_natural`) has no bar."""
+    from lagoonviz.core.looks import drawn_natural
+
     data = session.data
     bars = []
     for item_id in data.data_items():
@@ -214,6 +217,8 @@ def colour_bars(session, loaded: dict | None = None) -> list[ColourBar]:
         props = item.properties
         variable = str(props.get("variable", "none"))
         if not item.visible or variable == "none" or not props.get("legend", True):
+            continue
+        if drawn_natural(look, item.kind, data.has_default_colours(item_id)):
             continue
         case = data.case_item(item_id)
         if case is not None and not case.visible:

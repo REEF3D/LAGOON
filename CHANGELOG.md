@@ -12,8 +12,16 @@
   needed. The other looks are as they were.
 - New settings of a free surface: *Ripples* (small waves drawn below what the grid
   resolves; they tilt the light, the results' heights stay) and *Sea around*.
-- Natural water needs *Colour by: Solid colour*; coloured by a variable the surface keeps
-  its colours.
+- Water and bed in their default colours are natural water and sand in this look, without
+  a colour bar; a variable, map, range or colour chosen by the user is kept. Bodies in
+  their default colour are painted hulls.
+- Waves can be read from high above (slopes to the sun are lighter), and the sea around
+  a domain with bays (a harbour, a coast) no longer lies over it. Crests that leave
+  the domain run out into the sea around it.
+- Clouds mirrored in rippled water have no sharp outlines any more; finer ripples from near.
+- White water (`lagoonviz.render.foam_layer`): at crests REEF3D flags as breaking, along
+  the waterlines of bodies, structures and stones, and in the wake of moving hulls;
+  carried by the surface's velocity. New setting of a free surface: *White water*.
 
 ### CORAL: long-term fatigue runs start settled
 

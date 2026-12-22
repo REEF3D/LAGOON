@@ -12,6 +12,8 @@ and small ripples:
   crests, and the bed and hulls under water seen through it, the fainter the longer
   the way through the water;
 * bodies, structures and land mirrored in it (drawn once more from under the surface);
+* white water where REEF3D's waves break and hulls and structures pass through the water
+  (:mod:`lagoonviz.render.foam_layer` says where and how much; here it gets its looks);
 * the sea beyond the domain, out to the horizon: the waves at the edge die out into
   the still water level, as the path traced coast has it.
 
@@ -54,6 +56,15 @@ CLEAR_MOST = 5.0
 HAZE_EXTENTS = 25.0
 #: the sea reaches this many domain sizes out
 REACH = 400.0
+#: how much lighter and darker the slopes of the waves are seen from above: about so much
+#: for the waves' own mean slope, whatever it is (a long swell shows, too), within limits
+RELIEF = 0.42
+RELIEF_LIMITS = (2.0, 9.0)
+#: the foam's pattern: texels across its tile, and the tile's share of the ripples', at
+#: most so many metres
+FOAM_TEXELS = 512
+FOAM_SHARE = 0.35
+FOAM_TILE_MOST = 12.0
 #: a height under the water that says "nothing there"
 NOTHING = -3.0e4
 
@@ -69,6 +80,13 @@ def ripple_slope(tile: float) -> float:
     """The ripples' slope (root mean square) for a tile: the sea's, less in a flume,
     where no wind blows."""
     return RIPPLE_SLOPE * float(np.clip((tile / 17.0) ** 0.25, 0.35, 1.0))
+
+
+def relief_gain(normals: np.ndarray) -> float:
+    """How strongly slopes turned to the sun are lit, from the slopes of the surface."""
+    n = np.asarray(normals)[:: max(len(normals) // 20000, 1), :2]
+    slope = float(np.sqrt(np.nanmean(np.sum(n * n, axis=1)))) if len(n) else 0.0
+    return float(np.clip(RELIEF / max(slope, 1e-6), *RELIEF_LIMITS))
 
 
 def ripple_time(time: float, interval: float | None, tile: float) -> float:
@@ -119,6 +137,47 @@ class Ripples:
         return out
 
 
+def _even(values: np.ndarray) -> np.ndarray:
+    """Values turned into their rank, 0 to 1: every share of them equally often, so a
+    threshold at 1 - d covers just the share d."""
+    order = np.empty(values.size, np.float32)
+    order[np.argsort(values, axis=None, kind="stable")] = np.linspace(0, 1, values.size)
+    return order.reshape(values.shape)
+
+
+@lru_cache(maxsize=2)
+def foam_pattern(size: int = FOAM_TEXELS, seed: int = 11) -> np.ndarray:
+    """(n, n, 4) the foam's two patterns, tiling, each evenly spread from 0 to 1: patches
+    of fresh foam (first channel), and the lace that old foam thins into, threads between
+    round holes (second)."""
+    from scipy.spatial import cKDTree
+
+    from lagoonviz.render.cinematic import _tileable_noise
+
+    rng = np.random.default_rng(seed)
+    patches = sum(
+        weight * _tileable_noise(size, cells, rng)
+        for cells, weight in ((5, 1.0), (11, 0.7), (23, 0.5), (47, 0.38), (96, 0.28), (190, 0.2))
+    )
+    y, x = np.mgrid[0:size, 0:size] / size
+    # threads: where the two nearest of scattered points are as far away
+    lace = np.zeros((size, size))
+    for count, weight in ((420, 1.0), (1900, 0.55)):
+        points = rng.random((count, 2))
+        warp = 0.35 / math.sqrt(count)
+        wx = x + warp * (_tileable_noise(size, 24, rng) - 0.5) * 2
+        wy = y + warp * (_tileable_noise(size, 24, rng) - 0.5) * 2
+        near, _ = cKDTree(points, boxsize=1.0).query(
+            np.stack([wx.ravel() % 1.0, wy.ravel() % 1.0], 1), k=2, workers=-1
+        )
+        gap = (near[:, 1] - near[:, 0]).reshape(size, size) * math.sqrt(count)
+        lace += weight * np.exp(-((gap / 0.22) ** 2))
+    lace = lace + 0.5 * _even(patches)
+    out = np.ones((size, size, 4), np.float32)
+    out[..., 0], out[..., 1] = _even(patches), _even(lace)
+    return out
+
+
 def _smooth(a: float, b: float, x):
     t = np.clip((np.asarray(x, float) - a) / (b - a), 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
@@ -152,8 +211,12 @@ class SeaAround:
         self._loop: np.ndarray | None = None
         self._rings = self._distances = self._faces = None
         self._extent = 1.0
-        #: the outline has no single clear edge: the flat sea, made once
+        #: the outline has no single clear edge: the flat sea, made once, and the
+        #: corners of the surface's edge then, with the way out of it
         self._flat: tuple | None = None
+        self._rim: np.ndarray | None = None
+        self._out: np.ndarray | None = None
+        self._cell = 1.0
 
     def __call__(self, positions, triangles, normals, level: float, bed=None):
         """(positions, triangles, normals) of the sea around the surface, its inner edge
@@ -166,16 +229,16 @@ class SeaAround:
             ring_triangles,
         )
 
-        if self._flat is not None and self._flat[0] == (len(positions), level):
-            return self._flat[1]
         p = np.asarray(positions, np.float64)
+        if self._flat is not None and self._flat[0] == (len(positions), level):
+            return self._run_out(p, normals, level)
         if triangles is not self._triangles:
             self._triangles = triangles
             self._loop = rim_loop(p, triangles)
             self._edge = None
         loop = self._loop
-        if loop is None:
-            return self._flat_sea(p, triangles, level, bed)
+        if loop is None or _folds_in(p[loop, :2]):
+            return self._flat_sea(p, triangles, normals, level, bed)
         xy = p[loop, :2]
         if self._edge is None or not np.array_equal(self._edge, xy):
             self._edge = xy
@@ -199,7 +262,7 @@ class SeaAround:
             n.reshape(-1, 3).astype(np.float32),
         )
 
-    def _flat_sea(self, p: np.ndarray, triangles, level: float, bed):
+    def _flat_sea(self, p: np.ndarray, triangles, normals, level: float, bed):
         wet = p[np.unique(np.asarray(triangles))]
         points = wet if bed is None else np.concatenate([wet, np.asarray(bed, np.float64)])
         if not len(points):
@@ -208,8 +271,80 @@ class SeaAround:
         cell = cell_size(p, triangles, share=0.99)
         q, faces = flat_sea(points, cell, level, REACH * extent)
         up = np.tile(np.array([0.0, 0.0, 1.0], np.float32), (len(q), 1))
-        self._flat = ((len(p), level), (q, faces, up))
-        return self._flat[1]
+        edges, self._out = _rim(p, triangles)
+        self._rim = np.unique(edges)
+        a, b = np.searchsorted(self._rim, edges).T
+        m = len(self._rim)
+        strips = [faces]
+        for k in range(len(_RUN_OUT) - 1):
+            i, o = len(q) + k * m, len(q) + (k + 1) * m
+            strips += [np.stack([a + i, a + o, b + o], 1), np.stack([a + i, b + o, b + i], 1)]
+        self._cell = cell
+        self._flat = ((len(p), level), (q, np.concatenate(strips).astype(np.uint32), up))
+        return self._run_out(p, normals, level)
+
+    def _run_out(self, p: np.ndarray, normals, level: float):
+        """The flat sea and, where a crest leaves the domain, its slope down to it: no gap
+        between them."""
+        q, faces, up = self._flat[1]
+        top = np.nan_to_num(p[self._rim], nan=level)
+        n = np.nan_to_num(np.asarray(normals, np.float64)[self._rim])
+        high = np.maximum(top[:, 2] - level, 0.0)
+        wide = np.minimum(5.0 * high, 6.0 * self._cell)
+        points, slopes = [q], [up]
+        for s in _RUN_OUT:
+            ring = top.copy()
+            ring[:, :2] += self._out * (wide * s)[:, None]
+            ring[:, 2] -= high * s * s * (3 - 2 * s)
+            tilt = high / np.maximum(wide, 1e-9) * 6 * s * (1 - s)
+            down = np.column_stack([self._out * tilt[:, None], np.ones(len(top))])
+            down /= np.linalg.norm(down, axis=1, keepdims=True)
+            points.append(ring)
+            slopes.append((1 - s) * n + s * down)
+        return (
+            np.concatenate(points).astype(np.float32),
+            faces,
+            np.concatenate(slopes).astype(np.float32),
+        )
+
+
+#: a crest's way out of the domain into the flat sea: its rings, as shares of the way
+_RUN_OUT = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
+
+
+def _rim(p: np.ndarray, triangles) -> tuple[np.ndarray, np.ndarray]:
+    """The edges (two corners each) that belong to one triangle only, the surface on
+    their left; and which way is out at each of their corners (sorted), level."""
+    t = np.asarray(triangles, np.int64).reshape(-1, 3)
+    edges = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])
+    inner = np.concatenate([t[:, 2], t[:, 0], t[:, 1]])
+    key = edges.min(axis=1) * len(p) + edges.max(axis=1)
+    _, first, count = np.unique(key, return_index=True, return_counts=True)
+    keep = first[count == 1]
+    edges, inner = edges[keep], inner[keep]
+    along = p[edges[:, 1], :2] - p[edges[:, 0], :2]
+    out = np.column_stack([along[:, 1], -along[:, 0]])
+    turned = np.einsum("ij,ij->i", out, p[inner, :2] - p[edges[:, 0], :2]) > 0
+    out[turned] *= -1
+    edges[turned] = edges[turned][:, ::-1]
+    corners = np.unique(edges)
+    total = np.zeros((len(corners), 2))
+    for k in (0, 1):
+        np.add.at(total, np.searchsorted(corners, edges[:, k]), np.nan_to_num(out))
+    return edges, total / np.maximum(np.linalg.norm(total, axis=1, keepdims=True), 1e-300)
+
+
+def _folds_in(xy: np.ndarray) -> bool:
+    """An outline with bays (a coast, a harbour): rings going out from it would cross and
+    lie over the domain. Its area against that of its convex hull."""
+    from scipy.spatial import ConvexHull, QhullError
+
+    x, y = xy[:, 0], xy[:, 1]
+    area = 0.5 * abs(float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y)))
+    try:
+        return area < 0.985 * ConvexHull(xy).volume  # (in 2D: its area)
+    except (QhullError, ValueError):
+        return True
 
 
 #: the flat sea around a footprint: at most so many squares across it
@@ -370,11 +505,18 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     let level2 = clamp(log2(max(foot * 2.7 * texels / m.ripple_tile, 1.0)), 0.0, last);
     let r1 = textureSampleLevel(t_ripples, s_ripples, q1, level1);
     let r2 = textureSampleLevel(t_ripples, s_ripples, q2, level2);
+    // seen from near, a third one finer still: the small sharp ripples on the others
+    let turn3 = mat2x2<f32>(0.28, 0.96, -0.96, 0.28);
+    let q3 = (turn3 * q1) * 8.3 + vec2<f32>(0.61, 0.47);
+    let level3 = clamp(log2(max(foot * 8.3 * texels / m.ripple_tile, 1.0)), 0.0, last);
+    let r3 = textureSampleLevel(t_ripples, s_ripples, q3, level3);
     let gust = 0.65 + 0.7 * value_noise(p.xy / m.ripple_tile * vec2<f32>(0.51, 0.37));
     let strength = m.ripple_slope * gust;
-    let slope = strength * (r1.xy + 0.42 * (transpose(turn) * r2.xy));
+    let slope = strength
+        * (r1.xy + 0.42 * (transpose(turn) * r2.xy) + 0.34 * (transpose(turn3) * r3.xy));
     let lost = strength * strength * (max(r1.z - dot(r1.xy, r1.xy), 0.0)
-        + 0.176 * max(r2.z - dot(r2.xy, r2.xy), 0.0));
+        + 0.176 * max(r2.z - dot(r2.xy, r2.xy), 0.0)
+        + 0.116 * max(r3.z - dot(r3.xy, r3.xy), 0.0));
     let rough = clamp(sqrt(lost) / 0.2, 0.0, 1.0);
 
     let side = select(-1.0, 1.0, n0.z >= 0.0);
@@ -401,11 +543,50 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     }
     $$ endif
 
+    // white water: how much lies here, and its pattern: patches where it is fresh, lace
+    // where it is old; finer than a pixel it is an even veil of as much white
+    var foam = 0.0;
+    var foam_light = 0.0;
+    var thick = 0.0;
+    if (m.foam_amount > 0.0 && above) {
+        let at = (p.xy - m.foam_box.xy) / m.foam_box.zw;
+        let inside = all(at >= vec2<f32>(0.0)) && all(at <= vec2<f32>(1.0));
+        thick = select(0.0, textureSampleLevel(t_foam, s_foam, at, 0.0).r, inside);
+        let size = f32(textureDimensions(t_pattern).x);
+        let q = p.xy / m.foam_tile;
+        let fine = clamp(log2(max(foot * size / m.foam_tile, 1.0)), 0.0, log2(size));
+        let coarse = clamp(log2(max(foot * 0.23 * size / m.foam_tile, 1.0)), 0.0, log2(size));
+        let broad = textureSampleLevel(t_pattern, s_pattern, turn * q * 0.23, coarse).r;
+        thick = clamp(thick * m.foam_amount * (0.55 + 0.9 * broad), 0.0, 1.0);
+        if (thick > 0.01) {
+            let one = textureSampleLevel(t_pattern, s_pattern, q, fine).rg;
+            let fresh = smoothstep(0.30, 0.75, thick);
+            let value = mix(one.g, one.r, fresh);
+            let soft = 0.13 + 0.40 * clamp((fine - 1.0) / 5.0, 0.0, 1.0);
+            foam = smoothstep(1.0 - thick - soft, 1.0 - thick + soft, value)
+                * smoothstep(0.02, 0.12, thick);
+            // old foam is a thin film, full of holes from near: the water shows through
+            let small = clamp(fine + 2.1, 0.0, log2(size));
+            let holes = textureSampleLevel(t_pattern, s_pattern, q * 4.3, small).r;
+            foam *= mix(0.45 + 0.5 * holes, 1.0, fresh * fresh);
+            // its relief: bubbles heaped up, lit from the side
+            let e = 1.5 / size;
+            let dx = textureSampleLevel(t_pattern, s_pattern, q + vec2<f32>(e, 0.0), fine).r;
+            let dy = textureSampleLevel(t_pattern, s_pattern, q + vec2<f32>(0.0, e), fine).r;
+            let tilt = vec3<f32>(one.r - dx, one.r - dy, 0.0) * 2.2 * (1.0 - soft);
+            let turned = dot(normalize(n0 + tilt), sun) / max(sun.z, 0.25);
+            foam_light = 0.50 + 0.44 * lit * clamp(turned, 0.0, 1.35);
+        }
+    }
+
     // what is mirrored: the sky, and over it bodies and land
     var r = reflect(-v, n);
     if (r.z < 0.02) { r.z = 0.02 + (0.02 - r.z) * 0.3; }
-    r = normalize(r + vec3<f32>(0.0, 0.0, 0.14 * rough));
-    var mirrored = sky(r, 1.0 + 3.0 * rough);
+    // ripples finer than those drawn spread the sky in them by some 10 degrees: no clouds
+    // with sharp outlines (the picture's level 6), nor the dark below the horizon
+    let small_ones = clamp(m.ripple_slope / 0.04, 0.0, 1.0);
+    r = normalize(r + vec3<f32>(0.0, 0.0, 0.10 * max(small_ones, rough)));
+    var mirrored = sky(r, max(1.0 + 3.0 * rough, 6.0 * small_ones));
     if (m.has_mirror > 0.5) {
         let at = m.mirror * vec4<f32>(p.xy, m.level, 1.0);
         let uv = at.xy / at.w * vec2<f32>(0.5, -0.5) + 0.5;
@@ -421,6 +602,8 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
             let a = uv + shift + vec2<f32>(0.0, f32(k) * spread);  // (clamped by the sampler)
             seen += 0.2 * textureSampleLevel(t_mirror, s_mirror, a, 0.0);
         }
+        // thrown far, what the picture shows there is another place's: the sky instead
+        seen *= 1.0 - smoothstep(0.02, 0.08, length(shift));
         mirrored = mirrored * (1.0 - seen.a) + seen.rgb;
     }
 
@@ -430,8 +613,17 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     let flat_s = normalize(sun.xy + vec2<f32>(1e-6, 0.0));
     let behind = pow(max(dot(flat_v, flat_s), 0.0), 2.0) * (1.0 - abs(v.z));
     let light = 0.35 + 0.65 * lit;
-    var body = m.deep.rgb * (0.50 + 0.35 * lit)
-        + m.scatter.rgb * ((0.04 + 0.50 * crest * crest) * (0.40 + 0.60 * behind) * light + 0.03);
+    // seen from above there is little sky in the water and the waves show by the light in
+    // it: a slope turned to the sun takes in more of it than one turned away
+    let slope_seen = m.relief * n0.xy + 1.3 * (n.xy - n0.xy) * (1.0 - rough);
+    let relief = clamp(1.0 + side * dot(slope_seen, flat_s), 0.38, 2.2);
+    var body = m.deep.rgb * (0.45 + 0.30 * lit) * mix(1.0, relief, 0.75)
+        + m.scatter.rgb * relief
+        * ((0.04 + 0.50 * crest * crest) * (0.45 + 0.55 * behind) * light + 0.03);
+
+    // air beaten into it makes it pale and green
+    let pale = m.scatter.rgb * (0.55 + 0.75 * lit) + vec3<f32>(0.02, 0.05, 0.05);
+    body = mix(body, pale, 0.6 * thick);
 
     $$ if use_map
     // coloured by a variable: its colours, lit as a matt surface under a thin gloss
@@ -465,12 +657,13 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         $$ if use_map
         clear = vec3<f32>(0.0);
         $$ endif
-        clear = mix(vec3<f32>(1.0), clear, u_material.opacity);
+        // the item's opacity: how clear the water is (it never becomes a film in the air)
+        clear = pow(clear, vec3<f32>(max(u_material.opacity, 0.05)));
         if (under.a < -2.9e4) { clear = vec3<f32>(0.0); }
         body = body * (1.0 - clear) + under.rgb * clear;
     }
 
-    let fresnel = (0.02 + 0.98 * pow(1.0 - nv, 5.0)) * (1.0 - 0.35 * rough);
+    let fresnel = (0.03 + 0.97 * pow(1.0 - nv, 5.0)) * (1.0 - 0.35 * rough);
     var color = vec3<f32>(0.0);
     if (above) {
         color = body * (1.0 - fresnel) + mirrored * fresnel;
@@ -487,6 +680,8 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         $$ if use_map
         shine *= 0.3;  // its colours stay readable
         $$ endif
+        shine *= 1.0 - foam;
+        color = mix(color, vec3<f32>(0.93, 0.955, 0.97) * foam_light, 0.94 * foam);
         color += m.sun_color.rgb * shine;
         // bright light runs into white softly
         let soft = 1.0 - exp(-(color - 0.55) / 0.45) * 0.45;
@@ -567,18 +762,24 @@ def water_classes():
             ripple_slope="f4",
             haze="f4",
             mirror_height="f4",
+            relief="f4",
+            foam_box="4xf4",
+            foam_amount="f4",
+            foam_tile="f4",
             pixel_angle="f4",
             pixel_size="f4",
             has_mirror="f4",
             has_below="f4",
         )
 
-        def __init__(self, sky, ripples, mirror, below, **kwargs):
+        def __init__(self, sky, ripples, mirror, below, foam, pattern, **kwargs):
             super().__init__(side="both", **kwargs)
             self._store.sky = sky
             self._store.ripples = ripples
             self._store.mirror_picture = mirror
             self._store.below_picture = below
+            self._store.foam = foam
+            self._store.pattern = pattern
 
         @property
         def surroundings(self):
@@ -589,8 +790,10 @@ def water_classes():
         def surroundings(self, value) -> None:
             self._store.sky = value
 
-        def pictures(self, mirror, below) -> None:
-            """The textures of the mirror image and of what lies under water."""
+        def pictures(self, mirror, below, foam) -> None:
+            """The textures of the mirror image, of what lies under water, of the foam."""
+            if self._store.foam is not foam:
+                self._store.foam = foam
             if self._store.mirror_picture is not mirror:
                 self._store.mirror_picture = mirror
             if self._store.below_picture is not below:
@@ -613,6 +816,8 @@ def water_classes():
                 ("ripples", store.ripples, "2d", "repeat"),
                 ("mirror", store.mirror_picture, "2d", "clamp-to-edge"),
                 ("below", store.below_picture, "2d", "clamp-to-edge"),
+                ("foam", store.foam, "2d", "clamp-to-edge"),
+                ("pattern", store.pattern, "2d", "repeat"),
             ):
                 texture = getattr(texture, "texture", texture)  # a TextureMap's own
                 bindings.append(
@@ -723,13 +928,36 @@ class WaterView:
         )
         empty = np.zeros((1, 1, 4), np.float16)
         self.no_picture = gfx.Texture(empty, dim=2, colorspace="physical")
+        self.pattern = gfx.Texture(
+            foam_pattern().astype(np.float16), dim=2, colorspace="physical", generate_mipmaps=True
+        )
+        self.foam = self.no_picture  # how much lies where (set_foam)
+        self.foam_box = (0.0, 0.0, 1.0, 1.0)
+        self.has_foam = False
         self.below: _Picture | None = None
         self.mirror: _Picture | None = None
         self._mirror_camera = _mirror_camera()
         self._made: tuple | None = None
 
     def material(self, sky, **kwargs):
-        return water_classes()[0](sky, self.texture, self.no_picture, self.no_picture, **kwargs)
+        none = self.no_picture
+        return water_classes()[0](sky, self.texture, none, none, none, self.pattern, **kwargs)
+
+    def set_foam(self, picture) -> None:
+        """The white water on the surface (:class:`~lagoonviz.render.foam_layer.FoamPicture`),
+        None for none."""
+        import pygfx as gfx
+
+        self.has_foam = picture is not None and bool(picture.density.any())
+        if not self.has_foam:
+            return
+        self.foam_box = (*picture.low, *picture.size)
+        density = np.ascontiguousarray(picture.density, np.float16)
+        if self.foam is not self.no_picture and self.foam.data.shape[:2] == density.shape:
+            self.foam.data[..., 0] = density
+            self.foam.update_full()
+        else:
+            self.foam = gfx.Texture(density[..., None], dim=2, colorspace="physical")
 
     def set_ripples(self, time: float, tile: float) -> None:
         """The ripples at ``time`` on a tile of ``tile`` metres."""
@@ -778,6 +1006,7 @@ class WaterView:
         return (
             self.mirror.texture if self.mirror is not None else self.no_picture,
             self.below.texture if self.below is not None else self.no_picture,
+            self.foam,
         )
 
 
