@@ -31,6 +31,13 @@
   and each setting's line of help below it across the page, where it is read
   in full.
 
+### Fixed: the window stopped when a long job ended
+
+- Now and then LAGOON froze for good at the end of a job with a progress dialog
+  (*Statistics*, the hindcast of the long-term fatigue): the job's thread took the
+  dialog's connection apart while the window closed the dialog, each waiting for the
+  other.
+
 ### New cases from a scenario, the set-up in plain words, Ready to run?
 
 - *File → New case from a scenario…*: a wave flume (FNPF, NHFLOW or CFD) or an

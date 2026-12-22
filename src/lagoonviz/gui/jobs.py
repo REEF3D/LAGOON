@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import threading
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QProgressDialog, QWidget
 
 log = logging.getLogger(__name__)
@@ -42,12 +42,22 @@ def run_job(parent: QWidget, title: str, work, finish, failed=None) -> None:
     stop = threading.Event()
     runner = _Runner()
     runner.progressed.connect(lambda v, text: (dialog.setValue(v), dialog.setLabelText(text)))
-    dialog.canceled.connect(stop.set)
+    # (not connected to stop.set itself: Qt would be told to disconnect the dialog when
+    # ``stop`` goes, by the job's thread, which holds it last, just when the window
+    # closes the dialog - each waiting for the other, for good)
+    dialog.canceled.connect(lambda: stop.set())
     box: dict = {}
+
+    def let_go() -> None:
+        # once the thread is gone: the last to hold a Qt object is this thread, not it
+        if thread.is_alive():
+            QTimer.singleShot(20, let_go)
+        else:
+            _RUNNING.discard(runner)
 
     def ended(error) -> None:
         dialog.close()
-        _RUNNING.discard(runner)
+        let_go()
         if isinstance(error, Cancelled):
             return
         if error is not None:
@@ -78,4 +88,5 @@ def run_job(parent: QWidget, title: str, work, finish, failed=None) -> None:
         runner.done.emit(None)
 
     _RUNNING.add(runner)
-    threading.Thread(target=run, name="lagoon-job", daemon=True).start()
+    thread = threading.Thread(target=run, name="lagoon-job", daemon=True)
+    thread.start()
