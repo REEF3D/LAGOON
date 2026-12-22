@@ -10,6 +10,7 @@ start from it and scripts know it without a renderer.
 #: the unit-free direction towards the sun of each cinematic look, z up
 LOOK_SUNS: dict[str, tuple[float, float, float]] = {
     "open_ocean": (-0.75, -0.35, 0.56),  # low, from the side: long shadows, a glint
+    "sea": (-0.88, 0.24, 0.41),  # low (24 degrees), ahead and to the side: glitter
     "wave_flume": (0.0, 0.25, 1.0),  # the ceiling lights, nearly overhead
     "underwater": (-0.2, -0.1, 1.0),  # light from above through the surface
     "diorama": (-0.5, -0.6, 1.0),  # high and to the front: soft, short shadows

@@ -916,6 +916,7 @@ class Viewport3D(QWidget):
             with PERF.track(f"display {item.kind}"):
                 shown = self.session.data.display(item_id, mesh)
             with PERF.track(f"upload {item.kind}"):
+                self._time_the_water()
                 self.view.update(item.kind, shown)
             with PERF.track("contours and arrows"):
                 data = self.session.data
@@ -1147,7 +1148,14 @@ class Viewport3D(QWidget):
     def set_style(self, style: str) -> None:
         """Switch the viewport look ("studio" or "ocean")."""
         self.view.set_style(style)
+        self._time_the_water()
         self.redraw()
+
+    def _time_the_water(self) -> None:
+        """The Sea look's ripples go with the time of the data."""
+        if self.view.sea:
+            data = self.session.data
+            self.view.set_water_time(self.session.scene.time, data.output_interval())
 
     def reframe(self) -> None:
         """Frame everything again once the next meshes arrive (after opening a case)."""

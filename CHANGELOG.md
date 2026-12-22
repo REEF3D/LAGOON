@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### The Sea look: natural water in the 3D view, without Blender
+
+- *View → Viewport look → Sea* draws the water of the REEF3D::CORAL films on the
+  graphics card (`lagoonviz.render.water`): the sky and what stands over the water
+  mirrored in it, the sun's glitter, light through the crests, the bed and hulls seen
+  through it, and the sea on around the domain to the horizon, under a sky with
+  clouds. In the 3D view, saved images, films and `lagoon-render --style sea`; no Blender
+  needed. The other looks are as they were.
+- New settings of a free surface: *Ripples* (small waves drawn below what the grid
+  resolves; they tilt the light, the results' heights stay) and *Sea around*.
+- Natural water needs *Colour by: Solid colour*; coloured by a variable the surface keeps
+  its colours.
+
 ### CORAL: long-term fatigue runs start settled
 
 - Each sea state's run begins with CORAL's static equilibrium (*Start settled*,

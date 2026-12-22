@@ -373,6 +373,11 @@ class SceneRenderer:
         #: "Case set-up" items: lines, dots, areas and labels, with their extent
         self._setup: dict[str, gfx.Group] = {}
         self._setup_bounds: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+        #: the Sea look (lagoonviz.render.water): what its water shares, the sea around
+        #: each free surface, and the data's time and output interval for the ripples
+        self._water = None
+        self._around: dict[str, tuple[object, gfx.Mesh | None]] = {}
+        self._water_time: tuple[float, float | None] = (0.0, None)
         self._bed_heights: tuple[np.ndarray, object] | None = None  # bed positions -> heights
         #: background maps: a textured rectangle (or frame round the domain) per item,
         #: outside ``content`` so they do not change the framed bounds
@@ -447,7 +452,9 @@ class SceneRenderer:
 
     def _material(self, kind: str, shown: DisplaySurface) -> gfx.Material:
         preset = self.preset
-        if preset is not None:
+        if self.sea and self._surface(kind, shown)[1] == "water":
+            material = self._sea_material()
+        elif preset is not None:
             from lagoonviz.render.cinematic import pbr_material
 
             material = pbr_material(self._surface(kind, shown)[1], preset)
@@ -487,10 +494,12 @@ class SceneRenderer:
         if self.diorama and _is_water(kind, shown) and shown.values is None:
             opacity = min(opacity, DIORAMA_WATER_OPACITY)  # the bed shows through
         material.opacity = opacity
-        # transparent surfaces must not hide what lies behind them
+        # transparent surfaces must not hide what lies behind them (the Sea look's water
+        # draws what is under it itself)
+        clear = opacity < 1.0 and not self._is_sea(material)
         if hasattr(material, "alpha_mode"):
             try:
-                material.alpha_mode = "blend" if opacity < 1.0 else "solid"
+                material.alpha_mode = "blend" if clear else "solid"
             except (ValueError, TypeError):
                 pass
 
@@ -558,7 +567,7 @@ class SceneRenderer:
         else:
             self._style(current.mesh.material, kind, shown)
         # an object's shadow can be switched off (its "shadow" setting)
-        current.mesh.cast_shadow = kind not in NO_SHADOW_CAST and getattr(shown, "shadow", True)
+        current.mesh.cast_shadow = self._casts(current.mesh, kind, shown)
         current.triangles = shown.triangles
         current.low, current.high = _corners(shown.positions)
         current.mesh.visible = shown.visible
@@ -566,7 +575,192 @@ class SceneRenderer:
         current.has_values = shown.values is not None
         current.display = shown
         self._update_stand(shown.item_id)
+        self._update_around(shown.item_id)
         self._fit_shadow()
+
+    def _casts(self, mesh, kind: str, shown: DisplaySurface) -> bool:
+        """An item's shadow: not of views into the water, nor where it is switched off,
+        nor of the Sea look's water, which lets the light through to the bed."""
+        if self._is_sea(mesh.material):
+            return False
+        return kind not in NO_SHADOW_CAST and getattr(shown, "shadow", True)
+
+    # ------------------------------------------------------------- the Sea look's water
+    @property
+    def sea(self) -> bool:
+        """The look draws its water as the sea (:mod:`lagoonviz.render.water`)."""
+        preset = self.preset
+        if preset is None or preset.water != "sea":
+            return False
+        from lagoonviz.render.water import available
+
+        return available()
+
+    @staticmethod
+    def _is_sea(material) -> bool:
+        from lagoonviz.render.water import is_water_material
+
+        return is_water_material(material)
+
+    def set_water_time(self, time: float, interval: float | None = None) -> None:
+        """The time of the data shown and that between its outputs: the Sea look's
+        ripples move with it."""
+        self._water_time = (float(time), interval)
+
+    def _sea_material(self):
+        from lagoonviz.render.cinematic import environment_texture, sun_key
+        from lagoonviz.render.water import WaterView
+
+        if self._water is None:
+            self._water = WaterView()
+        sky = environment_texture(self.preset.name, sun=sun_key(self.preset.sun_direction))
+        return self._water.material(sky)
+
+    def _seas(self) -> list[tuple[str, _Shown]]:
+        """The items drawn as the sea."""
+        return [
+            (item_id, shown)
+            for item_id, shown in self._shown.items()
+            if isinstance(shown.mesh, gfx.Mesh) and self._is_sea(shown.mesh.material)
+        ]
+
+    def _water_level(self, shown: _Shown) -> float:
+        """The still water level of a water item as drawn: the one it brings, else the
+        middle of its surface."""
+        level = getattr(shown.display, "level", None)
+        if level is not None and math.isfinite(level):
+            return float(level)
+        z = shown.display.positions[:, 2]
+        z = z[np.isfinite(z)]
+        return float(np.median(z)) if len(z) else 0.0
+
+    def _update_around(self, item_id: str) -> None:
+        """The sea around a free surface, out to the horizon (3D, the Sea look)."""
+        shown = self._shown.get(item_id)
+        if (
+            shown is None
+            or not self.sea
+            or self.plan
+            or self.two_d
+            or shown.kind not in WATER_KINDS
+            or not getattr(shown.display, "sea_around", True)
+            or not self._is_sea(getattr(shown.mesh, "material", None))
+        ):
+            self._remove_around(item_id)
+            return
+        from lagoonviz.render.water import SeaAround
+
+        display = shown.display
+        maker, mesh = self._around.get(item_id) or (SeaAround(), None)
+        beds = [s.display.positions for s in self._shown.values() if s.kind == "bathymetry"]
+        made = maker(
+            display.positions,
+            display.triangles,
+            display.normals,
+            self._water_level(shown),
+            beds[0] if beds else None,
+        )
+        if made is None:
+            self._remove_around(item_id)
+            return
+        positions, triangles, normals = made
+        same = (
+            mesh is not None
+            and mesh.geometry.indices.data.shape == triangles.shape
+            and _update_buffer(mesh.geometry, "positions", positions)
+            and _update_buffer(mesh.geometry, "normals", normals)
+        )
+        if not same:
+            if mesh is not None:
+                self.scene.remove(mesh)
+            geometry = gfx.Geometry(positions=positions, indices=triangles.copy(), normals=normals)
+            mesh = gfx.Mesh(geometry, self._sea_material())
+            mesh.cast_shadow = False
+            mesh.receive_shadow = True
+            self.scene.add(mesh)
+        mesh.visible = shown.mesh.visible
+        self._around[item_id] = (maker, mesh)
+
+    def _remove_around(self, item_id: str) -> None:
+        _, mesh = self._around.pop(item_id, (None, None))
+        if mesh is not None:
+            self.scene.remove(mesh)
+
+    def _prepare_water(self, renderer) -> None:
+        """The Sea look, before a draw: the pictures of what the water mirrors and of
+        what is seen through it, the ripples of the time, and the water's settings."""
+        seas = [(i, s) for i, s in self._seas() if s.mesh.visible]
+        if not seas or not self.sea or self._water is None:
+            return
+        from lagoonviz.render import water
+
+        # the largest surface leads: its level, waves and grid are the water's
+        lead = max((s for _, s in seas), key=lambda s: len(s.display.triangles))
+        level = self._water_level(lead)
+        positions = lead.display.positions
+        z = positions[:: max(len(positions) // 20000, 1), 2]
+        z = z[np.isfinite(z)]
+        tile = water.ripple_tile(water.cell_size(positions, lead.display.triangles))
+        amount = water.RIPPLE_AMOUNTS.get(
+            getattr(lead.display, "ripples", ""), water.RIPPLE_AMOUNTS[water.DEFAULT_RIPPLES]
+        )
+        self._water.set_ripples(water.ripple_time(*self._water_time, tile), tile)
+        low, high = np.min([s.low for _, s in seas], 0), np.max([s.high for _, s in seas], 0)
+        extent = max(float(np.ptp([low[:2], high[:2]], axis=0).max()), 1e-6)
+
+        others = [
+            s
+            for s in self._shown.values()
+            if s.mesh.visible and s.low is not None and not self._is_sea(s.mesh.material)
+        ]
+        beds = [s.low[2] for s in others if s.kind == "bathymetry"]
+        depth = max(level - float(min(beds)), 1e-3 * extent) if beds else 0.1 * extent
+        clear = min(water.CLEAR_SHARE * depth, water.CLEAR_MOST)
+        over = level + 0.02 * max(float(np.ptp(z)) if len(z) else 0.0, 1e-3 * extent)
+        mirrors = any(s.high[2] > over for s in others)
+        hidden = self._hide_for_pictures()
+        try:
+            values = self._water.prepare(
+                renderer, self.camera, self.scene, level, mirrors, bool(others)
+            )
+        finally:
+            for thing in hidden:
+                thing.visible = True
+        deep, light = water.water_colours(self.preset.water_color)
+        sun = np.asarray(gfx.Color(self.preset.sun_color).rgb) ** 2.2
+        values.update(
+            deep=(*deep, 1.0),
+            scatter=(*light, 1.0),
+            absorb=(*(water.ABSORB / clear), 1.0 / clear),
+            sun_direction=(*self.sun_direction, 0.0),
+            sun_color=(*sun, 1.0),
+            level=level,
+            wave_height=max(4.0 * float(np.std(z)) if len(z) else 0.0, 0.04 * tile),
+            ripple_tile=tile,
+            ripple_slope=amount * water.ripple_slope(tile),
+            haze=water.HAZE_EXTENTS * extent,
+            mirror_height=max((s.high[2] - level for s in others), default=0.0),
+        )
+        around = [mesh.material for _, mesh in self._around.values() if mesh is not None]
+        for material in (*(s.mesh.material for _, s in seas), *around):
+            material.pictures(*self._water.pictures)
+            material.set(**values)
+
+    def _hide_for_pictures(self) -> list:
+        """Hide all but the solid things of the scene (the water, the background, lines
+        drawn over the data, labels), for the water's pictures. Returns what to show
+        again."""
+        kept = [self.ambient, self.sun, self.camera, self.content, self.headlamp]
+        kept += self._stand.values()  # the bed's sides
+        hidden = [
+            thing
+            for thing in self.scene.children
+            if thing.visible and not any(thing is k for k in kept)
+        ]
+        hidden += [s.mesh for _, s in self._seas() if s.mesh.visible]
+        for thing in hidden:
+            thing.visible = False
+        return hidden
 
     # ------------------------------------------------------------- the diorama's stand
     @property
@@ -580,8 +774,12 @@ class SceneRenderer:
         """The sides of an item on a stand: the bed a solid block down to a base, the
         water's sides down to the bed (see-through, in its colour)."""
         shown = self._shown.get(item_id)
+        # the Sea look: the bed's sides alone, so land at the domain's edge stands in the
+        # sea as a block, not as a sheet over it
+        bed_only = self.sea and not (self.plan or self.two_d)
+        bed_only = bed_only and shown is not None and shown.kind == "bathymetry"
         if (
-            not self.diorama
+            not (self.diorama or bed_only)
             or shown is None
             or not (shown.kind == "bathymetry" or _is_water(shown.kind, shown.display))
         ):
@@ -647,7 +845,7 @@ class SceneRenderer:
         self._stand[item_id] = mesh
         if shown.kind == "bathymetry":  # the water's sides end on this bed
             for other, item in list(self._shown.items()):
-                if _is_water(item.kind, item.display):
+                if self.diorama and _is_water(item.kind, item.display):
                     self._update_stand(other)
 
     def _stand_material(self, shown: _Shown) -> gfx.Material:
@@ -725,7 +923,7 @@ class SceneRenderer:
         for item_id in list(self._stand):
             self._remove_stand(item_id)
         self._bed_heights = None
-        if self.diorama:
+        if self.diorama or self.sea:
             for item_id in list(self._shown):
                 self._update_stand(item_id)
 
@@ -774,8 +972,13 @@ class SceneRenderer:
             self.scene.add(self.background)
         for shown in self._shown.values():
             material = getattr(shown.mesh, "material", None)
-            if getattr(material, "env_map", None) is not None:
+            if self._is_sea(material):
+                material.surroundings = texture
+            elif getattr(material, "env_map", None) is not None:
                 material.env_map = texture
+        for _, mesh in self._around.values():
+            if mesh is not None:
+                mesh.material.surroundings = texture
 
     def _fit_shadow(self) -> None:
         """Point the sun along ``sun_direction``. With shadows, its shadow map is aimed
@@ -916,6 +1119,9 @@ class SceneRenderer:
             self._shown[item_id].mesh.visible = visible
         if item_id in self._stand:
             self._stand[item_id].visible = visible
+        around = self._around.get(item_id)
+        if around is not None and around[1] is not None:
+            around[1].visible = visible
 
     def set_style(self, style: str) -> None:
         """Switch the look (background and lights) of the viewport."""
@@ -944,7 +1150,7 @@ class SceneRenderer:
             material = shown.mesh.material
             if not isinstance(shown.mesh, gfx.Mesh):
                 continue
-            physical = isinstance(material, gfx.MeshStandardMaterial)
+            physical = isinstance(material, gfx.MeshStandardMaterial) or self._is_sea(material)
             if shown.display is not None and (physical or cinematic):
                 # another family of material (or other surroundings): made again
                 shown.mesh.material = self._material(shown.kind, shown.display)
@@ -954,9 +1160,19 @@ class SceneRenderer:
                     shown.kind,
                     shown.display.material,
                 )
+                shown.mesh.cast_shadow = self._casts(shown.mesh, shown.kind, shown.display)
             elif hasattr(material, "shininess"):
                 self._gloss(material, shown.kind, _is_water(shown.kind, shown.display))
         self._refresh_stand()
+        self._refresh_around()
+
+    def _refresh_around(self) -> None:
+        """The sea around the free surfaces again (the look or the 2D view changed)."""
+        for item_id in list(self._around):
+            self._remove_around(item_id)
+        if self.sea:
+            for item_id in list(self._shown):
+                self._update_around(item_id)
 
     def item_at(self, world_object) -> str | None:
         """The item a picked pygfx object belongs to."""
@@ -1280,6 +1496,7 @@ class SceneRenderer:
         if shown is not None:
             self.content.remove(shown.mesh)
         self._remove_stand(item_id)
+        self._remove_around(item_id)
         self._rims.pop(item_id, None)
         if shown is not None and shown.kind == "bathymetry":
             self._bed_heights = None
@@ -1762,6 +1979,7 @@ class SceneRenderer:
         self._fit_shadow()
         self._place_headlamp()
         self._refresh_stand()  # no stand in 2D
+        self._refresh_around()
 
     def set_two_d(self, on: bool) -> None:
         """Any 2D view (from the top, the front or the side): a drawing straight at
@@ -1771,6 +1989,7 @@ class SceneRenderer:
         self.sun.cast_shadow = self._shadows(STYLES[self.style_name])
         self._shadow_fit = None
         self._fit_shadow()
+        self._refresh_around()
 
     def _shadows(self, look: dict) -> bool:
         """The sun casts shadows: the look has them, in 3D."""
@@ -1824,6 +2043,7 @@ class SceneRenderer:
         self.fit_plan_depth()
         self.face_camera()
         self.apply_effects(renderer)
+        self._prepare_water(renderer)
         renderer.render(self.scene, self.camera)
 
     def _camera_state(self) -> tuple:

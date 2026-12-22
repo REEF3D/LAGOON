@@ -61,8 +61,11 @@ above the view counts its tiles while they come.
 
 - **Studio** (light grey, the default) and **Ocean** (dark blue): plain, even
   lighting for reading values.
+- **Sea**: the open sea of the REEF3D::CORAL films, out to the horizon: rippled water
+  with the sky and the structures mirrored in it. See
+  [The Sea look](cinematic.md#the-sea-look).
 - **Open ocean**, **Wave flume**, **Underwater**, **Diorama** and **Diorama
-  classic**: the cinematic looks, with physically based materials, reflections
+  classic**: the other cinematic looks, with physically based materials, reflections
   and, under water, fog. Open ocean, Wave flume and Diorama show what Blender
   renders: ÆgirFrames' sky picture around the model (lighting it and reflected by
   the water, its sun where the look's sun is) and structures in ÆgirFrames' red

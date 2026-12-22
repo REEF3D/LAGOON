@@ -3,8 +3,10 @@
 """Cinematic looks (phase 5): physically based materials and the surroundings they
 reflect, for showcase images and animations rather than for reading values.
 
-Three scene presets join the engineering looks ("studio", "ocean"):
+Scene presets that join the engineering looks ("studio", "ocean"):
 
+* **sea**: the open sea of the CORAL films: rippled water that mirrors a sky with
+  clouds, the sea out to the horizon (:mod:`lagoonviz.render.water`);
 * **open ocean**: a sky with a low sun, reflected by the water; sand and rock
   with a fine grain;
 * **wave flume**: a lab hall with rows of ceiling lights, neutral and bright;
@@ -42,7 +44,7 @@ class Preset:
 
     name: str
     label: str
-    environment: str  # "sky", "hall" or "deep": what is reflected and seen behind
+    environment: str  # "sky", "clouds", "hall" or "deep": what is reflected and seen behind
     zenith: str  # sky colours from overhead down to the horizon, and below it
     horizon: str
     ground: str
@@ -78,6 +80,11 @@ class Preset:
     #: with theirs (ÆgirFrames' red, half metallic and matte); None: their own colours
     bed: str | None = None
     structure: str | None = None
+    #: the 3D view's water: "smooth" (a physical material that mirrors the surroundings)
+    #: or "sea" (ripples, glitter, the view into the water, mirror images and the sea to
+    #: the horizon: lagoonviz.render.water)
+    water: str = "smooth"
+    sky_size: int = 256  # texels across a face of the surroundings' cube map
     extra: dict = field(default_factory=dict)
 
 
@@ -102,6 +109,25 @@ OPEN_OCEAN = Preset(
     world="model",
     sky_picture="sea_clear_sky.hdr",
     structure=AEGIR_RED,
+)
+SEA = Preset(
+    "sea",
+    "Sea",
+    "clouds",
+    zenith="#3f74b4",
+    horizon="#cbd9e4",
+    ground="#5d7f92",  # the far sea in the haze
+    sun_direction=LOOK_SUNS["sea"],
+    sun_color="#fff0d8",
+    sun=2.9,
+    ambient=0.45,
+    headlamp=0.3,
+    water_color="#2b7a80",
+    water_roughness=0.05,
+    contours="#e8eef5",
+    world="coast",
+    water="sea",
+    sky_size=512,
 )
 WAVE_FLUME = Preset(
     "wave_flume",
@@ -177,7 +203,7 @@ DIORAMA_CLASSIC = replace(
     bed=None,
     structure=None,
 )
-PRESETS = {p.name: p for p in (OPEN_OCEAN, WAVE_FLUME, UNDERWATER, DIORAMA, DIORAMA_CLASSIC)}
+PRESETS = {p.name: p for p in (SEA, OPEN_OCEAN, WAVE_FLUME, UNDERWATER, DIORAMA, DIORAMA_CLASSIC)}
 
 
 # ======================================================================== materials
@@ -299,6 +325,66 @@ def sky_colours(d: np.ndarray, preset: Preset, light: float = 1.0) -> np.ndarray
     return rgb + light * glow * _rgb(preset.sun_color) * (z >= -0.02)
 
 
+def _lattice(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """A random number in [0, 1] for every whole (x, y), always the same."""
+    h = x.astype(np.uint32) * np.uint32(374761393) + y.astype(np.uint32) * np.uint32(668265263)
+    h = (h ^ (h >> np.uint32(13))) * np.uint32(1274126177)
+    return ((h ^ (h >> np.uint32(16))) & np.uint32(0xFFFF)).astype(np.float32) / 65535.0
+
+
+def _cloud_noise(u: np.ndarray, v: np.ndarray, octaves: int) -> np.ndarray:
+    """Smooth noise of ``octaves`` sizes, each half as large and half as strong."""
+    total, weight = np.zeros(u.shape, np.float32), 0.5
+    for _ in range(octaves):
+        i, j = np.floor(u), np.floor(v)
+        f, g = (u - i).astype(np.float32), (v - j).astype(np.float32)
+        f, g = f * f * (3 - 2 * f), g * g * (3 - 2 * g)
+        i, j = i.astype(np.int64), j.astype(np.int64)
+        near = _lattice(i, j) * (1 - f) + _lattice(i + 1, j) * f
+        far = _lattice(i, j + 1) * (1 - f) + _lattice(i + 1, j + 1) * f
+        total += weight * (near * (1 - g) + far * g)
+        u, v, weight = u * 2.03 + 17.1, v * 2.03 + 5.3, 0.5 * weight
+    return total
+
+
+def _step(a: float, b: float, x: np.ndarray) -> np.ndarray:
+    t = np.clip((x - a) / (b - a), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def clouded_colours(d: np.ndarray, preset: Preset, light: float = 1.0) -> np.ndarray:
+    """The sky of the sailing yacht film: deep blue overhead, pale at the horizon, thin
+    clouds in long streaks lit by the sun, a warm glow around it (``light`` times as
+    bright); below the horizon the far sea in the haze."""
+    d = np.asarray(d, np.float64)
+    z = d[..., 2]
+    sun = np.asarray(preset.sun_direction, float)
+    sun = sun / np.linalg.norm(sun)
+    facing = np.clip(d @ sun, 0.0, 1.0)
+    zenith, horizon, ground = _rgb(preset.zenith), _rgb(preset.horizon), _rgb(preset.ground)
+    warm = _rgb(preset.sun_color)
+    up = _step(0.0, 1.0, 1.4 * np.clip(z, 0.0, 1.0)) ** 0.55
+    rgb = horizon + (zenith - horizon) * up[..., None]
+    # clouds on a flat layer, seen ever flatter towards the horizon
+    over = z > 0.015
+    if over.any():
+        k = 0.95 / (z[over] + 0.09)
+        u, v = d[..., 0][over] * k + 3.1, d[..., 1][over] * k - 1.7
+        cover = _step(0.50, 0.76, _cloud_noise(u, 1.5 * v, 5))
+        cover = cover * _step(0.015, 0.14, z[over]) * 0.72
+        # their sunny side: less cloud towards the sun is more light
+        shade = _step(0.42, 0.80, _cloud_noise(u + 0.18 * sun[0], 1.5 * v + 0.27 * sun[1], 4))
+        cloud = np.array([0.985, 0.975, 0.965]) + shade[..., None] * np.array([-0.17, -0.12, -0.06])
+        rgb[over] += (cloud - rgb[over]) * cover[..., None]
+    glow = 0.20 * facing**7 + 0.30 * facing**60
+    disc = _step(0.9994, 0.9998, d @ sun)
+    rgb = (
+        rgb + (light * (glow[..., None] * warm * warm + disc[..., None])) * (z >= -0.02)[..., None]
+    )
+    sea = horizon * 0.90 + (ground - horizon * 0.90) * (np.clip(-z, 0.0, 1.0) ** 0.4)[..., None]
+    return np.where((z >= 0.0)[..., None], rgb, sea)
+
+
 def sky_faces(size: int, preset: Preset) -> np.ndarray:
     """The sky (:func:`sky_colours`) as cube map faces."""
     return _to_uint8(sky_colours(cube_directions(size), preset))
@@ -351,7 +437,12 @@ def deep_faces(size: int, preset: Preset) -> np.ndarray:
 
 
 #: the surroundings: colours (sRGB values, the lights may exceed 1) in directions
-ENVIRONMENTS = {"sky": sky_colours, "hall": hall_colours, "deep": deep_colours}
+ENVIRONMENTS = {
+    "sky": sky_colours,
+    "clouds": clouded_colours,
+    "hall": hall_colours,
+    "deep": deep_colours,
+}
 
 
 def environment_faces(preset: Preset, size: int = 256) -> np.ndarray:
@@ -548,12 +639,14 @@ def with_sun(preset: Preset, direction=None) -> Preset:
 
 
 @lru_cache(maxsize=12)
-def environment_texture(name: str, size: int = 256, sun: tuple | None = None):
+def environment_texture(name: str, size: int | None = None, sun: tuple | None = None):
     """The preset's surroundings as a pygfx cube texture (mipmapped: rough materials
     reflect it blurred), with the sun's glow towards ``sun`` (None: the preset's)."""
     import pygfx as gfx
 
-    faces = environment_faces(with_sun(PRESETS[name], sun), size)
+    preset = PRESETS[name]
+    size = preset.sky_size if size is None else size
+    faces = environment_faces(with_sun(preset, sun), size)
     return gfx.Texture(faces, dim=2, size=(size, size, 6), generate_mipmaps=True)
 
 

@@ -203,6 +203,12 @@ class DisplaySurface:
     #: water: a free surface, or CFD's (an iso-surface of the level set phi at 0, of
     #: VOF at 0.5; an iso-volume of the water), drawn as water by the looks
     water: bool = False
+    #: water: the still water level as drawn (None: not known), and how strong the
+    #: ripples are that the Sea look draws on it ("none", "light", "medium", "strong")
+    level: float | None = None
+    ripples: str = "medium"
+    #: water: the Sea look draws the sea on beyond the domain
+    sea_around: bool = True
 
 
 @dataclass
@@ -1039,6 +1045,14 @@ class DataManager:
             times = np.unique(np.round(np.concatenate([d.times for d in datasets]), 9))
         self._logged = (key, times)
         return times
+
+    def output_interval(self) -> float | None:
+        """The time from one output to the next (the middle one), None with fewer than
+        two: how fast what the looks draw themselves may move (the Sea look's ripples)."""
+        times = np.asarray(self.timeline()[0], float)
+        steps = np.diff(times[np.isfinite(times)])
+        steps = steps[steps > 0]
+        return float(np.median(steps)) if len(steps) else None
 
     def timeline(self) -> tuple[np.ndarray, np.ndarray, str]:
         """(times, frame numbers, unit) of the timeline's frames.
@@ -2565,6 +2579,9 @@ class DataManager:
             shadow=bool(props.get("shadow", True)),
             bands=bands,
             water=is_water(item),
+            level=self.still_water_level(item_id, mesh) if item.kind in WATER_KINDS else None,
+            ripples=str(props.get("ripples", "medium")),
+            sea_around=bool(props.get("sea_around", True)),
         )
 
     def _plan_layer(self, item_id: str) -> float:

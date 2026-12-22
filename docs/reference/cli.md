@@ -49,7 +49,7 @@ lagoon-render SOURCE OUTPUT [options]
 | `--time TIME` | the time (or output) to show |
 | `--size SIZE` | image size, e.g. `1920x1080` (default `1600x900`) |
 | `--view VIEW` | `perspective`, `top`, `front`, `right`, or the 2D views `2d`, `2d-front`, `2d-right` (default: the session's view) |
-| `--style STYLE` | the look: `studio`, `ocean`, `open_ocean`, `wave_flume`, `underwater` |
+| `--style STYLE` | the look: `studio`, `ocean`, `sea`, `open_ocean`, `wave_flume`, `underwater` |
 | `--fps FPS` | films: frames per second (default 25) |
 | `--start START` | films: the first output (default: the first with data) |
 | `--end END` | films: the last output (default: the last) |

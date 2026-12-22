@@ -439,6 +439,20 @@ KINDS: dict[str, KindSpec] = {
             **_vectors(),
             **_lic(),
             **_exaggeration("Scales the surface elevation about the still water level"),
+            "ripples": PropertySpec(
+                "medium",
+                "Ripples",
+                choices=("none", "light", "medium", "strong"),
+                tip="The Sea look (View, Viewport look): small waves below what the grid "
+                "resolves, drawn for their light alone. They are not results; the "
+                "surface keeps its heights",
+            ),
+            "sea_around": PropertySpec(
+                True,
+                "Sea around",
+                tip="The Sea look (View, Viewport look): the sea drawn on beyond the domain, "
+                "out to the horizon; the waves at the domain's edge die out in it",
+            ),
             "hide_dry": PropertySpec(
                 True,
                 "Hide dry land",
@@ -456,6 +470,20 @@ KINDS: dict[str, KindSpec] = {
             **_vectors(),
             **_lic(),
             **_exaggeration("Scales the surface elevation about the still water level"),
+            "ripples": PropertySpec(
+                "medium",
+                "Ripples",
+                choices=("none", "light", "medium", "strong"),
+                tip="The Sea look (View, Viewport look): small waves below what the grid "
+                "resolves, drawn for their light alone. They are not results; the "
+                "surface keeps its heights",
+            ),
+            "sea_around": PropertySpec(
+                True,
+                "Sea around",
+                tip="The Sea look (View, Viewport look): the sea drawn on beyond the domain, "
+                "out to the horizon; the waves at the domain's edge die out in it",
+            ),
             "patches": PropertySpec(
                 True,
                 "AMR patches",

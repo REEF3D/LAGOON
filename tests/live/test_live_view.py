@@ -212,3 +212,30 @@ def test_a_session_brings_its_view_back(live, tmp_path):
     assert live.seen() > 0.05
     live.zoom(3)  # and zooming on from there keeps it
     np.testing.assert_allclose(live.forward, forward, atol=1e-5)
+
+
+# ======================================================================== looks
+def test_the_sea_look_in_the_window(live):
+    """The Sea look (22 Dec 2026): on from the menu, the water picked as before, its
+    ripples moving with the time, 2D and back, and off again without a trace."""
+    live.window.session.set_property("free_surface-1", "variable", "none")
+    live.wait_for_data()
+    before = live.surface_at()
+    live.window.look_actions["sea"].trigger()
+    live.wait_for_data()
+    assert live.view.sea and "free_surface-1" in live.view._around
+    np.testing.assert_allclose(live.surface_at(), before, atol=1e-2 * np.linalg.norm(before))
+    time = live.view._water_time
+    live.key(Qt.Key_Right, Qt.ControlModifier)
+    live.wait_for_data()
+    assert live.view._water_time[0] > time[0]
+    live.canvas.setFocus()
+    live.key(Qt.Key_2)
+    live.wait_for_data()
+    assert not live.view._around  # a drawing: no sea around it
+    live.key(Qt.Key_2)
+    live.wait_for_data()
+    assert "free_surface-1" in live.view._around
+    live.window.look_actions["studio"].trigger()
+    live.wait_for_data()
+    assert not live.view._around and not live.view._seas()

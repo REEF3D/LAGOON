@@ -1,0 +1,259 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Architect: Hans Bihs
+"""The Sea look's water (lagoonviz.render.water): ripples, the sea around the domain, the
+mirror camera (NumPy), and what the 3D view draws (off screen, on a GPU)."""
+
+import numpy as np
+import pytest
+
+from lagoonviz.render.water import (
+    REACH,
+    RIPPLE_TILE_MOST,
+    Ripples,
+    SeaAround,
+    cell_size,
+    flat_sea,
+    mirror_matrices,
+    ripple_slope,
+    ripple_tile,
+    ripple_time,
+)
+
+
+def _surface(nx=41, ny=21, dx=0.5, amplitude=0.2, level=3.0):
+    x, y = np.meshgrid(np.arange(nx) * dx, np.arange(ny) * dx)
+    z = level + amplitude * np.cos(0.8 * x)
+    points = np.stack([x, y, z], -1).reshape(-1, 3).astype(np.float32)
+    i = np.arange(nx * ny).reshape(ny, nx)
+    a, b, c, d = i[:-1, :-1], i[:-1, 1:], i[1:, 1:], i[1:, :-1]
+    triangles = np.concatenate(
+        [np.stack([a, b, c], -1).reshape(-1, 3), np.stack([a, c, d], -1).reshape(-1, 3)]
+    )
+    normals = np.tile(np.array([0, 0, 1], np.float32), (len(points), 1))
+    return points, triangles.astype(np.uint32), normals
+
+
+# ======================================================================== ripples
+def test_ripples_have_unit_slope_and_tile_and_repeat():
+    ripples = Ripples(64)
+    slopes = ripples.slopes(3.0, 5.0)
+    assert slopes.shape == (64, 64, 4)
+    assert np.mean([ripples.slopes(t, 5.0)[..., 2].mean() for t in range(20)]) == pytest.approx(
+        1.0, rel=0.05
+    )
+    assert abs(slopes[..., :2].mean()) < 1e-6  # no slope left over: it tiles
+    assert np.array_equal(slopes, ripples.slopes(3.0, 5.0))  # a time has one picture
+    # slopes of one surface: d(slope x)/dy = d(slope y)/dx
+    k = np.fft.fftfreq(64, 1 / 64)
+    along_y = np.fft.ifft2(1j * k[:, None] * np.fft.fft2(slopes[..., 0])).real
+    along_x = np.fft.ifft2(1j * k[None, :] * np.fft.fft2(slopes[..., 1])).real
+    assert np.allclose(along_y, along_x, atol=1e-3 * np.abs(along_y).max())
+
+
+def test_ripples_travel_as_deep_water_waves():
+    """After the period of a wave of the tile its part of the field is back."""
+    ripples = Ripples(32)
+    row, column = np.unravel_index(np.argmax(np.abs(ripples.heights)), ripples.heights.shape)
+    k = 2 * np.pi * ripples.k[row, column] / 5.0
+    period = 2 * np.pi / np.sqrt(9.81 * k)
+
+    def part(t):
+        return np.fft.fft2(ripples.slopes(t, 5.0)[..., 0])[row, column]
+
+    assert part(period) == pytest.approx(part(0.0), rel=1e-4)
+    assert abs(part(period / 2) - part(0.0)) > 0.5 * abs(part(0.0))
+
+
+def test_ripples_follow_the_grid_and_the_outputs():
+    assert ripple_tile(0.01) == pytest.approx(0.24)  # a flume
+    assert ripple_tile(500.0) == RIPPLE_TILE_MOST  # a storm surge
+    assert ripple_slope(0.24) < 0.5 * ripple_slope(40.0)
+    assert ripple_time(12.0, 0.04, 40.0) == 12.0  # a film's outputs: real time
+    slow = ripple_time(7200.0, 600.0, 40.0) - ripple_time(6600.0, 600.0, 40.0)
+    assert 0 < slow < 1.0  # outputs ten minutes apart: no jumps
+    assert ripple_time(5.0, None, 1.0) == 5.0
+
+
+# ======================================================================== the sea around
+def test_the_sea_around_joins_the_edge_and_ends_flat():
+    points, triangles, normals = _surface()
+    sea = SeaAround()
+    q, faces, n = sea(points, triangles, normals, 3.0)
+    edge = 2 * (41 + 21) - 4
+    on_edge = {tuple(p) for p in np.round(q[:edge].astype(float), 4)}
+    assert on_edge <= {tuple(p) for p in np.round(points.astype(float), 4)}
+    far = np.hypot(*(q[:, :2] - points[:, :2].mean(axis=0)).T) > 60
+    assert np.allclose(q[far, 2], 3.0, atol=1e-3)  # the waves died out
+    assert np.abs(q[:, :2]).max() > 0.9 * REACH * 20.0  # out to the horizon
+    corners = q[faces].astype(float)
+    up = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])[:, 2]
+    assert (up >= -1e-3).all() and np.allclose(np.linalg.norm(n, axis=1), 1, atol=1e-5)
+    # the next frame: other heights, the same rings
+    points2 = points.copy()
+    points2[:, 2] = 3.0
+    q2, faces2, _ = sea(points2, triangles, normals, 3.0)
+    assert faces2 is faces and np.allclose(q2[:, 2], 3.0)
+
+
+def test_a_flat_sea_fills_around_any_outline():
+    """An L-shaped domain: sea in its notch, none over the domain itself."""
+    x, y = np.meshgrid(np.linspace(0, 10, 101), np.linspace(0, 10, 101))
+    keep = (x < 4) | (y < 4)
+    points = np.stack([x[keep], y[keep], 0 * x[keep]], 1)
+    q, faces = flat_sea(points, 0.1, 1.5, 1000.0)
+    assert np.allclose(q[:, 2], 1.5)
+    middle = q[faces].mean(axis=1)[:, :2]
+    inside = ((middle > 0.6) & (middle < 9.4)).all(axis=1)
+    notch = inside & (middle > 4.6).all(axis=1)
+    domain = inside & ((middle < 3.4).any(axis=1))
+    assert notch.sum() > 100 and not domain.any()
+    corners = q[faces].astype(float)
+    area = 0.5 * np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])[:, 2]
+    assert (area > 0).all()
+    assert area.sum() == pytest.approx(2000.0**2 - 64.0, rel=1e-4)  # no gap, no overlap
+
+
+def test_cell_size_is_a_cells_side():
+    points, triangles, _ = _surface(dx=0.25)
+    assert cell_size(points, triangles) == pytest.approx(0.25)
+
+
+# ======================================================================== mirror
+def test_the_mirror_camera_sees_what_the_water_mirrors():
+    """A point of the water and what it mirrors project to one place, and what lies
+    under water is cut off."""
+    level = 2.0
+    eye = np.array([10.0, -20.0, 8.0])
+    forward = np.array([-0.3, 0.9, -0.2])
+    forward /= np.linalg.norm(forward)
+    right = np.cross(forward, (0, 0, 1))
+    right /= np.linalg.norm(right)
+    world = np.eye(4)
+    world[:3, 0], world[:3, 1], world[:3, 2] = right, np.cross(right, forward), -forward
+    world[:3, 3] = eye
+    near, far, f = 0.1, 1e4, 1.8
+    projection = np.zeros((4, 4))
+    projection[0, 0], projection[1, 1] = f, f
+    projection[2, 2], projection[2, 3] = -far / (far - near), -far * near / (far - near)
+    projection[3, 2] = -1.0
+    mirrored, oblique = mirror_matrices(world, projection, level)
+    assert np.linalg.det(mirrored[:3, :3]) == pytest.approx(1.0)  # a camera, not its mirror
+    assert mirrored[2, 3] == pytest.approx(2 * level - eye[2])
+
+    def project(p):
+        clip = oblique @ np.linalg.inv(mirrored) @ np.append(p, 1.0)
+        return clip[:3] / clip[3]
+
+    on_water = np.array([6.0, 5.0, level])
+    ray = on_water - eye
+    bounced = on_water + 0.7 * ray * (1, 1, -1)
+    assert np.allclose(project(on_water)[:2], project(bounced)[:2])
+    assert project(on_water)[2] == pytest.approx(0.0, abs=1e-9)  # the water: the near plane
+    assert 0 < project(bounced)[2] < 1
+    assert project(bounced * (1, 1, 0))[2] < 0  # under water: cut
+
+
+# ======================================================================== drawn
+def _adapter() -> bool:
+    try:
+        import wgpu
+
+        request = getattr(wgpu.gpu, "request_adapter_sync", None) or wgpu.gpu.request_adapter
+        return request(power_preference="high-performance") is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+gpu = pytest.mark.skipif(not _adapter(), reason="no GPU adapter")
+
+
+@pytest.fixture
+def sea_session(reef3d_run):
+    from lagoonviz.core import Session
+
+    session = Session()
+    session.open_case(reef3d_run)
+    session.set_property("free_surface-1", "variable", "none")
+    return session
+
+
+def _view(session, style="sea", size=(240, 135)):
+    from lagoonviz.render.movie import OffscreenView
+
+    return OffscreenView(session, size, style, "perspective")
+
+
+@gpu
+def test_the_sea_look_fills_the_view_and_repeats(sea_session):
+    view = _view(sea_session)
+    image = view.render(1.0)[..., :3].astype(float)
+    assert "free_surface-1" in view.scene._around  # the sea runs on around the domain
+    assert (image[..., 2] > image[..., 0]).mean() > 0.6  # water, bluer than red
+    again = view.render(1.0)[..., :3].astype(float)
+    assert np.abs(again - image).max() <= 2  # a time has one picture (but for rounding)
+    assert not np.array_equal(view.render(2.0)[..., :3], image)
+
+
+@gpu
+def test_ripples_and_the_sea_around_can_be_switched_off(sea_session):
+    rough = _view(sea_session).render(1.0)[..., :3].astype(float)
+    sea_session.set_property("free_surface-1", "ripples", "none")
+    smooth = _view(sea_session).render(1.0)[..., :3].astype(float)
+
+    def detail(image):
+        return np.abs(np.diff(image.mean(axis=2), axis=1)).mean()
+
+    assert detail(smooth) < 0.5 * detail(rough)
+    sea_session.set_property("free_surface-1", "sea_around", False)
+    view = _view(sea_session)
+    view.render(1.0)
+    assert not view.scene._around
+
+
+@gpu
+def test_the_sea_look_leaves_the_other_looks_as_they_were(sea_session):
+    """From studio to sea and back: the same picture, nothing of the sea left."""
+    view = _view(sea_session, "studio")
+    before = view.render(1.0)
+    view.scene.set_style("sea")
+    sea = view.render(1.0)
+    view.scene.set_style("studio")
+    after = view.render(1.0)
+    assert not np.array_equal(before, sea)
+    assert np.array_equal(before, after)
+    assert not view.scene._around and not view.scene._seas()
+
+
+@gpu
+def test_a_body_is_mirrored_in_the_water(sea_session):
+    """The pictures the water takes: the mirror's only when something stands over it."""
+    from lagoonviz.core.data.manager import DisplaySurface
+
+    view = _view(sea_session)
+    view.render(1.0)
+    assert view.scene._water.mirror is None  # only the bed, under water
+    low, high = view.scene.bounds()
+    x, y = (low[:2] + high[:2]) / 2
+    top = high[2] + 0.3 * (high[0] - low[0])
+    points = np.array([(x - 1, y, low[2]), (x + 1, y, low[2]), (x + 1, y, top), (x - 1, y, top)])
+    view.scene.update(
+        "body",
+        DisplaySurface(
+            item_id="wall",
+            positions=points.astype(np.float32),
+            triangles=np.array([(0, 1, 2), (0, 2, 3)], np.uint32),
+            normals=np.tile(np.array([0, -1, 0], np.float32), (4, 1)),
+            values=None,
+            vmin=0.0,
+            vmax=1.0,
+            colormap="reef3d",
+            opacity=1.0,
+            visible=True,
+            variable="none",
+            frame=0,
+            color="#ff0000",
+        ),
+    )
+    view.canvas.request_draw(lambda: view.scene.render(view.renderer))
+    view.canvas.draw()
+    assert view.scene._water.mirror is not None

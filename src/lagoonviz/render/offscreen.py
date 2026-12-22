@@ -151,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
         "--style",
         choices=["studio", "ocean", *PRESETS],
         default="studio",
-        help="look: studio, ocean, or a cinematic one (open_ocean, wave_flume, underwater)",
+        help="look: studio, ocean, or a cinematic one (sea, open_ocean, wave_flume, ...)",
     )
     cycles = parser.add_argument_group("path tracing (Blender Cycles, a cinematic look)")
     cycles.add_argument(

@@ -86,6 +86,7 @@ View
     [x] Studio (light)
     [ ] Ocean (dark blue)
     ----
+    [ ] Sea (cinematic)
     [ ] Open ocean (cinematic)
     [ ] Wave flume (cinematic)
     [ ] Underwater (cinematic)

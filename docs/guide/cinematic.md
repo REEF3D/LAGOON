@@ -4,7 +4,15 @@ For showcase pictures rather than for reading values.
 
 ## Cinematic looks
 
-*View → Viewport look* has five cinematic looks besides Studio and Ocean:
+*View → Viewport look* has six cinematic looks besides Studio and Ocean:
+
+=== "Sea"
+
+    The open sea under a sky with clouds, in the 3D view itself: rippled water
+    with the sky and the structures mirrored in it, out to the horizon. See
+    [The Sea look](#the-sea-look).
+
+    ![Sea](../images/look-sea.png)
 
 === "Open ocean"
 
@@ -45,6 +53,32 @@ steel in offshore yellow, glossy), ice and wood (the
 *Material* of bodies, structures and other objects). The surroundings are made by
 LAGOON; nothing is downloaded. Water coloured by a variable keeps its colours;
 coloured by nothing, it takes the look's water colour.
+
+## The Sea look
+
+*View → Viewport look → Sea* draws the water as the REEF3D::CORAL films show it, on
+the graphics card and without Blender, in the 3D view, saved images and films. Set the
+free surface's *Colour by* to *Solid colour* for natural water; coloured by a variable,
+the surface keeps its colours under a thin gloss.
+
+- **Light on the water:** the sky mirrored in it, more the flatter the view, with the
+  sun's glitter (*View → Sun...* moves the sun and its glitter). Crests let light
+  through in green-blue.
+- **Mirror images** of bodies, structures and land over the water.
+- **Under water:** the bed and hulls are seen through the water and fade with the
+  length of the way through it.
+- **Sea around:** the sea goes on from the domain to the horizon, the waves at the
+  domain's edge dying out in it. Switch it off with the free surface's *Sea around*.
+
+What is REEF3D's and what is drawn: the surface's shape and its waves inside the domain
+are the results. The *Ripples* (none, light, medium, strong) are small waves below what
+the grid resolves; they only tilt the light and leave the heights as they are. The sea
+around the domain is drawn too. Both follow the time of the data, so a film comes out
+the same every time. With outputs far apart the ripples run slower than they would in
+nature, so they do not jump from frame to frame.
+
+White water (foam, spray) and wakes are not part of this look yet; path tracing has them.
+Path traced, the Sea look is a coast under the same sky.
 
 ## Path tracing with Blender
 
