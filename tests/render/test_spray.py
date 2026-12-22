@@ -12,7 +12,7 @@ from test_water import _view, gpu
 
 from lagoonviz.render import spray
 from lagoonviz.render.foam_layer import Canvas, FoamLayer, _Body
-from lagoonviz.render.spray import DROPS, MIST, Sources, fly, longest, throw
+from lagoonviz.render.spray import DROPS, MIST, SHEET, Sources, Spray, fly, longest, throw
 
 
 def _sources(up=5.0, n=20):
@@ -32,9 +32,29 @@ def test_drops_go_up_and_come_down_again():
 
 def test_mist_hangs_on_longer_than_drops():
     thrown = [throw(_sources(), 0.0, 0.1, 1)]
-    early, late = fly(thrown, 0.15), fly(thrown, 0.75)
-    assert (early.kind == MIST).mean() < 0.6 < (late.kind == MIST).mean()
-    assert (late.kind == DROPS).sum() < 0.3 * (early.kind == DROPS).sum()
+    early, late = fly(thrown, 0.15), fly(thrown, 0.95)
+    left = {k: (late.kind == k).sum() / (early.kind == k).sum() for k in (SHEET, DROPS, MIST)}
+    assert left[SHEET] < 0.02 and left[DROPS] < 0.3 < left[MIST]
+
+
+def test_water_thrown_side_by_side_flies_together():
+    """Fingers, not a cloud: near ones fly about as high, far ones each on their own."""
+    thrown = throw(_sources(n=400), 0.0, 0.02, 1)
+    sheet = thrown[thrown.kind == SHEET]
+    x, up = sheet.start[:, 0], sheet.velocity[:, 2]
+    tops = np.array([up[abs(x - at) < 0.1].max() for at in np.arange(0.2, 9.8, 0.1)])
+    assert np.abs(np.diff(tops)).mean() < 0.5 * np.abs(tops[30:] - tops[:-30]).mean()
+
+
+def test_nothing_jumps_at_an_output():
+    """What the output before throws gets less while what the next one throws gets more."""
+    left, right = _sources(), _sources()
+    right.at = right.at + [100, 0, 0]
+    thrown = throw(right, 0.0, 0.1, 1, before=left)
+    ahead = thrown.start[:, 0] > 50
+    early = thrown.birth < 0.05
+    assert ahead[early].mean() < 0.35 and ahead[~early].mean() > 0.65
+    assert 0.8 < len(thrown) / len(throw(left, 0.0, 0.1, 1)) < 1.25
 
 
 def test_the_same_seed_throws_the_same():
@@ -43,19 +63,52 @@ def test_the_same_seed_throws_the_same():
     assert a.at.shape != c.at.shape or not np.array_equal(a.at, c.at)
 
 
+def test_a_long_time_between_outputs_is_thrown_in_parts():
+    """As dense as a short one, and only what flies at the time is made."""
+    layer = _layer()
+    layer.outputs, layer._thrown, layer.life = np.array([0.0, 1000.0]), OrderedDict(), 8.0
+    layer._sources = lambda now: _sources()
+    made = layer.spray(500.0)
+    assert len(layer._thrown) <= 2
+    short = fly([throw(_sources(), 498.0, 500.0, 1)], 500.0)
+    assert 0.7 < len(made) / len(short) < 1.4
+
+
 def test_a_flume_and_the_sea_throw_as_many():
     """A hundredth of the size, a tenth of the speed and time: the same picture."""
     big = _sources()
     small = Sources(big.at / 100, big.up / 10, big.along, big.long / 100, big.moves)
-    a, b = fly([throw(big, 0.0, 0.2, 1)], 0.3), fly([throw(small, 0.0, 0.02, 1)], 0.03)
+    a = fly([throw(big, 0.0, 0.2, 1, cell=1.0)], 0.3)
+    b = fly([throw(small, 0.0, 0.02, 1, cell=0.01)], 0.03)
     assert len(a) == len(b)
     assert np.allclose(a.at, 100 * b.at) and np.allclose(a.size, 100 * b.size)
 
 
 def test_there_is_a_limit():
     made = fly([throw(_sources(n=4000), 0.0, 0.5, 1)], 0.5)
-    assert 0 < len(made) <= 2 * spray.MOST
+    for kind, most in spray.MOST.items():
+        assert 0 < (made.kind == kind).sum() <= most
     assert len(fly([throw(Sources.none(), 0.0, 1.0, 1)], 0.5)) == 0
+
+
+def _pieces(at, size=1.0):
+    n = len(at)
+    one = np.ones(n)
+    return Spray(at, np.zeros((n, 3)), size * one, one, 0 * one, 0 * one, SHEET * one, 0 * one)
+
+
+def test_a_sheet_is_one_only_where_there_is_much_water():
+    crowd = np.random.default_rng(0).uniform(-0.5, 0.5, (60, 3))
+    made = spray._torn_alone(_pieces(np.vstack([crowd, [[50.0, 0.0, 0.0]]])))
+    assert made.opacity[:-1].min() > 0.9 > 0.4 > made.opacity[-1]
+    assert made.torn[:-1].max() < 0.1 < 0.5 < made.torn[-1]
+
+
+def test_light_comes_from_the_suns_side():
+    plume = _pieces(np.random.default_rng(0).uniform(-4, 4, (4000, 3)) * [1, 0.4, 1])
+    sun, _ = spray.shade(plume, (1.0, 0.0, 0.0))
+    assert sun[plume.at[:, 0] > 3].mean() > 1.15 * sun[plume.at[:, 0] < -1].mean()
+    assert sun.min() >= 0.55  # white water is never dark
 
 
 # ======================================================================== places
@@ -122,10 +175,13 @@ def test_the_spray_is_drawn_and_goes_with_the_look(reef3d_run):
     n, wide = 60, 0.3 * float(np.ptp(np.stack([low, high])[:, 0]))
     cloud = spray.Spray(
         middle + np.random.default_rng(0).normal(0, 0.1 * wide, (n, 3)) + [0, 0, 0.2 * wide],
+        np.zeros((n, 3)),
         np.full(n, 0.3 * wide),
         np.full(n, 0.8),
         np.zeros(n),
-        np.arange(n) % 2,
+        np.linspace(0, 1, n),
+        np.arange(n) % 3,
+        np.full(n, high[2] - wide),
     )
     foam = FoamPicture((0.0, 0.0), (1.0, 1.0), np.zeros((4, 4), np.float32), cloud)
     view.scene.set_foam(foam)

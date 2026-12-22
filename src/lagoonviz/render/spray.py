@@ -4,35 +4,65 @@
 pile or stones, and at a moving hull's bow.
 
 Where it starts and how fast comes from the results, by the same places as the foam
-(:mod:`lagoonviz.render.foam_layer`): the crest's own speed, or the water's speed into the
-wall. From there every drop flies its own way, under gravity and slowed by the air, a
-closed formula of its age: a time has one picture, and nothing has to be computed from
-output to output. The height follows from the speed (v^2 / 2g), so a flume's spray is as
-small as its waves. How much there is and how it looks is drawn, not computed.
+(:mod:`lagoonviz.render.foam_layer`): the crest's own height and speed, or the water's
+speed into the wall. From there it is drawn, not computed, after what such a jet does:
 
-Two kinds are drawn, as small pictures that face the camera (:class:`SprayView`):
-**drops**, a splash of many, and **mist**, soft and slower to fall.
+- it leaves as a **sheet**: water thrown up side by side and one after the other flies
+  together (:func:`_together`), so the sheet has fingers, not a cloud's round heaps; it
+  thins out and tears on its way;
+- **drops** fly on ahead of it and out of its edges, each on its own path, seen as streaks
+  along it as a camera sees them;
+- **mist** stays behind, soft, and sinks slowly.
+
+Every piece flies a closed formula of its age, under gravity and slowed by the air: a time
+has one picture, and nothing has to be computed from output to output. Heights follow from
+the speed (v^2 / 2g), so a flume's spray is as small as its waves.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, fields
+from functools import lru_cache
 
 import numpy as np
 
 G = 9.81
-DROPS, MIST = 0, 1
-#: at most so many pictures of a kind at a time
-MOST = 9000
+SHEET, DROPS, MIST = 0, 1, 2
+KINDS = (SHEET, DROPS, MIST)
+#: at most so many pieces of a kind at a time
+MOST = {SHEET: 12000, DROPS: 90000, MIST: 3500}
 #: water thrown less high than this share of the grid's cells is not drawn: nobody sees it
 LEAST = 0.04
+#: how long the shutter is open, in times a throw takes to its top: the drops' streaks
+SHUTTER = 0.045
+
+
+class _Pieces:
+    """Arrays of one length that belong together (a dataclass of them)."""
+
+    @classmethod
+    def together(cls, parts: list):
+        parts = [p for p in parts if len(p)]
+        if not parts:
+            return cls.none()
+        return cls(*(np.concatenate([getattr(p, f.name) for p in parts]) for f in fields(cls)))
+
+    @classmethod
+    def none(cls):
+        return cls(*(np.zeros((0, *f.metadata.get("shape", ()))) for f in fields(cls)))
+
+    def __len__(self) -> int:
+        return len(getattr(self, fields(self)[0].name))
+
+    def __getitem__(self, chosen):
+        return type(self)(*(getattr(self, f.name)[chosen] for f in fields(self)))
 
 
 @dataclass
-class Sources:
-    """Places that throw water between two outputs: where (n, 3), how fast up [m/s], the
-    level velocity (n, 2) it starts with, the length of edge each stands for [m], and how
-    the places themselves move (n, 2)."""
+class Sources(_Pieces):
+    """Places that throw water at an output: where (n, 3), how fast up [m/s], the level
+    velocity (n, 2) it starts with, the length of edge each stands for [m], and how the
+    places themselves move (n, 2)."""
 
     at: np.ndarray
     up: np.ndarray
@@ -40,52 +70,54 @@ class Sources:
     long: np.ndarray
     moves: np.ndarray
 
-    @staticmethod
-    def none() -> Sources:
-        return Sources(*(np.zeros(s) for s in ((0, 3), 0, (0, 2), 0, (0, 2))))
-
-    @staticmethod
-    def together(parts: list[Sources]) -> Sources:
-        if not parts:
-            return Sources.none()
-        names = ("at", "up", "along", "long", "moves")
-        return Sources(*(np.concatenate([getattr(p, n) for p in parts]) for n in names))
-
-    def __len__(self) -> int:
-        return len(self.up)
+    @classmethod
+    def none(cls):
+        return cls(*(np.zeros(s) for s in ((0, 3), 0, (0, 2), 0, (0, 2))))
 
 
 @dataclass
-class Thrown:
-    """Drops thrown between two outputs: each with its birth [s], start, first velocity,
-    size [m], turn, and kind."""
+class Thrown(_Pieces):
+    """Pieces thrown between two outputs: each with its birth [s], start, first velocity,
+    size [m], a number of its own (0..1), its kind, the time [s] to its own top and that of
+    the strongest throw at its place."""
 
     birth: np.ndarray
     start: np.ndarray
     velocity: np.ndarray
     size: np.ndarray
-    turn: np.ndarray
+    seed: np.ndarray
     kind: np.ndarray
-    rise: np.ndarray = field(default=None)  # its own time scale: up / g
+    rise: np.ndarray
+    scale: np.ndarray
+
+    @classmethod
+    def none(cls):
+        return cls(*(np.zeros(s) for s in (0, (0, 3), (0, 3), 0, 0, 0, 0, 0)))
 
 
 @dataclass
-class Spray:
-    """The spray at a time: per picture its middle, size, opacity, turn and kind."""
+class Spray(_Pieces):
+    """The spray at a time: per piece its middle, its streak (the way it flies while the
+    shutter is open, n x 3), size, opacity, how torn it is (0..1), its number, kind, and
+    the height of the water it came from."""
 
     at: np.ndarray
+    streak: np.ndarray
     size: np.ndarray
     opacity: np.ndarray
-    turn: np.ndarray
+    torn: np.ndarray
+    seed: np.ndarray
     kind: np.ndarray
+    base: np.ndarray
 
-    def __len__(self) -> int:
-        return len(self.size)
+    @classmethod
+    def none(cls):
+        return cls(*(np.zeros(s) for s in ((0, 3), (0, 3), 0, 0, 0, 0, 0, 0)))
 
 
 def longest(up: float) -> float:
-    """How long [s] water thrown up this fast is seen (mist longer than drops)."""
-    return 3.6 * max(float(up), 0.0) / G
+    """How long [s] water thrown up this fast is seen (mist the longest)."""
+    return 2.7 * max(float(up), 0.0) / G
 
 
 def slowest(cell: float) -> float:
@@ -93,152 +125,447 @@ def slowest(cell: float) -> float:
     return float(np.sqrt(2 * G * LEAST * max(cell, 0.0)))
 
 
-def throw(sources: Sources, t0: float, t1: float, seed: int, amount: float = 1.0) -> Thrown:
-    """What the sources throw from t0 to t1. The same ``seed`` throws the same."""
+# ======================================================================== the throw
+@lru_cache(maxsize=1)
+def _waves() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The waves that make up :func:`_together`, for cells of 1 m: per octave and field
+    their wave numbers, frequencies and phases."""
+    rng = np.random.default_rng(21)
+    length = np.repeat(0.5 * 2.0 ** np.arange(6), 4)
+    angle = rng.uniform(0, 2 * np.pi, (3, len(length)))
+    k = 2 * np.pi / length * rng.uniform(0.8, 1.25, (3, len(length)))
+    slow = 0.9 * np.sqrt(G * k) * rng.choice([-1.0, 1.0], k.shape)
+    phase = rng.uniform(0, 2 * np.pi, k.shape)
+    return np.stack([k * np.cos(angle), k * np.sin(angle)]), slow, phase
+
+
+def _together(xy: np.ndarray, time: np.ndarray, cell: float) -> np.ndarray:
+    """(3, n) smooth fields in place and time, of all sizes from half a grid cell to some
+    cells, about -1..1: what is thrown side by side and one after the other flies alike."""
+    k, slow, phase = _waves()
+    x, t = xy / cell, np.asarray(time) / np.sqrt(cell)
+    out = np.empty((3, len(x)))
+    for f in range(3):
+        turn = np.outer(x[:, 0], k[0, f]) + np.outer(x[:, 1], k[1, f]) + np.outer(t, slow[f])
+        out[f] = np.sin(turn + phase[f]).sum(axis=1)
+    return out / np.sqrt(0.5 * k.shape[2]) * 0.6
+
+
+#: per kind: pieces to its size (drops: to the throw's height) along the edge and to a
+#: flight, size in throw heights, scatter of its velocity in the throw's
+_MANY = {SHEET: 85.0, DROPS: 16000.0, MIST: 24.0}
+_SIZE = {SHEET: 0.15, DROPS: 0.0042, MIST: 0.60}
+_SCATTER = {SHEET: 0.045, DROPS: 0.075, MIST: 0.07}
+
+
+def throw(
+    now: Sources,
+    t0: float,
+    t1: float,
+    seed: int | list[int],
+    cell: float = 1.0,
+    before: Sources | None = None,
+    span: tuple[float, float] | None = None,
+) -> Thrown:
+    """What is thrown from t0 to t1: by the places ``before`` (as at t0) less and less, by
+    those ``now`` (as at t1) more and more. The same ``seed`` throws the same. ``span``:
+    the times of ``before`` and ``now`` where t0 to t1 is only a part of it."""
+    first, last = span or (t0, t1)
     rng = np.random.default_rng(seed)
-    index = np.flatnonzero(sources.up > 0)
-    up, long = sources.up[index], sources.long[index]
-    # it goes up in jets: each place has its strong moments and its weak ones
-    beat = 0.45 * float(np.median(up)) / G if len(up) else 1.0
-    beats = int(np.clip(np.ceil((t1 - t0) / max(beat, 1e-6)), 1, 64))
-    jets = 0.40 + 0.60 * rng.random((len(up), beats)) ** 1.5
+    if before is None:
+        turns = [(now, last, lambda at: np.ones(len(at)))]
+    else:
+        turns = [(before, first, lambda at: 1 - at), (now, last, lambda at: at)]
     parts = []
-    for kind, many in ((DROPS, 30.0), (MIST, 16.0)):
-        # as many as hide each other as much at any scale: one for its size along the
-        # edge, some to a flight
-        flight = up / G
-        size = (0.32 if kind == DROPS else 0.55) * up * up / (2 * G)
-        due = amount * many * long / np.maximum(size, 1e-9) * (t1 - t0) / np.maximum(flight, 1e-9)
-        n = np.floor(due + rng.random(len(due))).astype(np.int64)
-        total = int(n.sum())
-        if total > 4 * MOST:  # thinner everywhere rather than cut off somewhere
-            n = np.floor(due * (4 * MOST / total) + rng.random(len(due))).astype(np.int64)
-        i = np.repeat(np.arange(len(up)), n)
-        m = len(i)
-        s = index[i]
-        birth = t0 + (t1 - t0) * rng.random(m)
-        # most of it low, a little flies as high as it can
-        moment = np.minimum(((birth - t0) / max(t1 - t0, 1e-9) * beats).astype(int), beats - 1)
-        share = (0.45 + 0.55 * rng.random(m)) * jets[i, moment]
-        if kind == MIST:
-            share *= 0.9
-        aside = rng.normal(0.0, 0.16, (m, 2)) * up[i, None]
-        velocity = np.column_stack([sources.along[s] + aside, up[i] * share])
-        start = sources.at[s].copy()
-        start[:, :2] += rng.normal(0.0, 0.35, (m, 2)) * long[i, None]
-        # (where the place was at the birth: it is given for the middle of the time)
-        start[:, :2] += sources.moves[s] * (birth - 0.5 * (t0 + t1))[:, None]
-        parts.append(
-            Thrown(
-                birth,
-                start,
-                velocity,
-                size[i] * rng.uniform(0.6, 1.3, m) * (0.4 + 0.6 * share),
-                rng.uniform(0, 2 * np.pi, m),
-                np.full(m, kind),
-                flight[i] * share,
-            )
-        )
-    names = ("birth", "start", "velocity", "size", "turn", "kind", "rise")
-    return Thrown(*(np.concatenate([getattr(p, n) for p in parts]) for n in names))
+    for places, its_time, part in turns:
+        places = places[places.up > 0]
+        if not len(places) or not t1 > t0:
+            continue
+        flight = places.up / G
+        height = places.up**2 / (2 * G)
+        for kind in KINDS:
+            unit = height if kind == DROPS else _SIZE[kind] * height
+            due = _MANY[kind] * places.long / unit * (t1 - t0) / flight
+            # too many: first those of the low throws go, which are hardly seen
+            most = 1.5 * MOST[kind] * (t1 - t0) / max(float(np.quantile(flight, 0.9)), t1 - t0)
+            if due.sum() > most:
+                due = due * np.minimum(height / np.quantile(height, 0.95), 1.0) ** 2
+                due = due * min(most / max(due.sum(), 1e-9), 1.0)
+            i = np.repeat(np.arange(len(due)), np.floor(due + rng.random(len(due))).astype(int))
+            birth = t0 + (t1 - t0) * rng.random(len(i))
+            kept = rng.random(len(i)) < part((birth - first) / (last - first))
+            parts.append(_pieces(rng, places[i[kept]], kind, birth[kept], its_time, cell))
+    return Thrown.together(parts)
+
+
+def _pieces(rng, places: Sources, kind: int, birth, its_time: float, cell: float) -> Thrown:
+    """Pieces of a kind thrown one from each of the places (some times the same place)."""
+    n = len(places)
+    if not n:
+        return Thrown.none()
+    up, height = places.up, places.up**2 / (2 * G)
+    start = places.at.copy()
+    start[:, :2] += rng.uniform(-0.6, 0.6, (n, 2)) * places.long[:, None]
+    start[:, :2] += places.moves * (birth - its_time)[:, None]
+    strong, *aside = _together(start[:, :2] - places.moves * birth[:, None], birth, cell)
+    jet = np.clip(0.58 + 0.30 * strong, 0.12, 1.0)
+    own = rng.random(n)
+    if kind == SHEET:  # a column from its foot to its top
+        share = jet * (0.25 + 0.75 * own**0.6)
+    elif kind == DROPS:  # with it, and some ahead of it
+        share = jet * (0.45 + 0.60 * own) + 0.10 * rng.exponential(0.9, n) * jet
+    else:
+        share = jet * (0.30 + 0.45 * own)
+    share = np.minimum(share, 1.0)
+    velocity = np.empty((n, 3))
+    velocity[:, :2] = (
+        places.along
+        + 0.13 * (up * share)[:, None] * np.stack(aside, axis=1)
+        + rng.normal(0, _SCATTER[kind], (n, 2)) * up[:, None]
+    )
+    velocity[:, 2] = up * share * (1 + rng.normal(0, 0.04, n).clip(-0.1, 0.0))
+    size = _SIZE[kind] * height
+    if kind == DROPS:  # many fine ones, few large
+        size = size * np.minimum(np.exp(rng.normal(-0.35, 0.5, n)), 2.6)
+    else:
+        size = size * rng.uniform(0.6, 1.35, n) * (0.45 + 0.55 * share)
+    rise = velocity[:, 2] / G
+    return Thrown(
+        birth, start, velocity, size, rng.random(n), np.full(n, float(kind)), rise, up / G
+    )
 
 
 def fly(thrown: list[Thrown], time: float) -> Spray:
     """Where all that is still in the air is at a time."""
-    out = []
-    for t in thrown:
-        age = time - t.birth
-        # drops fall back in about two rises, mist hangs on
-        life = np.where(t.kind == DROPS, 2.3, 3.6) * t.rise
+    parts = []
+    for kind in KINDS:
+        flying = Thrown.together([t[t.kind == kind] for t in thrown if len(t)])
+        age = time - flying.birth
+        rise = np.maximum(flying.rise, 1e-6)
+        life = 2.6 * flying.scale if kind == MIST else {SHEET: 1.3, DROPS: 2.4}[kind] * rise
         on = (age >= 0) & (age < life)
-        if not on.any():
+        f, age, rise, part = flying[on], age[on], rise[on], (age / np.maximum(life, 1e-9))[on]
+        if not len(f):
             continue
-        age, kind = age[on], t.kind[on]
-        rise, part = np.maximum(t.rise[on], 1e-6), age / life[on]
-        drag = np.where(kind == DROPS, 0.35, 1.7) / rise
-        ends = np.zeros((len(age), 3))
-        # as fast as it falls in the end: mist, fine as it is, sinks slowly
-        ends[:, 2] = np.where(kind == DROPS, -G / drag, -0.22 * G * rise)
-        slowed = ((1 - np.exp(-drag * age)) / drag)[:, None]
-        at = t.start[on] + ends * age[:, None] + (t.velocity[on] - ends) * slowed
-        size = t.size[on] * np.where(kind == DROPS, 0.55 + 0.9 * part, 0.5 + 1.5 * part)
-        opacity = np.where(
-            kind == DROPS,
-            0.95 * np.clip(6 * part, 0, 1) * (1 - part) ** 0.8,
-            0.50 * np.clip(5 * part, 0, 1) * (1 - part) ** 1.4,
-        )
-        over = at[:, 2] > t.start[on][:, 2] - 0.4 * size  # not under the water again
-        out.append(Spray(at[over], size[over], opacity[over], t.turn[on][over], kind[over]))
-    if not out:
-        return Spray(np.zeros((0, 3)), *(np.zeros(0) for _ in range(4)))
-    names = ("at", "size", "opacity", "turn", "kind")
-    made = Spray(*(np.concatenate([getattr(s, n) for s in out]) for n in names))
-    chosen = []
-    for kind in (DROPS, MIST):
-        of = np.flatnonzero(made.kind == kind)
-        if len(of) > MOST:  # every so-manieth, the same ones as long as they fly
-            of = of[np.argsort(made.turn[of], kind="stable")[:MOST]]
-        chosen.append(of)
-    keep = np.concatenate(chosen)
-    return Spray(*(getattr(made, n)[keep] for n in names))
+        # the air slows fine drops more than large ones, and mist most
+        if kind == DROPS:
+            drag = np.clip(0.30 * _SIZE[DROPS] * (G * f.scale**2 / 2) / f.size, 0.08, 1.4) / f.scale
+        else:
+            drag = {SHEET: 0.25, MIST: 1.7}[kind] / rise
+        ends = np.zeros((len(f), 3))
+        ends[:, 2] = -0.13 * G * rise if kind == MIST else -G / drag
+        slowed = np.exp(-drag * age)[:, None]
+        at = f.start + ends * age[:, None] + (f.velocity - ends) * (1 - slowed) / drag[:, None]
+        velocity = ends + (f.velocity - ends) * slowed
+        streak = velocity * (SHUTTER * f.scale)[:, None]
+        fade_in = np.clip(part / 0.05, 0, 1)
+        if kind == SHEET:
+            size, opacity = f.size * (0.6 + 1.5 * part), 0.95 * fade_in * (1 - part**1.5)
+            streak = streak * 1.6
+        elif kind == DROPS:
+            size, opacity = f.size, 0.9 * fade_in * (1 - part) ** 0.6
+        else:
+            size, opacity = f.size * (0.5 + 1.6 * part), 0.26 * np.sin(np.pi * part**0.6)
+        over = at[:, 2] > f.start[:, 2] - 0.3 * size  # not under the water again
+        made = Spray(at, streak, size, opacity, part, f.seed, f.kind, f.start[:, 2])[over]
+        if len(made) > MOST[kind]:  # always the same ones as long as they fly
+            made = made[np.argsort(made.seed, kind="stable")[: MOST[kind]]]
+        parts.append(_torn_alone(made) if kind == SHEET and len(made) else made)
+    return Spray.together(parts)
+
+
+# ======================================================================== light
+class _Cloud:
+    """How much water is where in the air: the pieces' cover on a grid of cells, fixed in
+    place and read smoothly, so nothing flickers as they fly through it."""
+
+    def __init__(self, spray: Spray, cell: float) -> None:
+        self.cell = cell
+        self.low = np.floor(spray.at.min(axis=0) / cell).astype(np.int64) - 8
+        high = np.ceil(spray.at.max(axis=0) / cell).astype(np.int64) + 8
+        self.span = high - self.low + 1
+        keys, weights = self._corners(spray.at)
+        self.keys, at = np.unique(keys, return_inverse=True)
+        cover = 0.55 * spray.opacity * (1 - 0.7 * spray.torn) * spray.size**2 / cell**2
+        self.thick = np.bincount(at.ravel(), (weights * cover).ravel())
+
+    def _corners(self, points):
+        """(8, n) the cells around points, and how much each counts."""
+        x = points / self.cell - 0.5
+        whole = np.floor(x).astype(np.int64)
+        part = x - whole
+        keys, weights = [], []
+        for corner in range(8):
+            up = np.array([corner >> a & 1 for a in range(3)])
+            i = np.clip(whole + up - self.low, 0, self.span - 1)
+            keys.append((i[:, 2] * self.span[1] + i[:, 1]) * self.span[0] + i[:, 0])
+            weights.append(np.where(up, part, 1 - part).prod(axis=1))
+        return np.stack(keys), np.stack(weights)
+
+    def at(self, points) -> np.ndarray:
+        keys, weights = self._corners(points)
+        j = np.minimum(np.searchsorted(self.keys, keys), len(self.keys) - 1)
+        return (np.where(self.keys[j] == keys, self.thick[j], 0.0) * weights).sum(axis=0)
+
+    def through(self, points, direction, steps: int) -> np.ndarray:
+        """The share of light from a direction that comes through to points (white water
+        passes it on: it is never dark inside)."""
+        way = np.asarray(direction, float) * self.cell
+        depth = sum(self.at(points + k * way) for k in range(1, steps + 1))
+        return 0.55 + 0.45 * np.exp(-0.30 * depth)
+
+
+def _cell(spray: Spray, wide: float) -> float:
+    """A grid's cell for these pieces [m]: a power of two, so that it hardly ever changes."""
+    return 2.0 ** np.round(np.log2(max(wide * float(np.quantile(spray.size, 0.7)), 1e-6)))
+
+
+def _torn_alone(sheet: Spray) -> Spray:
+    """A sheet is one only where there is much water side by side: a piece on its own is
+    torn to threads."""
+    crowd = _Cloud(sheet, _cell(sheet, 1.0)).at(sheet.at)
+    crowd = np.clip((crowd - 0.12) / 0.75, 0.0, 1.0)
+    sheet.torn = 1 - (1 - sheet.torn) * (0.25 + 0.75 * crowd)
+    sheet.opacity = sheet.opacity * (0.15 + 0.85 * crowd)
+    return sheet
+
+
+def shade(spray: Spray, sun) -> tuple[np.ndarray, np.ndarray]:
+    """(sun, sky): the share of the sun's and of the sky's light that reaches each piece
+    through the others: a plume is bright on its sunny side and greyer inside."""
+    solid = spray.kind != DROPS
+    if not solid.any():
+        return np.ones(len(spray)), np.ones(len(spray))
+    cloud = _Cloud(spray[solid], _cell(spray[solid], 1.1))
+    return cloud.through(spray.at, sun, 4), cloud.through(spray.at, (0.0, 0.0, 1.0), 3)
 
 
 # ======================================================================== drawing
-def _pictures(n: int = 128) -> tuple[np.ndarray, np.ndarray]:
-    """(drops, mist): the opacity of a splash of drops and of a wisp of mist, (n, n)."""
-    from scipy.ndimage import gaussian_filter
+@lru_cache(maxsize=1)
+def _noise(n: int = 256) -> np.ndarray:
+    """(n, n, 4) uint8, a tile: billows, their slopes in x and y, and threads along x."""
+    rng = np.random.default_rng(9)
+    kx = np.fft.fftfreq(n)[None, :] * n
+    ky = np.fft.fftfreq(n)[:, None] * n
 
-    rng = np.random.default_rng(5)
-    y, x = (np.mgrid[0:n, 0:n] + 0.5) / n * 2 - 1
-    r = np.hypot(x, y)
-    round_off = np.clip((1 - r) / 0.45, 0, 1)
-    round_off = round_off * round_off * (3 - 2 * round_off)
-    noise = sum(
-        gaussian_filter(rng.standard_normal((n, n)), s, mode="wrap") * s for s in (3, 7, 14)
+    def field(stretch: float, power: float, low: float):
+        k = np.hypot(kx * stretch, ky)
+        k[0, 0] = 1e9
+        spectrum = np.fft.fft2(rng.standard_normal((n, n))) * k**-power * (k > low)
+        made = np.real(np.fft.ifft2(spectrum))
+        order = np.empty(n * n)
+        order[np.argsort(made, axis=None)] = np.linspace(0, 1, n * n)
+        return order.reshape(n, n)
+
+    billows = field(1.0, 1.75, 2.0)
+    threads = 0.55 * field(5.0, 1.5, 3.0) + 0.45 * field(2.5, 1.2, 8.0)
+    threads = (threads - threads.min()) / np.ptp(threads)
+    dy, dx = (np.roll(billows, -1, a) - np.roll(billows, 1, a) for a in (0, 1))
+    slopes = [np.clip(0.5 + 4.0 * d, 0, 1) for d in (dx, dy)]
+    return np.round(255 * np.stack([billows, *slopes, threads], axis=-1)).astype(np.uint8)
+
+
+_SHADER = """
+{$ include 'pygfx.std.wgsl' $}
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> Varyings {
+    let piece = i32(index) / 6;
+    var corners = array<vec2<f32>, 6>(vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0),
+        vec2<f32>(-1.0, 1.0), vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0));
+    let uv = corners[i32(index) % 6];
+    let look = load_s_looks(piece);      // size, opacity, sun, sky
+    let streak = load_s_streaks(piece);  // the way flown while the shutter is open; torn
+    let more = load_s_more(piece);       // its number, the water's height
+    let centre = u_stdinfo.cam_transform * vec4<f32>(load_s_positions(piece), 1.0);
+    let flown = (u_stdinfo.cam_transform * vec4<f32>(streak.xyz, 0.0)).xy;
+    let far = length(flown);
+    let turn = 6.2831853 * more.x;
+    var axis = vec2<f32>(cos(turn), sin(turn));
+    $$ if kind != 2
+    if (far > 1e-9) { axis = flown / far; }
+    $$ endif
+    let depth = select(-centre.z, 1.0, is_orthographic());
+    // a pixel here [m]: nothing is drawn thinner, but fainter
+    let pixel = 2.0 * depth / (u_stdinfo.projection_transform[1][1] * u_stdinfo.physical_size.y);
+    let wide = max(look.x, {{ thinnest }} * pixel);
+    var fade = min(look.x / wide, 1.0);
+    $$ if kind == 2
+    let long = wide;
+    $$ else
+    let long = wide + far;
+    $$ endif
+    let p = uv * 0.5 * vec2<f32>(long, wide);
+    let at = centre.xyz + vec3<f32>(axis * p.x + vec2<f32>(-axis.y, axis.x) * p.y, 0.0);
+    var varyings: Varyings;
+    var place = u_stdinfo.projection_transform * vec4<f32>(at, 1.0);
+    if (look.x <= 0.0 || depth <= 0.0) { place = vec4<f32>(2.0, 2.0, 2.0, 1.0); }
+    varyings.position = vec4<f32>(place);
+    varyings.world_pos = vec3<f32>((u_stdinfo.cam_transform_inv * vec4<f32>(at, 1.0)).xyz);
+    varyings.uv = vec2<f32>(uv);
+    varyings.p = vec2<f32>(p / wide);
+    varyings.half_long = f32(0.5 * long / wide);
+    varyings.axis = vec2<f32>(axis);
+    varyings.look = vec4<f32>(look.x, look.y * fade, look.z, look.w);
+    varyings.torn = f32(streak.w);
+    varyings.more = vec2<f32>(more.x, more.y);
+    return varyings;
+}
+
+@fragment
+fn fs_main(varyings: Varyings) -> FragmentOutput {
+    let look = varyings.look;
+    let view = normalize(varyings.world_pos - u_stdinfo.cam_transform_inv[3].xyz);
+    let sun = u_material.sun_direction.xyz;
+    // seen against the sun the light comes through
+    let ahead = max(dot(view, sun), 0.0);
+    var alpha = 0.0;
+    var round_light = 0.95;
+    $$ if kind == 1
+    // a drop: a streak with round ends
+    let from_line = length(varyings.p - vec2<f32>(clamp(varyings.p.x,
+        -varyings.half_long + 0.5, varyings.half_long - 0.5), 0.0));
+    alpha = 1.0 - smoothstep(0.18, 0.5, from_line);
+    $$ else
+    let r = length(varyings.uv);
+    if (r >= 1.0) { discard; }
+    let own = vec2<f32>(varyings.more.x * 61.7, varyings.more.x * 17.3);
+    let billow = textureSample(t_noise, s_noise, varyings.p * {{ grain }} + own);
+    let soft = 1.0 - r * r;
+    $$ if kind == 0
+    // the sheet: threads along its flight, torn open more and more
+    let threads = textureSample(t_noise, s_noise,
+        varyings.p * vec2<f32>(0.10, 0.42) + own.yx).a;
+    let water = (0.75 * threads + 0.60 * billow.r) * (0.15 + 0.85 * soft) + 0.10 * soft;
+    let gone = mix(0.18, 0.80, varyings.torn);
+    alpha = smoothstep(gone, gone + 0.30, water);
+    $$ else
+    alpha = smoothstep(0.10, 0.95, billow.r * soft + 0.25 * soft) * soft;
+    $$ endif
+    // round, with the billows' own hills on it: light from the sun's side
+    let bump = (billow.yz - 0.5) * 1.6;
+    let flat_n = varyings.axis * varyings.uv.x + vec2<f32>(-varyings.axis.y, varyings.axis.x)
+        * varyings.uv.y;
+    let n = normalize(vec3<f32>(0.75 * flat_n - bump, sqrt(max(1.0 - 0.5 * r * r, 0.05))));
+    let sun_seen = (u_stdinfo.cam_transform * vec4<f32>(sun, 0.0)).xyz;
+    round_light = 0.66 + 0.42 * clamp(0.35 + 0.75 * dot(n, sun_seen), 0.0, 1.0);
+    // no hard cut where it meets the water it came from
+    alpha *= smoothstep(-0.25, 0.30, (varyings.world_pos.z - varyings.more.y) / look.x);
+    $$ endif
+    alpha = clamp(alpha * look.y * u_material.amount, 0.0, 1.0);
+    if (alpha <= 0.004) { discard; }
+    let lit = u_material.sun.rgb * look.z * (round_light + 0.9 * pow(ahead, 5.0));
+    let color = lit + u_material.sky.rgb * (0.35 + 0.65 * look.w);
+    var out: FragmentOutput;
+    out.color = vec4<f32>(min(color, vec3<f32>(1.0)), alpha);
+    return out;
+}
+"""
+
+
+@lru_cache(maxsize=1)
+def _material():
+    """The spray's material (made when first used: pygfx is only imported then)."""
+    import pygfx as gfx
+    import wgpu
+    from pygfx.renderers.wgpu import (
+        BaseShader,
+        Binding,
+        GfxSampler,
+        GfxTextureView,
+        register_wgpu_render_function,
     )
-    noise = (noise - noise.min()) / np.ptp(noise)
-    mist = np.clip(1.7 * (noise - 0.25), 0, 1) * round_off
-    # drops: many small, few large, in the wisps of another veil (evenly around the middle
-    # they looked like a dandelion)
-    veil = np.clip(1.6 * (np.rot90(noise) - 0.24), 0, 1) * round_off
-    drops = np.zeros((n, n), np.float32)
-    for at in rng.choice(n * n, 520, p=(veil / veil.sum()).ravel()):
-        cx, cy = x.flat[at] + rng.normal(0, 0.03), y.flat[at] + rng.normal(0, 0.03)
-        radius = 0.009 + 0.026 * rng.random() ** 5
-        spot = np.clip((radius - np.hypot(x - cx, y - cy)) * n / 2 + 0.7, 0, 1)
-        drops = np.maximum(drops, spot * rng.uniform(0.5, 1.0))
-    drops = np.maximum(drops, 0.34 * veil)
-    return drops.astype(np.float32), mist.astype(np.float32)
+
+    class SprayMaterial(gfx.Material):
+        """One kind of piece (:data:`KINDS`)."""
+
+        uniform_type = dict(
+            gfx.Material.uniform_type,
+            sun_direction="4xf4",
+            sun="4xf4",
+            sky="4xf4",
+            amount="f4",
+        )
+
+        def __init__(self, kind: int, noise, **kwargs):
+            super().__init__(**kwargs)
+            self.kind, self.noise = kind, noise
+            self.set(sun_direction=(0, 0, 1, 0), sun=(1, 1, 1, 1), sky=(1, 1, 1, 1), amount=1.0)
+
+        def set(self, **values) -> None:
+            for name, value in values.items():
+                self.uniform_buffer.data[name] = value
+            self.uniform_buffer.update_full()
+
+    @register_wgpu_render_function(gfx.Points, SprayMaterial)
+    class SprayShader(BaseShader):
+        type = "render"
+
+        def __init__(self, wobject):
+            super().__init__(wobject)
+            self["kind"] = wobject.material.kind
+            self["thinnest"] = {SHEET: 2.0, DROPS: 1.3, MIST: 2.0}[wobject.material.kind]
+            self["grain"] = {SHEET: 0.35, DROPS: 1.0, MIST: 0.30}[wobject.material.kind]
+
+        def get_bindings(self, wobject, shared, scene):
+            g, material = wobject.geometry, wobject.material
+            uniform, storage = "buffer/uniform", "buffer/read_only_storage"
+            bindings = [
+                Binding("u_stdinfo", uniform, shared.uniform_buffer),
+                Binding("u_wobject", uniform, wobject.uniform_buffer),
+                Binding("u_material", uniform, material.uniform_buffer),
+                Binding("s_positions", storage, g.positions, "VERTEX"),
+                Binding("s_streaks", storage, g.streaks, "VERTEX"),
+                Binding("s_looks", storage, g.looks, "VERTEX"),
+                Binding("s_more", storage, g.more, "VERTEX"),
+            ]
+            if material.kind != DROPS:
+                bindings += [
+                    Binding(
+                        "s_noise", "sampler/filtering", GfxSampler("linear", "repeat"), "FRAGMENT"
+                    ),
+                    Binding("t_noise", "texture/auto", GfxTextureView(material.noise), "FRAGMENT"),
+                ]
+            bindings = dict(enumerate(bindings))
+            self.define_bindings(0, bindings)
+            return {0: bindings}
+
+        def get_pipeline_info(self, wobject, shared):
+            return {
+                "primitive_topology": wgpu.PrimitiveTopology.triangle_list,
+                "cull_mode": wgpu.CullMode.none,
+            }
+
+        def get_render_info(self, wobject, shared):
+            offset, size = wobject.geometry.positions.draw_range
+            return {"indices": (6 * size, 1, 6 * offset, 0)}
+
+        def get_code(self):
+            return _SHADER
+
+    return SprayMaterial
 
 
 class SprayView:
-    """The spray in a scene: two clouds of points drawn as pictures."""
+    """The spray in a scene: mist, the sheet and the drops, drawn in this order."""
 
     def __init__(self) -> None:
         import pygfx as gfx
 
         self.group = gfx.Group(name="spray")
-        self.group.render_order = 20  # over the water
-        self._clouds = []
-        for picture in _pictures():
-            rgba = np.ones((*picture.shape, 4), np.uint8) * 255
-            rgba[..., 3] = np.round(255 * picture)
-            texture = gfx.Texture(rgba, dim=2, generate_mipmaps=True, colorspace="physical")
-            material = gfx.PointsSpriteMaterial(
-                sprite=texture,
-                size_mode="vertex",
-                size_space="world",
-                color_mode="vertex",
-                rotation_mode="vertex",
-                alpha_mode="blend",
-                depth_write=False,
-                pick_write=False,
+        noise = gfx.Texture(_noise(), dim=2, generate_mipmaps=True, colorspace="physical")
+        self._clouds = {}
+        for order, kind in enumerate((MIST, SHEET, DROPS)):
+            material = _material()(
+                kind, noise, alpha_mode="blend", depth_write=False, pick_write=False
             )
             cloud = gfx.Points(self._geometry(1), material)
+            cloud.render_order = 20 + order  # over the water
             cloud.visible = False
             self.group.add(cloud)
-            self._clouds.append(cloud)
+            self._clouds[kind] = cloud
         self._spray: Spray | None = None
+        self._lit: tuple | None = None
 
     @staticmethod
     def _geometry(n: int):
@@ -246,9 +573,9 @@ class SprayView:
 
         return gfx.Geometry(
             positions=np.zeros((n, 3), np.float32),
-            sizes=np.zeros(n, np.float32),
-            rotations=np.zeros(n, np.float32),
-            colors=np.zeros((n, 4), np.float32),
+            streaks=np.zeros((n, 4), np.float32),
+            looks=np.zeros((n, 4), np.float32),
+            more=np.zeros((n, 2), np.float32),
         )
 
     @property
@@ -257,28 +584,39 @@ class SprayView:
 
     def set(self, spray: Spray | None, amount: float = 1.0) -> None:
         """Show a time's spray (None: none), ``amount`` times as dense."""
-        self._spray = spray
-        for kind, cloud in enumerate(self._clouds):
+        self._spray, self._lit = spray, None
+        for kind, cloud in self._clouds.items():
             of = np.flatnonzero(spray.kind == kind) if spray is not None else ()
-            cloud.visible = bool(len(of))
-            if not len(of):
-                continue
-            if cloud.geometry.positions.nitems < len(of):  # room for some more, too
-                cloud.geometry = self._geometry(int(1.5 * len(of)) + 64)
-            g = cloud.geometry
             n = len(of)
+            cloud.visible = n > 0
+            if not n:
+                continue
+            cloud.material.set(amount=amount)
+            if cloud.geometry.positions.nitems < n:  # room for some more, too
+                cloud.geometry = self._geometry(int(1.5 * n) + 64)
+            g = cloud.geometry
             g.positions.data[:n] = spray.at[of]
-            g.sizes.data[:n] = spray.size[of]
-            g.rotations.data[:n] = spray.turn[of]
-            g.colors.data[:n, 3] = np.minimum(spray.opacity[of] * amount, 1.0)
-            for buffer in (g.positions, g.sizes, g.rotations):
+            g.streaks.data[:n] = np.column_stack([spray.streak[of], spray.torn[of]])
+            g.looks.data[:n, 0], g.looks.data[:n, 1] = spray.size[of], spray.opacity[of]
+            g.more.data[:n] = np.column_stack([spray.seed[of], spray.base[of]])
+            for buffer in (g.positions, g.streaks, g.more):
                 buffer.draw_range = (0, n)
                 buffer.update_full()
 
-    def light(self, colour) -> None:
-        """The light on it, red, green and blue (sRGB)."""
-        for cloud in self._clouds:
-            if cloud.visible:
-                colors = cloud.geometry.colors
-                colors.data[:, :3] = np.clip(np.asarray(colour, np.float32), 0.0, 1.0)
-                colors.update_full()
+    def light(self, direction, sun, sky) -> None:
+        """The light on it: towards the sun, and the sun's and the sky's red, green and
+        blue (linear), together 1 on white in full light."""
+        if not self.shown:
+            return
+        direction = tuple(float(v) for v in direction)
+        if self._lit != direction:  # (moving the camera changes nothing in it)
+            self._lit = direction
+            for_sun, for_sky = shade(self._spray, direction)
+            for kind, cloud in self._clouds.items():
+                of = np.flatnonzero(self._spray.kind == kind)
+                if len(of):
+                    looks = cloud.geometry.looks
+                    looks.data[: len(of), 2], looks.data[: len(of), 3] = for_sun[of], for_sky[of]
+                    looks.update_full()
+        for cloud in self._clouds.values():
+            cloud.material.set(sun_direction=(*direction, 0.0), sun=(*sun, 1.0), sky=(*sky, 1.0))

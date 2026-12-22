@@ -70,7 +70,9 @@ gloss. Bodies in their default colour are painted hulls.
 - **Under water:** the bed and hulls are seen through the water and fade with the
   length of the way through it. The free surface's *Opacity* below 1 makes the water clearer.
 - **Spray** from the same places as the white water: off breaking crests, up walls, piles and
-  stones the waves run into, and at a moving hull's bow. Its height follows from the crest's
+  stones the waves run into, and at a moving hull's bow. It rises as a white sheet with
+  fingers, tears into drops, seen as streaks along their flight, and leaves mist; sun and sky
+  light it, also through it from behind. Its height follows from the crest's
   height and the water's speed in the results, so gentle waves and slow model hulls throw
   next to none. The drops themselves are drawn, not computed: do not read a splash height
   or overtopping from them.

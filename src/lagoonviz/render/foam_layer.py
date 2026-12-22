@@ -321,6 +321,7 @@ class FoamLayer(WhiteWater):
         self._bodies: OrderedDict = OrderedDict()
         self._cuts: OrderedDict = OrderedDict()  # (body, flow) -> its waterline
         self._thrown: OrderedDict = OrderedDict()  # (output, the next) -> what was thrown
+        self._places: OrderedDict = OrderedDict()  # output -> the places that throw
 
     # ------------------------------------------------------------- reading
     def signature(self) -> tuple:
@@ -577,22 +578,45 @@ class FoamLayer(WhiteWater):
             self.canvas.paint(field, xy, strength, 0.0)
 
     # ------------------------------------------------------------- spray
-    def _throws(self, last: float, now: float):
-        """What is thrown between two outputs next to each other (kept)."""
-        key = (last, now)
-        if key not in self._thrown:
+    def _throws(self, last: float, now: float, time: float) -> tuple[list, float]:
+        """What is thrown between two outputs next to each other and still flies at a time
+        (kept), and how long the highest of it does [s]. A long time between the outputs is
+        thrown in parts: only those that are seen are made."""
+        before, after = self._sources(last), self._sources(now)
+        flies = longest(max((float(p.up.max()) for p in (before, after) if len(p)), default=0.0))
+        if not flies:
+            return [], 0.0
+        n = max(int(np.ceil((now - last) / (1.5 * flies))), 1)
+        edges = np.linspace(last, now, n + 1)
+        thrown = []
+        for part in range(n):
+            t0, t1 = float(edges[part]), float(edges[part + 1])
+            if t0 > time or t1 < time - flies:
+                continue
+            key = (last, now, part)
+            if key not in self._thrown:
+                seed = [int(np.searchsorted(self.outputs, now)), part]
+                self._thrown[key] = throw(
+                    after, t0, t1, seed, self.finest, before=before, span=(last, now)
+                )
+                while len(self._thrown) > 64:
+                    self._thrown.popitem(last=False)
+            thrown.append(self._thrown[key])
+        return thrown, flies
+
+    def _sources(self, now: float) -> Sources:
+        """The places that throw water at an output (kept)."""
+        if now not in self._places:
+            k = max(int(np.searchsorted(self.outputs, now)), 1)
+            last = float(self.outputs[k - 1])
             start, end = self._output(last), self._output(now)
             parts = []
             if start is not None and end is not None:
                 parts = [self._crest_sources(end), *self._body_sources(start, end, last, now)]
-            sources = Sources.together(parts)
-            # (of a long time between outputs only what can still be in the air)
-            up = float(sources.up.max()) if len(sources) else 0.0
-            seed = int(np.searchsorted(self.outputs, now))
-            self._thrown[key] = throw(sources, max(last, now - longest(up)), now, seed)
-            while len(self._thrown) > 64:
-                self._thrown.popitem(last=False)
-        return self._thrown[key]
+            self._places[now] = Sources.together(parts)
+            while len(self._places) > 64:
+                self._places.popitem(last=False)
+        return self._places[now]
 
     def _crest_sources(self, output) -> Sources:
         """A breaking crest throws water ahead by its own speed, and up about as high
@@ -638,8 +662,8 @@ class FoamLayer(WhiteWater):
                 Sources(
                     np.column_stack([where, level])[keep],
                     up[keep],
-                    (0.35 * into[:, None] * normal + 0.5 * moves)[keep],
-                    1.5 * long[keep],
+                    (0.18 * into[:, None] * normal + 0.5 * moves)[keep],
+                    long[keep],
                     moves[keep],
                 )
             )
@@ -649,13 +673,15 @@ class FoamLayer(WhiteWater):
         """All that is in the air at a time."""
         # (up to the output that ends the step the time is in)
         k = min(int(np.searchsorted(self.outputs, time - 1e-9)), len(self.outputs) - 1)
-        thrown = []
-        while k > 0:  # back as long as something thrown there can still fly
+        thrown, flies = [], 0.5 * self.life / TICKS
+        for _ in range(40):  # back as long as something thrown there can still fly
+            if k <= 0:
+                break
             last, now = float(self.outputs[k - 1]), float(self.outputs[k])
-            made = self._throws(last, now)
-            thrown.append(made)
-            highest = max((float(t.rise.max()) for t in thrown if len(t.rise)), default=0.0)
-            if time - last > max(longest(G * highest), 0.5 * self.life / TICKS) or len(thrown) > 40:
+            made, highest = self._throws(last, now, time)
+            thrown += made
+            flies = max(flies, highest)
+            if time - last > flies:
                 break
             k -= 1
         return fly(thrown, time)

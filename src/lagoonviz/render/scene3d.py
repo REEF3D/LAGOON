@@ -830,10 +830,7 @@ class SceneRenderer:
                     from_water=(*(0.45 * light * daylight), 1.0),
                 )
         if self._spray is not None:
-            # bright against the sun: it shines through the drops
-            ahead = np.asarray(self.camera.world.forward, float) @ np.asarray(self.sun_direction)
-            shine = 1.0 + 0.35 * max(float(ahead), 0.0) ** 3
-            self._spray.light(np.clip(shine * daylight, 0.0, 1.0) ** (1 / 2.2))
+            self._spray.light(self.sun_direction, 0.55 * sun, 0.42 * sky_light)
         hidden = self._hide_for_pictures()
         try:
             values = self._water.prepare(
