@@ -42,6 +42,8 @@ from lagoonviz.core.data.manager import DataManager
 from lagoonviz.core.data.reef3d import ROLES, plic_marker_phi
 from lagoonviz.core.data.setup import has_inputs, reads_geo_dat
 from lagoonviz.core.kinds import KINDS
+from lagoonviz.core.remote import is_remote
+from lagoonviz.core.remote import parse as parse_address
 from lagoonviz.core.scene import MODES, Scene
 
 log = logging.getLogger(__name__)
@@ -138,6 +140,9 @@ class Session:
         case with results and input files gets that item too, switched off.
         """
         path = os.fspath(path)
+        if is_remote(path):  # on another computer: ssh://user@host/folder
+            path = str(parse_address(path))
+            self.data.forget_error(path)
         case = self.data.open(path)
         for message in case.skipped:  # outputs that do not read: said in the console
             self._log(f"# {message}")
@@ -249,7 +254,7 @@ class Session:
         children += self._background_for(case)
         command = OpenCase(path, name, children)
         if name is None:
-            given = Path(path).expanduser()
+            given = Path(path.rpartition(":")[2] if is_remote(path) else path).expanduser()
             if given.name == "REEF3D_Case":  # REEF3D's run log folder opens its case
                 given = Path(case.path)
             command.case.name = given.name or str(path)

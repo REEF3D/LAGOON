@@ -49,6 +49,7 @@ from lagoonviz.core.data.setup import (
     read_setup,
 )
 from lagoonviz.core.kinds import kind_spec
+from lagoonviz.core.remote import case_key, is_remote
 from lagoonviz.core.scene import MODE_KINDS, SETUP_KINDS, Scene, SceneItem
 from lagoonviz.core.vectors import arrow_segments, split_vectors, spread_points, vector_choices
 
@@ -602,10 +603,12 @@ class DataManager:
             raw = str(item.properties.get("path", ""))
             if not raw:
                 continue
-            key = self._resolved.get(raw) or str(Path(raw).expanduser().resolve())
+            key = self._resolved.get(raw) or case_key(raw)
             with self._lock:
-                self._cases.pop(key, None)
+                old = self._cases.pop(key, None)
                 self._errors.pop(key, None)
+            if old is not None and hasattr(old, "close"):
+                old.close()  # on another computer: let go there too
             self.cache.drop_case(key)
             for failed in [k for k in self.failed if k.case == key]:
                 self.failed.pop(failed, None)
@@ -626,31 +629,18 @@ class DataManager:
     def signature(self, case_item_id: str) -> tuple:
         """A cheap fingerprint of a case's output folders (their modification times
         and the run logs' sizes): it changes when the simulation writes something."""
-        case_item = self.scene.get(case_item_id)
-        root = Path(str(case_item.properties.get("path", ""))).expanduser()
-        if root.is_file():
-            root = root.parent
-        if root.name.startswith("REEF3D_"):
-            root = root.parent
-        stamps = []
-        try:
-            for folder in sorted(root.iterdir()):
-                if folder.is_dir() and folder.name.startswith("REEF3D_"):
-                    stamps.append((folder.name, folder.stat().st_mtime))
-                    if folder.name == "REEF3D_Case":
-                        stamps += [
-                            (f"{folder.name}/{f.name}", f.stat().st_size)
-                            for f in sorted(folder.glob("*.jsonl"))
-                        ]
-                    if folder.suffix == ".lagoon":  # a store grows its outputs' time arrays
-                        stamps += [
-                            (f.parent.parent.relative_to(root).as_posix(), f.stat().st_mtime)
-                            for f in sorted(folder.glob("*/time/zarr.json"))
-                            + sorted(folder.glob("*/*/time/zarr.json"))  # bodies, profiles
-                        ]
-        except OSError:
+        path = str(self.scene.get(case_item_id).properties.get("path", ""))
+        if not is_remote(path):
+            return case_signature(path)
+        case = self._cases.get(self._resolved.get(path) or case_key(path))
+        if case is None:
             return ()
-        return tuple(stamps)
+        kept = self.__dict__.setdefault("_signatures", {})
+        found = case.signature()
+        if found is None:  # no answer now: as it was
+            return kept.get(case_item_id, ())
+        kept[case_item_id] = found
+        return found
 
     def grow(self, case_item_id: str, before: tuple, after: tuple) -> bool:
         """New outputs of a run still writing into its LAGOON stores, picked up without
@@ -695,10 +685,14 @@ class DataManager:
         raw = str(path)
         key = self._resolved.get(raw)
         if key is None:
-            key = self._resolved[raw] = str(Path(path).expanduser().resolve())
+            key = self._resolved[raw] = case_key(path)
         with self._lock:
             case = self._cases.get(key)
             if case is None:
+                if key in self._errors and is_remote(key):
+                    # asked for at every redraw: the other computer is tried again
+                    # when the case is opened or reloaded, not each time
+                    raise OSError(self._errors[key])
                 try:
                     case = open_case(key)
                 except (OSError, ValueError) as error:
@@ -707,6 +701,13 @@ class DataManager:
                 self._cases[key] = case
                 self._errors.pop(key, None)
             return case
+
+    def forget_error(self, path: str | Path) -> None:
+        """Try a case that could not be opened again when it is asked for next."""
+        try:
+            self._errors.pop(case_key(path), None)
+        except ValueError:  # (no address: opening it says so)
+            pass
 
     # ------------------------------------------------------------- statistics
     def statistics_recipe(self, properties: dict, case=None):
@@ -780,7 +781,7 @@ class DataManager:
         path = case_item.properties.get("path", "")
         if not path:
             return "no path"
-        return self._errors.get(self._resolved.get(path, str(Path(path).expanduser().resolve())))
+        return self._errors.get(self._resolved.get(path) or case_key(path))
 
     def case_item(self, item_id: str) -> SceneItem | None:
         """The case item an item belongs to (itself for a case)."""
@@ -1614,7 +1615,7 @@ class DataManager:
         case_item = self.case_item(item_id)
         assert case_item is not None
         raw = str(case_item.properties.get("path", ""))
-        return self._resolved.get(raw) or str(Path(raw).expanduser().resolve())
+        return self._resolved.get(raw) or case_key(raw)
 
     def cached(self, item_id: str, time: float | None = None) -> SurfaceMesh | None:
         key = self.frame_key(item_id, time)
@@ -1759,8 +1760,8 @@ class DataManager:
         None: cut it here."""
         from lagoonviz.core.data import cutters
 
-        if dataset.kind != "UnstructuredGrid":
-            return None
+        if dataset.kind != "UnstructuredGrid" or getattr(dataset, "remote", False):
+            return None  # (on another computer: it is cut there)
         if (dataset.points_per_frame() or 0) < cutters.MIN_POINTS:
             return None
         return cutters.cut(key.case, key.dataset, method, *args, **options)
@@ -3196,6 +3197,8 @@ class DataManager:
         case_item = self.case_item(item_id)
         if case_item is None or not case_item.properties.get("path"):
             return None
+        if is_remote(case_item.properties["path"]):
+            return None  # it could not be reached
         folder = Path(str(case_item.properties["path"])).expanduser()
         return folder.parent if folder.is_file() else folder
 
@@ -3417,6 +3420,34 @@ class DataManager:
         if case is not None and not case.setup_only:
             return self.case_water_level(item_id)
         return setup.water_level if setup.water_level is not None else 0.0
+
+
+def case_signature(path: str | Path) -> tuple:
+    """A cheap fingerprint of the output folders of a case (:meth:`DataManager.signature`)."""
+    root = Path(path).expanduser()
+    if root.is_file():
+        root = root.parent
+    if root.name.startswith("REEF3D_"):
+        root = root.parent
+    stamps = []
+    try:
+        for folder in sorted(root.iterdir()):
+            if folder.is_dir() and folder.name.startswith("REEF3D_"):
+                stamps.append((folder.name, folder.stat().st_mtime))
+                if folder.name == "REEF3D_Case":
+                    stamps += [
+                        (f"{folder.name}/{f.name}", f.stat().st_size)
+                        for f in sorted(folder.glob("*.jsonl"))
+                    ]
+                if folder.suffix == ".lagoon":  # a store grows its outputs' time arrays
+                    stamps += [
+                        (f.parent.parent.relative_to(root).as_posix(), f.stat().st_mtime)
+                        for f in sorted(folder.glob("*/time/zarr.json"))
+                        + sorted(folder.glob("*/*/time/zarr.json"))  # bodies, profiles
+                    ]
+    except OSError:
+        return ()
+    return tuple(stamps)
 
 
 def _results_extent(case: Case) -> tuple[np.ndarray, np.ndarray] | None:

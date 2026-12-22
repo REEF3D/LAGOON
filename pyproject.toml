@@ -65,7 +65,7 @@ docs = [
 ]
 
 [project.scripts]
-lagoon = "lagoonviz.gui.app:main"
+lagoon = "lagoonviz.__main__:main"
 lagoon-render = "lagoonviz.render.offscreen:main"
 lagoon-convert = "lagoonviz.core.convert:main"
 lagoon-setup = "lagoonviz.render.setup_sketch:main"

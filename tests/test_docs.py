@@ -117,3 +117,12 @@ def test_the_application_options_are_documented():
     section = page.split("## lagoon\n", 1)[1].split("\n## ", 1)[0]
     missing = [o for o in sorted(_options(app.main)) if o not in section]
     assert not missing, missing
+
+
+def test_the_server_options_are_documented():
+    from lagoonviz.core.remote.server import main
+
+    page = (DOCS / "reference" / "cli.md").read_text(encoding="utf-8")
+    section = page.split("## lagoon serve\n", 1)[1].split("\n## ", 1)[0]
+    missing = [o for o in sorted(_options(main)) if f"`{o}" not in section]
+    assert not missing, missing

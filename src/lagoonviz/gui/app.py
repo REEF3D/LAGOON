@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication
 
 import lagoonviz
 from lagoonviz.core import Session
+from lagoonviz.core.remote import is_remote
 from lagoonviz.gui import gc_guard
 from lagoonviz.gui.macos import bring_forward, set_app_name
 from lagoonviz.gui.main_window import MainWindow
@@ -27,7 +28,10 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     parser = argparse.ArgumentParser(prog="lagoon", description="LAGOON desktop application")
     parser.add_argument(
-        "path", nargs="?", help="session file, REEF3D case folder or output file to open"
+        "path",
+        nargs="?",
+        help="session file, REEF3D case folder or output file to open (ssh://user@host/folder: "
+        "a case on another computer)",
     )
     parser.add_argument(
         "--dev-remote",
@@ -58,7 +62,9 @@ def main(argv: list[str] | None = None) -> int:
         window.dev_remote = DevRemote(window, args.dev_remote)
     if args.path:
         path = Path(args.path).expanduser()
-        if path.suffix == ".lagoon-session":
+        if is_remote(args.path):  # ssh://user@host/folder
+            window.open_remote(args.path)
+        elif path.suffix == ".lagoon-session":
             window.open_session(path)
         else:
             window.open_case(path)

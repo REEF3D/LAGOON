@@ -11,6 +11,9 @@ lagoonviz.core     scene, kinds, commands, session -> no Qt, no GPU, no plotting
   core.data        VTK XML reader, REEF3D cases,
                    AMR, LAGOON stores, merging,
                    cache, loader                   -> NumPy only
+  core.remote      cases on another computer:     -> as core.data
+                   the server (lagoon serve), the
+                   client, the case's proxy
   core.geo         CRS transforms, map tiles,
                    GeoTIFF, bathymetry -> geo.dat  -> NumPy, SciPy, Pillow
                                                       (pyproj, rasterio if there)
@@ -53,6 +56,28 @@ uses only Blender's own Python.
    Films (`render.movie`) and the 3D panels of figures (`render.figure`) render
    off screen the same way; path tracing (`render.pathtrace`) hands the same
    arrays to Blender.
+
+## A case on another computer
+
+`open_case("ssh://user@host/folder")` returns a `RemoteCase`: a `Case` whose datasets
+(`RemoteDataset`) know from the start what can be known without reading a frame, and
+ask the server for the rest with the methods every `Dataset` has. The split lies
+under `DataManager.load_key`, at the dataset, not in it: what else reads a dataset
+(the path tracer's white water, colour ranges, statistics, the still water level)
+works unchanged, and what depends on the scene (mirror image, 2D width, calculated
+fields, cuts by solids, colours) is done here, of the frame in the cache.
+
+- `remote.client` starts `ssh ... lagoon serve --stdio` once per computer and matches
+  answers to requests by number, for any number of threads.
+- `remote.protocol`: a JSON header and raw arrays, both with their length in front.
+  No pickle: a message is data, never code, on either side.
+- `remote.server` calls only the methods named in `METHODS`, which all only read.
+- `remote.mirror` lays the case's small input files into a read-only folder of the
+  session, `Case.path`, for all that reads `ctrl.txt`, `control.txt` or the run log.
+  Code that writes into a case folder calls `remote.refuse_to_write(path)` first.
+
+A new method of `Dataset` that reads frames and is called from outside it needs its
+line in `RemoteDataset` and in `METHODS`.
 
 ## Key rules
 

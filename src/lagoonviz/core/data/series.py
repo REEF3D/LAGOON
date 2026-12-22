@@ -155,6 +155,13 @@ class SeriesFile:
     def label(self) -> str:
         return f"{self.solver} {self.name} ({self.path.name})"
 
+    def written(self) -> float | None:
+        """When the file was last written; None: it is gone."""
+        try:
+            return self.path.stat().st_mtime
+        except OSError:
+            return None
+
     def read(self) -> TimeSeries:
         """The table on its case's clock (its own times plus :attr:`time_offset`),
         read again if the file changed (a run still writing)."""

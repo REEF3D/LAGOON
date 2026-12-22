@@ -67,9 +67,23 @@ def remembered_map(folder: Path | None) -> dict | None:
     return kept if kept.get("source") in SOURCE_CHOICES else None
 
 
+def stored_georef(case) -> Georef | None:
+    """The georeference a case's LAGOON stores have (None: none of them)."""
+    for dataset in case.datasets.values():
+        found = getattr(getattr(dataset, "store", None), "georef", None)
+        if found is not None:
+            return found
+    return getattr(case, "georef", None)  # (a case on another computer: from there)
+
+
 def remember_map(folder: Path, properties: dict | None, visible: bool = True) -> None:
     """Keep a case's background map in its folder (None: it was taken away)."""
     import json
+
+    from lagoonviz.core.remote.mirror import address_of
+
+    if address_of(folder) is not None:
+        return  # the case is on another computer: nothing is written there
 
     data = (
         {"removed": True}
@@ -281,11 +295,9 @@ class Backgrounds:
             if found is not None:
                 return found, ""
         if case is not None:
-            for dataset in case.datasets.values():
-                store = getattr(dataset, "store", None)
-                found = getattr(store, "georef", None)
-                if found is not None:
-                    return found, ""
+            found = stored_georef(case)
+            if found is not None:
+                return found, ""
             from lagoonviz.core.data.reef3d import run_log
 
             try:

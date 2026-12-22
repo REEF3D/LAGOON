@@ -13,6 +13,7 @@ from collections.abc import Callable
 from typing import Any
 
 from lagoonviz.core.kinds import default_properties, kind_spec, validate
+from lagoonviz.core.remote import refuse_to_write
 from lagoonviz.core.scene import MODE_KINDS, Scene, SceneItem
 
 
@@ -330,6 +331,7 @@ class SetGeoref(Command):
             path = self._path()
             self.before_text = path.read_text(encoding="utf-8") if path.is_file() else None
             self._read = True
+        refuse_to_write(self._path())
         write(self.folder, self.after)
         scene.inputs_changed(self.case_id)
 
@@ -372,6 +374,7 @@ class WriteCaseFile(Command):
         self.changed = changed
 
     def _put(self, text: str | None, scene: Scene) -> None:
+        refuse_to_write(self.path)
         if text is None:
             self.path.unlink(missing_ok=True)
         else:

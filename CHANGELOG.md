@@ -16,6 +16,22 @@
   FNPF.
 - Tests never touch the user's queue (`LAGOON_RUNS`).
 
+### Cases that stay on a cluster
+
+- *File → Open case on another computer…* shows a case where it lies, on an HPC
+  cluster: `user@host:/folder/of/the/case`, in scripts and on the command line
+  `ssh://user@host/folder`. LAGOON starts `lagoon serve --stdio` there through the
+  user's own SSH and gets the surfaces the 3D view draws, not the files: no port, no
+  tunnel, nothing that runs on after the session. Free surfaces, beds, bodies and
+  structures, particles, gauges, free surface lines and the set-up
+  (`lagoonviz.core.remote`).
+- The same LAGOON version is needed on both computers; it is checked. On the
+  cluster neither Qt nor a GPU is loaded.
+- Nothing is written there: saving the input files, a georeference or a DIVEMesh
+  run of such a case is refused, and says where the case is.
+- The `lagoon` command starts in `lagoonviz.__main__` (was `lagoonviz.gui.app`), so
+  that `lagoon serve` runs without Qt.
+
 ### The wide set-up
 
 - In the set-up the Set-up panel takes the left half of the window, its tasks

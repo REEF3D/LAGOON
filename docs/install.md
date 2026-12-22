@@ -69,6 +69,7 @@ Four commands come with it:
 | Command | What it does |
 | --- | --- |
 | `lagoon` | the application (also `python -m lagoonviz`) |
+| `lagoon serve` | LAGOON's end on a cluster, started over SSH for a case that stays there |
 | `lagoon-render` | images and films without a screen, e.g. on a cluster |
 | `lagoon-convert` | REEF3D output to a LAGOON store |
 | `lagoon-setup` | a case's set-up (control.txt, ctrl.txt) as a figure, or its facts as text |

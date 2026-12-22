@@ -10,7 +10,6 @@ from the structured arrays. A probe reads one small chunk per output.
 
 from __future__ import annotations
 
-import math
 import threading
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -597,13 +596,10 @@ class StoreDataset(Dataset):
         output = self.output
         return len(output.x) * len(output.y) * max(output.nlevels, 1)
 
-    def detail_stride(self, points: int) -> int:
-        """Every how many grid lines to read a surface to show about ``points``
-        points (1: it has no more than that)."""
+    def surface_points(self) -> int | None:
         if self.output.grid != "surface":
-            return 1
-        total = len(self.output.x) * len(self.output.y)
-        return max(1, math.ceil(math.sqrt(total / max(points, 1))))
+            return None
+        return len(self.output.x) * len(self.output.y)
 
     def read_values(self, index: int, variable: str) -> np.ndarray | None:
         """One variable of a surface output (sampling the colour range): its array

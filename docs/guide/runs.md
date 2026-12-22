@@ -252,6 +252,52 @@ LAGOON_archive* moves the ticked groups into `LAGOON_archive/<date>/` of the fol
 their paths kept (to be put back by hand); *Delete* deletes them. The run shown and
 DIVEMesh's grid and input files are never offered.
 
+## A case on another computer
+
+Runs on a cluster are often too large to copy. *File → Open case on another
+computer…* shows one where it lies: type `user@host:/folder/of/the/case`, as for
+`scp` (`host:runs/flume` is a folder in your home folder there). In a terminal or a
+script it is an address:
+
+```bash
+lagoon ssh://hans@idun/cluster/work/hans/flume
+lagoon-render ssh://idun/~/runs/flume view.png --time 120
+```
+
+```python
+session.open_case("ssh://hans@idun/cluster/work/hans/flume")
+```
+
+LAGOON must be installed there too, in the same version (it is checked), once:
+
+```bash
+ssh idun
+uv tool install lagoon-viz        # or: pip install --user lagoon-viz
+```
+
+LAGOON then starts `lagoon serve --stdio` on that computer through your own `ssh`,
+with your keys and your `~/.ssh/config` (jump hosts, user names, a shared
+connection). It reads the output next to the disks and sends what the 3D view
+draws. It listens on no port, needs no tunnel, and ends with the session or when
+the connection drops; one connection serves all cases on the computer.
+
+- Colours, exaggeration, mirror images, calculated fields, cameras and films are
+  made on your computer, of what came: changing them sends nothing again.
+- **Nothing is written there.** The small input files (`ctrl.txt`, `control.txt`,
+  the run log, ... up to 2 MB each) are copied for the session, so the set-up is
+  shown; saving it, running DIVEMesh or converting the case is refused.
+- *Reload case* and *Follow running simulation* work as for a case here. After a lost
+  connection, *Reload case* connects again; what was shown stays until then.
+- If your cluster asks for a password or a second factor, LAGOON has no terminal to
+  ask you in when it was started from the Dock. Open a shared connection first
+  (`ControlMaster auto`, `ControlPath` and `ControlPersist` in `~/.ssh/config`, then
+  `ssh idun` once): LAGOON's `ssh` goes through it without asking.
+
+The server works with four threads, which suits a login node. `LAGOON_REMOTE_COMMAND`
+says what starts LAGOON there when it is not on the `PATH` or in `~/.local/bin`, and
+`LAGOON_SSH` names another ssh program ([Command
+line](../reference/cli.md#environment-variables)).
+
 ## LAGOON stores
 
 A run converted to the [LAGOON format](format.md) (*File → Convert to LAGOON

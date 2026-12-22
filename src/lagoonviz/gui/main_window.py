@@ -46,6 +46,7 @@ import lagoonviz
 from lagoonviz.core import SESSION_EXTENSION, Session
 from lagoonviz.core.data.manager import BackgroundLoader
 from lagoonviz.core.kinds import KINDS
+from lagoonviz.core.remote import is_remote
 from lagoonviz.gui.bridge import SessionBridge
 from lagoonviz.gui.icons import icon
 from lagoonviz.gui.panels import (
@@ -303,6 +304,11 @@ class MainWindow(QMainWindow):
             self.open_output_dialog,
             tip="Open a REEF3D .pvtu/.pvtp/.vtu/.vtp file and the series it belongs to",
         )
+        self.act_open_remote = self._action(
+            "Open case on another compu&ter...",
+            self.open_remote_dialog,
+            tip="Show a case that stays on another computer (an HPC cluster), over SSH",
+        )
         self.act_reload = self._action(
             "&Reload case",
             self.reload_cases,
@@ -553,6 +559,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.act_new_case)
         file_menu.addAction(self.act_new_case_map)
         file_menu.addAction(self.act_open_file)
+        file_menu.addAction(self.act_open_remote)
         file_menu.addAction(self.act_reload)
         file_menu.addAction(self.act_follow)
         file_menu.addSeparator()
@@ -1670,6 +1677,25 @@ class MainWindow(QMainWindow):
         if path:
             self.open_case(path)
 
+    def open_remote_dialog(self) -> None:
+        """File → Open case on another computer: its address, then the case in a thread
+        (gui.open_remote)."""
+        from lagoonviz.gui.open_remote import RemoteDialog, earlier_addresses
+
+        dialog = RemoteDialog(earlier_addresses(self.settings), self)
+        if dialog.exec() == QDialog.Accepted:
+            self.open_remote(dialog.chosen())
+
+    def open_remote(self, address, opened=None) -> None:
+        """Open a case on another computer without stopping the window meanwhile."""
+        from lagoonviz.core.remote import parse
+        from lagoonviz.gui.open_remote import open_remote
+
+        def failed(message: str) -> None:
+            QMessageBox.warning(self, "Could not open case", message)
+
+        open_remote(self, parse(address), opened, failed)
+
     def open_case(self, path: str | Path) -> str | None:
         """Open a REEF3D case into the session; returns the case item id."""
         self.statusBar().showMessage(f"Opening {path} ...")
@@ -1864,13 +1890,34 @@ class MainWindow(QMainWindow):
         """Convert the selected case to a LAGOON store (in the background)."""
         from lagoonviz.gui.convert_dialog import convert_case
 
+        if self._elsewhere("Convert to LAGOON format", "lagoon-convert"):
+            return None
         return convert_case(self, ask=ask)
+
+    def _elsewhere(self, title: str, command: str = "") -> bool:
+        """Says so when the selected case is on another computer: nothing is written
+        there."""
+        from lagoonviz.core.remote.mirror import address_of
+        from lagoonviz.gui.convert_dialog import case_folder
+
+        address = address_of(case_folder(self))
+        if address is None:
+            return False
+        how = f" Run {command} on {address.host} instead." if command else ""
+        QMessageBox.information(
+            self,
+            title,
+            f"This case is on {address.host}: LAGOON shows it and writes nothing there.{how}",
+        )
+        return True
 
     def clean_up_case(self, show: bool = True):
         """File → Clean up case folder: the selected case's folder (or the first)."""
         from lagoonviz.gui.convert_dialog import case_folder
         from lagoonviz.gui.housekeeping_dialog import HousekeepingDialog
 
+        if self._elsewhere("Clean up case folder"):
+            return None
         folder = case_folder(self)
         if folder is None:
             QMessageBox.information(self, "Clean up case folder", "Open a REEF3D case first.")
@@ -2029,6 +2076,8 @@ class MainWindow(QMainWindow):
         return str(self.settings.value("files/last_dir", str(Path.home())))
 
     def _remember_dir(self, path: str | Path) -> None:
+        if is_remote(path):
+            return
         self.settings.setValue("files/last_dir", str(Path(path).resolve().parent))
 
     # ------------------------------------------------------------- help

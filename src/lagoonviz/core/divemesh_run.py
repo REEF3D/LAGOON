@@ -25,6 +25,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from lagoonviz.core.remote import refuse_to_write
+
 #: names the DIVEMesh program goes by
 NAMES = ("DiveMESH", "DIVEMesh", "divemesh")
 #: where a source build puts it, relative to the home folder
@@ -78,6 +80,7 @@ def run_divemesh(
     case_dir = Path(case_dir).expanduser()
     if not (case_dir / "control.txt").is_file():
         raise FileNotFoundError(f"{case_dir} has no control.txt")
+    refuse_to_write(case_dir / "control.txt")
     program = find_divemesh(executable)
     if program is None:
         raise FileNotFoundError(

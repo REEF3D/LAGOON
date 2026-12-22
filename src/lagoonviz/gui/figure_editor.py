@@ -845,10 +845,7 @@ class FigureEditor(QDialog):
             for key in sorted(keys):
                 series = case.series.get(key) if case is not None else None
                 if series is not None:
-                    try:
-                        stamps.append(series.path.stat().st_mtime)
-                    except OSError:
-                        stamps.append(0.0)
+                    stamps.append(series.written() or 0.0)
         for path in sorted(
             {line.file for p in self.template.panels for line in p.lines if line.file}
         ):

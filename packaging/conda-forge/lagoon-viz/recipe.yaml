@@ -24,7 +24,7 @@ build:
   script: ${{ PYTHON }} -m pip install . -vv --no-deps --no-build-isolation
   python:
     entry_points:
-      - lagoon = lagoonviz.gui.app:main
+      - lagoon = lagoonviz.__main__:main
       - lagoon-render = lagoonviz.render.offscreen:main
       - lagoon-convert = lagoonviz.core.convert:main
 

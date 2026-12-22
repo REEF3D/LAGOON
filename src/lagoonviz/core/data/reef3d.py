@@ -446,11 +446,17 @@ class Dataset:
         store's grid; None otherwise)."""
         return None
 
+    def surface_points(self) -> int | None:
+        """The points of a surface that can be read coarser (a LAGOON store's), None:
+        it is always read in full."""
+        return None
+
     def detail_stride(self, points: int) -> int:
         """Every how many grid lines to read a frame to show about ``points`` points
-        while playing (streaming); 1: always in full (a LAGOON store's surfaces can
-        be read coarser)."""
-        return 1
+        while playing (streaming); 1: it has no more than that, or is always read in
+        full (:meth:`surface_points`)."""
+        total = self.surface_points()
+        return 1 if total is None else max(1, math.ceil(math.sqrt(total / max(points, 1))))
 
     def sample_values(self, index: int, variable: str) -> np.ndarray | None:
         """Values of a variable in a frame for a colour range: all of them (a large
@@ -1015,9 +1021,8 @@ class Case:
         order = {"wave gauges": 0, "6DOF": 1, "forces": 2}
         picked = []
         for item in sorted(self.series.values(), key=lambda f: (order.get(f.group, 9), f.key)):
-            try:
-                written = item.path.stat().st_mtime
-            except OSError:
+            written = item.written()
+            if written is None:
                 continue
             if not start <= written <= end:
                 continue
@@ -2535,8 +2540,16 @@ def open_case(path: str | Path, stores: bool = True) -> Case:
     """Open a REEF3D case folder, one output folder, one output file or a LAGOON
     store; REEF3D_Case (the run log and control files) opens its case.
     ``stores=False`` leaves LAGOON stores in the case folder out (the converter reads
-    the VTK output)."""
+    the VTK output). ``ssh://user@host/folder``: a case that stays on another computer
+    (:mod:`lagoonviz.core.remote`)."""
     from lagoon_format.store import is_store
+
+    from lagoonviz.core.remote import is_remote
+
+    if is_remote(path):
+        from lagoonviz.core.remote.case import open_remote
+
+        return open_remote(path)
 
     from lagoonviz.core.data.amr import AMR_FOLDER, amr_beds, amr_datasets
     from lagoonviz.core.data.amr3d import FolderBlocks, amr_outputs, is_volume_amr
@@ -2802,6 +2815,9 @@ def _floor(outside: SurfaceMesh) -> tuple[np.ndarray, np.ndarray]:
 def _flume(volume: Dataset, narrow: float = 0.02) -> bool:
     """True for a volume in a flume: one cell across (two grid lines) in y or x, or
     narrower than ``narrow`` times its length (LAGOON stores' volumes; others: False)."""
+    known = getattr(volume, "flume", None)
+    if known is not None:  # (a run on another computer: found there)
+        return known
     output = getattr(volume, "output", None)
     if output is None or getattr(output, "grid", "surface") not in ("sigma", "cartesian"):
         return False

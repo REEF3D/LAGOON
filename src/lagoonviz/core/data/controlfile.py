@@ -279,7 +279,10 @@ class ControlFile:
         return self.text() != self._saved
 
     def write(self, path: str | Path | None = None) -> Path:
+        from lagoonviz.core.remote import refuse_to_write
+
         target = Path(path) if path is not None else self.path
+        refuse_to_write(target)
         target.write_text(self.text(), encoding="utf-8")
         if path is None or target == self.path:
             self._saved = self.text()

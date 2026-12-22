@@ -1,0 +1,410 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Architect: Hans Bihs
+"""``lagoon serve --stdio``: LAGOON's core next to the data, without a window.
+
+Started on a cluster by a LAGOON elsewhere, through that user's SSH
+(:mod:`lagoonviz.core.remote`). It opens cases there, reads their frames and sends what
+the views draw: surfaces, not volumes. It reads requests from stdin and answers on
+stdout (:mod:`~lagoonviz.core.remote.protocol`); its log goes to stderr, which the
+LAGOON that started it shows in its own. It listens on no port, writes no file, and
+ends when the connection does.
+
+Requests are worked on side by side by a few threads, so answers come out of order.
+Only the methods in :data:`METHODS` of a case's datasets can be asked for.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import socket
+import sys
+import threading
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, BinaryIO
+
+import numpy as np
+
+import lagoonviz
+from lagoonviz.core.data.mesh import SurfaceMesh
+from lagoonviz.core.remote import mirror, protocol
+
+log = logging.getLogger(__name__)
+
+#: threads that work on requests (a login node is shared with others)
+WORKERS = 4
+#: frames kept near the data, for when they are asked for again
+CACHE_BYTES = 1 << 30
+#: what a LAGOON elsewhere may call on a dataset; all of it only reads
+METHODS = frozenset(
+    {
+        "read",
+        "read_values",
+        "sample_values",
+        "bounds",
+        "point_series",
+        "smallest_cell_height",
+        # solids and geo.dat
+        "triangles",
+        "plan_extent",
+        "facts",
+    }
+)
+#: seconds a closed case can still be asked for: requests on their way when it was
+#: read again are answered, not failed
+GRACE = 30.0
+#: at most this many values of a variable are sent to find its range over a run
+SAMPLE_VALUES = 199_998
+
+
+@dataclass(frozen=True)
+class _ReadKey:
+    """A frame in the server's cache."""
+
+    case: int
+    dataset: str
+    method: str
+    asked: str
+
+
+class Server:
+    """Answers the requests that come in on one stream, on another."""
+
+    def __init__(self, reader: BinaryIO, writer: BinaryIO, workers: int = WORKERS):
+        from lagoonviz.core.data.manager import FrameCache
+
+        self.reader, self.writer = reader, writer
+        self.cases: dict[int, Any] = {}
+        self.cache = FrameCache(CACHE_BYTES)
+        self._opened = 0
+        self._met = False
+        self._running: dict[int, Future] = {}
+        self._lock = threading.Lock()
+        self._writing = threading.Lock()
+        self._pool = ThreadPoolExecutor(max(1, workers), thread_name_prefix="lagoon-serve")
+
+    # ------------------------------------------------------------- the conversation
+    def run(self) -> None:
+        """Until the stream ends or ``bye``."""
+        with self._writing:
+            protocol.write(self.writer, [protocol.GREETING])
+        try:
+            while (came := protocol.read(self.reader)) is not None:
+                request = came[0]
+                what, number = str(request.get("do", "")), int(request.get("id", 0))
+                if what == "bye":
+                    break
+                if what == "cancel":
+                    with self._lock:
+                        waiting = self._running.get(int(request.get("of", 0)))
+                    if waiting is not None:
+                        waiting.cancel()
+                    continue
+                with self._lock:
+                    future = self._pool.submit(self._answer, number, what, request)
+                    self._running[number] = future
+                future.add_done_callback(lambda _f, n=number: self._forget(n))
+        finally:
+            self._pool.shutdown(wait=False, cancel_futures=True)
+
+    def _forget(self, number: int) -> None:
+        with self._lock:
+            self._running.pop(number, None)
+
+    def _answer(self, number: int, what: str, request: dict) -> None:
+        start = time.perf_counter()
+        try:
+            handler = getattr(self, f"do_{what}", None)
+            if handler is None:
+                raise ValueError(f"unknown request {what!r}")
+            if not self._met and what != "hello":
+                raise ValueError("say hello first")
+            chunks = protocol.encode({"id": number, "ok": handler(request)})
+        except Exception as error:  # noqa: BLE001 (told to the one who asked)
+            log.debug("%s failed", what, exc_info=True)
+            said = error.args[0] if error.args and isinstance(error, KeyError) else error
+            problem = {"type": type(error).__name__, "message": str(said)}
+            chunks = protocol.encode({"id": number, "error": problem})
+        took = time.perf_counter() - start
+        try:
+            with self._writing:
+                protocol.write(self.writer, chunks)
+        except (OSError, ValueError):
+            return  # nobody there any more: reading ends too
+        log.debug("%s: %.0f ms, %.2f MB", what, 1e3 * took, protocol.size(chunks) / 1e6)
+
+    # ------------------------------------------------------------- the requests
+    def do_hello(self, request: dict) -> dict:
+        """Both sides say who they are; the same LAGOON on both, or none."""
+        mine = {
+            "version": lagoonviz.__version__,
+            "protocol": protocol.PROTOCOL,
+            "host": socket.gethostname(),
+            "python": sys.version.split()[0],
+            "pid": os.getpid(),
+        }
+        theirs = (request.get("version"), request.get("protocol"))
+        self._met = theirs == (mine["version"], mine["protocol"])
+        return mine
+
+    def do_open(self, request: dict) -> dict:
+        """Open a case; what a LAGOON elsewhere needs to stand for it."""
+        from lagoonviz.core.data.reef3d import open_case
+
+        case = open_case(Path(str(request["path"])).expanduser())
+        with self._lock:
+            self._opened += 1
+            number = self._opened
+            self.cases[number] = case
+        return {"case": number, **describe_case(case)}
+
+    def do_close(self, request: dict) -> None:
+        number = int(request["case"])
+
+        def drop() -> None:
+            self.cases.pop(number, None)
+            self.cache.drop_case(number)  # type: ignore[arg-type]
+
+        later = threading.Timer(GRACE, drop)
+        later.daemon = True
+        later.start()
+
+    def _case(self, request: dict):
+        case = self.cases.get(int(request["case"]))
+        if case is None:
+            raise ValueError("this case is not open there any more: reload it")
+        return case
+
+    def do_read(self, request: dict) -> Any:
+        """``case.datasets[dataset].method(*args, **kwargs)``."""
+        case = self._case(request)
+        name, method = str(request["dataset"]), str(request["method"])
+        if method not in METHODS:
+            raise ValueError(f"{method!r} cannot be asked for")
+        dataset = case.datasets.get(name)
+        if dataset is None:
+            raise KeyError(f"no dataset {name!r}")
+        args, kwargs = list(request.get("args", [])), dict(request.get("kwargs", {}))
+        key = _ReadKey(int(request["case"]), name, method, repr((args, kwargs)))
+        found = self.cache.get(key)  # type: ignore[arg-type]
+        if found is not None:
+            return found
+        found = self._call(case, dataset, method, args, kwargs)
+        if isinstance(found, SurfaceMesh):
+            self.cache.put(key, found)  # type: ignore[arg-type]
+        elif method == "sample_values" and found is not None:
+            found = _thinned(np.asarray(found))
+        return found
+
+    @staticmethod
+    def _call(case, dataset, method: str, args: list, kwargs: dict) -> Any:
+        return getattr(dataset, method)(*args, **kwargs)
+
+    def do_series(self, request: dict) -> dict:
+        table = self._case(request).series[str(request["key"])].read_own()
+        return {
+            "time": np.asarray(table.time),
+            "columns": {name: np.asarray(v) for name, v in table.columns.items()},
+            "units": dict(table.units),
+            "locations": dict(table.locations),
+        }
+
+    def do_profile(self, request: dict) -> dict:
+        """The free surface lines of one output."""
+        profiles = self._case(request).profiles[str(request["key"])]
+        found = profiles.at(float(profiles.times[int(request["index"])]))
+        lines = [
+            (n, line.y, np.asarray(line.x), np.asarray(line.eta), line.theory, line.axis)
+            for n, line in found.lines.items()
+        ]
+        return {"time": float(found.time), "lines": lines}
+
+    def do_signature(self, request: dict) -> tuple:
+        from lagoonviz.core.data.manager import case_signature
+
+        return case_signature(self._case(request).path)
+
+
+# ------------------------------------------------------------------ descriptions
+def _thinned(values: np.ndarray) -> np.ndarray:
+    """Values for a colour range: some spread over all, with the lowest and highest."""
+    values = values.ravel()
+    values = values[np.isfinite(values)] if values.dtype.kind == "f" else values
+    if values.size <= SAMPLE_VALUES:
+        return values
+    step = -(-values.size // SAMPLE_VALUES)
+    return np.concatenate([values[::step], [values.min(), values.max()]]).astype(values.dtype)
+
+
+def describe_case(case) -> dict:
+    """What there is in a case, and its small input files."""
+    from lagoonviz.core.data.background import stored_georef
+
+    files, left_out = mirror.collect(Path(case.path))
+    georef = stored_georef(case)
+    return {
+        "name": Path(case.path).resolve().name,
+        "path": str(case.path),
+        "datasets": [describe_dataset(case, d) for d in case.datasets.values()],
+        "print_interval": case.print_interval,
+        "ctrl_solver": case.ctrl_solver,
+        "setup_only": case.setup_only,
+        "skipped": list(case.skipped),
+        "coupled_offset": case.coupled_offset,
+        "domains": {run: tuple(box) for run, box in case.domains.items()},
+        "georef": None if georef is None else _georef(georef),
+        "series": [
+            {
+                "key": key,
+                "file": _within(case, item.path),
+                "solver": item.solver,
+                "group": item.group,
+                "name": item.name,
+                "label": item.label,
+                "written": item.written(),
+            }
+            for key, item in case.series.items()
+        ],
+        "profiles": [
+            {
+                "key": key,
+                "folder": _within(case, item.folder),
+                "solver": item.solver,
+                "label": item.label,
+                "times": np.asarray(item.times, np.float64),
+                "ys": dict(item.ys),
+                "axis": item.axis,
+                "averaged": item.averaged,
+                "written": item.written_span(),
+            }
+            for key, item in case.profiles.items()
+        ],
+        "files": files,
+        "left_out": left_out,
+    }
+
+
+def describe_dataset(case, dataset) -> dict:
+    """What a dataset is, without reading a frame of it."""
+    from lagoonviz.core.data.reef3d import _flume
+
+    own = dataset.own_times
+    return {
+        "key": dataset.key,
+        "solver": dataset.solver,
+        "role": dataset.role,
+        "kind": dataset.kind,
+        "components": {name: int(n) for name, n in dataset.components.items()},
+        "label": dataset.label,
+        "variable": dataset.default_variable(),
+        "folder": _within(case, dataset.folder),
+        "steps": np.asarray(dataset.steps, np.int64),
+        "times": None if own is None else np.asarray(own, np.float64),
+        "written": dataset.written_span(),
+        "run_id": dataset.run_id,
+        "run_started": dataset.run_started,
+        "earlier_run": bool(dataset.earlier_run),
+        "derived": bool(getattr(dataset, "derived", False)),
+        # the output another is made of (CFD's bed of its volume): its key
+        "volume": _key_of(case, getattr(dataset, "volume", None)),
+        "amr": _key_of(case, getattr(dataset, "amr", None)),
+        "points": dataset.points_per_frame(),
+        "surface_points": dataset.surface_points(),
+        "coarse_iso": bool(getattr(dataset, "coarse_iso", False)),
+        "flume": bool(_flume(dataset)),
+    }
+
+
+def _key_of(case, dataset) -> str | None:
+    if dataset is None:
+        return None
+    return next((key for key, d in case.datasets.items() if d is dataset), None)
+
+
+def _within(case, path) -> str:
+    """A path as seen from the case folder, else its name."""
+    path = Path(path)
+    try:
+        return path.relative_to(case.path).as_posix()
+    except ValueError:
+        return path.name
+
+
+def _georef(georef) -> dict:
+    return {
+        "crs": georef.crs,
+        "origin": georef.origin,
+        "rotation_deg": georef.rotation_deg,
+        "vertical_datum": georef.vertical_datum,
+        "z_offset": georef.z_offset,
+    }
+
+
+# ------------------------------------------------------------------ the program
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="lagoon serve",
+        description="LAGOON next to the data, for a LAGOON on another computer, which "
+        "starts it over SSH (File > Open case on another computer). It needs no window.",
+    )
+    parser.add_argument(
+        "--stdio", action="store_true", help="talk over stdin and stdout (the only way there is)"
+    )
+    parser.add_argument(
+        "--workers", type=int, default=WORKERS, help=f"threads that read (default {WORKERS})"
+    )
+    parser.add_argument("--verbose", action="store_true", help="log every request")
+    args = parser.parse_args(argv)
+    if not args.stdio:
+        parser.error("it is started by the LAGOON on your own computer, as: lagoon serve --stdio")
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(name)s %(levelname)s: %(message)s",
+        stream=sys.stderr,
+        force=True,
+    )
+    reader, writer = _own_streams()
+    server = Server(reader, writer, args.workers)
+    log.info("LAGOON %s on %s", lagoonviz.__version__, socket.gethostname())
+    try:
+        server.run()
+    except (OSError, KeyboardInterrupt) as error:
+        log.info("the connection ended: %s", error)
+    # at once, whatever is still being read: nobody waits for it, and a login node is
+    # no place to go on working for nobody
+    _stop_processes()
+    sys.stderr.flush()
+    os._exit(0)
+
+
+def _own_streams() -> tuple[BinaryIO, BinaryIO]:
+    """stdin and stdout kept for the conversation alone: anything else in this process
+    (or one it starts) that prints goes to stderr, and reads nothing."""
+    sys.stdout.flush()
+    reader = os.fdopen(os.dup(0), "rb")
+    writer = os.fdopen(os.dup(1), "wb")
+    nothing = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(nothing, 0)
+    os.close(nothing)
+    os.dup2(2, 1)
+    if os.name == "nt":
+        import msvcrt
+
+        for stream in (reader, writer):
+            msvcrt.setmode(stream.fileno(), os.O_BINARY)
+    return reader, writer
+
+
+def _stop_processes() -> None:
+    import multiprocessing
+
+    for child in multiprocessing.active_children():
+        child.terminate()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
