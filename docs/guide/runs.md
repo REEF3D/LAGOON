@@ -283,6 +283,10 @@ the connection drops; one connection serves all cases on the computer.
 
 - Colours, exaggeration, mirror images, calculated fields, cameras and films are
   made on your computer, of what came: changing them sends nothing again.
+- A frame is about 10 bytes for each point of a surface on a regular grid (12 MB for
+  1.28 million points) and about 25 for an iso-surface: a second or less at
+  100 Mbit/s for most. *Memory use → streaming* shows surfaces of more than 2.5
+  million points coarser while the time moves. Frames shown before come from memory.
 - **Nothing is written there.** The small input files (`ctrl.txt`, `control.txt`,
   the run log, ... up to 2 MB each) are copied for the session, so the set-up is
   shown; saving it, running DIVEMesh or converting the case is refused.

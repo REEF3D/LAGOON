@@ -71,6 +71,8 @@ fields, cuts by solids, colours) is done here, of the frame in the cache.
   answers to requests by number, for any number of threads.
 - `remote.protocol`: a JSON header and raw arrays, both with their length in front.
   No pickle: a message is data, never code, on either side.
+- `remote.packing` leaves out what the frame before had already (the sender keeps
+  count of what the receiver has, `Memory`) and packs the rest, losslessly.
 - `remote.server` calls only the methods named in `METHODS`, which all only read.
 - `remote.mirror` lays the case's small input files into a read-only folder of the
   session, `Case.path`, for all that reads `ctrl.txt`, `control.txt` or the run log.

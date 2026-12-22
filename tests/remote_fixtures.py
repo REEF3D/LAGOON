@@ -70,7 +70,8 @@ def same_mesh(a, b) -> None:
         if one is not None:
             assert one.dtype == two.dtype, name
             np.testing.assert_array_equal(one, two, err_msg=name)
-    assert list(a.point_data) == list(b.point_data)
+    # (their order is that of a set where a process of its own cut them)
+    assert set(a.point_data) == set(b.point_data)
     for name, values in a.point_data.items():
         other = b.point_data[name]
         assert np.asarray(values).dtype == np.asarray(other).dtype, name

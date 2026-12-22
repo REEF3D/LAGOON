@@ -32,7 +32,7 @@ import numpy as np
 import lagoonviz
 from lagoonviz.core.data.cutters import cut_apart
 from lagoonviz.core.data.mesh import SurfaceMesh
-from lagoonviz.core.remote import mirror, protocol
+from lagoonviz.core.remote import mirror, packing, protocol
 
 log = logging.getLogger(__name__)
 
@@ -88,6 +88,8 @@ class Server:
         #: what each was opened as (the processes that cut open it themselves)
         self.paths: dict[int, str] = {}
         self.cache = FrameCache(CACHE_BYTES)
+        #: the arrays the other side has of the frames sent before
+        self.memory = packing.Memory()
         self._opened = 0
         self._met = False
         self._running: dict[int, Future] = {}
@@ -125,13 +127,18 @@ class Server:
 
     def _answer(self, number: int, what: str, request: dict) -> None:
         start = time.perf_counter()
+        draft = None
         try:
             handler = getattr(self, f"do_{what}", None)
             if handler is None:
                 raise ValueError(f"unknown request {what!r}")
             if not self._met and what != "hello":
                 raise ValueError("say hello first")
-            chunks = protocol.encode({"id": number, "ok": handler(request)})
+            answer = {"id": number, "ok": handler(request)}
+            if isinstance(answer["ok"], SurfaceMesh):
+                chunks, draft = protocol.encode_frame(answer, self.memory, _scope(request))
+            else:
+                chunks = protocol.encode(answer)
         except Exception as error:  # noqa: BLE001 (told to the one who asked)
             log.debug("%s failed", what, exc_info=True)
             said = error.args[0] if error.args and isinstance(error, KeyError) else error
@@ -140,7 +147,12 @@ class Server:
         took = time.perf_counter() - start
         try:
             with self._writing:
+                gone = self.memory.to_forget()
+                if gone:
+                    protocol.write(self.writer, protocol.encode({"forget": gone}))
                 protocol.write(self.writer, chunks)
+                if draft is not None:  # (in the order written: named only once it is there)
+                    self.memory.sent(draft)
         except (OSError, ValueError):
             return  # nobody there any more: reading ends too
         log.debug("%s: %.0f ms, %.2f MB", what, 1e3 * took, protocol.size(chunks) / 1e6)
@@ -239,6 +251,15 @@ class Server:
         from lagoonviz.core.data.manager import case_signature
 
         return case_signature(self._case(request).path)
+
+
+def _scope(request: dict) -> tuple:
+    """What a frame asked for is a frame of: the same surface at other times."""
+    method, args = str(request.get("method")), list(request.get("args", []))
+    options = request.get("kwargs", {})
+    # (a surface's points are the same whatever variables are read with them)
+    rest = options if method == "read" else (args[1:], options)
+    return (request.get("case"), request.get("dataset"), method, repr(rest))
 
 
 # ------------------------------------------------------------------ descriptions

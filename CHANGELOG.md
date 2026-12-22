@@ -28,6 +28,10 @@
 - Volumes are cut on the cluster: slices, iso-surfaces (CFD's free surface),
   iso-volumes and streamlines, probes and calculated fields; a large CFD volume in
   processes of their own there, as here.
+- Frames are made small on the way without losing a bit: what did not change since
+  the output before (the triangles, x and y) is not sent again, the rest is packed.
+  A free surface of 1.28 million points takes 12 MB in place of 72, CFD's of
+  270 000 points 7 MB in place of 17.
 - The same LAGOON version is needed on both computers; it is checked. On the
   cluster neither Qt nor a GPU is loaded.
 - Nothing is written there: saving the input files, a georeference or a DIVEMesh

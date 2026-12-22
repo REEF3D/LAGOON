@@ -148,9 +148,12 @@ class Connection:
     # ------------------------------------------------------------- listening
     def _listen(self) -> None:
         why = ""
+        known: dict[int, Any] = {}  # arrays kept of the frames before
         try:
-            while (came := protocol.read(self._reader)) is not None:
+            while (came := protocol.read(self._reader, known)) is not None:
                 answer, count = came
+                for number in answer.get("forget", ()):
+                    known.pop(number, None)
                 with self._lock:
                     future = self._waiting.pop(int(answer.get("id", 0)), None)
                     self.received += count

@@ -19,7 +19,7 @@ from remote_fixtures import THIS_LAGOON, fake_ssh, files_of, over_pipes, same_me
 from lagoonviz.core import Session
 from lagoonviz.core.convert import convert
 from lagoonviz.core.data.mesh import SurfaceMesh
-from lagoonviz.core.remote import Address, RemoteError, client, mirror, parse, protocol
+from lagoonviz.core.remote import Address, RemoteError, client, mirror, packing, parse, protocol
 
 unix = pytest.mark.skipif(os.name == "nt", reason="a shell script stands for ssh")
 
@@ -660,3 +660,124 @@ def test_kept_near_the_data(cluster, tmp_path):
     session.data.cache.clear()
     same_mesh(session.data.load(item), first)
     assert server.cache.hits == hits + 1
+
+
+# ------------------------------------------------------------------ fewer bytes
+@pytest.mark.parametrize("dtype", ["f4", "f8", "u4", "i4", "i8"])
+@pytest.mark.parametrize("shape", [(5000,), (5000, 3), (1, 20000), (300_000, 3), (4097, 2, 2)])
+def test_packed_and_undone_to_the_bit(dtype, shape):
+    rng = np.random.default_rng(3)
+    n = int(np.prod(shape))
+    smooth = np.cumsum(rng.normal(size=n)).reshape(shape)
+    values = (1000 * smooth if dtype[0] != "f" else smooth).astype(dtype)
+    if dtype[0] == "f":
+        values.reshape(-1)[[0, 7, -1]] = np.nan, -0.0, np.inf
+    parts = packing.pack(values)
+    if parts is None:
+        assert values.nbytes < packing.SMALL or shape[0] == 1
+        return
+    body = b"".join(parts)
+    assert len(body) < packing.WORTH * values.nbytes
+    found = packing.unpack(memoryview(body), [len(p) for p in parts], values.dtype, shape)
+    assert found.dtype == values.dtype and found.tobytes() == values.tobytes()
+
+
+def test_a_packed_array_that_lies():
+    values = np.arange(200_000, dtype=np.float32)
+    good = b"".join(bytes(c) for c in protocol.encode({"a": values}))
+    assert len(good) < values.nbytes / 5
+    for other in (b"[200001]", b"[900000000000]", b"[199999]"):
+        head, body = good[:16], good[16:]
+        changed = body.replace(b"[200000]", other)
+        size = int.from_bytes(head[4:8], "little") + len(changed) - len(body)
+        with pytest.raises(OSError):
+            protocol.read(io.BytesIO(head[:4] + size.to_bytes(4, "little") + head[8:] + changed))
+    assert np.array_equal(protocol.read(io.BytesIO(good))[0]["a"], values)
+    with pytest.raises(OSError):  # an array never sent
+        protocol.read(
+            io.BytesIO(b"".join(bytes(c) for c in protocol.encode({"a": 1})).replace(
+                b'"content":{"a":1}', b'"content":{"$same":1}'
+            ))
+        )  # fmt: skip
+
+
+def test_what_did_not_change_is_not_sent_again(cluster, tmp_path, monkeypatch):
+    monkeypatch.setattr(packing, "SMALL", 1)
+    folder = make_run(tmp_path / "flume", frames=6, print_interval=0.5)
+    session, here = Session(), opened(folder)
+    case = session.data.case(session.open_case(f"ssh://idun{folder}"))
+    connection = case.link.connection
+    named, sent = [], protocol.encode_frame
+
+    def seen(*args):
+        chunks, draft = sent(*args)
+        named.append(sorted(k.array.shape for k in draft.named))
+        return chunks, draft
+
+    monkeypatch.setattr(protocol, "encode_frame", seen)
+    for time_ in here.data.timeline()[0]:
+        session.set_time(time_), here.set_time(time_)
+        same_mesh(session.data.load("free_surface-1"), here.data.load("free_surface-1"))
+    assert connection.alive
+    # x, y and the triangles from the second output on
+    triangles = here.data.load("free_surface-1").triangles.shape
+    assert not named[0] and all(triangles in shapes for shapes in named[1:])
+    assert all(len(shapes) == 3 for shapes in named[1:])
+
+
+def test_many_at_once_with_little_kept(cluster, tmp_path, monkeypatch):
+    """Frames of different things made and written side by side while what is kept is
+    replaced all the time: every one arrives as it is."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr(packing, "SMALL", 1)
+    monkeypatch.setattr(packing.Memory.__init__, "__defaults__", (6000,))
+    folder = make_run(tmp_path / "flume", frames=8, print_interval=0.5, objects=True)
+    here = opened(folder).data.case("case-1").datasets
+    session = Session()
+    case = session.data.case(session.open_case(f"ssh://idun{folder}"))
+    rng = np.random.default_rng(5)
+    asked = [
+        (key, int(rng.integers(len(dataset))))
+        for _ in range(60)
+        for key, dataset in case.datasets.items()
+    ]
+    expected = {(k, i): here[k].read(i) for k, i in set(asked)}
+    with ThreadPoolExecutor(12) as pool:
+        found = list(pool.map(lambda a: case.datasets[a[0]].read(a[1]), asked))
+    for (key, index), mesh in zip(asked, found, strict=True):
+        same_mesh(mesh, expected[key, index])
+    memory = case.link.connection.its_server.memory
+    assert memory._number > 20 and memory._bytes <= 6000
+    assert all(kept.pins == 0 for kept in memory._slots.values())
+
+
+# ------------------------------------------------------------------ what reads on its own
+def test_a_statistics_map(cluster, run):
+    """Worked out here, of the frames from there, and kept for the session: nothing is
+    written there."""
+    before = files_of(run)
+    (here, _a), (there, _b) = both(run)
+    maps = []
+    before_here = set(files_of(run))
+    for session in (there, here):
+        maps.append(session.data.load(session.add_statistics(variables="eta")))
+        if session is there:
+            assert files_of(run) == before
+    same_mesh(*maps)
+    assert set(files_of(run)) > before_here  # (the case opened here keeps its map there)
+
+
+def test_the_white_water_of_a_path_traced_film(cluster, tmp_path):
+    from lagoonviz.render.pathtrace import WhiteWater
+
+    for folder in (make_run(tmp_path / "waves", frames=4, print_interval=0.5), cfd(tmp_path)):
+        (here, _a), (there, _b) = both(folder)
+        one, two = WhiteWater(here), WhiteWater(there)
+        assert one.ok and two.ok
+        for time_ in (0.0, 1.0):
+            grid, other = one._surface(time_), two._surface(time_)
+            assert (grid[0] is None) == (other[0] is None) and one.reason == two.reason
+            if grid[0] is not None:
+                np.testing.assert_array_equal(grid[0].xs, other[0].xs)
+                np.testing.assert_array_equal(grid[0].z, other[0].z)
