@@ -303,6 +303,27 @@ def test_a_current_faster_than_the_waves_against_it(tmp_path):
     assert any("against this current" in n for n in result.notes)
 
 
+def test_a_current_brings_the_waves_sooner(tmp_path):
+    k = nwt.doppler_wavenumber(np.pi, 1.0, 1.2)
+    lines = ["B 92 2\nB 93 0.1 2.0\nB 510 1 3 0 0"]
+
+    def run(name, more, end):
+        return analyse(
+            write_tank(
+                tmp_path / name,
+                [*lines, more],
+                np.arange(0.0, end, 0.05),
+                (20, 25, 30, 35, 40, 45),
+                lambda x, t: 0.05 * np.cos(k * x - np.pi * t),
+            )  # fmt: skip
+        )
+
+    # 45 m at 1.6 m/s and two periods: 32 s; with 1.2 m/s of current long before
+    assert "H_incident" in run("with", "B 514 1 0 1.2 0", 27.0).reflection
+    without = run("without", "", 27.0)
+    assert without.reflection == {} and any("before the waves" in n for n in without.notes)
+
+
 def test_the_height_lost_along_the_tank(tmp_path):
     k = float(wavenumber(0.5, 1.0)[0])
     rate = 0.03 / (2 * np.pi / k)  # 3 % per wave length

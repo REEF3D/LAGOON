@@ -1306,17 +1306,29 @@ def _one_line(gauges: list[Gauge]) -> list[Gauge]:
     return [g for i, g in enumerate(line) if i == 0 or g.x > line[i - 1].x + 1e-9]
 
 
+def _energy_speed(waves: Waves, depth: float, current: float) -> float:
+    """How fast the waves' energy runs over the bed, along a ``current`` (negative:
+    against it); 0 when the current stops it."""
+    omega = 2.0 * math.pi * waves.frequency
+    k = doppler_wavenumber(omega, depth, current)
+    if not math.isfinite(k):
+        return 0.0
+    kd2 = min(2 * k * depth, 700)
+    return max(0.5 * (omega - current * k) / k * (1.0 + kd2 / math.sinh(kd2)) + current, 0.0)
+
+
 def _arrival(gauges, waves: Waves, tank: Tank, depth: float) -> tuple[float, float]:
     """(when the waves' energy has passed the last gauge, when what the far end of the
     tank reflects is back at the first), from where they are made [s]."""
-    k = float(wavenumber(waves.frequency, depth)[0])
-    kd2 = min(2 * k * depth, 700)
-    speed = 0.5 * 2 * math.pi * waves.frequency / k * (1.0 + kd2 / math.sinh(kd2))
+    ahead = _energy_speed(waves, depth, tank.current)
+    ahead = ahead or _energy_speed(waves, depth, 0.0)
+    behind = _energy_speed(waves, depth, -tank.current)
     x = [tank.direction * g.x for g in gauges]
     if tank.length is None:
-        return (max(x) - min(x)) / speed, float("inf")
+        return (max(x) - min(x)) / ahead, float("inf")
     near, far = sorted(tank.direction * end for end in tank.length)
-    return (max(x) - near) / speed, (2 * far - near - min(x)) / speed
+    back = (far - near) / ahead + (far - min(x)) / behind if behind > 0 else float("inf")
+    return (max(x) - near) / ahead, back
 
 
 def _window(result: Result, recipe: Recipe, waves: Waves, gauges, setup, tank, depth) -> bool:
