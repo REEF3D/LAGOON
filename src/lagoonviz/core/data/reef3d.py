@@ -65,6 +65,7 @@ from lagoonviz.core.data.reef3d_roles import (  # noqa: F401
     PLAIN_ROLES,
     ROLE_LABELS,
     ROLES,
+    RUN_MAPS,
     SOLVERS,
     _role,
 )
@@ -258,6 +259,15 @@ class Case:
         if maps:
             chosen["seastate"] = preferred(maps)
         return chosen
+
+    def run_maps(self) -> list[Dataset]:
+        """Maps of all the latest run (SFLOW's maxima, NHFLOW's tidal statistics)."""
+        found = []
+        for role in RUN_MAPS:
+            maps = [d for d in self._pool() if d.role == role]
+            if maps:
+                found.append(preferred(maps))
+        return found
 
     @staticmethod
     def _with_volume_top(

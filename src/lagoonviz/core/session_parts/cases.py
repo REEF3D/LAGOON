@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from lagoonviz.core.commands import AddItem, OpenCase, SetMode
-from lagoonviz.core.data.reef3d import ROLES, plic_marker_phi
+from lagoonviz.core.data.reef3d import ROLE_LABELS, ROLES, plic_marker_phi
 from lagoonviz.core.data.setup import has_inputs, reads_geo_dat
 from lagoonviz.core.kinds import KINDS
 from lagoonviz.core.remote import is_remote
@@ -123,6 +123,10 @@ class CasesPart:
             elif role == "marina":
                 props["material"] = "wood"  # pontoon decks and piles
             children.append(AddItem(kind, label, props))
+        for dataset in case.run_maps():  # over the water, switched off: a tick shows them
+            name = ROLE_LABELS[dataset.role]
+            props = {"dataset": dataset.key, "variable": dataset.default_variable()}
+            children.append(AddItem("seastate", name[0].upper() + name[1:], props, visible=False))
         volume = case.main_volume()
         if volume is not None:  # in the scene, switched off: a tick shows it
             props = {}

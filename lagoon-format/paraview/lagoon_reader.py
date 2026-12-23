@@ -57,6 +57,9 @@ def structured_block(output, block, t: int) -> tuple[tuple[int, int, int], np.nd
         gx = np.broadcast_to(x[None, None, :], z.shape)
         gy = np.broadcast_to(y[None, :, None], z.shape)
     points = np.stack([gx.ravel(), gy.ravel(), z.ravel()], axis=1).astype(np.float32)
+    if getattr(output, "moving", False):  # a tank that is shaken or tilted (SPEC 2.4)
+        matrix, shift = output.motion(t)
+        points = (points @ matrix.T + shift).astype(np.float32)
     arrays = {}
     for name, components in output.variables.items():
         values = output.read_block(name, t, block)

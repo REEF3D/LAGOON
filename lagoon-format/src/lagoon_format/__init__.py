@@ -5,7 +5,7 @@ small Zarr v3 implementation (``lagoon_format.zarr3``) and the REEF3D run log
 MIT-licensed, independent of the LAGOON application.
 """
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 #: Version of the format specification implemented by this package.
 SPEC_VERSION = "0.5"

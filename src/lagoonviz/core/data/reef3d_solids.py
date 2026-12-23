@@ -561,8 +561,9 @@ def _store_solver(path: Path) -> str:
 class VolumeBedDataset(Dataset):
     """The bed of a CFD run, which writes no bed output: the zero level of its bed
     level set ``topo`` (with sediment or a bathymetry: every output, it may move),
-    else the floor of its volume (the bottom of the domain, the first output; the
-    solids on it are DIVEMesh's, shown as structures)."""
+    else the floor of its volume (the bottom of the domain, the first output, or of a
+    tank that moves every output; the solids on it are DIVEMesh's, shown as
+    structures)."""
 
     #: made from another output, not written by the run: not converted into a store
     derived = True
@@ -570,7 +571,10 @@ class VolumeBedDataset(Dataset):
     def __init__(self, volume: Dataset):
         self.volume = volume
         self.level_set = "topo" in volume.components
-        frames = list(volume.frames) if self.level_set else list(volume.frames[:1])
+        #: a tank that is shaken or tilted (a store's): its floor moves with it
+        self.moves = bool(getattr(getattr(volume, "output", None), "moving", False))
+        every = self.level_set or self.moves
+        frames = list(volume.frames) if every else list(volume.frames[:1])
         super().__init__(f"{volume.key}_bed", volume.solver, "bed", frames, volume.folder)
         if volume.own_times is not None:  # (its own: the case's clock is added to both)
             self.times = np.asarray(volume.own_times[: len(frames)], np.float64)
@@ -593,6 +597,9 @@ class VolumeBedDataset(Dataset):
         if self.level_set:
             mesh = self.volume.read_iso(index, "topo", 0.0, [], grid_lines=False)
             points, triangles = mesh.points, mesh.triangles
+        elif self.moves:
+            points, triangles = _floor(self.volume.at_rest.read(index, []))
+            points = self.volume.placed(points, index)
         else:
             points, triangles = _floor(self.volume.read(index, []))
         points = np.asarray(points, np.float32)

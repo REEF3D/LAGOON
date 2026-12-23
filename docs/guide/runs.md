@@ -25,7 +25,7 @@ elements, ice floes, rod trees and particles, and the text files of wave gauges 
 6DOF motions and forces. Each MPI rank's piece is read and joined; the parallel
 files (`.pvtu`, `.pvtp`) say which pieces belong together.
 
-On a **curvilinear grid** (`G 50`) NHFLOW's mesh refinement writes its grids as
+On a **curvilinear grid** (`G 50`) the mesh refinement of NHFLOW and SFLOW writes its grids as
 structured grids (`.vts`, every node's place), or into the LAGOON store with `P 18`;
 the blocks 1 … of a multi-block grid (`G 50 1`) are among them, level-0 grids next
 to block 0. The *Free Surface AMR* draws each place once: the cells another grid
@@ -35,6 +35,13 @@ points on their border, without a crack. The bed shown is then that of the AMR
 grids (their `bed`): the bed output of a multi-block run holds block 0 alone. Dry
 land (*Hide dry land*) is where the elevation is above the bed by REEF3D's thin
 film only (5 mm or less).
+
+**Maps of a whole run** are in the LAGOON store of runs that make them, and in the scene
+switched off: *Maxima of the run* (SFLOW's `P 112`: the highest water, when it came, the
+largest depth and speed, how long a cell was flooded) and *Tidal statistics* (NHFLOW's
+`P 160`: amplitude, phase and current ellipse of every constituent, mean levels and
+currents). They have all blocks of a multi-block grid. Each cell is drawn in its own
+value, and *Hide dry land* leaves out the cells that were never wet.
 
 The *Free Surface AMR* has the **velocity** of the free surface: NHFLOW's top
 layer (`u_top`, `v_top`), SFLOW's `u`, `v`, `w`, joined into one vector, to colour

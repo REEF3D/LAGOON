@@ -300,7 +300,8 @@ def _with_refinement(datasets: list[Dataset], solver: str, blocks, folder: Path)
     base = None
     if volumes:
         base = max(volumes, key=lambda d: d.written_span()[1])
-        out[out.index(base)] = RefinedVolume(base, blocks)
+        # (the blocks of a moving tank do not move with it: the tank at rest, SPEC 2.4)
+        out[out.index(base)] = RefinedVolume(getattr(base, "at_rest", base), blocks)
     try:
         outlines = AmrBlocks(f"{solver.lower()}_amr_blocks", solver, blocks, folder)
     except ValueError:  # no output has a block

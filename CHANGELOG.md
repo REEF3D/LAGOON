@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### More of a run in the LAGOON store (format 0.6)
+
+What REEF3D wrote as VTK files with `P 18 1` all the same now goes into its store, and
+LAGOON reads it there:
+
+- SFLOW on curvilinear grids with refinement or blocks (`G 50` with `G 1`, `G 50 1`): the
+  AMR surface with each place drawn once, and the bed of all blocks.
+- A tank that is shaken or tilted (`B 180` - `B 183`, `B 192`): the store keeps the grid at
+  rest and a motion per output (SPEC 2.4); the volume, its iso-surfaces, slices and
+  streamlines are drawn where the tank is.
+- SEASTATE's maps and refined patches (`REEF3D_SEASTATE.lagoon`), with the vectors LAGOON
+  makes from them.
+- *Maxima of the run*, new: SFLOW's `P 112` (highest water and its time, depth, speed, how
+  long and when flooded) of all blocks, and *Tidal statistics*: NHFLOW's `P 160`. In the
+  scene, switched off. Drawn cell by cell in the cell's own value.
+
 ### Fixed
 
 - Fetching sea data in the *Sea* tab and making `geo.dat` could, rarely, freeze the window for

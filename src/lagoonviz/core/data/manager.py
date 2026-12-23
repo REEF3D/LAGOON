@@ -39,7 +39,7 @@ from lagoonviz.core.data.divemesh_grid import (
 )
 from lagoonviz.core.data.mesh import SurfaceMesh, exaggerate_normals, variable_names
 from lagoonviz.core.data.profiles import Profile, ProfileLine, ProfileSet
-from lagoonviz.core.data.reef3d import CASE_ROLES, ROLES, Case, Dataset, open_case
+from lagoonviz.core.data.reef3d import CASE_ROLES, ROLES, RUN_MAPS, Case, Dataset, open_case
 from lagoonviz.core.data.series import SeriesFile, TimeSeries, parse_columns
 from lagoonviz.core.data.setup import (
     ITEM_GROUPS,
@@ -59,8 +59,9 @@ log = logging.getLogger(__name__)
 DATA_KINDS = {
     kind: role
     for role, kind in ROLES.items()
-    # (solids, beds, porous structures, rocks, boats, marina: by their key)
+    # (solids, beds, porous structures, rocks, boats, marina, maps of the run: by their key)
     if role not in ("solid", "topo", "forcing", "porous", "cpm_bed", "rocks", "boats", "marina")
+    and role not in RUN_MAPS
 } | {
     "slice": "volume",
     "iso_surface": "volume",
@@ -1136,6 +1137,8 @@ class DataManager:
             # a run started later on the session's clock (a coupled run's CFD, I 241):
             # before it starts, its first output, the water it starts from
             return 0
+        if index is None and dataset.role in RUN_MAPS:
+            return 0  # a map of all the run so far (its maxima): shown at any time
         return index
 
     def drawn_key(self, item_id: str, time: float | None = None) -> FrameKey | None:
@@ -1162,7 +1165,7 @@ class DataManager:
         dataset = self.dataset(item_id)
         if (
             len(dataset.frames) < 2
-            or dataset.role == "statistics"
+            or dataset.role in ("statistics", *RUN_MAPS)
             or (key.extra and key.extra[0] in CUT_ANEW)
         ):
             return key

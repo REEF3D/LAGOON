@@ -10,9 +10,11 @@ from the structured arrays. A probe reads one small chunk per output.
 
 from __future__ import annotations
 
+import copy
 import threading
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -186,6 +188,38 @@ class StoreDataset(Dataset):
         self.times = output.times.copy()
         self.run_id = store.run_id
         self.run_started = str(store.run.get("started", "")) if store.run else ""
+        self._rest: StoreDataset | None = None
+
+    # ------------------------------------------------------------- a moving grid
+    @property
+    def at_rest(self) -> StoreDataset:
+        """This output with its grid where the store keeps it: itself, or for a moving
+        tank (SPEC 2.4: REEF3D's B 181 - B 183, B 192) the tank at rest."""
+        if not self.output.moving:
+            return self
+        if self._rest is None:
+            still = copy.copy(self.output)
+            still.moving = False
+            self._rest = StoreDataset(self.store, still, self.key)
+        return self._rest
+
+    def placed(self, points: np.ndarray, t: int) -> np.ndarray:
+        """Points of the grid (..., 3) where they are at output ``t``."""
+        if not self.output.moving:
+            return points
+        matrix, shift = self.output.motion(t)
+        return (points.astype(np.float64) @ matrix.T + shift).astype(np.float32)
+
+    def _placed_mesh(self, mesh: SurfaceMesh, t: int) -> SurfaceMesh:
+        """A mesh made of the tank at rest where it is at output ``t``."""
+        if not self.output.moving:
+            return mesh
+        normals = mesh.normals
+        if normals is not None:
+            matrix, _ = self.output.motion(t)
+            normals = np.ascontiguousarray((normals @ matrix.T).astype(np.float32))
+        points = np.ascontiguousarray(self.placed(mesh.points, t))
+        return replace(mesh, points=points, normals=normals)
 
     @property
     def recorded(self) -> str | None:
@@ -208,6 +242,7 @@ class StoreDataset(Dataset):
         self.frames = self._frames()
         self.times = self.output.times.copy()
         self._step_array = None
+        self._rest = None
         with self._cells_lock:
             self._fixed.clear()  # what stayed the same may not any more
         return True
@@ -258,7 +293,12 @@ class StoreDataset(Dataset):
     # ------------------------------------------------------------- description
     def _describe(self, first: Frame) -> tuple[str, dict[str, int]]:
         kind = "PolyData" if self.output.grid == "surface" else "UnstructuredGrid"
-        return kind, dict(self.output.variables)
+        components = dict(self.output.variables)
+        if self.output.role == "seastate":  # vectors LAGOON makes from SEASTATE's scalars
+            from lagoonviz.core.data.seastate import derived_components
+
+            components.update(derived_components(components))
+        return kind, components
 
     @property
     def label(self) -> str:
@@ -296,6 +336,7 @@ class StoreDataset(Dataset):
             x = np.broadcast_to(px, z.shape)
             y = np.broadcast_to(py, z.shape)
         points = np.stack([x.ravel(), y.ravel(), z.ravel()], axis=1).astype(np.float32)
+        points = self.placed(points, t)
         names = list(output.variables) if point_arrays is None else point_arrays
         data = {}
         for name in names:
@@ -377,6 +418,7 @@ class StoreDataset(Dataset):
         x = np.broadcast_to(px[None], z.shape)
         y = np.broadcast_to(py[None], z.shape)
         points = np.stack([x.ravel(), y.ravel(), z.ravel()], axis=1).astype(np.float32)
+        points = self.placed(points, t)
         data = {}
         for other in arrays:
             if other not in output.variables:
@@ -494,6 +536,8 @@ class StoreDataset(Dataset):
         grid lines, see :meth:`_surface`)."""
         output = self.output
         names = list(output.variables) if variables is None else self._arrays(variables) or []
+        if self.role == "seastate":
+            return self._sea_state(index, names, detail)
         if output.grid == "surface":
             return self._surface(index, names, detail)
         if output.grid not in ("sigma", "cartesian"):
@@ -541,7 +585,19 @@ class StoreDataset(Dataset):
             p = np.full(z.shape, (x if axis == 0 else y)[line], np.float32)
             points = np.stack([p, a, z] if axis == 0 else [a, p, z], axis=-1)
             faces.append(_face(points, data, flip, np.array(outward, np.float32)))
-        return _joined(faces)
+        return self._placed_mesh(_joined(faces), index)
+
+    def _sea_state(self, index: int, names: list[str], detail: int = 1) -> SurfaceMesh:
+        """SEASTATE's map (REEF3D's store ``REEF3D_SEASTATE.lagoon``) with the vectors
+        made from its scalars, and where it is wet, as from its files."""
+        from lagoonviz.core.data.seastate import add_derived, sources
+
+        stored = self.output.variables
+        wanted = sources(names, stored) or []
+        if "wet" in stored and "wet" not in wanted:
+            wanted.append("wet")
+        mesh = self._surface(index, wanted, detail)
+        return replace(mesh, point_data=add_derived(mesh.point_data))
 
     def _surface(self, index: int, names: list[str], detail: int = 1) -> SurfaceMesh:
         """A free surface or bed as one grid: the blocks joined, two triangles per
@@ -680,6 +736,8 @@ class StoreDataset(Dataset):
         lines around the plane (the tiles holding them) are read, and the section is
         their interpolation (exactly what cutting REEF3D's hexahedra gives)."""
         output = self.output
+        if output.moving:  # the plane stays, the tank moves: its hexahedra are cut
+            return super().read_slice(index, axis, position, variables)
         if axis == 2 and output.grid == "cartesian":
             # a horizontal slice of a Cartesian grid lies between two of its levels
             flat = self._slice_level(index, position, self._arrays(variables) or [])
@@ -795,6 +853,17 @@ class StoreDataset(Dataset):
             np.concatenate([quads[:, [0, 1]], quads[:, [1, 2]], quads[:, [2, 3]], quads[:, [3, 0]]])
         )
         return SurfaceMesh(points, triangles.astype(np.uint32), data, outlines=edges)
+
+    def _cut_layout(self, index: int):
+        """(a moving tank: each output is cut at other cells)"""
+        return index if self.output.moving else super()._cut_layout(index)
+
+    def read_streamlines(self, index: int, *args, **options) -> SurfaceMesh:
+        """Streamlines; of a moving tank those of the tank at rest, moved with it (its
+        velocities are those in the tank)."""
+        if not self.output.moving:
+            return super().read_streamlines(index, *args, **options)
+        return self._placed_mesh(self.at_rest.read_streamlines(index, *args, **options), index)
 
     # ------------------------------------------------------------- probes
     def point_series(self, variable: str, x: float, y: float) -> tuple[tuple, np.ndarray]:
@@ -1011,12 +1080,13 @@ class StoreAmrDataset(Dataset):
     """An AMR surface of a store (SPEC 11): the leaf surface of each output's grids."""
 
     source = "lagoon"
+    shown_as = "amr"
 
     def __init__(self, store: Store, amr: AmrSet):
         self.store = store
         self.amr = amr
-        key = amr.info.get("dataset") or f"{store.solver.lower()}_amr"
-        super().__init__(key, store.solver, "amr", self._frames(), amr.group.path)
+        key = amr.info.get("dataset") or f"{store.solver.lower()}_{self.shown_as}"
+        super().__init__(key, store.solver, self.shown_as, self._frames(), amr.group.path)
         self.times = np.asarray(amr.times, np.float64)
         self.run_id = store.run_id
         self.run_started = str(store.run.get("started", "")) if store.run else ""
@@ -1046,7 +1116,7 @@ class StoreAmrDataset(Dataset):
         return bool(self.amr.curvilinear)
 
     def default_variable(self) -> str:
-        for name in ("eta", "elevation"):
+        for name in ("eta", "elevation", "Hs"):  # (Hs: SEASTATE's AMR maps)
             if name in self.components:
                 return name
         return next(iter(self.components), "none")
@@ -1097,6 +1167,64 @@ class StoreAmrDataset(Dataset):
             if found is not None:
                 values[index] = found[0]
         return (float(x), float(y), 0.0), values
+
+
+class StoreMapDataset(StoreAmrDataset):
+    """Maps of a run's cells in a store (SPEC 11, roles ``maxima`` and ``tidal``):
+    SFLOW's maxima (P 112: the highest water, its time, the largest depth and speed,
+    how long a cell was flooded) and NHFLOW's long-run statistics (P 160: tidal
+    constituents, mean levels and currents), of every grid of the run, the blocks of a
+    multi-block grid too. Drawn cell by cell, each in its own value: a cell flooded next
+    to one never wet keeps its number, and no value is the mean of two."""
+
+    #: per role: what to colour by first, and the field above 0 where a cell was ever wet
+    LOOKS = {  # noqa: RUF012
+        "maxima": (("max_eta", "max_depth"), "inundation"),
+        "tidal": (("M2_eta_amp", "eta_mean"), "wet_fraction"),
+    }
+
+    def __init__(self, store: Store, amr: AmrSet):
+        self.shown_as = str(amr.info.get("role"))
+        super().__init__(store, amr)
+
+    def _describe(self, first: Frame) -> tuple[str, dict[str, int]]:
+        hidden = ("covered",)
+        return "RectilinearGrid", {
+            n: c for n, (c, _d) in self.amr.fields.items() if n not in hidden
+        }
+
+    @property
+    def label(self) -> str:
+        return Dataset.label.fget(self) + " (LAGOON)"
+
+    def default_variable(self) -> str:
+        for name in self.LOOKS[self.role][0]:
+            if name in self.components:
+                return name
+        return next(iter(self.components), "none")
+
+    def read(
+        self, index: int, variables: list[str] | None = None, max_level: int | None = None
+    ) -> SurfaceMesh:
+        from lagoonviz.core.data.amr import cell_mesh
+
+        fields = self.amr.fields
+        wet = self.LOOKS[self.role][1]
+        names = None
+        if variables is not None:
+            wanted = {v.partition(".")[0] for v in variables if v and v != "none"}
+            names = [n for n in fields if n in wanted or n in ("elevation", "covered", wet)]
+        mesh = cell_mesh(self._grids(index, names))
+        if wet in mesh.point_data:
+            ever = np.nan_to_num(mesh.point_data[wet], nan=0.0) > 0.0
+            mesh = replace(mesh, point_data={**mesh.point_data, "wet": ever.astype(np.float32)})
+        return mesh
+
+
+def amr_dataset(store: Store, amr: AmrSet) -> StoreAmrDataset:
+    """The dataset of an AMR set of 2D grids: a free surface, or maps of the run."""
+    known = str(amr.info.get("role", "amr")) in StoreMapDataset.LOOKS
+    return StoreMapDataset(store, amr) if known else StoreAmrDataset(store, amr)
 
 
 class VolumeTopDataset(Dataset):
@@ -1214,7 +1342,7 @@ def store_datasets(path: str | Path) -> list[Dataset]:
     ]
     datasets += [StoreBodyDataset(store, bodies) for bodies in store.bodies.values() if len(bodies)]
     datasets += [StoreParticleDataset(store, p) for p in store.particles.values() if len(p)]
-    datasets += [StoreAmrDataset(store, a) for a in store.amr.values() if len(a) and a.dims != 3]
+    datasets += [amr_dataset(store, a) for a in store.amr.values() if len(a) and a.dims != 3]
     return datasets
 
 

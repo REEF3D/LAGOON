@@ -29,11 +29,15 @@ ROLES = {
     "topo": "bathymetry",  # DIVEMesh's bed (its topo objects, geo.dat), before a run
     "geodat": "geodat",  # the points of geo.dat, as DIVEMesh reads them
     "seastate": "seastate",  # SEASTATE's maps of the sea state (Hs, Tp, dir, ...)
+    "maxima": "seastate",  # SFLOW's maxima of the run (P 112): a map too
+    "tidal": "seastate",  # NHFLOW's tidal and long-run statistics (P 160)
     "cpm_bed": "bathymetry",  # the bed of CFD's CPM sediment model (its bedload layer)
     "rocks": "dem",  # rocks for the eye on porous (VRANS) structures: LAGOON_rocks.npz
     "boats": "dem",  # boats for the eye in a harbour: LAGOON_boats.npz (as the rocks)
     "marina": "dem",  # pontoons, jetties and piles for the eye: LAGOON_marina.npz (as the rocks)
 }
+#: maps of a run's cells over all its time (in a store alone), there but switched off
+RUN_MAPS = ("maxima", "tidal")
 #: roles of the case, not of a run: DIVEMesh's solids and bed, geo.dat's points
 CASE_ROLES = ("solid", "topo", "geodat", "forcing", "porous", "rocks", "boats", "marina")
 _FOLDER = re.compile(r"^REEF3D_(?P<solver>[A-Z0-9]+)_(?P<what>VTU|VTP(?:_(?P<tag>[A-Z0-9_]+))?)$")
@@ -121,6 +125,8 @@ ROLE_LABELS = {
     "topo": "bed",
     "geodat": "geo.dat points",
     "seastate": "sea state",
+    "maxima": "maxima of the run",
+    "tidal": "tidal statistics",
     "rocks": "rocks (static)",
     "boats": "boats (static)",
     "marina": "marina (static)",
