@@ -41,6 +41,7 @@ button 'Play' [ ] tip='Play / pause (Space in the viewport)'
 button '' tip='Next frame' (disabled)
 button '' tip='End of the play range' (disabled)
 button '' [x] tip='Repeat: play the range again and again (off: stop at its end)'
+button '' [ ] tip='Smooth: play at the real speed, the water and what moves drawn between the outputs too (only drawn: a pause shows the nearest output)' (disabled)
 button '' tip='Camera keyframe: the 3D view at this time (Ctrl+K)'
 button '' [ ] tip='Follow the camera path through the keyframes' (disabled)
 slider in [0, 1000]
@@ -48,6 +49,7 @@ label 't = 0.00 s'
 text '' (hidden)
 label '' (hidden)
 integer 12 in [1, 240]
+number 1 in [0.05, 1000] decimals 2 (hidden)
 label 'End'
 number 60 in [0.1, 1e+07] decimals 2
 button 'Exit full screen' tip='Back to the window (Esc)' (hidden)

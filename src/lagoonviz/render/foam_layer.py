@@ -24,12 +24,14 @@ clear water a few lives earlier, and what came since the tick lies over it.
 
 from __future__ import annotations
 
+import copy
 import math
 from collections import OrderedDict
 from dataclasses import dataclass
 
 import numpy as np
 
+from lagoonviz.core.data.manager import GAP
 from lagoonviz.core.looks import sea_options
 from lagoonviz.render.pathtrace import WhiteWater
 from lagoonviz.render.spray import Sources, Spray, fly, longest, shade, slowest, throw
@@ -341,7 +343,15 @@ class FoamLayer(WhiteWater):
         #: towards the sun: the light in the spray is worked out with it (None: when drawn)
         self.sun: tuple[float, float, float] | None = None
         #: from output to output [s]: the window and films show one after the other
-        self.step = float(np.median(np.diff(self.outputs))) if len(self.outputs) > 1 else 0.0
+        self.step = self._output_step()
+        self._fields: OrderedDict = OrderedDict()  # output -> the foam at it
+        #: smooth: the next output's foam and spray made meanwhile, by a layer beside this
+        self._twin: FoamLayer | None = None
+        self._pool = None
+        self._coming: dict = {}  # output -> what is being made
+
+    def _output_step(self) -> float:
+        return float(np.median(np.diff(self.outputs))) if len(self.outputs) > 1 else 0.0
 
     # ------------------------------------------------------------- reading
     def signature(self) -> tuple:
@@ -741,9 +751,12 @@ class FoamLayer(WhiteWater):
         """Spray wished higher than the results have it has more drops, not larger ones."""
         return max(self.strength, 1.0)
 
+    def _look(self) -> dict:
+        return sea_options(self.session.scene.sea_look)
+
     def _wanted_spray(self, time: float) -> Spray | None:
         """The spray as the session wants it: off, or this strong."""
-        options = sea_options(self.session.scene.sea_look)
+        options = self._look()
         strength = options["spray_strength"] if options["spray"] else 0.0
         if strength <= 0:
             return None
@@ -835,7 +848,11 @@ class FoamLayer(WhiteWater):
             return None
         time = float(np.clip(time, self.outputs[0], self.outputs[-1]))
         look = self.session.scene.sea_look
-        key = (time, self.sun, look.get("spray"), look.get("spray_strength"))
+        step = self.session.data.smooth or self._output_step()
+        if step != self.step:  # smooth: the spray at its own pace
+            self.step = step
+            self._thrown.clear()
+        key = (time, self.sun, look.get("spray"), look.get("spray_strength"), step)
         if key in self._pictures:
             self._pictures.move_to_end(key)
             return self._pictures[key]
@@ -847,10 +864,118 @@ class FoamLayer(WhiteWater):
         return made
 
     def _make(self, time: float, status) -> FoamPicture | None:
+        field = self._field_between(time, status)
+        if field is None:
+            field = self._field_at(time, status)
+        if field is None:
+            self.ok = False
+            return None
+        low, size = self.canvas.low, self.canvas.size
+        spray = self._wanted_spray(time)
+        shaded = None
+        if spray is not None and len(spray) and self.sun is not None:
+            shaded = self.sun, tuple(v.astype(np.float32) for v in shade(spray, self.sun))
+        return FoamPicture(
+            tuple(map(float, low)),
+            tuple(map(float, size)),
+            np.clip(field, 0, 1),
+            spray,
+            shaded,
+        )
+
+    def _field_between(self, time: float, status) -> np.ndarray | None:
+        """Between two outputs, when these are drawn between: the foam of the one before
+        carried on, giving way to that of the one after on its way there. None: as at an
+        output."""
+        if not self.session.data.smooth:
+            return None
+        last = self._before(time)
+        k = int(np.searchsorted(self.outputs, last + 1e-9))
+        if time - last < 1e-6 or k >= len(self.outputs):
+            return None
+        after = float(self.outputs[k])
+        if after - last > GAP * self._output_step():
+            return None
+        self._collect(last, after)
+        fields = []
+        for t in (last, after):
+            if t not in self._fields:
+                made = self._field_at(t, status)
+                if made is None:
+                    return None
+                self._fields[t] = made
+                while len(self._fields) > 4:
+                    self._fields.popitem(last=False)
+            fields.append(self._fields[t])
+        s = (time - last) / (after - last)
+        ahead = self.canvas.carried(fields[0], self._output(last)[0], time - last, self.life)
+        back = self.canvas.carried(fields[1], self._output(after)[0], time - after, math.inf)
+        self._prepare(k + 1)
+        return (1.0 - s) * ahead + s * back
+
+    # An output's foam and the places that throw water take longer than a picture between
+    # two outputs: made while the pictures before it are drawn, playing does not stop at
+    # each output.
+    def _prepare(self, k: int) -> None:
+        """Have the output ``k`` made in a thread of its own, one at a time."""
+        if k >= len(self.outputs) or any(not f.done() for f in self._coming.values()):
+            return
+        t = float(self.outputs[k])
+        if t in self._fields or t in self._coming:
+            return
+        if self._pool is None:
+            from concurrent.futures import ThreadPoolExecutor
+
+            self._pool = ThreadPoolExecutor(1, thread_name_prefix="lagoon-foam-ahead")
+            self._twin = copy.copy(self)
+            for name in ("_flows", "_ticks", "_bodies", "_cuts", "_places"):
+                setattr(self._twin, name, OrderedDict(getattr(self, name)))
+            for name in ("_thrown", "_pictures", "_fields"):
+                setattr(self._twin, name, OrderedDict())
+            self._twin._plan = None
+        twin = self._twin  # (it rests: nothing is being made)
+        for tick, field in self._ticks.items():
+            twin._ticks.setdefault(tick, field)
+        look = self.strength, self.step
+        if (twin.strength, twin.step) != look:
+            twin.strength, twin.step = look
+            twin._places.clear()
+        self._coming.clear()  # (made, and never asked for: the time went elsewhere)
+
+        last = float(self.outputs[k - 1])
+        spray = self._look()["spray"]
+
+        def make():
+            field, flow = twin._field_at(t, None), twin._output(t)
+            if field is None or not spray:
+                return field, flow, None, {}, look
+            twin._thrown.clear()
+            twin._throws(last, t, t)  # (the way to it: what is seen first)
+            return field, flow, twin._sources(t), dict(twin._thrown), look
+
+        self._coming[t] = self._pool.submit(make)
+
+    def _collect(self, *outputs: float) -> None:
+        """Take what was made of these outputs (waiting for what is on its way)."""
+        for t in outputs:
+            future = self._coming.pop(t, None)
+            if future is None:
+                continue
+            try:
+                field, flow, places, thrown, look = future.result()
+            except Exception:  # noqa: BLE001 (made here then, and what is wrong said)
+                continue
+            if field is None or flow is None:
+                continue
+            self._fields[t], self._flows[round(t, 9)] = field, flow
+            if places is not None and look == (self.strength, self.step):
+                self._places[t] = places
+                self._thrown.update(thrown)
+
+    def _field_at(self, time: float, status) -> np.ndarray | None:
         output = self._before(time)
         now = self._output(output)
         if now is None or self.canvas is None:
-            self.ok = False
             return None
         k = max(int(math.floor(time / self.tick + 1e-9)), self._first_tick)
         t0 = k * self.tick
@@ -864,15 +989,4 @@ class FoamLayer(WhiteWater):
             self._came(field, t0, stops)
         else:  # what breaks and splashes right now
             self._paint_breaking(field, now, now, 0.0)
-        low, size = self.canvas.low, self.canvas.size
-        spray = self._wanted_spray(time)
-        shaded = None
-        if spray is not None and len(spray) and self.sun is not None:
-            shaded = self.sun, tuple(v.astype(np.float32) for v in shade(spray, self.sun))
-        return FoamPicture(
-            tuple(map(float, low)),
-            tuple(map(float, size)),
-            np.clip(field, 0, 1),
-            spray,
-            shaded,
-        )
+        return field

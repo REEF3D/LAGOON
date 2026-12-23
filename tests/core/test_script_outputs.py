@@ -142,6 +142,10 @@ def test_film_and_screenshot_code(tmp_path):
         assert "session.set_camera(" in code
     assert "write_movie(" in film and "(3840, 2160)" in film and "legend=True" in film
     assert "render_session(" in shot and "write_png(" in shot
+    slow = film_code(tmp_path / "film.mp4", start=0, end=3, fps=25.0, smooth=0.5)
+    compile(slow, "<code>", "exec")
+    assert "smooth_times(session, 0, 3, 25.0, 0.5)" in slow and "smooth=True" in slow
+    assert "frame_times" not in slow
 
 
 def test_image_code(tmp_path):

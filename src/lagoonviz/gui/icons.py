@@ -250,6 +250,19 @@ def _camera_path(p: QPainter) -> None:
     _diamond(p, 40, 14, 7, True)
 
 
+def _smooth(p: QPainter) -> None:
+    # a wave through three outputs (the dots on it)
+    wave = QPainterPath(QPointF(6, 32))
+    wave.cubicTo(14, 8, 22, 8, 32, 32)
+    wave.cubicTo(42, 56, 50, 56, 58, 32)
+    p.drawPath(wave)
+    brush = p.brush()
+    p.setBrush(p.pen().color())
+    for x, y in ((6, 32), (32, 32), (58, 32)):
+        p.drawEllipse(QPointF(x, y), 3.5, 3.5)
+    p.setBrush(brush)
+
+
 def _repeat(p: QPainter) -> None:
     # two arrows chasing each other round a loop
     top = QPainterPath(QPointF(14, 34))
@@ -366,6 +379,7 @@ DRAWINGS: dict[str, Draw] = {
     "keyframe": _keyframe,
     "camera_path": _camera_path,
     "repeat": _repeat,
+    "smooth": _smooth,
 }
 
 _cache: dict[tuple[str, str], QIcon] = {}

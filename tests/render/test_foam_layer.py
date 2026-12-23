@@ -189,6 +189,43 @@ def test_foam_from_a_run(tmp_path):
     assert 0.2 < columns.min() and columns.max() < 0.75
 
 
+def test_foam_between_outputs(tmp_path):
+    """Smooth: from the foam of one output to that of the next, and the spray's clock
+    with the pictures."""
+    from reef3d_fixtures import make_run
+
+    from lagoonviz.core import Session
+
+    session = Session()
+    session.open_case(make_run(tmp_path / "run", frames=9, print_interval=0.5, volume=False))
+    foam = FoamLayer(session)
+    if not foam.ok:
+        pytest.skip(foam.reason)
+    read = foam.raw
+
+    def raw(time):  # a breaking crest that jumps on from output to output
+        mesh, points = read(time)
+        if mesh is not None:
+            at = 1.0 + 1.5 * time
+            mesh.point_data["breaking"] = (np.abs(points[:, 0] - at) < 0.6).astype(np.float32)
+        return mesh, points
+
+    foam.raw = raw
+    at_outputs = [foam.picture(t).density for t in (3.0, 3.5)]
+    held = foam.picture(3.25).density
+    session.data.start_between(0.04)
+    same = [foam.picture(t).density for t in (3.0, 3.5)]
+    assert foam.step == pytest.approx(0.04)
+    for a, b in zip(at_outputs, same, strict=True):
+        np.testing.assert_allclose(a, b, atol=1e-6)
+    whole = np.abs(at_outputs[1] - at_outputs[0]).mean()
+    times = np.arange(3.0, 3.501, 0.05)
+    played = [foam.picture(float(t)).density for t in times]
+    steps = [np.abs(b - a).mean() for a, b in zip(played[:-1], played[1:], strict=True)]
+    assert max(steps) < 0.35 * whole  # no jump at the output
+    assert np.abs(played[5] - at_outputs[1]).mean() < np.abs(held - at_outputs[1]).mean()
+
+
 # ======================================================================== the pattern
 def test_the_pattern_covers_just_what_it_is_asked_to():
     pattern = foam_pattern(128)

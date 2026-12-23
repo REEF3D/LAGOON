@@ -143,6 +143,36 @@ class ExportAnimationDialog(QDialog):
         holder.setLayout(outputs)
         form.addRow("Frames", holder)
 
+        # between the outputs: a film at the real speed whatever their interval
+        times, _, unit = session.data.timeline()
+        self.smooth = QCheckBox("Smooth: draw between the outputs too, at")
+        self.smooth.setToolTip(
+            "The film runs at the real speed (or as many times it), 25 pictures per second "
+            "say, whatever the interval of the outputs: between two of them the water goes "
+            "on by REEF3D's surface velocity, boats and stones on their way. These "
+            "pictures are drawn, not computed: values and plots stay with the outputs."
+        )
+        self.speed = QDoubleSpinBox()
+        self.speed.setRange(0.01, 1000.0)
+        self.speed.setDecimals(2)
+        self.speed.setSingleStep(0.25)
+        self.speed.setValue(1.0)
+        self.speed.setSuffix(" × the real speed")
+        self.smooth.setEnabled(unit == "s" and len(times) > 1)
+        timeline = getattr(parent, "timeline", None)  # as it plays in the window
+        if timeline is not None and getattr(timeline, "smooth", False):
+            self.smooth.setChecked(True)
+            self.speed.setValue(timeline.speed.value())
+        self.smooth.toggled.connect(lambda _: self._on_engine())
+        motion = QHBoxLayout()
+        motion.setContentsMargins(0, 0, 0, 0)
+        motion.addWidget(self.smooth)
+        motion.addWidget(self.speed)
+        motion.addStretch(1)
+        holder = QWidget()
+        holder.setLayout(motion)
+        form.addRow("Motion", holder)
+
         self.fps = QDoubleSpinBox()
         self.fps.setRange(1, 120)
         self.fps.setDecimals(0)
@@ -204,13 +234,14 @@ class ExportAnimationDialog(QDialog):
         self.cycles_row.setLayout(cycles)
         form.addRow("", self.cycles_row)
         self.engine.currentIndexChanged.connect(lambda _: self._on_engine())
-        self._on_engine()
 
         self.summary = QLabel()
         form.addRow("", self.summary)
+        self._on_engine()
         for spin in (self.start, self.end, self.every):
             spin.valueChanged.connect(self._update_summary)
         self.fps.valueChanged.connect(self._update_summary)
+        self.speed.valueChanged.connect(self._update_summary)
         self._update_summary()
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -225,6 +256,11 @@ class ExportAnimationDialog(QDialog):
         self.cycles_row.setVisible(cycles)
         self.overlay.setEnabled(not cycles)  # Cycles films show the scene alone
         self.legend_button.setVisible(not cycles)
+        self.smooth.setVisible(not cycles)  # (Cycles films: one picture per output)
+        self.speed.setVisible(not cycles)
+        self.speed.setEnabled(self.is_smooth)
+        self.every.setEnabled(not self.is_smooth)
+        self._update_summary()
         buttons = self.findChild(QDialogButtonBox)
         if buttons is not None:
             buttons.button(QDialogButtonBox.Ok).setEnabled(not cycles or bool(self.blender))
@@ -242,7 +278,23 @@ class ExportAnimationDialog(QDialog):
         if path:
             self.path.setText(path if Path(path).suffix else path + ".mp4")
 
+    @property
+    def is_smooth(self) -> bool:
+        cycles = self.engine.currentData() == "cycles"
+        return self.smooth.isChecked() and self.smooth.isEnabled() and not cycles
+
     def _update_summary(self) -> None:
+        if self.is_smooth:
+            from lagoonviz.render.movie import smooth_times
+
+            fps = max(self.fps.value(), 1)
+            args = self.session, self.start.value(), self.end.value(), fps, self.speed.value()
+            frames = len(smooth_times(*args))
+            self.summary.setText(
+                f"{frames} pictures, {frames / fps:.1f} s of video at {self.speed.value():g} × "
+                "the real speed"
+            )
+            return
         frames = len(range(self.start.value(), self.end.value() + 1, self.every.value()))
         seconds = frames / max(self.fps.value(), 1)
         self.summary.setText(f"{frames} frames, {seconds:.1f} s of video")
@@ -255,6 +307,7 @@ class ExportAnimationDialog(QDialog):
             "end": self.end.value(),
             "every": self.every.value(),
             "fps": self.fps.value(),
+            "smooth": self.speed.value() if self.is_smooth else None,
             "overlay": self.overlay.isChecked() and self.overlay.isEnabled(),
             "engine": self.engine.currentData(),
             "samples": self.samples.value(),
@@ -286,7 +339,7 @@ def movie_folder(session: Session | None) -> Path:
 
 def export_animation(window) -> str | None:
     """Ask for the settings, film, and report. Returns the written path."""
-    from lagoonviz.render.movie import frame_times, movie_available, write_movie
+    from lagoonviz.render.movie import frame_times, movie_available, smooth_times, write_movie
 
     session = window.session
     if session.data.n_frames() == 0:
@@ -323,7 +376,12 @@ def export_animation(window) -> str | None:
     if hasattr(viewport, "view"):
         session.set_camera(viewport.view.camera_state())
     style = getattr(getattr(viewport, "view", None), "style_name", "studio")
-    times = frame_times(session, settings["start"], settings["end"], settings["every"])
+    window.timeline.play_button.setChecked(False)
+    start, end, speed = settings["start"], settings["end"], settings.get("smooth")
+    if speed:
+        times = smooth_times(session, start, end, settings["fps"], speed)
+    else:
+        times = frame_times(session, start, end, settings["every"])
     keep_time = session.scene.time
     progress = QProgressDialog("Rendering frames…", "Stop", 0, len(times), window)
     progress.setWindowTitle("Export animation")
@@ -336,7 +394,6 @@ def export_animation(window) -> str | None:
         QApplication.processEvents()
         return not progress.wasCanceled()
 
-    window.timeline.play_button.setChecked(False)
     if settings["engine"] == "cycles":
         progress.setLabelText("Handing the scene to Blender…")
         written = _path_trace(session, path, times, settings, style, progress, dialog.blender)
@@ -357,6 +414,7 @@ def export_animation(window) -> str | None:
             style,
             overlay=make_overlay(session, style) if settings["overlay"] else None,
             progress=report,
+            smooth=bool(speed),
         )
     except Exception as error:  # noqa: BLE001 (report, keep the window)
         log.error("export failed:\n%s", traceback.format_exc())
@@ -370,6 +428,9 @@ def export_animation(window) -> str | None:
     from lagoonviz.render.movie import film_summary
 
     summary = film_summary()
+    note = session.data.between_note() if speed else ""
+    if note:
+        summary += f". {note}"
     log.info("animation saved to %s: %s", written, summary)
     window.statusBar().showMessage(f"Animation saved to {written}: {summary}", 30000)
     return str(written)
@@ -386,6 +447,7 @@ def _record_film(session: Session, path: Path, settings: dict, style: str) -> No
                 start=settings["start"],
                 end=settings["end"],
                 every=settings["every"],
+                smooth=settings.get("smooth"),
                 size=settings["size"],
                 fps=settings["fps"],
                 style=style,

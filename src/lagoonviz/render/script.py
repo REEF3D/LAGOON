@@ -233,9 +233,11 @@ def film_code(
     engine: str = "pygfx",
     samples: int = 64,
     foam: bool | str | float = True,
+    smooth: float | None = None,
 ) -> str:
     """File → Export animation (``engine`` "cycles": path traced by Blender, with
-    white water as ``foam`` says: the default amount, "none", "light", "heavy" …)."""
+    white water as ``foam`` says: the default amount, "none", "light", "heavy" …;
+    ``smooth``: drawn between the outputs too, at this many times the real speed)."""
     imports = ["from lagoonviz.render.movie import frame_times, write_movie"]
     body = [line for line in _view(0.0, camera, plan) if not line.startswith("session.set_time")]
     body.append(f"times = frame_times(session, {start!r}, {end!r}, {int(every)!r})")
@@ -260,7 +262,12 @@ def film_code(
             )
         )
         return _block("File > Export animation (path traced with Blender)", imports, body)
-    extra = ", legend=True" if overlay else ""
+    if smooth:
+        imports = ["from lagoonviz.render.movie import smooth_times, write_movie"]
+        body[-1] = (
+            f"times = smooth_times(session, {start!r}, {end!r}, {float(fps)!r}, {float(smooth)!r})"
+        )
+    extra = (", legend=True" if overlay else "") + (", smooth=True" if smooth else "")
     body.append(
         "write_movie("
         + f"session, {_path(path)!r}, times, {tuple(int(v) for v in size)!r}, {float(fps)!r}, "
@@ -277,6 +284,7 @@ def film_code(
                 repr(float(fps)),
                 repr(style),
                 *(["legend=True"] if overlay else []),
+                *(["smooth=True"] if smooth else []),
             ],
         )
     return _block("File > Export animation", imports, body)

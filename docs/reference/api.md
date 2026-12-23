@@ -14,6 +14,8 @@ view state (time, camera, camera path, 2D view) is not.
 
 ::: lagoonviz.render.movie.frame_times
 
+::: lagoonviz.render.movie.smooth_times
+
 ::: lagoonviz.render.movie.write_movie
 
 ::: lagoonviz.render.pathtrace.path_trace

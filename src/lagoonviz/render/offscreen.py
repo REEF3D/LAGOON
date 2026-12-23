@@ -23,7 +23,7 @@ import numpy as np
 
 from lagoonviz.core import Session
 from lagoonviz.core.kinds import KINDS
-from lagoonviz.render.movie import MOVIE_SUFFIXES, frame_times, write_movie
+from lagoonviz.render.movie import MOVIE_SUFFIXES, frame_times, smooth_times, write_movie
 
 
 def render_session(
@@ -187,6 +187,15 @@ def main(argv: list[str] | None = None) -> int:
     movie.add_argument("--start", type=int, help="first output (default: first with data)")
     movie.add_argument("--end", type=int, help="last output (default: the last)")
     movie.add_argument("--every", type=int, default=1, help="film every n-th output")
+    movie.add_argument(
+        "--smooth",
+        type=float,
+        nargs="?",
+        const=1.0,
+        metavar="SPEED",
+        help="draw between the outputs too, at SPEED times the real speed (1: real, 0.5: "
+        "slow motion); LAGOON's own renderer",
+    )
     args = parser.parse_args(argv)
     width, _, height = args.size.lower().partition("x")
     size = (int(width), int(height))
@@ -194,15 +203,29 @@ def main(argv: list[str] | None = None) -> int:
     if args.engine == "cycles":
         return _path_trace(session, args, size)
     if Path(args.output).suffix.lower() in MOVIE_SUFFIXES:
-        times = frame_times(session, args.start, args.end, args.every)
+        if args.smooth:
+            times = smooth_times(session, args.start, args.end, args.fps, args.smooth)
+        else:
+            times = frame_times(session, args.start, args.end, args.every)
 
         def report(done: int, total: int) -> bool:
             print(f"\rframe {done} / {total}", end="", flush=True)
             return True
 
         written = write_movie(
-            session, args.output, times, size, args.fps, args.style, args.view, None, report
+            session,
+            args.output,
+            times,
+            size,
+            args.fps,
+            args.style,
+            args.view,
+            None,
+            report,
+            smooth=bool(args.smooth),
         )
+        if args.smooth and session.data.between_note():
+            print(f"\n{session.data.between_note()}")
         print(f"\nwrote {written} ({len(times)} frames, {width}x{height}, {args.fps:g} fps)")
         return 0
     image = render_session(session, size, args.time, args.view, args.style)

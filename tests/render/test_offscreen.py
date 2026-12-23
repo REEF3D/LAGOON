@@ -303,6 +303,26 @@ def test_renderer_never_writes_into_cached_frames(reef3d_run):
     np.testing.assert_array_equal(first.points, original)  # playing leaves frame 0 alone
 
 
+def test_smooth_movie(tmp_path):
+    """Between the outputs the water goes on; afterwards LAGOON shows outputs again."""
+    from reef3d_fixtures import make_run
+
+    from lagoonviz.render.movie import smooth_times, write_movie
+
+    session = Session()
+    session.open_case(make_run(tmp_path / "run", frames=3, print_interval=0.5, objects=True))
+    times = smooth_times(session, 0, 1, fps=10)
+    assert len(times) == 6
+    folder = write_movie(session, tmp_path / "frames", times, (160, 90), smooth=True)
+    names = sorted(p.name for p in folder.iterdir())
+    frames = [(folder / name).read_bytes() for name in names]
+    assert len(set(frames)) == 6  # each another picture
+    assert session.data.smooth == 0.0 and session.data.between is False
+    held = write_movie(session, tmp_path / "held", times, (160, 90))
+    first, second = ((held / name).read_bytes() for name in names[:2])
+    assert first == second  # as before: the output before it stays
+
+
 def test_movie_mp4_and_png_frames(reef3d_run, tmp_path):
     from lagoonviz.render.movie import frame_times, movie_available, write_movie
 

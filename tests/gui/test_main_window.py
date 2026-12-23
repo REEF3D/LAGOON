@@ -886,6 +886,67 @@ def test_timeline_play_range_and_repeat(window, tmp_path):
     assert slider.bounds() == (0, 5)
 
 
+def test_smooth_playing(window, tmp_path, monkeypatch):
+    """At the real speed between the outputs; a pause shows the nearest output."""
+    from reef3d_fixtures import make_run
+
+    from lagoonviz.gui.panels import timeline as panel
+
+    run = make_run(tmp_path / "run", frames=6, print_interval=0.5)
+    window.open_case(run)
+    session, timeline = window.session, window.timeline
+    data = session.data
+    assert timeline.smooth_button.isEnabled() and timeline.speed.isHidden()
+    timeline.smooth_button.setChecked(True)
+    assert timeline.fps.isHidden() and not timeline.speed.isHidden()
+    assert data.smooth == pytest.approx(0.04) and data.between is False  # not at rest
+    clock = [100.0]
+    monkeypatch.setattr(panel.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(timeline, "busy", lambda: False)
+    timeline.play_button.setChecked(True)
+    timeline.timer.stop()
+    assert data.between is True
+    session.set_time(0.0)
+    timeline._advance()
+    assert session.scene.time == pytest.approx(0.04)
+    clock[0] += 0.12  # a slower computer: the speed stays
+    timeline._advance()
+    assert session.scene.time == pytest.approx(0.16)
+    clock[0] += 30.0  # but three pictures to an output at least
+    timeline._advance()
+    assert session.scene.time == pytest.approx(0.32)
+    timeline.speed.setValue(0.5)
+    clock[0] += 0.04
+    timeline._advance()
+    assert session.scene.time == pytest.approx(0.34)
+    session.set_time(2.49)
+    clock[0] += 0.04
+    timeline._advance()
+    assert session.scene.time == pytest.approx(2.5, abs=0.011)
+    session.set_time(2.5)
+    timeline._advance()
+    assert session.scene.time == 0.0  # again from the start
+    session.set_time(1.1)
+    timeline.play_button.setChecked(False)
+    assert session.scene.time == pytest.approx(1.0) and data.between is False
+
+    from lagoonviz.gui.export_movie import ExportAnimationDialog
+
+    dialog = ExportAnimationDialog(window, session, str(tmp_path), (640, 360))
+    settings = dialog.settings()
+    assert settings["smooth"] == pytest.approx(0.5) and not dialog.every.isEnabled()
+    assert dialog.summary.text().startswith("126 pictures, 5.0 s")
+    dialog.smooth.setChecked(False)
+    assert dialog.settings()["smooth"] is None and dialog.every.isEnabled()
+    assert dialog.summary.text().startswith("6 frames")
+    dialog.smooth.setChecked(True)
+    dialog.engine.setCurrentIndex(1)  # Cycles films: one picture per output
+    assert dialog.settings()["smooth"] is None and dialog.smooth.isHidden()
+
+    timeline.smooth_button.setChecked(False)
+    assert data.smooth == 0.0 and not timeline.fps.isHidden()
+
+
 def test_timeline_starts_where_the_shown_run_has_data(window, tmp_path):
     import os
     import time

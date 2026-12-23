@@ -14,6 +14,10 @@ The play range: two thick stripes on the slider, at its ends unless moved, mark
 where playing starts and ends (dragged with the mouse; saved with the session, and
 the export dialog starts from it). The repeat button plays the range again and
 again; off, playing stops at its end.
+
+Smooth playing: at the real speed (or times it), with pictures between the outputs
+(:mod:`lagoonviz.core.data.between`): the water, boats and what else moves. Only drawn:
+once it pauses, the time goes to the nearest output, and every value is one of REEF3D's.
 """
 
 from __future__ import annotations
@@ -37,7 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from lagoonviz.core.data.manager import BackgroundLoader
+from lagoonviz.core.data.manager import GAP, BackgroundLoader
 from lagoonviz.core.playback import Pacer
 from lagoonviz.gui.bridge import SessionBridge
 from lagoonviz.gui.icons import icon
@@ -46,6 +50,9 @@ from lagoonviz.gui.theme import COLORS
 
 #: slider resolution without data (time in seconds up to "End")
 STEPS = 1000
+#: smooth playing: pictures per second when the computer keeps up (else it leaves some
+#: out)
+SMOOTH_FPS = 25
 DEFAULT_FPS = 12
 #: the fastest playback offered (ProMotion screens draw 120 frames per second)
 MAX_FPS = 240
@@ -301,6 +308,24 @@ class TimelinePanel(QWidget):
         self.repeat_button.setCheckable(True)
         self.repeat_button.setChecked(True)
 
+        self.smooth_button = tool(
+            "smooth",
+            "Smooth: play at the real speed, the water and what moves drawn between the "
+            "outputs too (only drawn: a pause shows the nearest output)",
+            None,
+        )
+        self.smooth_button.setCheckable(True)
+        self.smooth_button.toggled.connect(self._toggle_smooth)
+        self.speed = QDoubleSpinBox()
+        self.speed.setRange(0.05, 1000.0)
+        self.speed.setDecimals(2)
+        self.speed.setSingleStep(0.25)
+        self.speed.setValue(1.0)
+        self.speed.setSuffix(" ×")
+        self.speed.setToolTip("Speed of smooth playing: 1 × is real, 0.5 × slow motion")
+        self.speed.valueChanged.connect(lambda _: self._set_smooth())
+        self.speed.hide()
+
         self.key_button = tool(
             "keyframe", "Camera keyframe: the 3D view at this time (Ctrl+K)", self.keyRequested.emit
         )
@@ -354,6 +379,7 @@ class TimelinePanel(QWidget):
             layout.addWidget(widget)
         layout.addWidget(self.last_button)
         layout.addWidget(self.repeat_button)
+        layout.addWidget(self.smooth_button)
         layout.addWidget(self.key_button)
         layout.addWidget(self.path_button)
         layout.addWidget(self.slider, 1)
@@ -361,6 +387,7 @@ class TimelinePanel(QWidget):
         layout.addWidget(self.frame_box)
         layout.addWidget(self.total_label)
         layout.addWidget(self.fps)
+        layout.addWidget(self.speed)
         layout.addWidget(self.end_label)
         layout.addWidget(self.end)
         # shown in the full screen viewer, where there is no toolbar or menu to leave by
@@ -378,6 +405,7 @@ class TimelinePanel(QWidget):
         self.timer.setTimerType(Qt.PreciseTimer)  # a few ms matter at 120 fps
         self.timer.timeout.connect(self._tick)
         self._last_step = 0.0
+        self._last_picture = 0.0  # smooth playing: when the last one was asked for
         #: plays no faster than the frames ahead are read, while few are ready
         self.pacer = Pacer()
         bridge.timeChanged.connect(self._show_time)
@@ -419,6 +447,10 @@ class TimelinePanel(QWidget):
         self.end_label.setVisible(not n)
         for button in (self.first_button, self.prev_button, self.next_button, self.last_button):
             button.setEnabled(self.steps.size > 1)
+        can = self.steps.size > 1 and unit == "s"  # (its speed is in seconds)
+        self.smooth_button.setEnabled(can)
+        if not can:
+            self.smooth_button.setChecked(False)
         self.slider.blockSignals(True)
         self.slider.setRange(self.first_frame, max(n - 1, 0) if n else STEPS)
         self.slider.setPageStep(max(1, self.steps.size // 20) if n else 50)
@@ -602,6 +634,7 @@ class TimelinePanel(QWidget):
             (self.key_button, "keyframe"),
             (self.path_button, "camera_path"),
             (self.repeat_button, "repeat"),
+            (self.smooth_button, "smooth"),
         ):
             button.setIcon(icon(name))
         playing = self.play_button.isChecked()
@@ -632,11 +665,13 @@ class TimelinePanel(QWidget):
             here = self.slider_value(self.session.scene.time)
             if not low <= here < high:  # outside the range, or at its end: from its start
                 self.go_to_start()
-            self._last_step = 0.0
+            self._last_step = self._last_picture = 0.0
             self.pacer.reset()
             self.timer.start(0)
+            self._set_smooth()
         else:
             self.timer.stop()
+            self._rest()
             if self.loader is not None:
                 self.loader.cancel_ahead()  # the frames read ahead that have not started
 
@@ -652,7 +687,9 @@ class TimelinePanel(QWidget):
             self.timer.start(4)
             return
         interval = 1.0 / max(self.fps.value(), 1)
-        if self.has_frames:
+        if self.smooth:
+            interval = 1.0 / SMOOTH_FPS
+        elif self.has_frames:
             # few frames read ahead (each cut from a volume, say): as fast as they come,
             # steadily, not a burst of the few that are there and then a long pause
             shown = self.frame_of(self.session.scene.time)
@@ -689,6 +726,9 @@ class TimelinePanel(QWidget):
             return  # wait until the current frame is on screen, or the slider is let go
         PERF.count("frames advanced")
         low, high = self.play_bounds()
+        if self.smooth:
+            self._advance_smoothly(self.time_of(low), self.time_of(high))
+            return
         if self.has_frames:
             frame = self.frame_of(self.session.scene.time) + 1
             if frame > high or frame < low:
@@ -713,6 +753,77 @@ class TimelinePanel(QWidget):
                 return
             time = self.time_of(low)
         self.session.set_time(time)
+
+    # ------------------------------------------------------------- smooth playing
+    @property
+    def smooth(self) -> bool:
+        """Playing goes between the outputs, at :attr:`speed` times the real speed."""
+        return self.smooth_button.isChecked() and self.has_frames and self.unit == "s"
+
+    def _toggle_smooth(self, on: bool) -> None:
+        self.fps.setVisible(not on)
+        self.speed.setVisible(on)
+        if not on and self.play_button.isChecked():
+            self._rest()
+        self._last_picture = 0.0
+        self.pacer.reset()
+        self._set_smooth()
+
+    def _set_smooth(self) -> None:
+        """Tell the data what the views draw: between the outputs only while it plays
+        (the spray keeps its pace when it pauses)."""
+        data = self.session.data
+        if not self.smooth:
+            data.smooth, data.between = 0.0, False
+        elif self.play_button.isChecked() and not data.between:
+            data.start_between(self.speed.value() / SMOOTH_FPS)
+        else:
+            data.smooth = self.speed.value() / SMOOTH_FPS
+
+    def _rest(self) -> None:
+        """Smooth playing pauses: the nearest output."""
+        data = self.session.data
+        if data.between:
+            data.between = False
+            if self.has_frames:
+                self.go_to_frame(self.frame_of(self.session.scene.time))
+
+    def _advance_smoothly(self, low: float, high: float) -> None:
+        """The next picture: as far on as the time since the last one says, in steps of
+        1 / SMOOTH_FPS. A computer that cannot keep up leaves pictures out; not so many
+        that it is no longer smooth (three to an output at least, or some eight a
+        second): it plays slower then."""
+        now = time.monotonic()
+        step = self.speed.value() / SMOOTH_FPS
+        usual = self.session.data.output_interval() or step
+        late = (now - self._last_picture) * SMOOTH_FPS if self._last_picture else 1.0
+        count = min(max(round(late), 1), max(int(usual / (3 * step)), 3))
+        self._last_picture = now
+        here = self.session.scene.time
+        when = here + count * step
+        if when > high + 1e-9 or here < low - 1e-9:
+            if here < high - 1e-9 and here >= low:
+                when = high  # the last output of the range, itself
+            elif self.repeat_button.isChecked():
+                when = low
+            else:
+                self.play_button.setChecked(False)
+                return
+        after = int(np.searchsorted(self.times, when + 1e-9))
+        if 0 < after < len(self.times):
+            if self.times[after] - self.times[after - 1] > GAP * usual:
+                if when > self.times[after - 1] + 1e-9:
+                    # outputs missing here: on with the next one there is
+                    at_edge = here >= self.times[after - 1] - 1e-9
+                    when = self.times[after if at_edge else after - 1]
+        self.session.set_time(float(when))
+        ahead = max(4, SMOOTH_FPS // (2 * count))
+        coming = when + step * count * np.arange(1, ahead + 1)
+        coming = coming[coming <= high + 1e-9]
+        if self.loader is not None and len(coming):
+            self.loader.prefetch(
+                self.session.data.shown_items(), float(when), frames_ahead=ahead, times=coming
+            )
 
 
 def _ready_count(data, items: list[str], times, start: int, most: int) -> int:

@@ -115,7 +115,8 @@ are the results. The *short waves* (*View → Sea look...*) are small waves belo
 the grid resolves; they only tilt the light and leave the heights as they are. The sea
 around the domain is drawn too. Both follow the time of the data, so a film comes out
 the same every time. With outputs far apart the ripples run slower than they would in
-nature, so they do not jump from frame to frame.
+nature, so they do not jump from frame to frame, and so does the spray;
+[smooth playing](timeline.md#smooth-playing) and smooth films show both at their true speed.
 
 The first picture with white water takes a few seconds in a large case (the outputs before
 it are read); the view shows the water without it until then. Bubbles are in

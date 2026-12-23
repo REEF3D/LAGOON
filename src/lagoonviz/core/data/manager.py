@@ -157,6 +157,13 @@ ISO_PREVIEW_POINTS = 1_500_000
 POINT_KINDS = ("particles", "geodat")
 #: kinds drawn as the free surface: the still water level, dry land
 WATER_KINDS = ("free_surface", "amr")
+#: what is read from a volume anew at every output (another surface each time): nothing
+#: is drawn between two of them; nor of a map over a window of time
+CUT_ANEW = ("iso", "isovol", "stream")
+#: outputs further apart than this many of the usual intervals are not joined
+GAP = 2.5
+#: the part of the frame cache for the pictures between outputs
+BETWEEN_PART = 0.25
 #: 2D: gauges and free surface lines on top of everything
 PLAN_MARKS = 4.0
 AXES = {"x": 0, "y": 1, "z": 2}
@@ -428,6 +435,8 @@ class FrameKey:
     #: to_high[, x_from, x_to]) its y range stretched to the wider one, and left out
     #: over the 3D cases' x range (x_from - x_to) when given
     widen: tuple = ()
+    #: a picture between this output and the next: the share of the way (0: the output)
+    share: float = 0.0
 
 
 def _kind_of(key) -> tuple:
@@ -439,12 +448,15 @@ def _kind_of(key) -> tuple:
 
 class FrameCache:
     """Least-recently-used cache of meshes with a memory budget: ``max_bytes``, or
-    the memory use mode's (:mod:`lagoonviz.core.memory`) when not given."""
+    the memory use mode's (:mod:`lagoonviz.core.memory`) when not given. The pictures
+    between outputs have a small part of it (:data:`BETWEEN_PART`): they are made again
+    from the outputs at once, which are read from disk."""
 
     def __init__(self, max_bytes: int | None = None):
         self._max_bytes = max_bytes
         self._items: OrderedDict[FrameKey, SurfaceMesh] = OrderedDict()
         self._bytes = 0
+        self._between: OrderedDict[FrameKey, int] = OrderedDict()  # those between: bytes
         self._lock = threading.Lock()
         self.hits = 0
         self.misses = 0
@@ -497,7 +509,19 @@ class FrameCache:
             size = self.size_of(mesh)
             self._bytes += size
             self._sizes[_kind_of(key)] = size
+            if getattr(key, "share", 0.0):
+                self._between.pop(key, None)
+                self._between[key] = size
+                room = BETWEEN_PART * self.max_bytes
+                while sum(self._between.values()) > room and len(self._between) > 8:
+                    self._drop(next(iter(self._between)))
             self._evict(1)
+
+    def _drop(self, key: FrameKey) -> None:
+        self._between.pop(key, None)
+        old = self._items.pop(key, None)
+        if old is not None:
+            self._bytes -= self.size_of(old)
 
     def size_hint(self, key: FrameKey) -> int | None:
         """The size of the last frame read like ``key`` (same dataset and kind), if
@@ -513,8 +537,7 @@ class FrameCache:
     def _evict(self, keep: int) -> None:
         budget = self.max_bytes
         while self._bytes > budget and len(self._items) > keep:
-            _, old = self._items.popitem(last=False)
-            self._bytes -= self.size_of(old)
+            self._drop(next(iter(self._items)))
 
     def __contains__(self, key: object) -> bool:
         with self._lock:
@@ -530,6 +553,7 @@ class FrameCache:
     def clear(self) -> None:
         with self._lock:
             self._items.clear()
+            self._between.clear()
             self._bytes = 0
             self._sizes.clear()
 
@@ -538,7 +562,7 @@ class FrameCache:
         with self._lock:
             keys = [key for key in self._items if key.case == case]
             for key in keys:
-                self._bytes -= self.size_of(self._items.pop(key))
+                self._drop(key)
             return len(keys)
 
 
@@ -554,6 +578,16 @@ class DataManager:
         #: whether a case is 2D, by case item
         self._two_d: dict[str, bool] = {}
         self._errors: dict[str, str] = {}
+        #: smooth films and playing: the model's time from picture to picture [s] (0:
+        #: one picture per output), and whether to draw between the outputs now. Only
+        #: what is drawn: plots, values and all that is read stay with the outputs
+        self.smooth = 0.0
+        self.between = False
+        #: how it went, by (case, dataset): the steps drawn between, those where the
+        #: outputs do not join, those where the way between them is a guess
+        self._between_steps: dict[tuple[str, str], tuple[set, set, set]] = {}
+        self._between_lock = threading.Lock()
+        self._between_locks: dict[tuple[str, str], threading.Lock] = {}
         #: why an item is not shown, by item (the 3D view's; its Properties say it)
         self.problems: dict[str, str] = {}
         #: frames that could not be read, and why: playing goes past them (shows what
@@ -1099,6 +1133,59 @@ class DataManager:
             # before it starts, its first output, the water it starts from
             return 0
         return index
+
+    def drawn_key(self, item_id: str, time: float | None = None) -> FrameKey | None:
+        """The frame an item is drawn with at a time: :meth:`frame_key`, and with
+        :attr:`between` on, between two outputs, one between them
+        (:mod:`lagoonviz.core.data.between`)."""
+        key = self.frame_key(item_id, time)
+        if key is None or not self.between or not self.time_in_seconds():
+            return key
+        dataset = self.dataset(item_id)
+        if (
+            len(dataset.frames) < 2
+            or dataset.role == "statistics"
+            or (key.extra and key.extra[0] in CUT_ANEW)
+        ):
+            return key
+        if self.scene.get(item_id).kind in WATER_KINDS and "velocity" in dataset.components:
+            key = replace(key, arrays=tuple(sorted({*key.arrays, "velocity"})))
+        time = self.scene.time if time is None else float(time)
+        times = self._seconds(dataset)
+        index = int(np.searchsorted(times, time + 1e-9, side="right")) - 1
+        if not 0 <= index < len(times) - 1:
+            return key
+        step = times[index + 1] - times[index]
+        if step > GAP * self._usual_step(dataset):
+            return key  # outputs missing: what is there stays until the next
+        share = round(float((time - times[index]) / step), 6)
+        return replace(key, index=index, share=share) if share > 1e-4 else key
+
+    def _seconds(self, dataset: Dataset) -> np.ndarray:
+        """The time of each output of a dataset [s] on the timeline."""
+        if dataset.times is not None:
+            return np.asarray(dataset.times, float)
+        steps = np.asarray(dataset.steps, float)
+        return steps * (self.print_interval() or 1.0) + dataset.time_offset
+
+    def _usual_step(self, dataset: Dataset) -> float:
+        cache = self.__dict__.setdefault("_usual_steps", {})
+        key = (dataset.folder, dataset.key, len(dataset.frames))
+        if key not in cache:
+            steps = np.diff(self._seconds(dataset))
+            steps = steps[steps > 0]
+            cache[key] = float(np.median(steps)) if len(steps) else 0.0
+        return cache[key]
+
+    def picture_interval(self) -> float | None:
+        """The model's time from one picture to the next: from output to output, or
+        what a smooth film or player steps (:attr:`smooth`)."""
+        return self.smooth or self.output_interval()
+
+    def load_drawn(self, item_id: str, time: float | None = None) -> SurfaceMesh | None:
+        """The mesh an item is drawn with (:meth:`drawn_key`). Blocking."""
+        key = self.drawn_key(item_id, time)
+        return self.load_key(key) if key else None
 
     def _index_at(self, dataset: Dataset, time: float) -> int | None:
         """The frame of a dataset shown at a time, None before it has one."""
@@ -1661,7 +1748,9 @@ class DataManager:
             at = low + (float(key.extra[2]) - to_low) * (high - low) / (to_high - to_low)
             at = min(max(at, low + 0.25 * (high - low)), high - 0.25 * (high - low))
             plain = replace(plain, extra=(*key.extra[:2], at, *key.extra[3:]))
-        mesh = (self.cache.get(plain) if plain != key else None) or self._read_key(plain)
+        mesh = self.cache.get(plain) if plain != key else None
+        if mesh is None:
+            mesh = self._make_between(plain) if key.share else self._read_key(plain)
         if key.bed_level is not None:  # a bed's depth and elevation made
             mesh = _with_bed_arrays(mesh, key.bed_level)
         if key.widen:
@@ -1691,6 +1780,82 @@ class DataManager:
             mesh = mirrored_y(mesh, float(key.mirror[1]))
         self.cache.put(key, mesh)
         return mesh
+
+    def _make_between(self, key: FrameKey) -> SurfaceMesh:
+        """A frame between two outputs, from these and, where needed, the ones beside
+        them (all kept: the next pictures are between the same)."""
+        from lagoonviz.core.data.between import moved_between, water_between
+
+        case = self._cases.get(key.case) or self.open(key.case)
+        dataset = case.datasets[key.dataset]
+        times = self._seconds(dataset)
+        with self._between_lock:
+            lock = self._between_locks.setdefault((key.case, key.dataset), threading.Lock())
+
+        def output(n: int):
+            k = key.index + n
+            if not 0 <= k < len(times):
+                return None
+            if n not in (0, 1):  # beside the two: only where nothing is missing
+                near = times[key.index if n < 0 else key.index + 1]
+                if abs(times[k] - near) > GAP * self._usual_step(dataset):
+                    return None
+            return self.load_key(replace(key, index=k, share=0.0, fields=()))
+
+        def others():
+            made = []
+            for n in (-1, 2):
+                mesh = output(n)
+                made.append(mesh and (mesh, float(times[key.index + n] - times[key.index])))
+            return made
+
+        with lock:  # (one thread reads them, the others find them read)
+            a, b = output(0), output(1)
+            step = float(times[key.index + 1] - times[key.index])
+            steps, apart, guessed = self._between_steps.setdefault(
+                (key.case, key.dataset), (set(), set(), set())
+            )
+            steps.add(key.index)
+            if dataset.role in ("free_surface", "amr"):
+                made = water_between(a, b, key.share, step, others, lambda: guessed.add(key.index))
+            else:
+                made = moved_between(a, b, key.share, step, others)
+            if made is None:
+                apart.add(key.index)
+        return a if made is None else made
+
+    def start_between(self, step: float) -> None:
+        """Draw between the outputs from now on, ``step`` seconds from picture to picture."""
+        self.smooth, self.between = float(step), True
+        self._between_steps.clear()
+
+    def between_note(self) -> str:
+        """What was not drawn well between the outputs since :meth:`start_between`, for a
+        status line; empty when all was."""
+        jumps, guessed = [], []
+        for item_id in self.data_items():
+            dataset, item = self.dataset(item_id), self.scene.get(item_id)
+            if dataset is None or not self.shown(item_id):
+                continue
+            if item.kind in ("iso_surface", "iso_volume", "streamlines"):
+                jumps.append(item.name)
+                continue
+            found = self._between_steps.get((self._case_key(item_id), dataset.key))
+            if found is None:
+                continue
+            steps, apart, unsure = (len(part) for part in found)
+            if 3 * apart > steps:
+                jumps.append(item.name)
+            elif 3 * unsure > steps:
+                guessed.append(item.name)
+        notes = []
+        if jumps:
+            notes.append(f"{', '.join(jumps)}: from output to output, as before")
+        if guessed:
+            notes.append(
+                f"{', '.join(guessed)}: a guess between the outputs, too far apart for its waves"
+            )
+        return "; ".join(notes)
 
     def _read_key(self, key: FrameKey) -> SurfaceMesh:
         """Read a frame (no cache)."""
@@ -2404,7 +2569,7 @@ class DataManager:
         when the item draws none or the output has no ids."""
         item = self.scene.get(item_id)
         count = int(item.properties.get("trail_outputs", 0) or 0)
-        key = self.frame_key(item_id)
+        key = self.drawn_key(item_id)
         if count <= 0 or key is None:
             return None
         mesh = mesh if mesh is not None else self.load_key(key)
@@ -2412,8 +2577,10 @@ class DataManager:
             return None
         parts = []
         newer = self._centres(key, mesh)
-        for index in range(key.index - 1, max(key.index - count, 0) - 1, -1):
-            older_key = replace(key, index=index, detail=1)
+        # (between two outputs: the one before is the first of them)
+        last = key.index if key.share else key.index - 1
+        for index in range(last, max(key.index - count, 0) - 1, -1):
+            older_key = replace(key, index=index, detail=1, share=0.0)
             older = self._centres(older_key)
             if older is None:
                 break
@@ -3770,15 +3937,16 @@ class BackgroundLoader:
             upcoming = [time + ahead * dt for ahead in range(1, frames_ahead + 1)]
         if not upcoming:
             return 0
-        keys = [manager.frame_key(item_id, upcoming[0]) for item_id in item_ids]
+        keys = [manager.drawn_key(item_id, upcoming[0]) for item_id in item_ids]
         step = sum(manager.cache.size_hint(k) or 0 for k in keys if k is not None)
         if step:
-            fits = int(manager.cache.max_bytes // step) - 2  # the shown frame, one spare
+            room = manager.cache.max_bytes * (BETWEEN_PART if manager.between else 1.0)
+            fits = int(room // step) - 2  # the shown frame, one spare
             upcoming = upcoming[: max(1, fits)]
         wanted = []
         for when in upcoming:
             for item_id in item_ids:
-                key = manager.frame_key(item_id, when)
+                key = manager.drawn_key(item_id, when)
                 if key is not None and key not in manager.cache and key not in manager.failed:
                     wanted.append(key)  # (not those that could not be read: again)
         # only a few frames queued at a time (playing asks again at every frame and

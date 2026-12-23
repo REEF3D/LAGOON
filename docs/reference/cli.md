@@ -54,6 +54,7 @@ lagoon-render SOURCE OUTPUT [options]
 | `--start START` | films: the first output (default: the first with data) |
 | `--end END` | films: the last output (default: the last) |
 | `--every EVERY` | films: every n-th output |
+| `--smooth [SPEED]` | films: draw between the outputs too, at SPEED times the real speed (1 without a number) |
 | `--engine ENGINE` | `pygfx` (LAGOON's own renderer, the default) or `cycles` (path traced by Blender) |
 | `--samples SAMPLES` | Cycles: samples per pixel (default 64) |
 | `--blender BLENDER` | Cycles: the Blender executable (default: found) |

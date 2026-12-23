@@ -10,6 +10,7 @@ film is smooth whatever the window does. A progress dialog shows how far it is;
 | File | where the `.mp4` goes (by default next to the case) |
 | Size | the 3D view's shape at Full HD, HD or 4K width, or 16:9 sizes up to 4K |
 | Frames | from, to, and every how many, numbered as on the timeline |
+| Motion | *Smooth* draws between the outputs too, at so many times the real speed: a film at 25 frames per second from outputs every half second ([Smooth playing](timeline.md#smooth-playing)); *every* does not count then |
 | Frames per second | of the film |
 | Show | the time and colour bars on the frames; *Legend…* places them |
 | Renderer | LAGOON's own (fast, as the 3D view draws), or Blender Cycles (path traced, see [below](#path-traced-films)) |
@@ -43,6 +44,15 @@ write_movie(session, "wave.mp4", legend=True)
 ```bash
 lagoon-render flume.lagoon-session flume.mp4 --size 1920x1080 --fps 25
 lagoon-render ~/runs/flume flume.mp4 --start 100 --end 400 --every 2 --style ocean
+lagoon-render ~/runs/harbour harbour.mp4 --style sea --smooth        # real speed
+lagoon-render ~/runs/harbour slow.mp4 --style sea --smooth 0.25      # slow motion
+```
+
+In a script:
+
+```python
+times = smooth_times(session, fps=25, speed=1.0)
+write_movie(session, "harbour.mp4", times, fps=25, style="sea", smooth=True)
 ```
 
 A saved session brings its items, view and camera path; a case folder is shown as

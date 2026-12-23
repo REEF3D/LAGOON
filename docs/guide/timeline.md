@@ -26,6 +26,31 @@ The label shows the time in seconds when it is known, and the output number.
 Playing waits for each frame to be read, and reads the next ones ahead, so it
 never skips a frame; a long run plays as fast as the disk allows.
 
+## Smooth playing
+
+A run writes an output every half second, say; played one after the other the waves jump.
+With the **smooth** button on (a wave through three dots) LAGOON plays at the real speed
+and draws pictures between the outputs too. The box beside it then sets the speed: 1 × is
+real, 0.25 × slow motion, 10 × ten times as fast. A computer that cannot draw 25 pictures a
+second leaves some out and keeps the speed; below about eight a second it plays slower
+rather than less smoothly.
+
+- **The water** goes on from output to output by REEF3D's own surface velocity, which says
+  how fast the surface rises at every point; crests keep their height, where mixing two
+  outputs would flatten them. A surface without its full velocity (SFLOW's) follows a curve
+  through four outputs.
+- **Boats, bodies, stones, mooring lines, nets, membranes** and cuts across the volume
+  move on a smooth curve through the outputs. In the Sea look foam and spray go with them,
+  the spray at its true speed.
+- **CFD's free surface**, iso-surfaces and streamlines are cut anew from the volume at
+  every output and stay as they are until the next one, and so does what gains or loses
+  points on the way.
+
+These pictures are drawn, not computed. Values, plots and probes are always those of
+REEF3D's outputs, and once playing pauses the view shows the nearest output. The outputs
+have to follow the waves: some six a period or more. With fewer LAGOON draws a guess, and says
+so after a film. Where outputs are missing nothing is drawn between.
+
 ## Camera keyframes
 
 A film can move the camera. A **camera keyframe** keeps the 3D view as it is at

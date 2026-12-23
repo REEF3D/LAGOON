@@ -710,7 +710,7 @@ class Viewport3D(QWidget):
                 self._shown_keys.pop(item_id, None)
                 self._failed_keys.pop(item_id, None)
                 continue
-            key = data.frame_key(item_id)
+            key = data.drawn_key(item_id)
             if key is None:
                 self.loader.want(owner, None)
                 self.view.remove(item_id)
@@ -1248,7 +1248,7 @@ class Viewport3D(QWidget):
         """The Sea look's ripples go with the time of the data."""
         if self.view.sea:
             data = self.session.data
-            self.view.set_water_time(self.session.scene.time, data.output_interval())
+            self.view.set_water_time(self.session.scene.time, data.picture_interval())
 
     def reframe(self) -> None:
         """Frame everything again once the next meshes arrive (after opening a case)."""

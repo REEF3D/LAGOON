@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 
 from lagoonviz.core import Session
+from lagoonviz.core.data.manager import BETWEEN_PART, GAP
 
 #: ``overlay(image, time) -> image`` draws on a finished RGBA frame (time label, colour bars)
 Overlay = Callable[[np.ndarray, float], np.ndarray]
@@ -67,6 +68,34 @@ def frame_times(
     end = int(steps[-1]) if end is None else int(end)
     chosen = np.nonzero((steps >= start) & (steps <= end))[0][:: max(int(every), 1)]
     return [float(times[i]) for i in chosen]
+
+
+def smooth_times(
+    session: Session,
+    start: int | None = None,
+    end: int | None = None,
+    fps: float = 25.0,
+    speed: float = 1.0,
+) -> list[float]:
+    """Times for a film that runs smoothly at ``speed`` times the real speed (0.5: slow
+    motion), whatever the outputs' interval: ``speed / fps`` seconds from picture to picture,
+    from frame ``start`` to ``end`` as :func:`frame_times`. Where outputs are missing the
+    film goes on with the next one. For :func:`write_movie` with ``smooth=True``."""
+    times = np.asarray(frame_times(session, start, end), float)
+    if len(times) < 2:
+        return [float(t) for t in times]
+    if not session.data.time_in_seconds():
+        raise ValueError("a smooth film needs the output times in seconds")
+    step = float(speed) / float(fps)
+    if not step > 0:
+        raise ValueError("the speed and the frames per second must be above 0")
+    gaps = np.diff(times)
+    cuts = np.flatnonzero(gaps > GAP * np.median(gaps[gaps > 0])) + 1
+    chosen: list[float] = []
+    for part in np.split(times, cuts):
+        count = int(np.floor((part[-1] - part[0]) / step + 1e-6))
+        chosen += [float(part[0] + i * step) for i in range(count + 1)]
+    return chosen
 
 
 class OffscreenView:
@@ -114,14 +143,14 @@ class OffscreenView:
             session.set_time(time)
         self.scene.set_sea_look(session.scene.sea_look)
         if self.scene.sea:
-            self.scene.set_water_time(session.scene.time, session.data.output_interval())
+            self.scene.set_water_time(session.scene.time, session.data.picture_interval())
         for item_id in session.data.data_items():
             item = session.scene.get(item_id)
             if not session.data.shown(item_id):  # switched off, or results in the set-up
                 self.scene.remove(item_id)  # (and its frames not read)
                 self.scene.update_box(item_id, session.data.outline_alone(item_id))
                 continue
-            mesh = session.data.load(item_id)
+            mesh = session.data.load_drawn(item_id)
             if mesh is None:
                 self.scene.remove(item_id)  # no output of this run at this time
             else:
@@ -260,11 +289,14 @@ def write_movie(
     overlay: Overlay | None = None,
     progress: Progress | None = None,
     legend: bool = False,
+    smooth: bool = False,
 ) -> Path:
     """Film the session. Returns what was written: the movie file, or the folder of
     PNGs. Stops early (keeping what was written) when ``progress`` returns False.
     ``legend``: the time and the colour bars on the frames, where the session's
-    legend layout puts them (:meth:`Session.set_legend`)."""
+    legend layout puts them (:meth:`Session.set_legend`). ``smooth``: at times between
+    outputs (:func:`smooth_times`) the water and what moves are drawn between them
+    (:mod:`lagoonviz.core.data.between`), not as at the output before."""
     path = Path(path).expanduser()
     if legend and overlay is None:
         from lagoonviz.render.legend_overlay import LegendOverlay
@@ -284,6 +316,11 @@ def write_movie(
         folder.mkdir(parents=True, exist_ok=True)
     data = session.data
     data.moving = False  # films at full detail, whatever the timeline did
+    before = data.smooth, data.between
+    data.between = False
+    if smooth and len(times) > 1:
+        steps = np.diff(times)
+        data.start_between(float(np.median(steps[steps > 0])) if (steps > 0).any() else 0.0)
     # reading several frames ahead, and encoding beside the drawing: the three used to
     # take turns, and reading one frame at a time was most of an export
     from lagoonviz.core import memory
@@ -297,7 +334,7 @@ def write_movie(
 
     def preload(when: float) -> None:
         for item_id in data.shown_items():
-            data.load(item_id, when)
+            data.load_drawn(item_id, when)
 
     def write(number: int, image: np.ndarray) -> None:
         if sink is not None:
@@ -314,11 +351,12 @@ def write_movie(
         preload(times[0])
         step = sum(
             data.cache.size_hint(key) or 0
-            for key in (data.frame_key(i, times[0]) for i in data.shown_items())
+            for key in (data.drawn_key(i, times[0]) for i in data.shown_items())
             if key is not None
         )
         if step:
-            read_ahead = max(1, min(read_ahead, int(data.cache.max_bytes // step) - 2))
+            room = data.cache.max_bytes * (BETWEEN_PART if smooth else 1.0)
+            read_ahead = max(1, min(read_ahead, int(room // step) - 2))
     ahead = {i: readers.submit(preload, times[i]) for i in range(min(read_ahead, len(times)))}
     written = None
     done = 0
@@ -355,6 +393,7 @@ def write_movie(
         for future in ahead.values():
             future.cancel()
         readers.shutdown(wait=True, cancel_futures=True)
+        data.smooth, data.between = before
         writer.shutdown(wait=True)
         if sink is not None:
             clock = time_module.perf_counter()

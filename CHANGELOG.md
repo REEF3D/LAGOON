@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Smooth films and playing, between the outputs
+
+- *Smooth* on the timeline (the wave button) and in *Export animation*, `--smooth` in
+  `lagoon-render`, `smooth_times` and `write_movie(..., smooth=True)` in scripts: pictures
+  between the outputs, at the real speed, slow motion or faster, from the outputs a run has.
+- The water goes on by REEF3D's surface velocity (`lagoonviz.core.data.between`), so crests
+  keep their height; boats, stones, lines, nets and cuts across the volume move on a curve
+  through the outputs; foam goes over from one output to the next, and the Sea look's spray
+  flies at its true speed. CFD's free surface, cut anew at every output, stays as it was.
+- Only drawn, not computed: plots, values and probes stay with the outputs, and a pause
+  shows the nearest one. LAGOON says when the outputs are too far apart for the waves.
+
 ### The results of a campaign
 
 - *Results* on the Run page: a row per run with its parameters and the numbers chosen
