@@ -22,6 +22,7 @@ once it pauses, the time goes to the nearest output, and every value is one of R
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable
 
@@ -42,17 +43,24 @@ from PySide6.QtWidgets import (
 )
 
 from lagoonviz.core.data.manager import GAP, BackgroundLoader
-from lagoonviz.core.playback import Pacer
+from lagoonviz.core.playback import Pacer, fitting_speed, span
 from lagoonviz.gui.bridge import SessionBridge
 from lagoonviz.gui.icons import icon
 from lagoonviz.gui.perf import PERF
 from lagoonviz.gui.theme import COLORS
+
+log = logging.getLogger("lagoon.timeline")
 
 #: slider resolution without data (time in seconds up to "End")
 STEPS = 1000
 #: smooth playing: pictures per second when the computer keeps up (else it leaves some
 #: out)
 SMOOTH_FPS = 25
+#: playing that waits longer than this [s] for a picture says for what, and asks again for
+#: one that got lost
+STALLED = 2.0
+#: errors one after the other at which playing stops
+MOST_ERRORS = 5
 DEFAULT_FPS = 12
 #: the fastest playback offered (ProMotion screens draw 120 frames per second)
 MAX_FPS = 240
@@ -255,7 +263,35 @@ class ClickSlider(QSlider):
         )
 
 
+SMOOTH_TIP = (
+    "Smooth: play at the real speed, the water and what moves drawn between the "
+    "outputs too (only drawn: a pause shows the nearest output)"
+)
+NO_TIMES = (
+    "\nNot here: this run has a single output, or the times of its outputs are not known "
+    "(set the case's Output interval)"
+)
+
+
+class SpeedBox(QDoubleSpinBox):
+    """How many times the real speed: 0.25 ×, 1 ×, 2000 ×."""
+
+    def __init__(self, suffix: str = " ×") -> None:
+        super().__init__()
+        self.setRange(0.001, 999_999.0)
+        self.setDecimals(3)
+        self.setStepType(QDoubleSpinBox.AdaptiveDecimalStepType)
+        self.setKeyboardTracking(False)  # (not at 2 on the way to 2000)
+        self.setValue(1.0)
+        self.setSuffix(suffix)
+
+    def textFromValue(self, value: float) -> str:  # noqa: N802 (Qt naming)
+        return f"{value:g}".replace(".", self.locale().decimalPoint())
+
+
 class TimelinePanel(QWidget):
+    #: a line for the status bar
+    statusMessage = Signal(str)
     #: the key button: store the 3D view as a camera keyframe at this time
     keyRequested = Signal()
 
@@ -308,22 +344,12 @@ class TimelinePanel(QWidget):
         self.repeat_button.setCheckable(True)
         self.repeat_button.setChecked(True)
 
-        self.smooth_button = tool(
-            "smooth",
-            "Smooth: play at the real speed, the water and what moves drawn between the "
-            "outputs too (only drawn: a pause shows the nearest output)",
-            None,
-        )
+        self.smooth_button = tool("smooth", SMOOTH_TIP, None)
         self.smooth_button.setCheckable(True)
         self.smooth_button.toggled.connect(self._toggle_smooth)
-        self.speed = QDoubleSpinBox()
-        self.speed.setRange(0.05, 1000.0)
-        self.speed.setDecimals(2)
-        self.speed.setSingleStep(0.25)
-        self.speed.setValue(1.0)
-        self.speed.setSuffix(" ×")
-        self.speed.setToolTip("Speed of smooth playing: 1 × is real, 0.5 × slow motion")
+        self.speed = SpeedBox()
         self.speed.valueChanged.connect(lambda _: self._set_smooth())
+        self._fit = 1.0  # the speed that suits the outputs, set when these change
         self.speed.hide()
 
         self.key_button = tool(
@@ -406,6 +432,10 @@ class TimelinePanel(QWidget):
         self.timer.timeout.connect(self._tick)
         self._last_step = 0.0
         self._last_picture = 0.0  # smooth playing: when the last one was asked for
+        #: what playing waits for, in words (the window's views)
+        self.waits_for: Callable[[], str] = lambda: ""
+        self._waiting = 0.0  # since when playing waits for a picture
+        self._errors = 0
         #: plays no faster than the frames ahead are read, while few are ready
         self.pacer = Pacer()
         bridge.timeChanged.connect(self._show_time)
@@ -449,8 +479,10 @@ class TimelinePanel(QWidget):
             button.setEnabled(self.steps.size > 1)
         can = self.steps.size > 1 and unit == "s"  # (its speed is in seconds)
         self.smooth_button.setEnabled(can)
+        self.smooth_button.setToolTip(SMOOTH_TIP if can or not n else SMOOTH_TIP + NO_TIMES)
         if not can:
             self.smooth_button.setChecked(False)
+        self._fit_speed()
         self.slider.blockSignals(True)
         self.slider.setRange(self.first_frame, max(n - 1, 0) if n else STEPS)
         self.slider.setPageStep(max(1, self.steps.size // 20) if n else 50)
@@ -665,7 +697,8 @@ class TimelinePanel(QWidget):
             here = self.slider_value(self.session.scene.time)
             if not low <= here < high:  # outside the range, or at its end: from its start
                 self.go_to_start()
-            self._last_step = self._last_picture = 0.0
+            self._last_step = self._last_picture = self._waiting = 0.0
+            self._errors = 0
             self.pacer.reset()
             self.timer.start(0)
             self._set_smooth()
@@ -676,6 +709,41 @@ class TimelinePanel(QWidget):
                 self.loader.cancel_ahead()  # the frames read ahead that have not started
 
     def _tick(self) -> None:
+        """Playing goes on whatever happens at a picture: an error is logged, and smooth
+        playing turned off by it; after several in a row it stops and says so."""
+        try:
+            self._play_on()
+            if not self.timer.isActive() or self._waiting:
+                return  # (stopped, or nothing done yet)
+            self._errors = 0
+        except Exception:  # noqa: BLE001 (the window goes on)
+            self._errors += 1
+            log.exception("playing")
+            if self._errors >= MOST_ERRORS:
+                self.play_button.setChecked(False)
+                self.statusMessage.emit("Playing stopped after an error; see the log")
+                return
+            if self.smooth:
+                self.smooth_button.setChecked(False)
+                self.statusMessage.emit("Smooth playing failed; see the log")
+            if self.play_button.isChecked():
+                self.timer.start(100)
+
+    def _wait(self) -> None:
+        """A picture is still being made: looked at again in a moment. One that takes long
+        is said, and asked for again if it got lost."""
+        PERF.count("tick waiting for data")
+        now = time.monotonic()
+        if not self._waiting:
+            self._waiting = now
+        elif now - self._waiting > STALLED:
+            self._waiting = now
+            what = self.waits_for()
+            if what:
+                self.statusMessage.emit(f"Playing waits for: {what}")
+        self.timer.start(4)
+
+    def _play_on(self) -> None:
         if not self.play_button.isChecked():
             return
         if self.slider.isSliderDown():
@@ -683,9 +751,9 @@ class TimelinePanel(QWidget):
             self.timer.start(20)
             return
         if self.busy():
-            PERF.count("tick waiting for data")
-            self.timer.start(4)
+            self._wait()
             return
+        self._waiting = 0.0
         interval = 1.0 / max(self.fps.value(), 1)
         if self.smooth:
             interval = 1.0 / SMOOTH_FPS
@@ -768,6 +836,39 @@ class TimelinePanel(QWidget):
         self._last_picture = 0.0
         self.pacer.reset()
         self._set_smooth()
+        if on:
+            self.statusMessage.emit(f"Smooth playing at {self._speed_text()}")
+
+    def _fit_speed(self) -> None:
+        """The speed that suits the outputs, when these are others than before: the real
+        one for waves, more where they are minutes or hours apart (it would stand still),
+        less for a run over in a second."""
+        interval, duration = self._output_step(), None
+        if len(self.times) > 1:
+            duration = float(self.times[-1] - self.times[0])
+        fit = fitting_speed(interval, duration)
+        if fit != self._fit:
+            self._fit = fit
+            self.speed.setValue(fit)
+        text = "Speed of smooth playing: 1 × is real, 0.5 × slow motion"
+        if interval and self.unit == "s":
+            text += f"\nAn output every {span(interval)}: {fit:g} × suits this run"
+        self.speed.setToolTip(text)
+
+    def _output_step(self) -> float | None:
+        steps = np.diff(self.times)
+        steps = steps[steps > 0]
+        return float(np.median(steps)) if len(steps) else None
+
+    def _speed_text(self) -> str:
+        """ "2000 × the real speed: an output every 10 min, all of it in 12 s"."""
+        speed = self.speed.value()
+        text = f"{speed:g} × the real speed" if speed != 1 else "the real speed"
+        interval = self._output_step()
+        if interval:
+            low, high = (self.time_of(v) for v in self.play_bounds())
+            text += f": an output every {span(interval)}, all in {span((high - low) / speed)}"
+        return text
 
     def _set_smooth(self) -> None:
         """Tell the data what the views draw: between the outputs only while it plays
@@ -795,7 +896,7 @@ class TimelinePanel(QWidget):
         second): it plays slower then."""
         now = time.monotonic()
         step = self.speed.value() / SMOOTH_FPS
-        usual = self.session.data.output_interval() or step
+        usual = self._output_step() or step
         late = (now - self._last_picture) * SMOOTH_FPS if self._last_picture else 1.0
         count = min(max(round(late), 1), max(int(usual / (3 * step)), 3))
         self._last_picture = now

@@ -1141,6 +1141,20 @@ class DataManager:
         key = self.frame_key(item_id, time)
         if key is None or not self.between or not self.time_in_seconds():
             return key
+        try:
+            return self._key_between(item_id, key, time)
+        except Exception:  # noqa: BLE001 (the output is there to draw)
+            self._not_between(key, "nothing drawn between the outputs of %s")
+            return key
+
+    def _not_between(self, key: FrameKey, text: str) -> None:
+        """What went wrong between two outputs, in the log, once for each dataset."""
+        told = self.__dict__.setdefault("_between_told", set())
+        if (key.case, key.dataset) not in told:
+            told.add((key.case, key.dataset))
+            log.warning(text, key.dataset, exc_info=True)
+
+    def _key_between(self, item_id: str, key: FrameKey, time: float | None) -> FrameKey:
         dataset = self.dataset(item_id)
         if (
             len(dataset.frames) < 2
@@ -1158,8 +1172,8 @@ class DataManager:
         step = times[index + 1] - times[index]
         if step > GAP * self._usual_step(dataset):
             return key  # outputs missing: what is there stays until the next
-        share = round(float((time - times[index]) / step), 6)
-        return replace(key, index=index, share=share) if share > 1e-4 else key
+        share = round(float((time - times[index]) / step), 9)
+        return replace(key, index=index, share=share) if share > 0 else key
 
     def _seconds(self, dataset: Dataset) -> np.ndarray:
         """The time of each output of a dataset [s] on the timeline."""
@@ -1810,16 +1824,27 @@ class DataManager:
             return made
 
         with lock:  # (one thread reads them, the others find them read)
-            a, b = output(0), output(1)
+            a = output(0)
+            try:
+                b = output(1)
+            except Exception:  # noqa: BLE001 (the next one cannot be read: this one stays)
+                self._not_between(key, "an output of %s could not be read")
+                return a
             step = float(times[key.index + 1] - times[key.index])
             steps, apart, guessed = self._between_steps.setdefault(
                 (key.case, key.dataset), (set(), set(), set())
             )
             steps.add(key.index)
-            if dataset.role in ("free_surface", "amr"):
-                made = water_between(a, b, key.share, step, others, lambda: guessed.add(key.index))
-            else:
-                made = moved_between(a, b, key.share, step, others)
+            try:
+                if dataset.role in ("free_surface", "amr"):
+                    made = water_between(
+                        a, b, key.share, step, others, lambda: guessed.add(key.index)
+                    )
+                else:
+                    made = moved_between(a, b, key.share, step, others)
+            except Exception:  # noqa: BLE001 (the output before it is there to draw)
+                self._not_between(key, "%s stays at its outputs")
+                made = None
             if made is None:
                 apart.add(key.index)
         return a if made is None else made
@@ -3996,6 +4021,11 @@ class BackgroundLoader:
     def busy(self) -> int:
         with self._lock:
             return len(self._pending)
+
+    def coming(self, key: FrameKey) -> bool:
+        """This frame is being read, or waits for its turn."""
+        with self._lock:
+            return key in self._pending
 
     def shutdown(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)

@@ -205,3 +205,49 @@ def test_times_of_a_smooth_film(session, tmp_path):
     assert smooth_times(session, fps=10)[0] == frame_times(session)[0]
     with pytest.raises(ValueError):
         smooth_times(session, speed=0)
+
+
+def test_the_speed_suits_the_run(tmp_path):
+    from lagoonviz.core.playback import fitting_speed, span
+    from lagoonviz.render.movie import film_speed, smooth_count, smooth_times
+
+    assert fitting_speed(0.5, 190.0) == 1.0  # waves
+    assert fitting_speed(600.0, 86400.0) == 2000.0  # a surge
+    assert fitting_speed(3600.0, 5 * 86400.0) == 10000.0
+    assert fitting_speed(0.01, 0.5) == 0.1  # a dam break
+    assert fitting_speed(None, None) == 1.0 == fitting_speed(0.0, 0.0)
+    assert [span(v) for v in (0.5, 90, 600, 10800, 432000)] == [
+        "0.5 s", "90 s", "10 min", "3 h", "5 days",
+    ]  # fmt: skip
+    session = Session()
+    session.open_case(
+        make_run(tmp_path / "s", solver="SFLOW", frames=20, print_interval=600.0, volume=False)
+    )
+    assert film_speed(session) == 2000.0
+    assert len(smooth_times(session)) == 143  # 6 s of film, not three hours
+    assert smooth_count(session, None, None, 25, 1.0) == 285001  # at once
+    with pytest.raises(ValueError, match="2000 suits"):
+        smooth_times(session, speed=1.0)
+    # far slower than the outputs: still a picture between them
+    water = item(session, "free_surface")
+    session.data.start_between(0.04)
+    assert 0 < session.data.drawn_key(water, 0.04).share < 1e-4
+
+
+def test_what_goes_wrong_between_leaves_the_output(session, monkeypatch, caplog):
+    from lagoonviz.core.data import between
+
+    data, water = session.data, item(session, "free_surface")
+    data.start_between(0.04)
+
+    def broken(*args, **more):
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(between, "water_between", broken)
+    for t in (1.2, 1.24):
+        np.testing.assert_array_equal(
+            data.load_drawn(water, t).points, data.load(water, 1.0).points
+        )
+    assert len([r for r in caplog.records if "stays at its outputs" in r.message]) == 1
+    monkeypatch.setattr(data, "_key_between", broken)
+    assert data.drawn_key(water, 1.2) == data.frame_key(water, 1.2)

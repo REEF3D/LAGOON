@@ -13,8 +13,39 @@ frame of the range is there), at the frame rate.
 
 from __future__ import annotations
 
+import math
 import time
 from collections import deque
+
+#: outputs at most this far apart [s] play at the real speed (waves); a run of at least
+#: this long [s] too
+REAL_INTERVAL, REAL_DURATION = 5.0, 2.0
+
+
+def _round(value: float) -> float:
+    """The nearest of 1, 2, 5, 10, 20 ... to a value."""
+    scale = 10.0 ** math.floor(math.log10(value))
+    digit = min((1, 2, 5, 10), key=lambda d: abs(math.log(d * scale / value)))
+    return float(f"{digit * scale:.6g}")
+
+
+def fitting_speed(interval: float | None, duration: float | None) -> float:
+    """How many times the real speed suits smooth playing: 1 for waves. A storm surge or
+    a river with an output every ten minutes would stand still at that: some three
+    outputs a second. A dam break over in half a second: slow motion, some 5 s of it."""
+    if interval is not None and interval > REAL_INTERVAL:
+        return min(_round(interval * 3.0), 500_000.0)
+    if duration is not None and 0 < duration < REAL_DURATION:
+        return min(max(_round(duration / 5.0), 0.001), 1.0)
+    return 1.0
+
+
+def span(seconds: float) -> str:
+    """A time in words: 0.5 s, 10 min, 3 h."""
+    for size, unit in ((86400.0, "days"), (3600.0, "h"), (60.0, "min")):
+        if seconds >= 2 * size:
+            return f"{seconds / size:.3g} {unit}"
+    return f"{seconds:.3g} s"
 
 
 class Pacer:

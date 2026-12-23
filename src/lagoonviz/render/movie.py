@@ -32,6 +32,8 @@ Overlay = Callable[[np.ndarray, float], np.ndarray]
 Progress = Callable[[int, int], bool]
 
 MOVIE_SUFFIXES = (".mp4", ".mov", ".m4v")
+#: a smooth film has no more pictures than this (over an hour of video)
+MOST_PICTURES = 100_000
 #: frames read ahead while one is drawn, and the threads reading them (balanced
 #: memory use; lagoonviz.core.memory sets them for each mode)
 READ_AHEAD = 6
@@ -75,27 +77,64 @@ def smooth_times(
     start: int | None = None,
     end: int | None = None,
     fps: float = 25.0,
-    speed: float = 1.0,
+    speed: float | None = None,
 ) -> list[float]:
     """Times for a film that runs smoothly at ``speed`` times the real speed (0.5: slow
-    motion), whatever the outputs' interval: ``speed / fps`` seconds from picture to picture,
-    from frame ``start`` to ``end`` as :func:`frame_times`. Where outputs are missing the
-    film goes on with the next one. For :func:`write_movie` with ``smooth=True``."""
+    motion; None: what suits the outputs, 1 for waves, more where they are minutes apart:
+    :func:`film_speed`), whatever the outputs' interval: ``speed / fps`` seconds from
+    picture to picture, from frame ``start`` to ``end`` as :func:`frame_times`. Where
+    outputs are missing the film goes on with the next one. For :func:`write_movie` with
+    ``smooth=True``."""
     times = np.asarray(frame_times(session, start, end), float)
     if len(times) < 2:
         return [float(t) for t in times]
     if not session.data.time_in_seconds():
         raise ValueError("a smooth film needs the output times in seconds")
-    step = float(speed) / float(fps)
+    speed = film_speed(session) if speed is None else float(speed)
+    step = speed / float(fps)
     if not step > 0:
         raise ValueError("the speed and the frames per second must be above 0")
+    parts = _smooth_parts(times, step)
+    count = sum(n for _, n in parts)
+    if count > MOST_PICTURES:
+        raise ValueError(
+            f"{count} pictures at {speed:g} times the real speed: a higher speed is needed "
+            f"for a film ({film_speed(session):g} suits these outputs)"
+        )
+    return [first + i * step for first, n in parts for i in range(n)]
+
+
+def _smooth_parts(times: np.ndarray, step: float) -> list[tuple[float, int]]:
+    """(first time, pictures) of each part of a smooth film without outputs missing."""
     gaps = np.diff(times)
-    cuts = np.flatnonzero(gaps > GAP * np.median(gaps[gaps > 0])) + 1
-    chosen: list[float] = []
-    for part in np.split(times, cuts):
-        count = int(np.floor((part[-1] - part[0]) / step + 1e-6))
-        chosen += [float(part[0] + i * step) for i in range(count + 1)]
-    return chosen
+    usual = gaps[gaps > 0]
+    if not len(usual):
+        return [(float(times[0]), 1)]
+    cuts = np.flatnonzero(gaps > GAP * np.median(usual)) + 1
+    return [
+        (float(part[0]), int(np.floor((part[-1] - part[0]) / step + 1e-6)) + 1)
+        for part in np.split(times, cuts)
+    ]
+
+
+def smooth_count(
+    session: Session, start: int | None, end: int | None, fps: float, speed: float
+) -> int:
+    """How many pictures :func:`smooth_times` would give (at any speed, at once)."""
+    times = np.asarray(frame_times(session, start, end), float)
+    if len(times) < 2:
+        return len(times)
+    return sum(n for _, n in _smooth_parts(times, float(speed) / float(fps)))
+
+
+def film_speed(session: Session) -> float:
+    """The speed that suits a smooth film of the run, whatever part of it is filmed
+    (:func:`lagoonviz.core.playback.fitting_speed`)."""
+    from lagoonviz.core.playback import fitting_speed
+
+    times = np.asarray(session.data.timeline()[0], float)
+    duration = float(times[-1] - times[0]) if len(times) > 1 else None
+    return fitting_speed(session.data.output_interval(), duration)
 
 
 class OffscreenView:

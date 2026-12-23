@@ -30,6 +30,7 @@ import os
 import threading
 import time
 import traceback
+from time import monotonic
 
 import numpy as np
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
@@ -60,6 +61,8 @@ from lagoonviz.gui.theme import COLORS, SERIES_COLORS
 log = logging.getLogger("lagoon.viewport")
 #: the river corridor being edited, drawn over everything
 HIGHLIGHT_SKETCH = "#ffd84a"
+#: how long playing waits for the Sea look's white water at a time [s]
+FOAM_PATIENCE = 5.0
 
 TOP = QColor(COLORS["viewport_top"])
 BOTTOM = QColor(COLORS["viewport_bottom"])
@@ -188,6 +191,9 @@ class ViewportPlaceholder(QWidget):
     @property
     def busy(self) -> bool:
         return False
+
+    def waits_for(self) -> str:
+        return ""
 
     two_d = False
 
@@ -582,6 +588,7 @@ class Viewport3D(QWidget):
         self._foam_layer = None
         self._foam_wanted: float | None = None
         self._foam_busy = False
+        self._foam_since = 0.0
         self._foam_pool = None
         self._probed.connect(self._on_probed)
         self._background_made.connect(self._on_background_made)
@@ -604,7 +611,8 @@ class Viewport3D(QWidget):
         """True while frames for the current time are still loading, or the Sea look's
         white water for it is made: playing waits, so that the spray is that of the waves."""
         if self._foam_busy and self.view.wants_foam() is not None:
-            return True
+            if monotonic() - self._foam_since < FOAM_PATIENCE:
+                return True  # (it comes later then: the water does not stand still for it)
         # a frame that could not be read or drawn is not waited for: playing goes on
         # with what there is (it used to wait for it for ever)
         return any(
@@ -898,6 +906,24 @@ class Viewport3D(QWidget):
         self._update_overlays()
         self.redraw()
 
+    def waits_for(self) -> str:
+        """What playing waits for in this view, in words (empty: nothing). A frame that is
+        neither shown nor on its way is asked for again."""
+        names = []
+        for item_id, key in list(self._wanted.items()):
+            if key == self._shown_keys.get(item_id) or key == self._failed_keys.get(item_id):
+                continue
+            if item_id not in self.session.scene:
+                self._wanted.pop(item_id, None)
+                continue
+            names.append(self.session.scene.get(item_id).name)
+            if not self.loader.coming(key):
+                log.warning("asked again for frame %s of %s", key.index, key.dataset)
+                self.loader.request(key, self._loaded.emit, owner=(id(self), item_id))
+        if not names and self.busy:
+            names.append("white water")
+        return ", ".join(names)
+
     def _problem(self, item_id: str, text: str) -> None:
         """Why an item is not shown ("" once it is), for its Properties."""
         problems = self.session.data.problems
@@ -991,6 +1017,7 @@ class Viewport3D(QWidget):
             self._foam_quit = quitting = threading.Event()
             QApplication.instance().aboutToQuit.connect(quitting.set)
         self._foam_busy = True
+        self._foam_since = monotonic()
         layer.sun = tuple(float(v) for v in self.view.sun_direction)
         quitting = self._foam_quit
 

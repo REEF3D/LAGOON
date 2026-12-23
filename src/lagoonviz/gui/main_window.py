@@ -171,6 +171,8 @@ class MainWindow(QMainWindow):
         self.timeline = TimelinePanel(self.bridge, loader=self.loader, busy=self._views_busy)
         self.timeline.exit_full_screen.clicked.connect(lambda: self.toggle_full_screen(False))
         self.timeline.keyRequested.connect(self.add_camera_key)
+        self.timeline.statusMessage.connect(lambda t: self.statusBar().showMessage(t, 8000))
+        self.timeline.waits_for = self._views_wait_for
         self.plots = PlotsPanel(self.bridge)
         self.profiles = ProfilesPanel(self.bridge)
         self.run_monitor = RunMonitorPanel(self.bridge)
@@ -1317,6 +1319,13 @@ class MainWindow(QMainWindow):
     def _views_busy(self) -> bool:
         second = self.viewport2
         return self.viewport.busy or (second is not None and not second.isHidden() and second.busy)
+
+    def _views_wait_for(self) -> str:
+        """What playing waits for, in words; what got lost is asked for again."""
+        views = [self.viewport]
+        if self.viewport2 is not None and not self.viewport2.isHidden():
+            views.append(self.viewport2)
+        return ", ".join(dict.fromkeys(filter(None, (view.waits_for() for view in views))))
 
     def toggle_compare(self, on: bool | None = None) -> None:
         """Two 3D views side by side, one case each, cameras linked (or back to one)."""

@@ -53,6 +53,7 @@ In a script:
 ```python
 times = smooth_times(session, fps=25, speed=1.0)
 write_movie(session, "harbour.mp4", times, fps=25, style="sea", smooth=True)
+times = smooth_times(session, fps=25)  # the speed that suits the run: a surge's is not 1
 ```
 
 A saved session brings its items, view and camera path; a case folder is shown as

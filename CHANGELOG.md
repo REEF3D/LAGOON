@@ -13,6 +13,11 @@
   flies at its true speed. CFD's free surface, cut anew at every output, stays as it was.
 - Only drawn, not computed: plots, values and probes stay with the outputs, and a pause
   shows the nearest one. LAGOON says when the outputs are too far apart for the waves.
+- The speed begins at what suits the run (`lagoonviz.core.playback.fitting_speed`): runs with
+  outputs minutes or hours apart stood still at the real speed, short ones were over at once.
+- Playing no longer hangs: a picture that got lost is asked for again, white water that
+  takes long comes later, an error at a picture is logged and playing goes on. The status
+  bar says what playing waits for.
 
 ### The results of a campaign
 

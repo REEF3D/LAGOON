@@ -31,7 +31,9 @@ never skips a frame; a long run plays as fast as the disk allows.
 A run writes an output every half second, say; played one after the other the waves jump.
 With the **smooth** button on (a wave through three dots) LAGOON plays at the real speed
 and draws pictures between the outputs too. The box beside it then sets the speed: 1 × is
-real, 0.25 × slow motion, 10 × ten times as fast. A computer that cannot draw 25 pictures a
+real, 0.25 × slow motion, 10 × ten times as fast. LAGOON begins with the speed that suits
+the run: the real one for waves, more where the outputs are minutes or hours apart (a storm
+surge or a river would stand still at 1 ×), less for a run that is over in a second. A computer that cannot draw 25 pictures a
 second leaves some out and keeps the speed; below about eight a second it plays slower
 rather than less smoothly.
 
@@ -49,7 +51,8 @@ rather than less smoothly.
 These pictures are drawn, not computed. Values, plots and probes are always those of
 REEF3D's outputs, and once playing pauses the view shows the nearest output. The outputs
 have to follow the waves: some six a period or more. With fewer LAGOON draws a guess, and says
-so after a film. Where outputs are missing nothing is drawn between.
+so after a film. Where outputs are missing nothing is drawn between. When playing waits for a picture the
+status bar says for which.
 
 ## Camera keyframes
 

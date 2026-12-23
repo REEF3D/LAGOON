@@ -6,6 +6,8 @@ them after a change elsewhere broke it (the commit named in the test).
 A real 3D view is needed (conftest.py); ``tools/check_live_view.sh`` runs these.
 """
 
+import time
+
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
@@ -290,8 +292,10 @@ def test_playing_waits_for_the_white_water(live):
     if port.view.wants_foam() is None:
         pytest.skip("no white water in this case")
     assert not port.busy
-    port._foam_busy = True
-    assert port.busy and live.window._views_busy()
+    port._foam_busy, port._foam_since = True, time.monotonic()
+    assert port.busy and live.window._views_busy() and port.waits_for() == "white water"
+    port._foam_since -= 60.0  # one that takes long comes later: the water goes on
+    assert not port.busy
     port._foam_busy = False
     assert not port.busy
     live.window.look_actions["studio"].trigger()
@@ -299,6 +303,53 @@ def test_playing_waits_for_the_white_water(live):
     assert not port.busy
     port._foam_busy = False
     live.wait_for_data()
+
+
+@pytest.mark.parametrize("look", ["studio", "sea"])
+@pytest.mark.parametrize("interval", [0.5, 600.0])
+def test_smooth_playing_in_the_window(live, tmp_path, look, interval):
+    """The wave button and Play, as a person does it: the time goes on, pictures between
+    the outputs are drawn, for waves and for a surge; a pause shows an output."""
+    live.window.new_session()
+    run = make_run(
+        tmp_path / "timed", frames=12, print_interval=interval, volume=False, objects=True
+    )
+    live.window.open_case(run)
+    live.wait_for_data()
+    live.window.look_actions[look].trigger()
+    live.settle()
+    port, timeline = live.window.viewport, live.window.timeline
+    session = live.window.session
+    timeline.smooth_button.click()
+    timeline.play_button.click()
+    between, times = set(), set()
+    until = time.monotonic() + 30.0
+    while time.monotonic() < until and len(between) < 6:
+        live.settle()
+        times.add(session.scene.time)
+        between |= {k.share for k in port._shown_keys.values() if k.share}
+    assert len(between) >= 6 and len(times) >= 6
+    timeline.play_button.click()
+    live.wait_for_data()
+    assert not any(k.share for k in port._shown_keys.values())
+    assert np.isclose(timeline.times, session.scene.time).any()
+    timeline.smooth_button.click()
+    live.window.look_actions["studio"].trigger()
+    live.wait_for_data()
+
+
+def test_a_lost_picture_is_asked_for_again(live, tmp_path):
+    live.window.new_session()
+    live.window.open_case(make_run(tmp_path / "timed", frames=4, print_interval=0.5))
+    live.wait_for_data()
+    port = live.window.viewport
+    item = next(i for i in port._wanted if i.startswith("free_surface"))
+    shown = port._shown_keys.pop(item)  # as if it had never come
+    live.window.session.data.cache.clear()
+    assert port.busy and not port.loader.coming(shown)
+    assert live.window._views_wait_for() == "Free surface"
+    live.wait_for_data()
+    assert port._shown_keys[item] == shown and not port.busy
 
 
 def test_white_water_in_the_window(live, tmp_path, monkeypatch):

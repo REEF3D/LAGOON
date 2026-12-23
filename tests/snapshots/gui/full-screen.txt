@@ -23,7 +23,7 @@ label 't = 0.00 s'
 text '' (hidden)
 label '' (hidden)
 integer 12 in [1, 240]
-number 1 in [0.05, 1000] decimals 2 (hidden)
+number 1 in [0.001, 999999] decimals 3 (hidden)
 label 'End'
 number 60 in [0.1, 1e+07] decimals 2
 button 'Exit full screen' tip='Back to the window (Esc)'

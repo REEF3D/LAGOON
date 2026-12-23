@@ -935,7 +935,7 @@ def test_smooth_playing(window, tmp_path, monkeypatch):
     dialog = ExportAnimationDialog(window, session, str(tmp_path), (640, 360))
     settings = dialog.settings()
     assert settings["smooth"] == pytest.approx(0.5) and not dialog.every.isEnabled()
-    assert dialog.summary.text().startswith("126 pictures, 5.0 s")
+    assert dialog.summary.text().startswith("126 pictures, 5.04 s")
     dialog.smooth.setChecked(False)
     assert dialog.settings()["smooth"] is None and dialog.every.isEnabled()
     assert dialog.summary.text().startswith("6 frames")
@@ -945,6 +945,88 @@ def test_smooth_playing(window, tmp_path, monkeypatch):
 
     timeline.smooth_button.setChecked(False)
     assert data.smooth == 0.0 and not timeline.fps.isHidden()
+
+
+def test_smooth_playing_of_a_surge(window, tmp_path):
+    """Outputs ten minutes apart: at the real speed it stood still."""
+    from PySide6.QtWidgets import QDialogButtonBox
+    from reef3d_fixtures import make_run
+
+    from lagoonviz.gui.export_movie import ExportAnimationDialog
+
+    run = make_run(tmp_path / "s", solver="SFLOW", frames=20, print_interval=600.0, volume=False)
+    window.open_case(run)
+    timeline, session = window.timeline, window.session
+    assert timeline.speed.value() == 2000.0 and "10 min" in timeline.speed.toolTip()
+    timeline.smooth_button.setChecked(True)
+    assert "2000 × the real speed" in window.statusBar().currentMessage()
+    timeline.play_button.setChecked(True)
+    timeline.timer.stop()
+    timeline._advance()
+    assert session.scene.time == pytest.approx(80.0)
+    timeline.play_button.setChecked(False)
+    dialog = ExportAnimationDialog(window, session, str(tmp_path), (640, 360))
+    export = dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Ok)
+    assert dialog.speed.value() == 2000.0 and export.isEnabled()
+    dialog.speed.setValue(1.0)
+    assert "too many. 2000 ×" in dialog.summary.text() and not export.isEnabled()
+    dialog.smooth.setChecked(False)
+    assert export.isEnabled()
+    # a speed of one's own stays while the run is the same, and goes with it
+    timeline.speed.setValue(500.0)
+    timeline.update_range()
+    assert timeline.speed.value() == 500.0
+    window.open_case(make_run(tmp_path / "w", frames=20, print_interval=0.5, volume=False))
+    session.remove_item(next(i.id for i in session.scene if i.kind == "case"))
+    timeline.update_range()
+    assert timeline.speed.value() == 1.0
+
+
+def test_playing_never_hangs(window, tmp_path, monkeypatch):
+    from reef3d_fixtures import make_run
+
+    from lagoonviz.gui.panels import timeline as panel
+
+    window.open_case(make_run(tmp_path / "run", frames=6, print_interval=0.5))
+    session, timeline = window.session, window.timeline
+    clock = [100.0]
+    monkeypatch.setattr(panel.time, "monotonic", lambda: clock[0])
+    # a picture that does not come: said what for, and asked for again by the views
+    waits = [True]
+    monkeypatch.setattr(timeline, "busy", lambda: waits[0])
+    monkeypatch.setattr(timeline, "waits_for", lambda: "Free surface")
+    timeline.play_button.setChecked(True)
+    timeline._tick()
+    window.statusBar().clearMessage()
+    clock[0] += 1.0
+    timeline._tick()
+    assert window.statusBar().currentMessage() == ""
+    clock[0] += 1.5
+    timeline._tick()
+    assert "waits for: Free surface" in window.statusBar().currentMessage()
+    assert timeline.timer.isActive()
+    waits[0] = False
+    # an error in smooth playing: on without it
+    timeline.smooth_button.setChecked(True)
+
+    def broken(*_):
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(timeline, "_advance_smoothly", broken)
+    timeline._tick()
+    assert not timeline.smooth_button.isChecked() and timeline.play_button.isChecked()
+    assert timeline.timer.isActive()
+    before = session.scene.time
+    clock[0] += 1.0
+    timeline._tick()
+    assert session.scene.time == pytest.approx(before + 0.5)
+    # errors at every picture: it stops and says so
+    monkeypatch.setattr(timeline, "_advance", broken)
+    for _ in range(panel.MOST_ERRORS):
+        clock[0] += 1.0
+        timeline._tick()
+    assert not timeline.play_button.isChecked()
+    assert "stopped" in window.statusBar().currentMessage()
 
 
 def test_timeline_starts_where_the_shown_run_has_data(window, tmp_path):

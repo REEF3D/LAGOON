@@ -311,7 +311,7 @@ def test_smooth_movie(tmp_path):
 
     session = Session()
     session.open_case(make_run(tmp_path / "run", frames=3, print_interval=0.5, objects=True))
-    times = smooth_times(session, 0, 1, fps=10)
+    times = smooth_times(session, 0, 1, fps=10, speed=1.0)
     assert len(times) == 6
     folder = write_movie(session, tmp_path / "frames", times, (160, 90), smooth=True)
     names = sorted(p.name for p in folder.iterdir())

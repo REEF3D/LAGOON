@@ -152,12 +152,11 @@ class ExportAnimationDialog(QDialog):
             "on by REEF3D's surface velocity, boats and stones on their way. These "
             "pictures are drawn, not computed: values and plots stay with the outputs."
         )
-        self.speed = QDoubleSpinBox()
-        self.speed.setRange(0.01, 1000.0)
-        self.speed.setDecimals(2)
-        self.speed.setSingleStep(0.25)
-        self.speed.setValue(1.0)
-        self.speed.setSuffix(" × the real speed")
+        from lagoonviz.gui.panels.timeline import SpeedBox
+        from lagoonviz.render.movie import film_speed
+
+        self.speed = SpeedBox(" × the real speed")
+        self.speed.setValue(film_speed(session))
         self.smooth.setEnabled(unit == "s" and len(times) > 1)
         timeline = getattr(parent, "timeline", None)  # as it plays in the window
         if timeline is not None and getattr(timeline, "smooth", False):
@@ -261,9 +260,26 @@ class ExportAnimationDialog(QDialog):
         self.speed.setEnabled(self.is_smooth)
         self.every.setEnabled(not self.is_smooth)
         self._update_summary()
+
+    def _allow_export(self) -> None:
         buttons = self.findChild(QDialogButtonBox)
         if buttons is not None:
-            buttons.button(QDialogButtonBox.Ok).setEnabled(not cycles or bool(self.blender))
+            cycles = self.engine.currentData() == "cycles"
+            able = bool(self.blender) if cycles else not self._too_many()
+            buttons.button(QDialogButtonBox.Ok).setEnabled(able)
+
+    def _smooth_count(self) -> int:
+        from lagoonviz.render.movie import smooth_count
+
+        fps = max(self.fps.value(), 1)
+        return smooth_count(
+            self.session, self.start.value(), self.end.value(), fps, self.speed.value()
+        )
+
+    def _too_many(self) -> bool:
+        from lagoonviz.render.movie import MOST_PICTURES
+
+        return self.is_smooth and self._smooth_count() > MOST_PICTURES
 
     def _legend(self) -> None:
         """The legend layout, over this dialog (it takes the input while it is open)."""
@@ -284,16 +300,17 @@ class ExportAnimationDialog(QDialog):
         return self.smooth.isChecked() and self.smooth.isEnabled() and not cycles
 
     def _update_summary(self) -> None:
+        self._allow_export()
         if self.is_smooth:
-            from lagoonviz.render.movie import smooth_times
+            from lagoonviz.core.playback import span
+            from lagoonviz.render.movie import film_speed
 
-            fps = max(self.fps.value(), 1)
-            args = self.session, self.start.value(), self.end.value(), fps, self.speed.value()
-            frames = len(smooth_times(*args))
-            self.summary.setText(
-                f"{frames} pictures, {frames / fps:.1f} s of video at {self.speed.value():g} × "
-                "the real speed"
-            )
+            fps, frames = max(self.fps.value(), 1), self._smooth_count()
+            text = f"{frames} pictures, {span(frames / fps)} of video"
+            if self._too_many():
+                fit = film_speed(self.session)
+                text += f": too many. {fit:g} × suits these outputs"
+            self.summary.setText(text)
             return
         frames = len(range(self.start.value(), self.end.value() + 1, self.every.value()))
         seconds = frames / max(self.fps.value(), 1)
