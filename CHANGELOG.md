@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### The results of a campaign
+
+- *Results* on the Run page: a row per run with its parameters and the numbers chosen
+  (wave heights, reflection, forces, run-up, motions, any statistic of any time series),
+  filled as the runs finish, and a plot of them against the parameters
+  (`lagoonviz.core.campaign_results`). Formulas, Excel, CSV and figures.
+- **Wave analysis, Reflection: wrong coefficients for regular waves and short records.**
+  With gauges some wavelengths apart and a few periods, Kr came out anywhere between 0.5
+  and more than 1 for waves without any reflection. Such records are refused now, and
+  *Regular waves, period* takes the reflection at the period (`waves.regular_reflection`).
+- Runs that vary B 93, B 91 or W 10 are named H, T, L, Q.
+- Buttons that are switched on or cannot be used look so in LAGOON's own theme.
+
 ### Campaigns: many runs from one case
 
 - *New campaign…* in the Run mode (*Campaign…* in *Ready to run?*): a case and a table of

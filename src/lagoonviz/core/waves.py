@@ -8,6 +8,7 @@ The spectra and spectral parameters are lagoonviz.core.analysis's.
     waves = zero_crossing(time, eta, start=10, end=60)      # H1/3, Hmax, T1/3 ...
     r = reflection(time, [eta1, eta2, eta3], [x1, x2, x3], depth=0.6)
     r.kr, r.hm0_incident, r.frequency, r.incident, r.reflected
+    r = regular_reflection(time, [eta1, eta2, eta3], [x1, x2, x3], depth=0.6, period=2.0)
     rao = transfer(time, eta_gauge, heave)                   # gain, phase, coherence
 
 All take an uneven time step (REEF3D writes gauges at every time step): the series
@@ -156,6 +157,77 @@ class Reflection:
     method: str
 
 
+#: the gauges' phase may differ by this within a step of the frequency [rad]; Kr is
+#: wrong by about 0.1 there
+MOST_PHASE = 1.0
+
+
+@dataclass
+class RegularReflection:
+    """Regular waves separated into the incident and the reflected one."""
+
+    kr: float
+    height: float  # of the incident wave's first harmonic [m]
+    reflected: float  # the reflected one's
+    wavelength: float  # as the gauges show it (with three or more), else linear theory's
+    #: what the two waves leave unexplained, as a share of the gauges' amplitudes
+    misfit: float
+
+
+def regular_reflection(
+    time: list[np.ndarray] | np.ndarray,
+    series: list[np.ndarray],
+    positions: list[float],
+    depth: float,
+    period: float,
+    start: float | None = None,
+    end: float | None = None,
+) -> RegularReflection:
+    """Kr of regular waves of a known ``period`` from two or more gauges along the wave
+    direction: each gauge's amplitude and phase at the period over whole periods, then
+    the incident and the reflected wave that fit them best. With three or more gauges
+    the wavelength is fitted too, within 5 % of linear theory's: steep waves are a
+    little longer, which over gauges some wavelengths apart looks like reflection."""
+    if len(series) < 2 or len(positions) != len(series):
+        raise ValueError("reflection needs two or more gauges and their positions")
+    times = time if isinstance(time, list | tuple) else [time] * len(series)
+    even, values, _dt = _together(times, series, start, end)
+    count = int(math.floor((even[-1] - even[0]) / period + 1e-6))
+    if count < 1:
+        raise ValueError("the time window is shorter than a wave period")
+    phase_time = even[-1] - count * period + np.arange(count * 200) * period / 200
+    turn = np.exp(-2j * np.pi * (phase_time - phase_time[0]) / period)
+    amplitudes = np.empty(len(values), complex)
+    for k, value in enumerate(values):
+        wave = np.interp(phase_time, even, value)
+        amplitudes[k] = 2.0 * np.mean((wave - wave.mean()) * turn)
+    size = float(np.linalg.norm(amplitudes))
+    if not size > 0:
+        raise ValueError("no waves in the time window")
+    x = np.asarray(positions, np.float64) - float(positions[0])
+
+    def separate(k: float):
+        matrix = np.stack([np.exp(-1j * k * x), np.exp(1j * k * x)], axis=1)
+        waves = np.linalg.lstsq(matrix, amplitudes, rcond=None)[0]
+        return waves, float(np.linalg.norm(matrix @ waves - amplitudes)) / size, matrix
+
+    k = float(wavenumber(1.0 / period, depth)[0])
+    if len(series) > 2:
+        tried = k * np.linspace(0.95, 1.05, 401)
+        k = float(tried[int(np.argmin([separate(one)[1] for one in tried]))])
+    waves, misfit, matrix = separate(k)
+    if np.linalg.cond(matrix) > 10.0:
+        raise ValueError("the gauges are about half a wavelength apart: the waves do not separate")
+    incident, reflected = float(abs(waves[0])), float(abs(waves[1]))
+    return RegularReflection(
+        kr=reflected / incident if incident > 0 else float("nan"),
+        height=2.0 * incident,
+        reflected=2.0 * reflected,
+        wavelength=2.0 * math.pi / k,
+        misfit=misfit,
+    )
+
+
 def _segments(n: int, segments: int) -> tuple[int, list[int]]:
     length = max(int(2 * n / (max(segments, 1) + 1)), 8)
     step = max(length // 2, 1)
@@ -179,7 +251,12 @@ def reflection(
     over Welch segments. Frequencies where the gauges' spacing is near a multiple of
     half a wave length cannot be separated: left out of the band (``valid``).
     ``band``: the frequencies the energies are summed over (default: those valid
-    between 0.05 and 3 times the peak)."""
+    between 0.05 and 3 times the peak).
+
+    For irregular waves: ValueError when a segment is too short for gauges this far
+    apart (the waves' phase between them would differ within one frequency step, and Kr
+    would come out anywhere between 0 and more than 1). Regular waves:
+    :func:`regular_reflection`."""
     if len(series) not in (2, 3) or len(positions) != len(series):
         raise ValueError("reflection needs two or three gauges and their positions")
     times = time if isinstance(time, list | tuple) else [time] * len(series)
@@ -218,8 +295,17 @@ def reflection(
     spacing = np.abs(x[:, None] - x[None, :])[np.triu_indices(len(x), 1)]
     worst = np.max(np.abs(np.sin(np.outer(k, spacing))), axis=1)
     valid = (frequency > 0) & (worst > 0.1)
+    peak = float(frequency[valid][np.argmax(incident[valid])]) if valid.any() else 0.0
+    if peak > 0:
+        # half the window's main lobe, 2 / T: the phase over the gauges changes by this
+        near = wavenumber(np.array([peak, peak + 2.0 / (length * dt)]), depth)
+        if float(near[1] - near[0]) * float(np.abs(x).max()) > MOST_PHASE:
+            raise ValueError(
+                "the pieces of the record are too short for gauges this far apart: a longer "
+                "time window, fewer segments or gauges closer to each other (regular waves: "
+                "by their period)"
+            )
     if band is None:
-        peak = float(frequency[valid][np.argmax(incident[valid])]) if valid.any() else 0.0
         band = (0.05 * peak, 3.0 * peak) if peak > 0 else (0.0, float(frequency[-1]))
     inside = valid & (frequency >= band[0]) & (frequency <= band[1])
     integrate = getattr(np, "trapezoid", None) or np.trapz

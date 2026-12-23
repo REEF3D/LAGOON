@@ -8,7 +8,8 @@ response of a floating body to the waves, over a time window
   the spectrum, H1/3, Hmax, T1/3 and the number of waves from zero down-crossings.
 - *Reflection*: two or three gauges along the wave direction and the water depth:
   incident and reflected spectra (Mansard and Funke; two gauges: Goda and Suzuki),
-  Kr, incident and reflected Hm0.
+  Kr, incident and reflected Hm0. For regular waves their period is given, and the
+  gauges are compared at it.
 - *Response*: a wave gauge in, a motion out: gain (RAO), phase, coherence.
 
 The window is the Plots panel's time window when the window opens; *Copy table*
@@ -47,7 +48,7 @@ from PySide6.QtWidgets import (
 
 from lagoonviz.core.analysis import spectrum, wave_parameters
 from lagoonviz.core.legend import line_name
-from lagoonviz.core.waves import reflection, transfer, zero_crossing
+from lagoonviz.core.waves import reflection, regular_reflection, transfer, zero_crossing
 
 log = logging.getLogger(__name__)
 
@@ -228,6 +229,13 @@ class WaveAnalysisDialog(QDialog):
             row.addWidget(self.position_boxes[k])
             form.addRow(f"Gauge {k + 1}", row)
         form.addRow("Depth [m]", self.depth)
+        self.regular = _number((0.0, 1e5), 4, 0.0)
+        self.regular.setSpecialValueText("irregular waves")
+        self.regular.setToolTip(
+            "Regular waves: their period. The gauges are then compared at this period alone, "
+            "which short records and gauges far apart need"
+        )
+        form.addRow("Regular waves, period [s]", self.regular)
         self.reflection_result = QLabel()
         self.reflection_result.setWordWrap(True)
         self.reflection_result.setTextFormat(Qt.RichText)
@@ -374,6 +382,10 @@ class WaveAnalysisDialog(QDialog):
             if gauge.currentData()
         ]
         traces = [self.by_key[k] for k in keys]
+        self.reflection_result.setText("")
+        if self.regular.value() > 0:
+            self._regular_reflection(traces, positions, start, end)
+            return
         result = reflection(
             [t.time for t in traces],
             [t.values for t in traces],
@@ -400,6 +412,38 @@ class WaveAnalysisDialog(QDialog):
         figure = reflection_figure(result, self._spec())
         self.figures["Reflection"] = figure
         self.reflection_figure.setPixmap(_pixmap(figure, self.reflection_figure.width()))
+
+    def _regular_reflection(self, traces, positions, start, end) -> None:
+        result = regular_reflection(
+            [t.time for t in traces],
+            [t.values for t in traces],
+            positions,
+            self.depth.value(),
+            self.regular.value(),
+            start,
+            end,
+        )
+        self.reflection_result.setText(
+            f"<b>K<sub>r</sub> = {_fmt(result.kr, 3)}</b><br>"
+            f"H incident {_fmt(result.height)} m, reflected {_fmt(result.reflected)} m<br>"
+            f"wavelength {_fmt(result.wavelength)} m, misfit of the gauges "
+            f"{_fmt(100 * result.misfit, 2)} %<br><i>at the period, whole periods only</i>"
+        )
+        self.tables["Reflection"] = [
+            ["Kr", "H incident", "H reflected", "wavelength", "misfit"],
+            [
+                _fmt(v, 4)
+                for v in (
+                    result.kr,
+                    result.height,
+                    result.reflected,
+                    result.wavelength,
+                    result.misfit,
+                )
+            ],
+        ]
+        self.figures.pop("Reflection", None)
+        self.reflection_figure.setText("No spectra for regular waves")
 
     def _compute_response(self) -> None:
         from lagoonviz.render.wave_figures import response_figure

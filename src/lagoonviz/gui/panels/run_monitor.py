@@ -73,18 +73,22 @@ class Sparkline(QWidget):
     def paintEvent(self, _event) -> None:  # noqa: N802 (Qt naming)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        rect = QRectF(self.rect()).adjusted(1, 14, -1, -2)
+        font = QFont(self.font())
+        if font.pointSizeF() > 0:
+            font.setPointSizeF(max(7.0, font.pointSizeF() - 1.5))
+        else:  # (a style sheet's font has pixels)
+            font.setPixelSize(max(9, font.pixelSize() - 2))
+        painter.setFont(font)
+        line = max(13, painter.fontMetrics().height())
+        rect = QRectF(self.rect()).adjusted(1, line + 1, -1, -2)
         painter.setPen(QPen(QColor(COLORS["border"])))
         painter.drawRect(rect)
-        font = QFont(self.font())
-        font.setPointSizeF(max(7.0, font.pointSizeF() - 1.5))
-        painter.setFont(font)
         painter.setPen(QColor(COLORS["dim"]))
         keep = np.isfinite(self.x) & np.isfinite(self.y)
         x, y = self.x[keep], self.y[keep]
         latest = f"{y[-1]:.4g} {self.unit}" if y.size else "–"
-        painter.drawText(QRectF(2, 0, self.width() - 4, 13), Qt.AlignLeft, self.title)
-        painter.drawText(QRectF(2, 0, self.width() - 4, 13), Qt.AlignRight, latest)
+        painter.drawText(QRectF(2, 0, self.width() - 4, line), Qt.AlignLeft, self.title)
+        painter.drawText(QRectF(2, 0, self.width() - 4, line), Qt.AlignRight, latest)
         if x.size < 2 or np.ptp(x) <= 0:
             return
         low, high = float(y.min()), float(y.max())

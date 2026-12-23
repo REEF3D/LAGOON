@@ -96,6 +96,9 @@ steady frame.
   two gauges Goda and Suzuki), $K_r$ and the incident and reflected $H_{m0}$.
   Frequencies at which a gauge spacing is near a multiple of half a wave length
   cannot be separated: shaded, and left out of $K_r$.
+  For **regular waves** give their period: the gauges are compared at it over whole
+  periods, which a few periods and gauges far apart need. Spectra from a record too
+  short for the gauges' distance are refused.
 - **Response (RAO)**: a wave gauge in, a motion out (a 6DOF column): gain
   $|S_{xy}|/S_{xx}$, phase (positive: the motion comes later) and coherence; the
   gain is drawn strong where the coherence reaches the value asked for, and the
@@ -103,7 +106,8 @@ steady frame.
 
 *Copy table* puts the numbers on the clipboard (tab separated, for a spreadsheet),
 *Save figure* writes the tab's figure as PDF, SVG or PNG. In a script:
-`lagoonviz.core.waves` (`zero_crossing`, `reflection`, `transfer`) and
+`lagoonviz.core.waves` (`zero_crossing`, `reflection`, `regular_reflection`,
+`transfer`) and
 `lagoonviz.core.analysis` (`spectrum`, `wave_parameters`, `compare`), drawn with
 `lagoonviz.render.wave_figures`.
 

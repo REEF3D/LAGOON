@@ -143,6 +143,12 @@ QPushButton {{
 }}
 QPushButton:hover {{ border-color: {accent}; }}
 QPushButton:pressed {{ background: {pressed}; }}
+QPushButton:checked {{
+    background: {selection}; color: {selection_text}; border-color: {accent};
+}}
+QPushButton:disabled {{ color: {dim}; background: transparent; }}
+QPushButton:flat {{ background: transparent; border-color: transparent; }}
+QPushButton:flat:hover {{ border-color: {accent}; }}
 QCheckBox {{ color: {text}; spacing: 6px; }}
 QSlider::groove:horizontal {{ height: 4px; background: {border}; border-radius: 2px; }}
 QSlider::sub-page:horizontal {{ background: {accent}; border-radius: 2px; }}

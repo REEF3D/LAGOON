@@ -13,7 +13,8 @@ cases*, *Pause queue* and *Programs…* (REEF3D, DIVEMesh and mpirun, found or c
 once). Waiting cards are dragged up and down to change the order; a right click on a
 card has its actions. *New campaign…* makes many runs from a case and a table of
 parameters (``gui.campaign_dialog``); on the left each campaign with how far it is, a
-click shows its runs only.
+click shows its runs only, and *Results* what came out of them
+(``gui.campaign_results``).
 
 The queue (``lagoonviz.core.runs.RunQueue``) starts the waiting runs up to the cores
 allowed, DIVEMesh first where the grid is missing or old; the runs go on when LAGOON
@@ -53,12 +54,14 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSpinBox,
     QSplitter,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from lagoonviz.core.run_monitor import duration
 from lagoonviz.core.runs import COLUMNS, Job, RunQueue, find_programs, has_results
+from lagoonviz.gui.campaign_results import ResultsView
 from lagoonviz.gui.panels.run_monitor import Sparkline
 from lagoonviz.gui.theme import COLORS
 
@@ -136,6 +139,20 @@ def programs_from(settings: QSettings):
     return find_programs(
         **{k: str(settings.value(v, "") or "") or None for k, v in SETTINGS.items()}
     )
+
+
+def _bar(height: int) -> QProgressBar:
+    """A thin progress bar in the accent colour (the theme's selection is too pale)."""
+    bar = QProgressBar()
+    bar.setRange(0, 1000)
+    bar.setTextVisible(False)
+    bar.setFixedHeight(height)
+    round_ = f"border: none; border-radius: {height // 2}px;"
+    bar.setStyleSheet(
+        f"QProgressBar {{ background: {COLORS['border']}; {round_} }}"
+        f"QProgressBar::chunk {{ background: {COLORS['accent']}; {round_} }}"
+    )
+    return bar
 
 
 # ======================================================================== machines
@@ -252,10 +269,7 @@ class RunCard(QFrame):
         self.tags = QLabel()
         self.tags.setWordWrap(True)
         self.tags.setStyleSheet(f"color: {COLORS['dim']};")
-        self.bar = QProgressBar()
-        self.bar.setRange(0, 1000)
-        self.bar.setTextVisible(False)
-        self.bar.setFixedHeight(6)
+        self.bar = _bar(6)
         self.note = QLabel()
         self.note.setWordWrap(True)
         self.note.setStyleSheet(f"color: {COLORS['dim']};")
@@ -439,10 +453,7 @@ class CampaignCard(QFrame):
         self.setToolTip(f"{folder}\nClick: show its runs only. Right click: its actions")
         title = QLabel(f"<b>{html.escape(Path(folder).name)}</b>")
         title.setWordWrap(True)
-        self.bar = QProgressBar()
-        self.bar.setRange(0, 1000)
-        self.bar.setTextVisible(False)
-        self.bar.setFixedHeight(6)
+        self.bar = _bar(6)
         self.note = QLabel()
         self.note.setObjectName("campaignNote")
         self.note.setWordWrap(True)
@@ -643,6 +654,14 @@ class RunPage(QWidget):
         heading.addWidget(self.queue_title)
         heading.addWidget(self.all_button)
         heading.addStretch(1)
+        # a campaign's runs in their columns, or its results
+        self.runs_button, self.results_button = QPushButton("Runs"), QPushButton("Results")
+        self.results_button.setObjectName("campaignResults")
+        self.results_button.setToolTip("A row per run with its numbers, and a plot of them")
+        for button, results in ((self.runs_button, False), (self.results_button, True)):
+            button.setCheckable(True)
+            button.clicked.connect(lambda _c=False, on=results: self.show_results(on))
+            heading.addWidget(button)
         middle_layout.addLayout(heading)
         self.notice = QLabel()
         self.notice.setObjectName("runNotice")
@@ -651,7 +670,13 @@ class RunPage(QWidget):
         self.notice.setVisible(False)
         middle_layout.addWidget(self.notice)
         middle_layout.addWidget(self.empty)
-        middle_layout.addWidget(lanes, 1)
+        self.results_view = ResultsView()
+        self.results_view.runChosen.connect(self._result_chosen)
+        self.results_view.openRequested.connect(self.openRequested)
+        self.middle = QStackedWidget()
+        self.middle.addWidget(lanes)
+        self.middle.addWidget(self.results_view)
+        middle_layout.addWidget(self.middle, 1)
 
         # ---- the selected run
         self.detail_title = QLabel()
@@ -660,10 +685,7 @@ class RunPage(QWidget):
         self.detail_info = QLabel()
         self.detail_info.setWordWrap(True)
         self.detail_info.setStyleSheet(f"color: {COLORS['dim']};")
-        self.detail_bar = QProgressBar()
-        self.detail_bar.setRange(0, 1000)
-        self.detail_bar.setTextVisible(False)
-        self.detail_bar.setFixedHeight(8)
+        self.detail_bar = _bar(8)
         self.detail_progress = QLabel()
         self.detail_progress.setObjectName("runProgress")
         self.detail_progress.setWordWrap(True)
@@ -712,7 +734,7 @@ class RunPage(QWidget):
         right.addWidget(self.log, 1)
         right.addLayout(buttons)
         right.addLayout(buttons2)
-        detail.setMinimumWidth(280)
+        detail.setMinimumWidth(310)
         self.detail = detail
 
         split = QSplitter(Qt.Horizontal)
@@ -869,7 +891,28 @@ class RunPage(QWidget):
     def show_campaign(self, folder: str) -> None:
         """Only the runs of a campaign in the columns ("": all)."""
         self.campaign = folder
+        if self.results_shown:
+            self.show_results(bool(folder))
         self.refresh()
+
+    @property
+    def results_shown(self) -> bool:
+        return self.middle.currentWidget() is self.results_view
+
+    def show_results(self, on: bool = True) -> None:
+        """The results of the campaign that is shown, or its runs in their columns."""
+        on = bool(on and self.campaign)
+        self.middle.setCurrentIndex(1 if on else 0)
+        if on:
+            self.results_view.show_campaign(self.campaign)
+            job = self.queue.get(self.selected)
+            self.results_view.select_run(Path(job.case).name if job is not None else "")
+        self.refresh()
+
+    def _result_chosen(self, case: str) -> None:
+        job = self.queue.of_case(case)
+        if job is not None:
+            self.select(job.id)
 
     def _campaign_clicked(self, folder: str) -> None:
         self.show_campaign("" if folder == self.campaign else folder)
@@ -887,6 +930,7 @@ class RunPage(QWidget):
         running = [j for j in jobs if j.state == "running"]
         menu = QMenu(self)
         for text, there, act in (
+            ("Results", True, lambda: self._campaign_results(folder)),
             ("Add runs…", True, lambda: self.add_runs(folder)),
             ("Run its next runs first", waiting, lambda: self._each(self._first, waiting[::-1])),
             ("Run again what needs a look", look, lambda: self._again(folder, look)),
@@ -908,6 +952,10 @@ class RunPage(QWidget):
         menu.addSeparator()
         menu.addAction("Show folder").triggered.connect(lambda: _show_folder(Path(folder)))
         return menu
+
+    def _campaign_results(self, folder: str) -> None:
+        self.show_campaign(folder)
+        self.show_results()
 
     def _first(self, job: Job) -> None:
         self.queue.move(job, 0)
@@ -1019,6 +1067,8 @@ class RunPage(QWidget):
                     f"Campaign finished: {name}, {len(runs) - look} of {len(runs)} done"
                 )
                 ended = True
+        if self.results_shown and any(j.campaign == self.campaign for j in changed):
+            self.results_view.update_runs()
         if ended:  # (the Dock icon jumps when LAGOON is not in front; once a campaign)
             QApplication.alert(self.window())
         self._problem = problem
@@ -1109,6 +1159,14 @@ class RunPage(QWidget):
             held = self.queue.held.get(folder, "")
             card.show_runs(jobs, self.queue.cores, folder == self.campaign, held)
         self.all_button.setVisible(bool(self.campaign))
+        if not self.campaign and self.results_shown:
+            self.middle.setCurrentIndex(0)
+        for button, on in (
+            (self.runs_button, not self.results_shown),
+            (self.results_button, self.results_shown),
+        ):
+            button.setVisible(bool(self.campaign))
+            button.setChecked(on)
         name = html.escape(Path(self.campaign).name)
         self.queue_title.setText(f"<b>QUEUE</b> · {name}" if self.campaign else "<b>QUEUE</b>")
 

@@ -262,7 +262,7 @@ def _of_file(there: ControlFile, file: str, code: str, line: int, index: int) ->
         return None
     where = "both" if code == "M 10" else file
     at = code + (f"#{line + 1}" if len(entries) > 1 else "")
-    symbol = code.replace(" ", "") + (f".{index + 1}" if len(values) > 1 else "") + "_"
+    symbol = _symbol(file, code, index, len(values))
     return Parameter(
         f"{where}:{at}:{index + 1}",
         f"{label} ({'' if where == 'both' else file.split('.')[0] + ' '}{code})",
@@ -272,6 +272,18 @@ def _of_file(there: ControlFile, file: str, code: str, line: int, index: int) ->
         symbol,
         words.help if words else (info.text[:300] if info else ""),
     )
+
+
+#: letters for a few values of ctrl.txt, as the scenarios have them
+SYMBOLS = {"B 93": ("H", "T"), "B 91": ("H", "L"), "W 10": ("Q",), "F 60": ("swl",)}
+
+
+def _symbol(file: str, code: str, index: int, count: int) -> str:
+    """Short for a run's name: "H", else the command: "N47_", "B2.1_"."""
+    letters = SYMBOLS.get(code, ()) if file == CTRL else ()
+    if index < len(letters):
+        return letters[index]
+    return code.replace(" ", "") + (f".{index + 1}" if count > 1 else "") + "_"
 
 
 _COMMAND = re.compile(
@@ -899,6 +911,25 @@ def campaign_runs(folder: str | Path) -> list[Path]:
     return [run for run in runs if (run / CTRL).is_file()]
 
 
+def campaign_table(folder: str | Path) -> tuple[list[dict], list[Path], list[list[str]]]:
+    """(parameters: key, label, unit, symbol; the runs' folders; a row of values each) of
+    a campaign, for its runs that are there."""
+    folder = Path(folder).expanduser().resolve()
+    record = _record(folder)
+    parameters = [
+        {k: str(p.get(k, "")) for k in ("key", "label", "unit", "symbol")}
+        for p in record["parameters"]
+    ]
+    for one in parameters:  # (campaigns made before these letters)
+        if one["key"].startswith(CTRL) and "#" not in one["key"]:
+            _file, code, _line, index = _address(one["key"])
+            if index < len(SYMBOLS.get(code, ())):
+                one["symbol"] = SYMBOLS[code][index]
+    there = [r for r in record["runs"] if (folder / r["folder"] / CTRL).is_file()]
+    rows = [[str(v) for v in r["values"]] for r in there]
+    return parameters, [folder / r["folder"] for r in there], rows
+
+
 def _alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -948,6 +979,7 @@ __all__ = [
     "Checked",
     "Parameter",
     "campaign_runs",
+    "campaign_table",
     "case_scenario",
     "find_parameter",
     "hand_changes",
