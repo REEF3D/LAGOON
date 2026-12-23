@@ -315,6 +315,12 @@ def _update_buffer(geometry: gfx.Geometry, name: str, data: np.ndarray) -> bool:
     return True
 
 
+def _srgb_to_linear(colours: np.ndarray) -> np.ndarray:
+    """Colours as in "#rrggbb" (0..1) as light, which vertex colours are."""
+    c = np.asarray(colours, np.float32)
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4).astype(np.float32)
+
+
 @dataclass
 class _Shown:
     mesh: gfx.Mesh
@@ -330,6 +336,8 @@ class _Shown:
     display: DisplaySurface | None = None
     #: and as it was given, before the look had its say (:meth:`SceneRenderer.as_look`)
     given: DisplaySurface | None = None
+    #: the points' own colours last uploaded (painted bodies)
+    paint: np.ndarray | None = None
 
 
 def _north_angle(north) -> float:
@@ -376,6 +384,7 @@ class SceneRenderer:
         self._corners = None
         self._shore: tuple | None = None
         self._spray = None
+        self._rotors = None
         self._borders: dict = {}  # item -> its patch borders as given
         self.sun.cast_shadow = bool(look.get("shadows", False))
         self.plan = False
@@ -490,6 +499,8 @@ class SceneRenderer:
         """The colour and surface an item is drawn with in the look: the look's own
         for an item in its kind's default colour (ÆgirFrames' red; the bed keeps its
         light sand in the 3D view), else its own."""
+        if shown.paint is not None:
+            return shown.color, "plain"  # a coat of paint, not bare steel
         given = look_colour(self.preset, kind, shown.color, shown.material, view=True)
         if given is not None and shown.values is None and not getattr(shown, "solid", False):
             return given
@@ -529,6 +540,10 @@ class SceneRenderer:
         if shown.values is not None:
             material.color_mode = "vertex_map"
             material.map = self._texture(shown.colormap, shown.bands)
+            material.color = "#ffffff"
+        elif shown.paint is not None:  # in the colours of its parts
+            material.color_mode = "vertex"
+            material.map = None
             material.color = "#ffffff"
         else:
             material.color_mode = "uniform"
@@ -587,9 +602,11 @@ class SceneRenderer:
         )
         indices = np.ascontiguousarray(shown.triangles, dtype=np.uint32)
         current = self._shown.get(shown.item_id)
+        painted = shown.paint is not None
         same_sizes = (
             current is not None
             and isinstance(current.mesh, gfx.Mesh)
+            and painted == (getattr(current.mesh.geometry, "colors", None) is not None)
             and current.mesh.geometry.positions.data.shape == shown.positions.shape
             and current.mesh.geometry.indices.data.shape == indices.shape
         )
@@ -599,6 +616,11 @@ class SceneRenderer:
                 _update_buffer(geometry, "positions", shown.positions)
                 and _update_buffer(geometry, "normals", normals)
                 and _update_buffer(geometry, "texcoords", texcoords)
+                and (
+                    not painted
+                    or current.paint is shown.paint
+                    or _update_buffer(geometry, "colors", _srgb_to_linear(shown.paint))
+                )
                 and (
                     current.triangles is shown.triangles
                     or _update_buffer(geometry, "indices", indices)
@@ -617,6 +639,8 @@ class SceneRenderer:
                 normals=np.array(normals, np.float32),
                 texcoords=np.array(texcoords, np.float32),
             )
+            if painted:
+                geometry.colors = gfx.Buffer(_srgb_to_linear(shown.paint))
             mesh = gfx.Mesh(geometry, self._material(kind, shown))
             self._grain(mesh, shown.positions, kind, shown.material)
             mesh.receive_shadow = True
@@ -628,6 +652,7 @@ class SceneRenderer:
         # an object's shadow can be switched off (its "shadow" setting)
         current.mesh.cast_shadow = self._casts(current.mesh, kind, shown)
         current.triangles = shown.triangles
+        current.paint = shown.paint
         current.low, current.high = _corners(shown.positions)
         current.mesh.visible = shown.visible
         current.colormap = shown.colormap
@@ -685,6 +710,50 @@ class SceneRenderer:
             amount = FOAM_AMOUNTS.get(self._shown[item].display.foam, 0.0) if item else 0.0
             shaded = picture.shaded if picture is not None else None
             self._spray.set(spray if amount else None, amount, shaded)
+
+    def set_rotors(self, rotors: list, time: float, step: float | None = None) -> None:
+        """The turning rotors of CORAL's helicopters at a time, in the Sea look with the
+        spray their jets blow up (:mod:`lagoonviz.render.rotorwash`). ``step``: the time
+        from picture to picture."""
+        if self.plan or self.two_d:
+            rotors = []
+        if self._rotors is None:
+            if not rotors:
+                return
+            from lagoonviz.render.rotorwash import RotorView
+
+            self._rotors = RotorView()
+            self.scene.add(self._rotors.group)
+        wet = bool(rotors) and self.sea and self.sea_options["rotor_wash"]
+        sea = self._sea_heights() if wet else None
+        self._rotors.set(rotors, time, step, sea, wet, self.sun_direction)
+
+    def _sea_heights(self):
+        """The height of the water drawn at places (n, 2) in it, outside its level; None:
+        no water."""
+        seas = [s for _, s in self._seas() if s.mesh.visible]
+        if not seas:
+            return None
+        lead = max(seas, key=lambda s: len(s.display.triangles))
+        points, level = lead.display.positions, self._water_level(lead)
+        trees: list[tuple] = []  # what is asked for first is where all the others are
+
+        def heights(xy: np.ndarray) -> np.ndarray:
+            from scipy.spatial import cKDTree
+
+            if not trees:
+                low, high = xy.min(axis=0) - 100.0, xy.max(axis=0) + 100.0
+                near = points[((points[:, :2] >= low) & (points[:, :2] <= high)).all(axis=1)]
+                trees.append((near[:, 2], cKDTree(near[:, :2]) if len(near) >= 4 else None))
+            z, tree = trees[0]
+            if tree is None:
+                return np.full(len(xy), level)
+            far, at = tree.query(xy, k=4)
+            weights = 1.0 / np.maximum(far, 1e-3) ** 2
+            found = (z[at] * weights).sum(axis=1) / weights.sum(axis=1)
+            return np.where(far[:, 0] < 20.0, found, level)
+
+        return heights
 
     def wants_foam(self) -> str | None:
         """The free surface that is drawn as the sea, uncoloured and with foam on (None:
@@ -837,6 +906,8 @@ class SceneRenderer:
                 )
         if self._spray is not None:
             self._spray.light(self.sun_direction, 0.55 * sun, 0.42 * sky_light)
+        if self._rotors is not None:
+            self._rotors.wash.light(self.sun_direction, 0.55 * sun, 0.42 * sky_light)
         hidden = self._hide_for_pictures()
         try:
             values = self._water.prepare(
@@ -1128,6 +1199,8 @@ class SceneRenderer:
             self._refresh_around()
         if self._spray is not None and not options["spray"]:
             self._spray.set(None)
+        if self._rotors is not None and not options["rotor_wash"]:
+            self._rotors.wash.set(None)
 
     def refresh_surroundings(self) -> None:
         """A cinematic look's surroundings again, with the sun's glow where the sun is
@@ -1372,6 +1445,8 @@ class SceneRenderer:
             self.update_outlines(item_id, borders)
         if self._spray is not None and not self.sea:
             self._spray.set(None)
+        if self._rotors is not None and not self.sea:
+            self._rotors.wash.set(None)
         self._refresh_stand()
         self._refresh_around()
 

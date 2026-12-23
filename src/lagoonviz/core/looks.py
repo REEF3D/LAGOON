@@ -39,6 +39,12 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "Off: the foam on the water stays",
         True,
     ),
+    "rotor_wash": (
+        "Rotor wash",
+        "The jet of a CORAL helicopter's rotor made visible: spray blown off a wet deck and "
+        "up from the sea, by the velocities CORAL computed. Off: the turning rotor alone",
+        True,
+    ),
     "grass": (
         "Grass on land",
         "Land above the beach drawn as grass, not as sand (the bed in its default colours)",

@@ -47,9 +47,16 @@ class SurfaceMesh:
     segments: np.ndarray | None = None
     #: (k, 2) uint32 point pairs of lines drawn over the surface (AMR patch borders)
     outlines: np.ndarray | None = None
+    #: (n, 3) float32 colours of its own, 0..1 as in "#rrggbb" (a painted body)
+    paint: np.ndarray | None = None
+    #: (n,) the points with the same number share their normal (a painted body: points at
+    #: one place, one per triangle that meets there, where it is round)
+    joined: np.ndarray | None = None
 
     def with_normals(self) -> SurfaceMesh:
-        if self.normals is None:
+        if self.normals is None and self.joined is not None:
+            self.normals = _joined_normals(self.points, self.triangles, self.joined)
+        elif self.normals is None:
             self.normals = vertex_normals(self.points, self.triangles)
         return self
 
@@ -929,6 +936,21 @@ def _corner_matrix(triangles: np.ndarray, n_points: int):
             while len(_CORNERS) > 1 and sum(v[4] for v in _CORNERS.values()) > CORNERS_BYTES:
                 _CORNERS.popitem(last=False)
     return matrix
+
+
+def _joined_normals(points, triangles, joined) -> np.ndarray:
+    """Area-weighted normals (n, 3) of points of which those with the same number share
+    one (:attr:`SurfaceMesh.joined`)."""
+    t = triangles.astype(np.intp)
+    p = points[t].astype(np.float32, copy=False)
+    face = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+    groups = joined[t].reshape(-1)
+    total = np.stack(
+        [np.bincount(groups, np.repeat(face[:, c], 3), int(joined.max()) + 1) for c in range(3)],
+        axis=1,
+    )
+    total /= np.maximum(np.linalg.norm(total, axis=1), 1e-30)[:, None]
+    return total[joined].astype(np.float32)
 
 
 def vertex_normals(positions: np.ndarray, triangles: np.ndarray) -> np.ndarray:

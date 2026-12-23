@@ -17,11 +17,13 @@ def test_the_session_keeps_them(tmp_path):
     session.scene.subscribe(lambda event, _id: events.append(event))
     given = session.set_sea_look(grass=True, ripples=5)
     assert given.pop("spray_strength") == 1.0
+    assert given.pop("rotor_wash") is True
     assert given == {"ocean": True, "spray": True, "grass": True, "ripples": 2.0}
     assert events == ["sea_look"] and not session.stack.can_undo
-    assert session.set_sea_look() == given | {"spray_strength": 1.0} and events == [
-        "sea_look"
-    ]  # (only asked)
+    assert session.set_sea_look() == given | {
+        "spray_strength": 1.0,
+        "rotor_wash": True,
+    } and events == ["sea_look"]  # (only asked)
     session.save(tmp_path / "s.lagoon-session")
     changed = {"grass": True, "ripples": 2.0}
     assert Session.open(tmp_path / "s.lagoon-session").scene.sea_look == changed

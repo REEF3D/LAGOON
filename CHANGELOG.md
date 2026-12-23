@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Helicopters on deck, and bodies in their own colours
+
+- The rotors of CORAL's helicopters (`heli_rotor`) turn in the 3D view and in films, and in
+  the Sea look their jets blow spray off the deck and up from the sea, by the velocities and
+  the share on the deck that CORAL computed (`lagoonviz.core.coral.rotors`,
+  `lagoonviz.render.rotorwash`). *Rotor wash* in *View → Sea look...* switches it off.
+- Bodies with a surface from `shape ... stl` in `coral.txt` are drawn in the colours in the
+  names of the STL's solids (`solid windows #16222a`), with sharp edges and round round parts;
+  the solver's own hull inside is not drawn too (`lagoonviz.core.coral.shapes`).
+- CORAL's time series (`# t ship_x ...`) are read with their names.
+
 ### Smooth films and playing, between the outputs
 
 - *Smooth* on the timeline (the wave button) and in *Export animation*, `--smooth` in

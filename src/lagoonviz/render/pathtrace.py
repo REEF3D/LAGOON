@@ -976,6 +976,9 @@ class _Collector:
                     :, :3
                 ]
             )
+        painted = rgb is None and getattr(shown, "paint", None) is not None
+        if painted:  # a body in the colours of its parts
+            rgb = linear(shown.paint)
         if shown.point_size is not None:  # particles
             keep = np.isfinite(shown.positions).all(axis=1)
             radius = 0.5 * shown.point_size * self.pixel
@@ -994,6 +997,8 @@ class _Collector:
         surface = surface_of(kind, shown.material)
         if getattr(shown, "water", False) and not shown.material:
             surface = "water"  # CFD's free surface (coloured, or see-through): water too
+        if painted:
+            surface = "plain"
         s = SURFACES.get(surface, SURFACES["plain"])
         water = surface == "water"
         if water and rgb is None and shown.opacity >= 1.0:

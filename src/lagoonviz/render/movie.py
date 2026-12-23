@@ -262,6 +262,9 @@ class OffscreenView:
                 self.scene.frame("perspective")
             self._camera_set = True
         self._show_foam()
+        self.scene.set_rotors(
+            session.data.rotors(), session.scene.time, session.data.picture_interval()
+        )
         if session.scene.sun is not None or self.scene.sun_override is not None:
             self.scene.set_sun_direction(session.sun_direction())  # the session's sun
         self.scene.set_sky(session.scene.sky)

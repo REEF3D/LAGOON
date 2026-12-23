@@ -79,6 +79,10 @@ gloss. Bodies in their default colour are painted hulls.
   slower than it is, so that it grows and falls over some pictures instead of flashing up in
   one; playing waits for it. The drops themselves are drawn, not computed: do not read a splash height
   or overtopping from them.
+- **Helicopters** of a CORAL run (`heli_rotor` in `coral.txt`): the turning rotor, its blades
+  smeared as in a film, and the jet made visible by the water it carries: spray that runs off
+  over a wet deck, and spray blown up from the sea where the jet misses the deck. See
+  [below](#a-helicopter-over-a-deck).
 - **White water** where the results have it: at the crests REEF3D flags as breaking (in
   CFD, where the surface is steep, fast and churned), along the waterline of bodies, structures and
   stones that move past the water or are washed by it, and in the wake of a moving hull.
@@ -100,7 +104,7 @@ gloss. Bodies in their default colour are painted hulls.
   the bed has its default colours. The beach is as high over the still water as 5 % of the
   water's largest depth. The grass is drawn, not data: it says nothing of what grows there.
 
-*View → Sea look...* turns the background ocean, the spray and the grass on or off, and
+*View → Sea look...* turns the background ocean, the spray, the rotor wash and the grass on or off, and
 sets how strong the **short waves** on the water are (0 to 200 %) and how high the **spray**
 is thrown (0 to 500 %); the view follows at once. The spray's 100 % is what follows from the
 results.
@@ -122,6 +126,36 @@ The first picture with white water takes a few seconds in a large case (the outp
 it are read); the view shows the water without it until then. Bubbles are in
 path tracing only.
 Path traced, the Sea look is a coast under the same sky, without these settings.
+
+### Bodies in their own colours
+
+The bodies of a CORAL run show the surfaces that `shape <body> stl <file>` gives them. An
+ASCII STL is a list of solids; one with a colour in its name is painted with it:
+
+```
+solid windows #16222a
+```
+
+Solids without one are light grey. Edges stay sharp and round parts round. A hull that the
+solver moves (`fluid_body`) and that has such a surface is drawn as that surface, not as the
+closed hull inside it that the solver computes with. A solid colour, another material or a
+variable chosen for *Bodies* goes before the parts' own colours. The colours need the store
+(P 18) and the case's `coral.txt` and STL files beside it.
+
+### A helicopter over a deck
+
+With `heli_rotor` in `coral.txt` and its output in `REEF3D_CORAL`, LAGOON draws the rotor
+where the body has its hub, in every 3D look, and in the Sea look its wash. What is CORAL's
+and what is drawn:
+
+- from the run: where rotor and deck are and how they lean, the speed of the jet along the
+  deck (`<rotor>_outwash`), the part of it that meets the deck (`<rotor>_on_deck`), the
+  wind (`wind steady`);
+- drawn: each streak and puff of the spray, how much of it there is (by the square of the
+  jet's speed) and how high it rises. Do not read a spray height or visibility from it.
+
+Rotors are not drawn with a vertical exaggeration or in 2D. *Rotor wash* in *View → Sea
+look...* turns the spray off and leaves the rotor.
 
 ## Path tracing with Blender
 

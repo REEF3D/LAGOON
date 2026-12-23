@@ -215,6 +215,8 @@ class DisplaySurface:
     #: water: how much white water the Sea look draws where it breaks and at hulls
     #: ("none", "light", "medium", "heavy")
     foam: str = "medium"
+    #: (n, 3) the points' own colours, 0..1 as in "#rrggbb" (painted bodies)
+    paint: np.ndarray | None = None
 
 
 @dataclass
@@ -2772,7 +2774,46 @@ class DataManager:
             water=is_water(item),
             level=self.still_water_level(item_id, mesh) if item.kind in WATER_KINDS else None,
             foam=str(props.get("foam", "medium")),
+            paint=self._paint(item, mesh) if values is None else None,
         )
+
+    @staticmethod
+    def _paint(item: SceneItem, mesh: SurfaceMesh) -> np.ndarray | None:
+        """A body's own colours, while it is neither given a solid colour nor another
+        material than bodies have by default."""
+        props = item.properties
+        own = item.kind == "body" and props.get("material", "steel") == "steel"
+        if mesh.paint is None or not own or props.get("solid_color", ""):
+            return None
+        return mesh.paint if len(mesh.paint) == len(mesh.points) else None
+
+    def rotors(self) -> list:
+        """The rotors of CORAL's helicopters to draw with the bodies shown
+        (:class:`~lagoonviz.core.coral.rotors.HeliRotor`): of each case whose bodies are
+        shown as high as they are."""
+        from lagoonviz.core.coral.rotors import heli_rotors
+
+        found, seen = [], set()
+        cache = self.__dict__.setdefault("_rotors", {})
+        for item_id in self.data_items():
+            if self.scene.get(item_id).kind != "body" or not self.shown(item_id):
+                continue
+            case = self.case(item_id)
+            if case is None or case.path in seen or self.exaggeration(item_id) != 1.0:
+                continue
+            seen.add(case.path)
+            file = case.path / "coral.txt"
+            try:
+                written = file.stat().st_mtime
+            except OSError:  # no CORAL (or a case on another machine)
+                continue
+            known = cache.get(case.path)
+            if known is None or known[0] != written or not known[1]:
+                known = cache[case.path] = (written, heli_rotors(case.path))
+            for rotor in known[1]:
+                rotor.file.time_offset = case.time_offset
+            found += known[1]
+        return found
 
     def has_default_colours(self, item_id: str) -> bool:
         """Whether an item is coloured as its kind is by default (a free surface by eta)."""

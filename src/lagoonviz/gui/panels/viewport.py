@@ -717,6 +717,8 @@ class Viewport3D(QWidget):
                 self._wanted.pop(item_id, None)
                 self._shown_keys.pop(item_id, None)
                 self._failed_keys.pop(item_id, None)
+                if self.session.scene.get(item_id).kind == "body":
+                    self._update_rotors()  # they go with it
                 continue
             key = data.drawn_key(item_id)
             if key is None:
@@ -981,10 +983,21 @@ class Viewport3D(QWidget):
         self._failed_keys.pop(item_id, None)
         if item.kind in ("free_surface", "amr"):
             self._reshow_exaggerated_beds()
+        if item.kind == "body" or not self.session.data.moving:  # (once a picture)
+            self._update_rotors()
         self._update_foam()
         if not self.session.scene.camera:
             self.view.frame_once(self._home_view)
             self.controller.sync()  # (moved by LAGOON: the controller follows)
+
+    def _update_rotors(self) -> None:
+        """The rotors of CORAL's helicopters at the time shown, and their wash."""
+        data = self.session.data
+        try:
+            self.view.set_rotors(data.rotors(), self.session.scene.time, data.picture_interval())
+        except Exception as error:  # noqa: BLE001 (a rotor must not stop the picture)
+            log.warning("no rotors: %s", error)
+            self.view.set_rotors([], 0.0)
 
     def _update_foam(self) -> None:
         """The Sea look's white water for the time shown: made in a thread (the first
@@ -1155,6 +1168,8 @@ class Viewport3D(QWidget):
             self.view.set_sea_look(self.session.scene.sea_look)
             if any(self.view.sea_options[k] != before[k] for k in ("spray", "spray_strength")):
                 self._update_foam()
+            if self.view.sea_options["rotor_wash"] != before["rotor_wash"]:
+                self._update_rotors()
             self.redraw()
             return
         if event == "legend":  # the bars under the view on or off
@@ -1267,6 +1282,7 @@ class Viewport3D(QWidget):
         """Switch the viewport look ("studio" or "ocean")."""
         self.view.set_style(style)
         self._time_the_water()
+        self._update_rotors()
         self._update_foam()
         self._update_overlays()  # what the look draws in natural colours has no bar
         self.redraw()

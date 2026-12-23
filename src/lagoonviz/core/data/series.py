@@ -258,11 +258,11 @@ def read_series(path: str | Path) -> TimeSeries:
     lines = text.splitlines()
     header_at = None
     for number, line in enumerate(lines):
-        if _time_header(line.split()):
+        if _time_header(line.lstrip("#").split()):  # (CORAL's: "# t ship_x ...")
             header_at = number
             break
     if header_at is not None:
-        names = _split(lines[header_at])
+        names = _split(lines[header_at].lstrip("# "))
         names[0] = "time" if names[0].lower() in ("t", "t[s]", "time[s]") else names[0]
         body_from = header_at + 1
         count = next((_numbers(line) for line in lines[body_from:] if line.strip()), 0)

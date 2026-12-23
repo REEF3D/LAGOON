@@ -818,6 +818,10 @@ class StoreDataset(Dataset):
         return where, np.linalg.norm(values, axis=1)
 
 
+#: the parts of a painted set of bodies that have no colour of their own (light grey)
+BODY_PAINT = "#d3d7d5"
+
+
 class StoreBodyDataset(Dataset):
     """The floating bodies of a store: each body's mesh moved by its stored motion."""
 
@@ -827,6 +831,7 @@ class StoreBodyDataset(Dataset):
         self.store = store
         self.bodies = bodies
         key = bodies.info.get("dataset") or f"{store.solver.lower()}_body"
+        self._dress: tuple | None = None
         super().__init__(key, store.solver, "body", self._frames(), bodies.group.path)
         self.times = np.asarray(bodies.times, np.float64)
         self.run_id = store.run_id
@@ -889,7 +894,48 @@ class StoreBodyDataset(Dataset):
             triangles=np.ascontiguousarray(triangles, np.uint32),
             point_data=data,
         )
-        return mesh.with_normals()
+        return self._dressed(mesh).with_normals()
+
+    def _dressed(self, mesh: SurfaceMesh) -> SurfaceMesh:
+        """The bodies as they are drawn: those of CORAL with a surface of their own in its
+        colours, and not the solver's hull inside it (:mod:`lagoonviz.core.coral.shapes`)."""
+        if self._dress is None:
+            self._dress = (self._make_dress(mesh),)
+        made = self._dress[0]
+        if made is None:
+            return mesh
+        corners, paint, joined = made
+        return SurfaceMesh(
+            points=mesh.points[corners],
+            triangles=np.arange(len(corners), dtype=np.uint32).reshape(-1, 3),
+            point_data={name: values[corners] for name, values in mesh.point_data.items()},
+            paint=paint,
+            joined=joined,
+        )
+
+    def _make_dress(self, mesh: SurfaceMesh):
+        """The corners drawn (indices of points), their colours and shared normals; None:
+        the bodies as they are."""
+        from lagoonviz.core.coral.shapes import dress, round_groups
+
+        bodies = [body for _, body in sorted(self.bodies.bodies.items())]
+        counts = [len(body.triangles) for body in bodies]
+        made = dress(self.store.path.parent, counts)
+        if made is None or made.plain:
+            return None
+        drawn = np.repeat(np.asarray(made.shown), counts)
+        paint = None
+        if any(c is not None for c in made.colours):
+            plain = np.array(
+                [[int(BODY_PAINT[i : i + 2], 16) / 255 for i in (1, 3, 5)]], np.float32
+            )
+            parts = [
+                np.repeat(plain, n, axis=0) if c is None else c
+                for c, n in zip(made.colours, counts, strict=True)
+            ]
+            paint = np.repeat(np.concatenate(parts)[drawn], 3, axis=0)
+        triangles = mesh.triangles[drawn].astype(np.intp)
+        return triangles.reshape(-1), paint, round_groups(mesh.points, triangles)
 
 
 class StoreParticleDataset(Dataset):
