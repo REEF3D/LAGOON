@@ -32,7 +32,7 @@ import numpy as np
 
 from lagoonviz.core.looks import sea_options
 from lagoonviz.render.pathtrace import WhiteWater
-from lagoonviz.render.spray import Sources, Spray, fly, longest, slowest, throw
+from lagoonviz.render.spray import Sources, Spray, fly, longest, shade, slowest, throw
 
 G = 9.81
 #: the foam's strength and life by the free surface's "foam" setting
@@ -60,6 +60,8 @@ STANDING = 0.35
 #: and stones (a mole's rocks, DEM elements, a porous structure), rough and full of gaps,
 #: at this one: they break the water up that a wall would let slide by
 ROUGH = 0.13
+#: the pictures kept for playing them again [bytes]
+KEPT = 400_000_000
 ROUGH_ROLES = ("porous", "rocks", "dem")
 #: how high a breaking crest and a wave at a wall throw water, in their own heights
 CREST_THROW, WALL_THROW, ROUGH_THROW = 1.7, 2.5, 6.0
@@ -76,10 +78,16 @@ class FoamPicture:
     size: tuple[float, float]
     density: np.ndarray
     spray: Spray | None = None
+    #: the light in the spray for a sun's direction (spray.shade): (direction, (sun, sky))
+    shaded: tuple | None = None
 
     @property
     def cell(self) -> float:
         return self.size[0] / self.density.shape[1]
+
+    @property
+    def bytes(self) -> int:
+        return self.density.nbytes + (150 * len(self.spray) if self.spray is not None else 0)
 
 
 def _smooth(a: float, b: float, x):
@@ -327,8 +335,13 @@ class FoamLayer(WhiteWater):
         self._cuts: OrderedDict = OrderedDict()  # (body, flow) -> its waterline
         self._thrown: OrderedDict = OrderedDict()  # (output, the next) -> what was thrown
         self._places: OrderedDict = OrderedDict()  # output -> the places that throw
+        self._pictures: OrderedDict = OrderedDict()  # (time, look) -> the picture
         #: how high the spray is thrown, in what follows from the results
         self.strength = 1.0
+        #: towards the sun: the light in the spray is worked out with it (None: when drawn)
+        self.sun: tuple[float, float, float] | None = None
+        #: from output to output [s]: the window and films show one after the other
+        self.step = float(np.median(np.diff(self.outputs))) if len(self.outputs) > 1 else 0.0
 
     # ------------------------------------------------------------- reading
     def signature(self) -> tuple:
@@ -607,7 +620,9 @@ class FoamLayer(WhiteWater):
         (kept), and how long the highest of it does [s]. A long time between the outputs is
         thrown in parts: only those that are seen are made."""
         before, after = self._sources(last), self._sources(now)
-        flies = longest(max((float(p.up.max()) for p in (before, after) if len(p)), default=0.0))
+        flies = longest(
+            max((float(p.up.max()) for p in (before, after) if len(p)), default=0.0), self.step
+        )
         if not flies:
             return [], 0.0
         n = max(int(np.ceil((now - last) / (1.5 * flies))), 1)
@@ -629,6 +644,7 @@ class FoamLayer(WhiteWater):
                     before=before,
                     span=(last, now),
                     fine=self._fine,
+                    step=self.step,
                 )
                 while len(self._thrown) > 64:
                     self._thrown.popitem(last=False)
@@ -686,9 +702,7 @@ class FoamLayer(WhiteWater):
             # at a wall what comes in goes up: how fast the water climbs it says so, too
             climbs = (level - start[0].sample(where)[:, 0]) / max(t1 - t0, 1e-9)
             hits = np.maximum(np.where(still, np.maximum(into, climbs), into), 0.0)
-            # (more spray wished for: gentler waves throw some, too)
-            gentle = hits * np.sqrt(max(self.strength, 1.0))
-            strength = hull_strength(gentle / standing, self._length(box))
+            strength = hull_strength(hits / standing, self._length(box))
             rough = standing < STANDING
             high = ROUGH_THROW if rough else WALL_THROW
             wall = np.sqrt(2 * G * high * end[0].over(where) + (1.5 * hits) ** 2)
@@ -815,10 +829,24 @@ class FoamLayer(WhiteWater):
         return int(math.floor(self.outputs[0] / self.tick + 1e-9))
 
     def picture(self, time: float, status=None) -> FoamPicture | None:
-        """The foam at a time, or None (no velocity, no times in seconds)."""
+        """The foam at a time, or None (no velocity, no times in seconds). The last ones
+        are kept (:data:`KEPT`): playing them again is quick."""
         if not self.ok:
             return None
         time = float(np.clip(time, self.outputs[0], self.outputs[-1]))
+        look = self.session.scene.sea_look
+        key = (time, self.sun, look.get("spray"), look.get("spray_strength"))
+        if key in self._pictures:
+            self._pictures.move_to_end(key)
+            return self._pictures[key]
+        made = self._make(time, status)
+        if made is not None:
+            self._pictures[key] = made
+            while len(self._pictures) > 1 and sum(p.bytes for p in self._pictures.values()) > KEPT:
+                self._pictures.popitem(last=False)
+        return made
+
+    def _make(self, time: float, status) -> FoamPicture | None:
         output = self._before(time)
         now = self._output(output)
         if now is None or self.canvas is None:
@@ -837,9 +865,14 @@ class FoamLayer(WhiteWater):
         else:  # what breaks and splashes right now
             self._paint_breaking(field, now, now, 0.0)
         low, size = self.canvas.low, self.canvas.size
+        spray = self._wanted_spray(time)
+        shaded = None
+        if spray is not None and len(spray) and self.sun is not None:
+            shaded = self.sun, tuple(v.astype(np.float32) for v in shade(spray, self.sun))
         return FoamPicture(
             tuple(map(float, low)),
             tuple(map(float, size)),
             np.clip(field, 0, 1),
-            self._wanted_spray(time),
+            spray,
+            shaded,
         )

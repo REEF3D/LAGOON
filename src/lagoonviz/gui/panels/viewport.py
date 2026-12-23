@@ -601,7 +601,10 @@ class Viewport3D(QWidget):
     # ------------------------------------------------------------- state
     @property
     def busy(self) -> bool:
-        """True while frames for the current time are still loading."""
+        """True while frames for the current time are still loading, or the Sea look's
+        white water for it is made: playing waits, so that the spray is that of the waves."""
+        if self._foam_busy and self.view.wants_foam() is not None:
+            return True
         # a frame that could not be read or drawn is not waited for: playing goes on
         # with what there is (it used to wait for it for ever)
         return any(
@@ -988,6 +991,7 @@ class Viewport3D(QWidget):
             self._foam_quit = quitting = threading.Event()
             QApplication.instance().aboutToQuit.connect(quitting.set)
         self._foam_busy = True
+        layer.sun = tuple(float(v) for v in self.view.sun_direction)
         quitting = self._foam_quit
 
         def on(_step: str) -> None:

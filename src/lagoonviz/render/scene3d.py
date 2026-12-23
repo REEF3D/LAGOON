@@ -683,7 +683,8 @@ class SceneRenderer:
             item = self.wants_foam()
             item = item if self.sea_options["spray"] else None
             amount = FOAM_AMOUNTS.get(self._shown[item].display.foam, 0.0) if item else 0.0
-            self._spray.set(spray if amount else None, amount)
+            shaded = picture.shaded if picture is not None else None
+            self._spray.set(spray if amount else None, amount, shaded)
 
     def wants_foam(self) -> str | None:
         """The free surface that is drawn as the sea, uncoloured and with foam on (None:

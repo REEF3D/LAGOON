@@ -281,6 +281,26 @@ def test_the_sea_looks_settings_in_the_window(live):
     live.wait_for_data()
 
 
+def test_playing_waits_for_the_white_water(live):
+    """The spray shown is that of the waves shown: the view is busy until it is made."""
+    live.window.look_actions["sea"].trigger()
+    live.wait_for_data()
+    live.settle()
+    port = live.window.viewport
+    if port.view.wants_foam() is None:
+        pytest.skip("no white water in this case")
+    assert not port.busy
+    port._foam_busy = True
+    assert port.busy and live.window._views_busy()
+    port._foam_busy = False
+    assert not port.busy
+    live.window.look_actions["studio"].trigger()
+    port._foam_busy = True  # (in the other looks nothing waits for it)
+    assert not port.busy
+    port._foam_busy = False
+    live.wait_for_data()
+
+
 def test_white_water_in_the_window(live, tmp_path, monkeypatch):
     """Made in a thread for the time shown, the newest one asked for; off with its
     setting and with the look."""

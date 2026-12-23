@@ -76,6 +76,7 @@ def test_the_view_does_not_wait_for_a_frame_that_failed():
         _wanted={"mooring-1": key, "body-1": FrameKey("case", "body", 3, ())},
         _shown_keys={"body-1": FrameKey("case", "body", 3, ())},
         _failed_keys={},
+        _foam_busy=False,
         session=SimpleNamespace(scene={"mooring-1": None}),
         statusMessage=SimpleNamespace(emit=said.append),
         _problem=lambda item, text: problems.__setitem__(item, text),

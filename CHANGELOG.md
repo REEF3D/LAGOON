@@ -89,7 +89,8 @@
 - Spray (`lagoonviz.render.spray`) off breaking crests, where waves run into walls, piles
   and stones, and at hulls' bows, by the crest's height and the water's speed: a sheet with
   fingers that tears into streaking drops and mist, with a shader of its own; more easily at
-  stones and porous structures than at walls; as much as
+  stones and porous structures than at walls; growing and falling over some outputs, and
+  playing waits for it; as much as
   *White water* says. Foam also where water climbs a wall it cannot get past. AMR patch
   borders are not drawn on natural water.
 - *View → Sea look...* (`session.set_sea_look`): the background ocean, the spray and grass on

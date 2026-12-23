@@ -53,8 +53,7 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
     "spray_strength": (
         "Spray strength",
         "How high the spray is thrown. 100 %: as follows from the crest's height and the "
-        "water's speed in the results; 200 %: twice as high, and from gentler waves, too; "
-        "0 %: none",
+        "water's speed in the results; 200 %: twice as high; 0 %: none",
         1.0,
     ),
 }

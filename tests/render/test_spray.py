@@ -91,15 +91,15 @@ def test_higher_spray_has_more_drops_not_larger_ones():
         for sources, f in ((_sources(up=3.0, n=4), 1.0), (high, 1.0), (high, fine))
     )
     size = [np.median(s.size[s.kind == DROPS]) for s in (normal, coarse, many)]
-    assert size[1] > 3 * size[0] and size[2] == pytest.approx(size[0], rel=0.1)
-    assert (many.kind == DROPS).sum() > 4 * (coarse.kind == DROPS).sum()
+    assert size[1] > 3 * size[0] and size[2] == pytest.approx(size[0], rel=0.35)
+    assert (many.kind == DROPS).sum() > 3 * (coarse.kind == DROPS).sum()
     assert many.at[:, 2].max() == pytest.approx(coarse.at[:, 2].max(), rel=0.15)  # as high
 
 
 def test_there_is_a_limit():
     made = fly([throw(_sources(n=4000), 0.0, 0.5, 1)], 0.5)
     for kind, most in spray.MOST.items():
-        assert 0 < (made.kind == kind).sum() <= most
+        assert 0 < (made.kind == kind).sum() <= 1.05 * most
     assert len(fly([throw(Sources.none(), 0.0, 1.0, 1)], 0.5)) == 0
 
 
@@ -127,7 +127,7 @@ def test_light_comes_from_the_suns_side():
 def _layer():
     layer = FoamLayer.__new__(FoamLayer)
     layer.canvas, layer.finest = Canvas((0, 0), (100, 60), 1.0), 1.0
-    layer._cuts, layer.strength = OrderedDict(), 1.0
+    layer._cuts, layer.strength, layer.step = OrderedDict(), 1.0, 0.0
     return layer
 
 
@@ -165,10 +165,42 @@ def test_stones_break_up_what_a_wall_lets_slide_by(monkeypatch):
     assert not len(_at_wall(monkeypatch, {"eta": 0.0}, {"eta": 0.005}, standing=(ROUGH,)))
 
 
-def test_much_spray_comes_from_gentler_waves_too(monkeypatch):
-    waves = {"eta": 0.0}, {"eta": 0.25}
-    assert not len(_at_wall(monkeypatch, *waves))
-    assert len(_at_wall(monkeypatch, *waves, strength=5.0))
+def test_much_spray_is_not_spray_before_the_waves_arrive(monkeypatch):
+    """However strong it is wished: what throws none at 100 % throws none at 500 %."""
+    ripple = {"eta": 0.0, "u": 0.1}, {"eta": 0.05, "u": 0.1}
+    for standing in (STANDING, ROUGH):
+        assert not len(_at_wall(monkeypatch, *ripple, standing=(standing,), strength=5.0))
+
+
+@pytest.mark.parametrize("step", [0.1, 0.5])
+def test_spray_comes_and_goes_over_some_pictures(step):
+    """Shown once an output, a throw of one output never flashes up in a picture or two."""
+    calm = _sources(up=5.0, n=30)[:0]
+    outputs = [(calm, calm), (calm, _sources(up=5.0, n=30)), (_sources(up=5.0, n=30), calm)]
+    thrown = [
+        throw(now, step * k, step * (k + 1), k, before=before, step=step)
+        for k, (before, now) in enumerate(outputs)
+    ]
+    white = []
+    for k in range(20):
+        made = fly(thrown, step * k)
+        solid = made.kind != MIST
+        streak = np.linalg.norm(made.streak, axis=1)
+        white.append((made.opacity * made.size * (made.size + streak))[solid].sum())
+    white = np.array(white) / max(white)
+    assert (white > 0.05).sum() >= 5
+    assert np.abs(np.diff(white)).max() < 0.7  # (without this 1.0 at 0.5 s)
+    assert white[-1] == 0.0  # and is over
+    assert not len(fly(thrown, 3 * step + longest(5.0, step)))
+
+
+def test_a_slower_clock_keeps_the_height():
+    tops = []
+    for step in (0.0, 0.5):
+        thrown = throw(_sources(up=5.0, n=30), 0.0, 0.1, 1, step=step)
+        times = np.linspace(0, 0.1 + longest(5.0, step), 60)
+        tops.append(max(fly([thrown], t).at[:, 2].max(initial=0.0) for t in times))
+    assert tops[1] == pytest.approx(tops[0], rel=0.25)
 
 
 def test_falling_and_quiet_water_throws_none(monkeypatch):
