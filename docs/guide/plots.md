@@ -111,5 +111,62 @@ steady frame.
 `lagoonviz.core.analysis` (`spectrum`, `wave_parameters`, `compare`), drawn with
 `lagoonviz.render.wave_figures`.
 
+### Wave tanks in a batch
+
+The same for many numerical wave tank runs at once, with nothing to click: after every
+run of the [Run mode](runs.md#post-processing), or with
+[`lagoon-post`](../reference/cli.md#lagoon-post) from a terminal. LAGOON takes from the
+input files the waves (B 92, B 93 or B 91), the test section between the generation zone
+and the beach (B 96, B 107, B 108, B 520 with B 521), the bed, and what stands in the
+water; from the wave gauges (P 51; with fewer than three, the free surface line P 52) the
+surface elevation. It starts when the waves have passed the last gauge.
+
+- **Spectra** and wave parameters of every gauge (`gauges.csv`).
+- **Reflection**, $K_r$. Regular waves: the first harmonic of all gauges fitted with an
+  incident and a reflected wave. Irregular: Mansard and Funke with the three gauges
+  whose spacing suits the spectrum best.
+- **Height lost along the tank**, per wave length (numerical damping, friction): regular
+  waves, five gauges or more over a wave length.
+- **Spurious waves**, those the wave generation should not have made:
+    - *regular waves*: the second harmonic along the tank is the sum of the *bound*
+      harmonic, which belongs to the nonlinear wave and travels with it (wavenumber
+      $2k$), and *free* waves of the same frequency with their own wavenumber. The
+      free one running with the waves is spurious; it makes the wave's shape change
+      along the tank. Given in % of the wave's amplitude, with the bound one beside
+      that of 2nd-order Stokes waves. A 0.1 m, 2 s wave in 1 m of water generated in
+      FNPF with linear theory (B 92 2) has 3.2 %, with 2nd-order Stokes (B 92 4)
+      0.03 %.
+    - *irregular waves*: the long waves below half the peak frequency, split into those
+      bound to the wave groups, free ones with the waves (spurious) and free ones back,
+      in % of $H_s$; the bound ones beside second-order theory. When the free ones run
+      back as large as forth, the beach reflects them and they stay in the tank. Free
+      waves above the peak are not judged: they cannot be told from the spectrum's tail.
+- **Pictures** of the 3D view at the times asked for.
+
+**Which gauges.** Those in front of the first floating body, structure (forcing, porous
+media, piles) or slope; gauges in a body or on dry land are left out. When the gauges
+still do not see the same waves (breaking, say), the largest group of neighbours that
+do. The notes say which were used; *Gauges* or `--gauges` chooses others.
+
+**Waves on a current.** With a current (B 510 with B 514, B 60) or in a ship's frame the
+incident and the reflected wave have different lengths: LAGOON takes the current given,
+or the one that fits the gauges. When a current is faster than waves against it, nothing
+can come back, and only the incident height is given.
+
+**How sure $K_r$ is.** It comes with a spread: how much it changes when one gauge is left
+out, or from the first to the second half of the time window (the waves have not
+settled). **No number is given** when an incident and a reflected wave leave more than
+10 % of the gauges' first harmonic unexplained (irregular waves: 25 % of the spectra),
+when more comes back than goes in, when the spread is above 0.3, or when the run ends
+before the waves have passed the gauges. The notes say which it is. Oblique (B 105) and
+short-crested waves (B 130) get spectra only.
+
+A tank for this has three gauges about 0, L/10 and L/4 apart and a few more over the beat
+length of the second harmonic. Where the gauges cannot tell the waves apart, the notes
+give places (P 51) for some that can.
+
+In a script: `lagoonviz.core.nwt.analyse(folder)`,
+`lagoonviz.render.post.post_process(folder, Recipe(times=[20, "end"]))`.
+
 Spectra and comparisons with measured data are also made as paper figures: see
 [Paper figures](figures.md).

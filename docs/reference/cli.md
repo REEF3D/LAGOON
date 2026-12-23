@@ -109,6 +109,47 @@ lagoon-setup ~/runs/flume flume.png --width 190 --style Presentation
 lagoon-setup ~/runs/flume --describe
 ```
 
+## lagoon-post
+
+Wave tank runs post-processed in a batch, without a screen: wave spectra, reflection,
+spurious waves, pictures of the 3D view at given times, and a table over the cases
+([what it works out](../guide/plots.md#wave-tanks-in-a-batch)).
+
+```text
+lagoon-post CASE [CASE ...] [options]
+```
+
+| | |
+| --- | --- |
+| `CASE` | case folders, or folders of case folders (a campaign) |
+| `--table TABLE` | write a table with a row per case (CSV, or Excel with `.xlsx`) |
+| `--new` | only the cases run, changed or asked for with other settings since the last time; the table has all of them |
+| `--jobs JOBS` | so many cases at the same time (default 1) |
+| `--skip SKIP` | leave out, comma separated: `spectra`, `reflection`, `spurious`, `pictures` |
+| `--recipe RECIPE` | the settings from a JSON file (as `nwt.json` keeps them under `recipe`); the options go first |
+| `--from START`, `--to END` | the time window [s] (default: from when the waves have passed the last gauge) |
+| `--gauges GAUGES` | the gauges for reflection and spurious waves, e.g. `P1,P2,P3` (default: those between the generation zone and the beach, in front of a structure) |
+| `--depth DEPTH` | water depth at the gauges [m] (default: from ctrl.txt) |
+| `--waves {auto,regular,irregular}` | the kind of waves (default: B 92) |
+| `--period PERIOD`, `--height HEIGHT` | the target wave: T or Tp [s], H or Hs [m] (default: B 93, B 91) |
+| `--time TIME` | the times to show, comma separated: seconds, `end`, or `from:to:step` (default `end`) |
+| `--view VIEW` | `auto` (a 2D flume from its side), or a view of `lagoon-render` |
+| `--size SIZE` | picture size, e.g. `1920x1080` (default `1600x900`) |
+| `--style STYLE` | the look, as `lagoon-render` |
+| `--session SESSION` | show every case as this saved session shows its case: items, colours, camera |
+| `--figures {png,pdf,svg}` | format of the figures (default `png`) |
+
+```bash
+lagoon-post ~/runs/flume
+lagoon-post ~/campaigns/beach --time 20,40,end --table beach.csv
+lagoon-post run_*/ --gauges P1,P2,P3 --from 60 --session look.lagoon-session
+lagoon-post ~/campaigns/beach --new --jobs 4 --table beach.xlsx
+```
+
+It writes into each case's `LAGOON_Post`: `nwt.json` (all numbers, the notes and the
+settings), `gauges.csv`, `spectra.png`, `reflection.png`, `spurious.png` and
+`view-t<time>s.png`. The exit code is 1 when a case could not be done; the others are.
+
 ## Environment variables
 
 | | |

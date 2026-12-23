@@ -64,7 +64,7 @@ LAGOON runs on macOS, Linux and Windows with Python 3.11 to 3.13.
     On a Mac, `bash setup_lagoon.command` installs everything (uv, Python, LAGOON),
     runs the tests and makes a `LAGOON.app`.
 
-Four commands come with it:
+Five commands come with it:
 
 | Command | What it does |
 | --- | --- |
@@ -73,6 +73,7 @@ Four commands come with it:
 | `lagoon-render` | images and films without a screen, e.g. on a cluster |
 | `lagoon-convert` | REEF3D output to a LAGOON store |
 | `lagoon-setup` | a case's set-up (control.txt, ctrl.txt) as a figure, or its facts as text |
+| `lagoon-post` | wave tank runs in a batch: spectra, reflection, spurious waves, pictures, a table |
 
 See [Command line](reference/cli.md) for their options.
 

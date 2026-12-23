@@ -14,6 +14,7 @@ import time
 
 import pytest
 
+from lagoonviz.core.nwt import Recipe
 from lagoonviz.core.runs import (
     Job,
     Machine,
@@ -377,3 +378,111 @@ def test_a_gauge_of_this_run(tmp_path, programs):
     )
     job.started = time.time() + 5  # an earlier run's file
     assert queue.gauge(job) is None
+
+
+# ------------------------------------------------------------- post-processing
+def _tank(folder, **how):
+    from nwt_fixtures import regular_tank
+
+    return regular_tank(folder, **how)
+
+
+def test_post_processing_after_a_run(tmp_path, programs):
+    """Every run done is analysed when the queue says so, one at a time; a run that ran
+    elsewhere is added without running it; one with nothing to analyse says why."""
+    store = tmp_path / "runs.json"
+    queue = RunQueue(store, programs=programs, machine=Machine(cores=4))
+    queue.set_post(Recipe(times=[], period=2.0), after=True)
+    tank = queue.add_finished(_tank(tmp_path / "tank"))
+    assert tank.state == "done" and tank.post == ""
+    assert queue.post_process(tank) == 1 and not queue.idle
+    assert not (tmp_path / "tank" / "LAGOON_Run" / "run.sh").exists()
+    run = queue.add(_case(tmp_path))  # the stand-in REEF3D writes no gauges
+    seen = []
+
+    def ended():
+        seen.extend(queue.posted)
+        assert sum(j.post == "running" for j in queue.jobs) <= 1
+        return tank.post == "done" and run.post == "failed"
+
+    assert _until(queue, ended, timeout=90.0), (tank.post_message, run.post_message)
+    assert run.state == "done"  # the run itself went well
+    assert "no wave gauges" in run.post_message
+    assert queue.result(tank).reflection["Kr"] == pytest.approx(0.2, abs=0.01)
+    assert queue.result(run) is None
+    assert {j.id for j in seen} == {tank.id, run.id} and queue.idle
+    again = RunQueue.load(store, programs=programs, machine=Machine(cores=4))
+    assert again.post_after and again.recipe.period == 2.0
+    assert again.get(tank.id).post == "done"
+    queue.retry(run)
+    assert run.post == ""  # (it runs again: the numbers were the run before's)
+
+
+def test_post_processing_goes_on_without_lagoon(tmp_path, programs):
+    store = tmp_path / "runs.json"
+    queue = RunQueue(store, programs=programs, machine=Machine(cores=2))
+    queue.set_post(Recipe(times=[]))
+    job = queue.add_finished(_tank(tmp_path / "tank"))
+    queue.post_process(job)
+    queue.step()
+    assert job.post == "running" and queue.post_process(job) == 0
+    # another window sees it run, and starts none beside it
+    other = RunQueue.load(store, programs=programs, machine=Machine(cores=2))
+    second = other.add_finished(_tank(tmp_path / "second"))
+    other.post_process(second)
+    other.step()
+    assert other.get(job.id).post == "running" and second.post == "waiting"
+    queue._posts.pop(job.id).wait(timeout=60)
+    found = other.get(job.id)
+    assert _until(other, lambda: found.post == "done" and second.post == "done", 60.0)
+
+
+def test_a_post_processing_that_hangs_is_ended(tmp_path, programs, monkeypatch):
+    from lagoonviz.core import runs
+
+    monkeypatch.setattr(runs, "post_command", lambda: ["/bin/sh", "-c", "sleep 60; true", "x"])
+    queue = RunQueue(tmp_path / "runs.json", programs=programs, machine=Machine(cores=2))
+    jobs = [queue.add_finished(_tank(tmp_path / name)) for name in "abc"]
+    assert queue.post_process(*jobs) == 3
+    queue.step()
+    pid = jobs[0].post_pid
+    assert jobs[0].post_token in _commands({pid})[pid]
+    monkeypatch.setattr(runs, "POST_LIMIT", 0.0)
+    queue.step()
+    assert jobs[0].post == "failed" and "without a result" in jobs[0].post_message
+    assert jobs[0] in queue.posted and pid not in _commands({pid})
+    monkeypatch.setattr(runs, "POST_LIMIT", 60.0)
+    # taken out while it runs: ended with it
+    assert jobs[1].post == "running"
+    pid = jobs[1].post_pid
+    assert queue.clear_done() == 1  # (those in line stay)
+    queue.remove(jobs[1])
+    assert pid not in _commands({pid})
+    assert queue.stop_posts() == 1 and jobs[2].post == "" and queue.idle
+
+
+def test_results_that_are_none(tmp_path, programs):
+    queue = RunQueue(tmp_path / "runs.json", programs=programs, machine=Machine(cores=2))
+    with pytest.raises(ValueError, match="no results"):
+        queue.add_finished(_case(tmp_path))
+    with pytest.raises(FileNotFoundError):
+        queue.add_finished(tmp_path)
+    assert queue.jobs == []
+    # damaged settings do not take the queue with them
+    job = queue.add(_case(tmp_path, "b"))
+    data = json.loads((tmp_path / "runs.json").read_text())
+    data["post"] = {"after": True, "recipe": {"times": ["soon"]}}
+    (tmp_path / "runs.json").write_text(json.dumps(data))
+    again = RunQueue.load(tmp_path / "runs.json", programs=programs, machine=Machine(cores=2))
+    assert again.get(job.id) and again.recipe == Recipe() and again.post_after
+
+
+def test_a_case_post_processed_before_counts(tmp_path, programs):
+    from lagoonviz.render.post import post_process
+
+    case = _tank(tmp_path / "tank")
+    post_process(case, Recipe(times=[]))
+    queue = RunQueue(tmp_path / "runs.json", programs=programs, machine=Machine(cores=2))
+    job = queue.add_finished(case)
+    assert job.post == "done" and queue.result(job).reflection["Kr"] > 0.15
+    assert queue.add_finished(case) is job

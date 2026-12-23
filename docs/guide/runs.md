@@ -280,8 +280,8 @@ Finished runs come in by themselves while the others go on.
   reflection coefficient, the largest force of each force box, the run-up.
 - *Add number…*: any statistic (mean, significant or largest wave height, period,
   maximum, mean, standard deviation, …) of any time series REEF3D wrote (wave gauges,
-  forces, run-up gauges, floating bodies, probes), the reflection, or how long the run
-  took.
+  forces, run-up gauges, floating bodies, probes), the reflection and the spurious waves,
+  or how long the run took.
 - *Formula…*: a column worked out from the others by their short names, e.g.
   `Fx_peak / (1000 * 9.81 * H * d)`. Besides the columns there are `swl`, the still water
   level, and for cases from a scenario its values (`d` the depth, `H`, `T`, …) and `L`,
@@ -300,12 +300,36 @@ Finished runs come in by themselves while the others go on.
 
 What is chosen stays in the campaign's folder (`results.json`).
 
-**The reflection coefficient** of regular waves is taken at their period: the incident
-and the reflected wave that fit all gauges in the row along x best. With three gauges or
-more the wavelength is fitted too, so gauges may be some wavelengths apart. With a
-structure in the domain, name the gauges in front of it. When the gauges do not show one
-incident and one reflected wave there is no number. Irregular waves need two or three
-gauges 0.05 to 0.45 wavelengths apart (Mansard and Funke).
+**Reflection and spurious waves** are those of the [wave tank
+analysis](plots.md#wave-tanks-in-a-batch): $K_r$ and its spread, the incident height, the
+free second harmonic or the free long waves, and the height lost per wave length. Left
+empty, *Gauges* takes the ones in front of a body, structure or slope of the case. When
+the gauges do not show one incident and one reflected wave there is no number, and the
+mouse on the dash says why.
+
+### Post-processing
+
+*Post-processing…* says what LAGOON makes of a run when it is done, for numerical wave
+tanks above all: wave spectra, reflection, spurious waves
+([what they are](plots.md#wave-tanks-in-a-batch)) and pictures of the 3D view at the
+times given (`20, 40, end`, or `10:20:0.5` for every half second from 10 to 20 s). What
+is left empty is worked out from the case. *As in the session* shows every case as a
+saved session shows its own: set the view up once, save the session, choose it.
+
+- With *After every run* on, it happens by itself, one run at a time and with a lower
+  priority than the simulations. It goes on when LAGOON closes. One that takes longer
+  than an hour is ended.
+- *Post-process* does it for the selected run, again after a change of the settings;
+  *Post-process its finished runs* in a campaign's right-click menu for all of them.
+- *Add results…* takes a case that ran elsewhere, on a cluster say, or a folder of such
+  cases: they are post-processed, not run. One post-processed before with
+  [`lagoon-post`](../reference/cli.md#lagoon-post) brings its numbers along.
+- *Show figures* opens the run's `LAGOON_Post` folder.
+
+*Wave tanks*, above the queue, has a row per post-processed run (of the campaign shown,
+or all): the incident wave height and its share of the target, $K_r$ and its spread, the
+spurious waves, the height lost along the tank, and notes on what could not be told.
+*Save table…* writes Excel or CSV; a double click opens the run's results.
 
 ## A running simulation
 

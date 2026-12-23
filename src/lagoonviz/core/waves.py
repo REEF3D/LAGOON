@@ -155,6 +155,9 @@ class Reflection:
     hm0_reflected: float
     kr: float  # reflection coefficient: sqrt of the energies' ratio (in the valid band)
     method: str
+    #: what the two waves leave unexplained, as a share of the gauges' amplitudes over
+    #: the band (three gauges; with two they always fit: 0)
+    misfit: float = 0.0
 
 
 #: the gauges' phase may differ by this within a step of the frequency [rad]; Kr is
@@ -273,6 +276,7 @@ def reflection(
     phase = np.exp(-1j * np.outer(k, x))  # incident: e^{-ikx} at +omega (numpy's FFT sign)
     incident = np.zeros(frequency.size)
     reflected = np.zeros(frequency.size)
+    left, seen = np.zeros(frequency.size), np.zeros(frequency.size)
     # the least squares solution per frequency: [e^-ikx, e^+ikx] [a_I, a_R] = X
     matrices = np.stack([phase, np.conj(phase)], axis=2)  # (nf, gauges, 2)
     pinv = np.linalg.pinv(matrices)  # (nf, 2, gauges)
@@ -283,6 +287,9 @@ def reflection(
             axis=1,
         )  # (nf, gauges)  # fmt: skip
         amplitudes = np.einsum("fij,fj->fi", pinv, spectra)
+        rest = np.einsum("fji,fi->fj", matrices, amplitudes) - spectra
+        left += np.sum(np.abs(rest) ** 2, axis=1)
+        seen += np.sum(np.abs(spectra) ** 2, axis=1)
         incident += np.abs(amplitudes[:, 0]) ** 2
         reflected += np.abs(amplitudes[:, 1]) ** 2
     incident *= scale / len(starts)
@@ -323,6 +330,7 @@ def reflection(
         hm0_reflected=4.0 * math.sqrt(m0_r) if m0_r >= 0 else float("nan"),
         kr=math.sqrt(m0_r / m0_i) if m0_i > 0 else float("nan"),
         method="Mansard and Funke" if len(series) == 3 else "Goda and Suzuki",
+        misfit=math.sqrt(left[inside].sum() / max(seen[inside].sum(), 1e-300)),
     )
 
 

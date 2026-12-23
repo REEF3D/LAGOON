@@ -16,6 +16,27 @@
 - Drawing a line in the 2D view: a click on the last point ends it also when the mouse
   trembles by a pixel (it moved the point before).
 
+### Post-processing of wave tank runs, in a batch
+
+- After every run of the Run mode (*Post-processing…*), or for any number of cases with
+  the new command `lagoon-post`: wave spectra, reflection, spurious waves, the height lost
+  along the tank, and pictures of the 3D view at given times, into the case's
+  `LAGOON_Post` folder (`lagoonviz.core.nwt`, `lagoonviz.core.tank`).
+- Regular waves: reflection from the first harmonic at all gauges, the free (spurious)
+  second harmonic told from the bound one. Irregular: Mansard and Funke, and the free long
+  waves told from those bound to the wave groups, beside second-order theory.
+- The gauges are chosen from the case: those in front of a floating body, structure or
+  slope, without dead ones. Waves on a current and in a ship's frame are fitted with their
+  own lengths. Kr comes with a spread, and no number is given when the gauges do not show
+  one incident and one reflected wave; the notes say why, and which gauges would do.
+- *Wave tanks* in the Run mode: a row of numbers per run, saved as Excel or CSV. *Add
+  results…* takes cases that ran elsewhere. One post-processing at a time for all windows,
+  at a low priority, ended after an hour.
+- `lagoon-post --new` does only what is new since the last time, `--jobs` several cases at
+  once; one case that fails does not stop the others.
+- Campaign results: the reflection comes from the same analysis; new numbers are Kr's
+  spread, the free second harmonic, the free long waves and the height lost.
+
 ### Smooth films and playing, between the outputs
 
 - *Smooth* on the timeline (the wave button) and in *Export animation*, `--smooth` in

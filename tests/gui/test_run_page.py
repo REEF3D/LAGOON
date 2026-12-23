@@ -205,3 +205,85 @@ def test_no_tabs_of_hidden_panels(window, qtbot):
     assert tabs() == []
     window.set_mode("results")
     assert {"Plots", "Free surface lines"} <= set(tabs())
+
+
+def test_post_processing_and_the_results(window, qtbot, tmp_path, monkeypatch):
+    """Results of runs made elsewhere added by their folder, post-processed, their
+    numbers in the table and beside the run; the table saved."""
+    from nwt_fixtures import regular_tank
+    from PySide6.QtWidgets import QDialog
+
+    from lagoonviz.gui.post_dialog import PostDialog
+
+    window.set_mode("run")
+    page = window.run_page
+    assert page.tanks_button.isHidden()
+
+    def fill(dialog):
+        dialog.after.setChecked(True)
+        dialog.pictures.setChecked(False)
+        dialog.gauges.setText("P1, P2, P3, P4")
+        return QDialog.Accepted
+
+    monkeypatch.setattr(PostDialog, "exec", fill)
+    assert page.post_dialog()
+    assert page.queue.post_after and page.queue.recipe.times == []
+    regular_tank(tmp_path / "campaign" / "a", kr=0.1)
+    regular_tank(tmp_path / "campaign" / "b", kr=0.3)
+    jobs = page.add_results(tmp_path / "campaign")
+    assert [j.name for j in jobs] == ["a", "b"] and all(j.state == "done" for j in jobs)
+    assert _wait(qtbot, page, lambda: all(j.post == "done" for j in jobs), 60.0)
+    page.wait()
+    table = page.tanks.table
+    assert not page.tanks_button.isHidden() and table.rowCount() == 2
+    page.tanks_button.click()
+    assert page.tanks_shown and page.tanks_button.isChecked()
+    headers = [table.horizontalHeaderItem(c).text() for c in range(table.columnCount())]
+    kr = [float(table.item(r, headers.index("Kr")).text()) for r in range(2)]
+    assert kr == [pytest.approx(0.1, abs=0.01), pytest.approx(0.3, abs=0.01)]
+    table.cellClicked.emit(1, 0)
+    assert page.selected == jobs[1].id
+    assert "Kr 0." in page.detail_post.text() and page.show_post_button.isEnabled()
+    page.select(jobs[0].id)
+    assert [i.row() for i in table.selectionModel().selectedRows()] == [0]
+    page.select(jobs[1].id)
+    menu = page.card_menu(jobs[1].id)
+    assert {"Post-process", "Show figures"} <= {a.text() for a in menu.actions()}
+    path = page.tanks.save(str(tmp_path / "nwt.csv"))
+    assert len(open(path).read().splitlines()) == 3
+    assert page.add_results(tmp_path / "campaign") == jobs  # not twice
+    assert len(page.queue.jobs) == 2
+    page.wait()
+    page.remove_button.click()
+    page.wait()
+    assert table.rowCount() == 1 and page.tanks_shown
+    page.queue.remove(page.queue.jobs[0])
+    page.refresh()
+    assert not page.tanks_shown and page.tanks_button.isHidden()
+    # a folder without results
+    (tmp_path / "new").mkdir()
+    (tmp_path / "new" / "ctrl.txt").write_text("B 90 1\n")
+    assert page.add_results(tmp_path / "new") == []
+
+
+def test_the_post_processing_settings(qtbot, tmp_path):
+    from lagoonviz.core.nwt import Recipe
+    from lagoonviz.gui.post_dialog import PostDialog
+
+    recipe = Recipe(times=[20, "10:12:1"], start=5.0, depth=0.6, view="2d-right", period=1.8)
+    dialog = PostDialog(recipe, False)
+    qtbot.addWidget(dialog)
+    same = dialog.recipe()
+    assert same.to_dict() == {**recipe.to_dict(), "times": ["20", "10:12:1"]}
+    for field, text, said in (
+        (dialog.times, "soon", "no number"),
+        (dialog.times, "", "give a time"),
+        (dialog.end, "2", "before its start"),
+    ):
+        before = field.text()
+        field.setText(text)
+        dialog._keep()
+        assert said in dialog.error.text() and dialog.result() == 0
+        field.setText(before)
+    dialog._keep()
+    assert dialog.result() == 1

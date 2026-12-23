@@ -77,7 +77,13 @@ def test_package_files():
     for name in ("reef3d", "divemesh", "plain"):  # the commands of ctrl.txt and control.txt
         assert (package / "core" / "data" / "catalog" / f"{name}.json").exists()
     scripts = _toml(ROOT / "pyproject.toml")["project"]["scripts"]
-    assert set(scripts) == {"lagoon", "lagoon-render", "lagoon-convert", "lagoon-setup"}
+    assert set(scripts) == {
+        "lagoon",
+        "lagoon-render",
+        "lagoon-convert",
+        "lagoon-setup",
+        "lagoon-post",
+    }
 
 
 def test_conda_recipes_follow_the_versions():

@@ -15,9 +15,12 @@ out numbers from what its finished runs wrote::
 
 A number is a statistic (:data:`STATISTICS`) of a column of a time series REEF3D wrote
 (wave gauges, force boxes, run-up gauges, floating bodies, probes ...), a reflection
-coefficient from the wave gauges, or a fact of the run (how long it took). It is taken
-over the :class:`Window`; by default the last eight periods of regular waves, all but
-the first quarter of irregular ones, else the whole run.
+coefficient or a share of spurious waves from the wave gauges, or a fact of the run (how
+long it took). It is taken over the :class:`Window`; by default the last eight periods of
+regular waves, all but the first quarter of irregular ones, else the whole run. The
+reflection and the spurious waves are those of :mod:`lagoonviz.core.nwt`, by default from
+when the waves have passed the last gauge; without gauges named, those in front of a
+structure are used.
 
 Formulas use the columns by their short names (H, T, H_P2, Fx_max), and the values of
 the scenario the runs were made from (d, H, T; L: the wavelength) and swl, the still
@@ -44,7 +47,7 @@ from lagoonviz.core.data.series import SeriesFile, TimeSeries, find_series
 from lagoonviz.core.scenario_fields import FIELDS
 from lagoonviz.core.scenarios import SCENARIOS
 from lagoonviz.core.tables import evaluate
-from lagoonviz.core.waves import reflection, regular_reflection, wavenumber, zero_crossing
+from lagoonviz.core.waves import zero_crossing
 
 CHOICE = "results.json"
 #: a larger misfit of the gauges is no incident and reflected wave
@@ -85,6 +88,19 @@ RUN_FACTS = {
 REFLECTION = {
     "kr": ("Reflection coefficient Kr", "", "Kr"),
     "incident": ("Incident wave height", "m", "Hi"),
+    "spread": ("Spread of Kr (a gauge less, half the window)", "", "dKr"),
+    "decay": ("Wave height lost per wave length", "", "decay"),
+    "free2": ("Free (spurious) second harmonic, of the wave", "", "free2"),
+    "freelong": ("Free (spurious) long waves, of Hs", "", "freelong"),
+}
+#: where they are in a wave tank's analysis (core.nwt)
+TANK = {
+    "kr": ("reflection", "Kr"),
+    "incident": ("reflection", "H_incident"),
+    "spread": ("reflection", "Kr_spread"),
+    "decay": ("reflection", "decay"),
+    "free2": ("spurious", "free_2nd"),
+    "freelong": ("spurious", "free_long"),
 }
 
 
@@ -205,6 +221,7 @@ class Run:
             name = one.name if one.name not in self.files else f"{one.name} ({one.solver})"
             self.files[name] = one
         self._read: dict[str, TimeSeries | None] = {}
+        self._tanks: dict[tuple, object] = {}
 
     def series(self, name: str) -> TimeSeries | None:
         if name not in self._read:
@@ -312,72 +329,38 @@ class Run:
         raise ValueError("no time series in this run")
 
     def _reflection(self, number: Number, window: Window) -> float:
-        table = self.series("Wave gauges")
-        if table is None:
-            raise ValueError("no wave gauges in this run")
-        depth, period = self.depth, self.period
-        if depth is None:
-            raise ValueError("the water depth is not known (F 60)")
-        if not self.waves:
-            raise ValueError("no regular or irregular waves in this run")
-        names = number.column.split() or [n for n in table.names if n in table.locations]
-        missing = [n for n in names if n not in table.columns or n not in table.locations]
-        if missing:
-            raise ValueError(f"no wave gauge {missing[0]}")
-        # along the waves: the gauges in the row (same y) of the first one
-        row = table.locations[names[0]][1]
-        names = [n for n in names if abs(table.locations[n][1] - row) < 1e-3 + 1e-6 * abs(row)]
-        places = {round(table.locations[n][0], 6): n for n in names}
-        x = sorted(places)
-        names = [places[one] for one in x]
-        if len(x) < 2:
-            raise ValueError("the reflection needs two or more wave gauges along x")
-        if self.waves == "regular":
-            if not period:
-                raise ValueError("this run has no wave period (B 93)")
-            series = [_clean(table.time, table.columns[n]) for n in names]
-            start, end = self.window(window, series[0][0])
-            found = regular_reflection(
-                [t for t, _v in series], [v for _t, v in series], x, depth, period, start, end
-            )
-            if found.misfit > MOST_MISFIT:
-                raise ValueError(
-                    "the gauges do not show one incident and one reflected wave "
-                    f"(misfit {100 * found.misfit:.0f} %): breaking, or a structure between them"
-                )
-            return found.kr if number.statistic == "kr" else found.height
-        length = 2.0 * math.pi / float(wavenumber(1.0 / period, depth)[0]) if period else None
-        chosen = _near(x, length) if length else list(range(min(len(x), 3)))
-        if chosen is None:
-            raise ValueError(
-                "no gauges 0.05 to 0.45 wavelengths apart: irregular waves need three such "
-                f"(wavelength {length:.3g} m)"
-            )
-        series = [_clean(table.time, table.columns[names[k]]) for k in chosen]
-        start, end = self.window(window, series[0][0])
-        found = reflection(
-            [t for t, _v in series], [v for _t, v in series], [x[k] for k in chosen], depth,
-            start, end, segments=max(1, int((end - start) / (20.0 * period))) if period else 8,
-        )  # fmt: skip
-        value = found.kr if number.statistic == "kr" else found.hm0_incident
-        if not math.isfinite(value):
-            raise ValueError("the waves do not separate at these gauges")
-        return value
+        result = self._tank(number.column, window)
+        part, key = TANK[number.statistic]
+        value = getattr(result, part).get(key)
+        if value is not None and math.isfinite(value):
+            return value
+        if key == "free_2nd" and not result.regular:
+            raise ValueError("irregular waves: their free long waves are looked at instead")
+        if key == "free_long" and result.regular:
+            raise ValueError("regular waves: their free second harmonic is looked at instead")
+        said = [n for n in result.notes if "given" in n or "separate" in n or "need" in n]
+        raise ValueError((said or result.notes or ["the gauges do not tell it"])[0])
 
+    def _tank(self, gauges: str, window: Window):
+        """The analysis of the run's wave tank, kept for the numbers of the same gauges
+        and window."""
+        from lagoonviz.core.nwt import Recipe, analyse
 
-def _near(x: list[float], length: float) -> list[int] | None:
-    """Three (else two) gauges whose distances suit waves of this length."""
-
-    def suits(a: int, b: int) -> bool:
-        return 0.05 <= abs(x[b] - x[a]) / length <= 0.45
-
-    count = range(len(x))
-    pairs = [(a, b) for a in count for b in count if a < b and suits(a, b)]
-    for a, b in pairs:
-        for c in count:
-            if c > b and suits(a, c) and suits(b, c):
-                return [a, b, c]
-    return list(pairs[0]) if pairs else None
+        key = (gauges, window.kind, window.value)
+        if key not in self._tanks:
+            recipe = Recipe(gauges=gauges.split(), spectra=False)
+            if window.kind != "auto":
+                table = self.series("Wave gauges")
+                if table is None:
+                    raise ValueError("no wave gauges in this run")
+                recipe.start, recipe.end = self.window(window, table.time)
+            try:
+                self._tanks[key] = analyse(self.folder, recipe)
+            except ValueError as error:
+                self._tanks[key] = error
+        if isinstance(self._tanks[key], ValueError):
+            raise ValueError(str(self._tanks[key]))
+        return self._tanks[key]
 
 
 def _clean(time: np.ndarray, values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
