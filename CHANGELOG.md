@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Sections in the looks' menu
+
+- *View → Viewport look* has a bold header for each section: LAGOON's plain looks, its
+  natural water, and Blender's looks, which now stand apart from *Harbour* by a separator.
+
 ### The Harbour look
 
 - A new viewport look, *Harbour*, after the ray-traced film of CORAL validation 70 (Hamburg):

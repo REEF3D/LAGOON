@@ -83,11 +83,15 @@ View
     [x] Light
     [ ] Dark
   Viewport look >
+    LAGOON, plain (disabled)
     [x] Studio (light)
     [ ] Ocean (dark blue)
     ----
+    LAGOON, natural water (disabled)
     [ ] Sea (cinematic)
     [ ] Harbour (cinematic)
+    ----
+    Blender (disabled)
     [ ] Open ocean (cinematic)
     [ ] Wave flume (cinematic)
     [ ] Underwater (cinematic)

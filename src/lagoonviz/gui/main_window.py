@@ -645,20 +645,21 @@ class MainWindow(QMainWindow):
         look_menu = view_menu.addMenu("&Viewport look")
         current_look = str(self.settings.value("view/look", "studio"))
         self.look_actions = {}
+        from lagoonviz.core.looks import SKY_LOOKS
+        from lagoonviz.gui.menus import add_header
         from lagoonviz.render.cinematic import PRESETS
 
-        looks = [("studio", "&Studio (light)"), ("ocean", "&Ocean (dark blue)"), None]
-        looks += [(name, f"{preset.label} (cinematic)") for name, preset in PRESETS.items()]
-        for entry in looks:
-            if entry is None:  # the engineering looks, then the cinematic ones
-                look_menu.addSeparator()
-                continue
-            name, label = entry
-            action = look_menu.addAction(label)
-            action.setCheckable(True)
-            action.setChecked(name == current_look)
-            action.triggered.connect(lambda _=False, n=name: self.set_viewport_look(n))
-            self.look_actions[name] = action
+        named = {name: f"{preset.label} (cinematic)" for name, preset in PRESETS.items()}
+        # LAGOON's own looks, then those that show what Blender renders
+        looks = (
+            ("LAGOON, plain", {"studio": "&Studio (light)", "ocean": "&Ocean (dark blue)"}),
+            ("LAGOON, natural water", {n: t for n, t in named.items() if n in SKY_LOOKS}),
+            ("Blender", {n: t for n, t in named.items() if n not in SKY_LOOKS}),
+        )
+        for header, entries in looks:
+            add_header(look_menu, header)
+            for name, label in entries.items():
+                self._look_action(look_menu, name, label, name == current_look)
         memory_menu = view_menu.addMenu("&Memory use")
         from lagoonviz.core import memory
 
@@ -1516,6 +1517,13 @@ class MainWindow(QMainWindow):
         if self._quay_from_3d:
             self._quay_from_3d = False
             self.viewport.set_2d(False)
+
+    def _look_action(self, menu, name: str, label: str, on: bool) -> None:
+        action = menu.addAction(label)
+        action.setCheckable(True)
+        action.setChecked(on)
+        action.triggered.connect(lambda _=False: self.set_viewport_look(name))
+        self.look_actions[name] = action
 
     def set_viewport_look(self, name: str) -> None:
         """Background and lighting of the 3D view; remembered for the next start."""

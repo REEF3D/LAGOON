@@ -57,7 +57,9 @@ above the view counts its tiles while they come.
 
 ## Looks
 
-*View → Viewport look* sets how the 3D view is drawn:
+*View → Viewport look* sets how the 3D view is drawn. The menu has three sections:
+LAGOON's plain looks (Studio, Ocean), its natural water (Sea, Harbour), and the looks
+that show what Blender renders.
 
 - **Studio** (light grey, the default) and **Ocean** (dark blue): plain, even
   lighting for reading values.
