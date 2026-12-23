@@ -1,0 +1,289 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Architect: Hans Bihs
+"""What is seen and how: time, camera and its path, sun, sky, looks, legend, captions."""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+from lagoonviz.core.session_parts.common import direction_of, sun_vector
+
+
+class ViewPart:
+    """A part of :class:`Session` (module doc)."""
+
+    def set_time(self, time: float) -> None:
+        """Move the current time. View state: not an undo step."""
+        self.scene.set_time(time)
+
+    def set_plan_view(self, on: bool, side: str | None = None) -> None:
+        """2D: orthographic, no rotation. From the top (``side="top"``) every item is
+        drawn flat (the free surface as a plane coloured by its values over the bed);
+        from the "front", "back", "right" or "left" it is an elevation of the shapes.
+        ``side=None`` keeps the side. View state: not an undo step."""
+        self.scene.set_plan_view(on, side)
+
+    # ------------------------------------------------------------- camera path
+    def add_camera_key(self, time: float | None = None, state: dict[str, Any] | None = None) -> int:
+        """A camera keyframe: the camera ``state`` (default: the saved view) at ``time``
+        (default: now); a key at the same time is replaced. Turns the camera path on.
+        Returns the number of keys. View state: not an undo step."""
+        state = state if state is not None else self.scene.camera
+        if not state:
+            raise ValueError("no camera to key: show the 3D view first")
+        when = self.scene.time if time is None else float(time)
+        keys = [k for k in self.scene.camera_keys if abs(k["time"] - when) > 1e-9]
+        keys.append({"time": when, "state": dict(state)})
+        self.scene.set_camera_keys(keys, path=True)
+        return len(self.scene.camera_keys)
+
+    def remove_camera_key(self, time: float | None = None) -> bool:
+        """Remove the keyframe at ``time`` (default: now); False if there is none."""
+        when = self.scene.time if time is None else float(time)
+        keys = [k for k in self.scene.camera_keys if abs(k["time"] - when) > 1e-6]
+        if len(keys) == len(self.scene.camera_keys):
+            return False
+        self.scene.set_camera_keys(keys, path=self.scene.camera_path and bool(keys))
+        return True
+
+    def orbit_camera(
+        self,
+        degrees: float = 360.0,
+        start: float | None = None,
+        end: float | None = None,
+        centre=None,
+    ) -> int:
+        """Camera keyframes that take the saved view around the scene: ``degrees``
+        about the vertical axis through ``centre`` (default: the middle of the data
+        shown now) from ``start`` to ``end`` (default: the timeline's first and last
+        frame). Replaces the keyframes there were; turns the camera path on. Returns
+        the number of keys."""
+        from lagoonviz.core.camera_path import orbit_keys
+
+        state = self.scene.camera
+        if not state:
+            raise ValueError("no camera to orbit with: show the 3D view first")
+        if start is None or end is None:
+            times = self.data.timeline()[0]
+            if not len(times):
+                raise ValueError("no timeline: open a case, or give start and end")
+            start = float(times[0]) if start is None else start
+            end = float(times[-1]) if end is None else end
+        if centre is None:
+            centre = self.data_centre()
+            if centre is None:
+                raise ValueError("nothing shown to orbit around: give a centre")
+        keys = orbit_keys(state, centre, float(start), float(end), float(degrees))
+        self.scene.set_camera_keys([k.to_dict() for k in keys], path=True)
+        return len(keys)
+
+    def data_centre(self):
+        """The middle of the box of the visible data at the current time, or None."""
+        import numpy as np
+
+        lows, highs = [], []
+        for item_id in self.data.data_items():
+            if not self.scene.get(item_id).visible:
+                continue
+            mesh = self.data.load(item_id)
+            if mesh is None:
+                continue
+            points = np.asarray(self.data.display(item_id, mesh).positions, float).reshape(-1, 3)
+            points = points[np.isfinite(points).all(axis=1)]
+            if len(points):
+                lows.append(points.min(axis=0))
+                highs.append(points.max(axis=0))
+        if not lows:
+            return None
+        return ((np.min(lows, axis=0) + np.max(highs, axis=0)) / 2).tolist()
+
+    def clear_camera_keys(self) -> None:
+        self.scene.set_camera_keys([], path=False)
+
+    def set_camera_path(self, on: bool) -> None:
+        """Follow the camera path through the keyframes (views and films), or not."""
+        self.scene.set_camera_keys(self.scene.camera_keys, path=bool(on))
+
+    def camera_at(self, time: float | None = None) -> dict[str, Any] | None:
+        """The camera on the path at a time (default: now); None when the camera path
+        is off or there are no keys."""
+        if not self.scene.camera_path or not self.scene.camera_keys:
+            return None
+        from lagoonviz.core.camera_path import CameraKey, camera_at
+
+        keys = [CameraKey.from_dict(k) for k in self.scene.camera_keys]
+        return camera_at(keys, self.scene.time if time is None else float(time))
+
+    def set_sun(self, azimuth: float | None = None, elevation: float | None = None) -> None:
+        """Put the sun at ``azimuth`` degrees (from +x towards +y: 0 shines from +x,
+        90 from +y) and ``elevation`` degrees above the horizon; both None: where the
+        look puts it. It lights the 3D view, films and path tracing alike. View state:
+        not an undo step."""
+        if azimuth is None and elevation is None:
+            self.scene.set_sun(None)
+            return
+        current = self.sun_angles()
+        self.scene.set_sun(
+            (
+                current[0] if azimuth is None else float(azimuth),
+                current[1] if elevation is None else float(elevation),
+            )
+        )
+
+    def set_sky(self, sky: str | None = None) -> None:
+        """The sky of the Sea and Harbour looks: "clear", "fair", "cloudy", "overcast" or "hazy"
+        (None: the look's own, fair and hazy). It sets the clouds, the light on the scene
+        and what the water mirrors. View state: not an undo step."""
+        self.scene.set_sky(sky)
+
+    def set_sea_look(
+        self,
+        ocean: bool | None = None,
+        spray: bool | None = None,
+        grass: bool | None = None,
+        ripples: float | None = None,
+        spray_strength: float | None = None,
+        land: bool | None = None,
+        trees: bool | None = None,
+        film: bool | None = None,
+        look: str | None = None,
+        houses: bool | None = None,
+    ) -> dict[str, bool | float]:
+        """What the Sea and Harbour looks draw besides the results: the ``ocean`` round the domain
+        out to the horizon, the ``spray``, ``land`` beyond the domain (with grass, trees
+        and houses unless these are switched off), ``grass`` on land above the beach,
+        ``trees``, ``houses``, and the ``film`` tones (the last five by themselves in the Harbour
+        look only; with ``look``, "sea" or "harbour", they are set for that look alone);
+        how strong the ``ripples`` are, the short waves drawn on the water (0: none, 1: as
+        by default, at most 2), and how high the spray is thrown, its ``spray_strength``
+        (the same, at most 5). None: as it is. Returns all as they are then in the
+        ``look`` (None: the Sea look). View state: not an undo step."""
+        from lagoonviz.core.looks import LOOKS_OWN, sea_options
+
+        given = {
+            "ocean": ocean,
+            "spray": spray,
+            "grass": grass,
+            "ripples": ripples,
+            "spray_strength": spray_strength,
+            "land": land,
+            "trees": trees,
+            "houses": houses,
+            "film": film,
+        }
+        given = {name: value for name, value in given.items() if value is not None}
+        if given:
+            before = dict(self.scene.sea_look)
+            looks = {k: dict(v) for k, v in before.pop("looks", {}).items()}
+            for name, value in given.items():
+                if look is not None and name in LOOKS_OWN:
+                    looks.setdefault(look, {})[name] = value
+                else:  # for both looks
+                    before[name] = value
+                    for own in looks.values():
+                        own.pop(name, None)
+            self.scene.set_sea_look(before | {"looks": looks})
+        return sea_options(self.scene.sea_look, look)
+
+    def add_quay(self, start, end, deep: float = 150.0, top: float | None = None) -> dict:
+        """Draw a quay with a container terminal in the Harbour and Sea looks: its edge from
+        ``start`` to ``end`` (x, y), the terminal ``deep`` [m] on the land behind it, ``top``
+        its height [m] (None: as high as the land there). The water is on the deeper side,
+        as the bed has it; without a bed on the right-hand side, seen from ``start``. Drawn
+        only: REEF3D does not know of it. Returns the quay. View state: not an undo step."""
+        from lagoonviz.core.scenery import water_on_the_left
+
+        quay = {"start": start, "end": end, "deep": deep, "top": top}
+        for item in self.scene:
+            if item.kind == "bathymetry":
+                mesh = self.data.load(item.id)
+                if mesh is not None and water_on_the_left(start, end, mesh.points):
+                    quay |= {"start": end, "end": start}
+                break
+        self.scene.set_quays([*self.scene.quays, quay])
+        return self.scene.quays[-1]
+
+    def remove_quay(self, index: int = -1) -> None:
+        """Take one of the quays drawn (``session.scene.quays``) away, the last by default."""
+        quays = list(self.scene.quays)
+        del quays[index]
+        self.scene.set_quays(quays)
+
+    def set_play_range(self, start: float | None = None, end: float | None = None) -> None:
+        """Play only the part of the timeline from ``start`` to ``end`` (times); both
+        None: all of it. Playback, films and the export dialog keep to it. View state:
+        not an undo step."""
+        if start is None and end is None:
+            self.scene.set_play_range(None)
+            return
+        times = self.data.timeline()[0]
+        first = float(times[0]) if len(times) else 0.0
+        last = float(times[-1]) if len(times) else first
+        self.scene.set_play_range(
+            (first if start is None else float(start), last if end is None else float(end))
+        )
+
+    def set_legend(self, **settings) -> dict:
+        """Where films and saved images put the colour bars and the time, and how they
+        look; the 3D view's bars on or off (lagoonviz.core.legend.LAYOUT): ``bars``
+        (a corner: "lower left", "lower right", "upper left", "upper right"),
+        ``time`` (a corner or "off"), ``length`` (of the image's width), ``thickness``
+        and ``text`` (1: as by default), ``box`` (a light box behind them), ``view``
+        ("below the view" or "off"). ``reset=True`` first goes back to the defaults.
+        Each bar's title, numbers and ticks are the item's (``legend_*``). View
+        state: not an undo step. Returns the whole layout."""
+        from lagoonviz.core.legend import layout
+
+        reset = bool(settings.pop("reset", False))
+        current = {} if reset else dict(self.scene.legend)
+        current.update(settings)
+        self.scene.set_legend(current)
+        return layout(self.scene.legend)
+
+    def set_captions(self, **settings) -> dict:
+        """Words and numbers on films and saved images (lagoonviz.core.captions): a
+        ``title``, a ``subtitle``, a ``note`` (lower right), their ``size`` (1: as by
+        default) and ``numbers``, a list of dicts along the lower edge, each read from a
+        time series of the run at the picture's time:
+
+            session.set_captions(
+                title="REEF3D::SFLOW + CORAL",
+                numbers=[
+                    {"label": "Passing ship", "value": 8, "unit": "knots", "decimals": 0},
+                    {"label": "Highest load in its lines", "source": "coral_berth",
+                     "columns": "peg_*_tension", "factor": 1e-3, "unit": "kN", "decimals": 0},
+                ],
+            )
+
+        What is not given stays; ``reset=True`` first takes all away. Returns them. View
+        state: not an undo step."""
+        from lagoonviz.core.captions import captions
+
+        reset = bool(settings.pop("reset", False))
+        self.scene.set_captions(({} if reset else dict(self.scene.captions)) | settings)
+        return captions(self.scene.captions)
+
+    def legend_layout(self) -> dict:
+        """The whole legend layout (:meth:`set_legend`)."""
+        from lagoonviz.core.legend import layout
+
+        return layout(self.scene.legend)
+
+    def sun_angles(self, look: str | None = None) -> tuple[float, float]:
+        """(azimuth, elevation) of the sun in degrees: the session's, else the look's."""
+
+        if self.scene.sun is not None:
+            return self.scene.sun
+        x, y, z = sun_vector(look)
+        return math.degrees(math.atan2(y, x)) % 360.0, math.degrees(math.asin(z))
+
+    def sun_direction(self) -> tuple[float, float, float] | None:
+        """The unit vector towards the session's sun, or None (the look's own)."""
+        if self.scene.sun is None:
+            return None
+        return direction_of(*self.scene.sun)
+
+    def set_camera(self, state: dict[str, Any] | None) -> None:
+        """Remember the 3D view (saved with the session). View state: not an undo step."""
+        self.scene.camera = dict(state) if state else None

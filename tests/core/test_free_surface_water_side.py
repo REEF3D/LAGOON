@@ -109,7 +109,7 @@ def test_each_grid_level_its_own_depth(tmp_path, monkeypatch):
     """With mesh refinement the band is F 45 cells of each grid: each level's part of
     the surface takes the water at its own depth (a block of half the cells, half as
     deep); without the pressure one layer alone."""
-    import lagoonviz.core.data.reef3d as reef3d
+    from lagoonviz.core.data import reef3d_dataset
 
     root = cfd_amr_case(tmp_path)
     with open(root / "ctrl.txt", "a") as ctrl:
@@ -117,13 +117,13 @@ def test_each_grid_level_its_own_depth(tmp_path, monkeypatch):
     s = Session()
     volume = s.data.case(s.open_case(root)).datasets["cfd_volume"]
     seen = []
-    original = reef3d.water_side_values
+    original = reef3d_dataset.water_side_values
 
     def spy(surface, below, deeper, depth):
         seen.append((round(depth, 6), set(np.unique(surface.point_data["level"])), deeper))
         return original(surface, below, deeper, depth)
 
-    monkeypatch.setattr(reef3d, "water_side_values", spy)
+    monkeypatch.setattr(reef3d_dataset, "water_side_values", spy)
     plain = volume.read_iso(0, "phi", 0.0, ["velocity"])
     water = volume.read_iso(0, "phi", 0.0, ["velocity"], water_side=True)
     assert "level" not in water.point_data  # read for the levels, not given

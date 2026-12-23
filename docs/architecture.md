@@ -57,6 +57,23 @@ uses only Blender's own Python.
    off screen the same way; path tracing (`render.pathtrace`) hands the same
    arrays to Blender.
 
+## The large classes and their parts
+
+Four subjects are too large for a file each. The class or function keeps its place and name
+for everyone who imports it; what it does sits in parts by subject:
+
+| Import from | The parts |
+| --- | --- |
+| `core.session.Session` | `core/session_parts/`: `cases`, `inputs`, `rivers`, `coral`, `blocks`, `earth`, `sea`, `items`, `view`, `files` |
+| `gui.main_window.MainWindow` | `gui/window/`: `building` (docks, menus, toolbar), `modes`, `items`, `views`, `files` |
+| `render.scene3d.SceneRenderer` | `render/scene_parts/`: `water`, `stand`, `light`, `overlays`, `camera` |
+| `core.data.reef3d.open_case` | `core/data/reef3d_*.py`: `roles`, `values`, `dataset`, `solids`, `outputs` |
+
+A part is a class without state of its own (`class ViewPart`), one of the bases of the large
+class; `__init__` with all attributes stays there. What several parts need is in `common.py`.
+A new method goes to the part of its subject. In tests, patch a function where it is used:
+`core.data.reef3d_dataset.plan_cut`, not `core.data.reef3d.plan_cut`.
+
 ## A case on another computer
 
 `open_case("ssh://user@host/folder")` returns a `RemoteCase`: a `Case` whose datasets

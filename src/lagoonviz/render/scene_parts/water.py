@@ -1,0 +1,353 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Architect: Hans Bihs
+"""Natural water: the Sea and Harbour looks' surface, what lies round it and shows in it."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import replace
+
+import numpy as np
+import pygfx as gfx
+
+from lagoonviz.render.cinematic import scene_light
+from lagoonviz.render.scene_parts.common import WATER_KINDS, _corners, _Shown, _update_buffer
+
+
+class WaterPart:
+    """A part of :class:`SceneRenderer` (module doc)."""
+
+    # ------------------------------------------------------------- the Sea look's water
+    @property
+    def sea(self) -> bool:
+        """The look draws its water as the sea (:mod:`lagoonviz.render.water`)."""
+        preset = self.preset
+        if preset is None or preset.water != "sea":
+            return False
+        from lagoonviz.render.water import available
+
+        return available()
+
+    @staticmethod
+    def _is_sea(material) -> bool:
+        from lagoonviz.render.water import is_water_material
+
+        return is_water_material(material)
+
+    def set_water_time(self, time: float, interval: float | None = None) -> None:
+        """The time of the data shown and that between its outputs: the Sea look's
+        ripples move with it."""
+        self._water_time = (float(time), interval)
+
+    def set_foam(self, picture) -> None:
+        """The white water on the Sea look's water and the spray over it (a FoamPicture,
+        None: none)."""
+        if self._water is not None:
+            self._water.set_foam(picture)
+        spray = picture.spray if picture is not None else None
+        if self._spray is None and spray is not None and len(spray):
+            from lagoonviz.render.spray import SprayView
+
+            self._spray = SprayView()
+            self.scene.add(self._spray.group)
+        if self._spray is not None:
+            from lagoonviz.render.foam_layer import FOAM_AMOUNTS
+
+            item = self.wants_foam()
+            item = item if self.sea_options["spray"] else None
+            amount = FOAM_AMOUNTS.get(self._shown[item].display.foam, 0.0) if item else 0.0
+            shaded = picture.shaded if picture is not None else None
+            self._spray.set(spray if amount else None, amount, shaded)
+
+    def wants_foam(self) -> str | None:
+        """The free surface that is drawn as the sea, uncoloured and with foam on (None:
+        none is): the item to ask :class:`~lagoonviz.render.foam_layer.FoamLayer` for."""
+        if not self.sea or self.plan or self.two_d:
+            return None
+        from lagoonviz.render.foam_layer import FOAM_AMOUNTS
+
+        for item_id, shown in self._seas():
+            display = shown.display
+            if shown.mesh.visible and display.values is None and FOAM_AMOUNTS.get(display.foam):
+                return item_id
+        return None
+
+    def _sea_material(self):
+        from lagoonviz.render.cinematic import environment_texture, sun_key
+        from lagoonviz.render.water import WaterView
+
+        if self._water is None:
+            self._water = WaterView()
+        preset = self.preset
+        sky = environment_texture(preset.name, sun=sun_key(preset.sun_direction), sky=preset.sky)
+        return self._water.material(sky)
+
+    def _seas(self) -> list[tuple[str, _Shown]]:
+        """The items drawn as the sea."""
+        return [
+            (item_id, shown)
+            for item_id, shown in self._shown.items()
+            if isinstance(shown.mesh, gfx.Mesh) and self._is_sea(shown.mesh.material)
+        ]
+
+    def _water_level(self, shown: _Shown) -> float:
+        """The still water level of a water item as drawn: the one it brings, else the
+        middle of its surface."""
+        level = getattr(shown.display, "level", None)
+        if level is not None and math.isfinite(level):
+            return float(level)
+        z = shown.display.positions[:, 2]
+        z = z[np.isfinite(z)]
+        return float(np.median(z)) if len(z) else 0.0
+
+    def _update_around(self, item_id: str) -> None:
+        """The sea around a free surface, out to the horizon (3D, the Sea look)."""
+        shown = self._shown.get(item_id)
+        if (
+            shown is None
+            or not self.sea
+            or self.plan
+            or self.two_d
+            or shown.kind not in WATER_KINDS
+            or not self.sea_options["ocean"]
+            or not self._is_sea(getattr(shown.mesh, "material", None))
+        ):
+            self._remove_around(item_id)
+            return
+        from lagoonviz.render.water import SeaAround
+
+        display = shown.display
+        maker, mesh = self._around.get(item_id) or (SeaAround(), None)
+        beds = [s.display.positions for s in self._shown.values() if s.kind == "bathymetry"]
+        made = maker(
+            display.positions,
+            display.triangles,
+            display.normals,
+            self._water_level(shown),
+            beds[0] if beds else None,
+        )
+        if made is None:
+            self._remove_around(item_id)
+            return
+        positions, triangles, normals = made
+        same = (
+            mesh is not None
+            and mesh.geometry.indices.data.shape == triangles.shape
+            and _update_buffer(mesh.geometry, "positions", positions)
+            and _update_buffer(mesh.geometry, "normals", normals)
+        )
+        if not same:
+            if mesh is not None:
+                self.scene.remove(mesh)
+            geometry = gfx.Geometry(positions=positions, indices=triangles.copy(), normals=normals)
+            mesh = gfx.Mesh(geometry, self._sea_material())
+            mesh.cast_shadow = False
+            mesh.receive_shadow = True
+            self.scene.add(mesh)
+        mesh.visible = shown.mesh.visible
+        self._around[item_id] = (maker, mesh)
+
+    def _remove_around(self, item_id: str) -> None:
+        _, mesh = self._around.pop(item_id, (None, None))
+        if mesh is not None:
+            self.scene.remove(mesh)
+
+    def _prepare_water(self, renderer, replaced=()) -> None:
+        """The Sea look, before a draw: the pictures of what the water mirrors and of
+        what is seen through it, the ripples of the time, and the water's settings."""
+        seas = [(i, s) for i, s in self._seas() if s.mesh.visible]
+        if not seas or not self.sea or self._water is None:
+            return
+        from lagoonviz.render import water
+
+        # the largest surface leads: its level, waves and grid are the water's
+        lead = max((s for _, s in seas), key=lambda s: len(s.display.triangles))
+        level = self._water_level(lead)
+        positions = lead.display.positions
+        z = positions[:: max(len(positions) // 20000, 1), 2]
+        z = z[np.isfinite(z)]
+        tile = water.ripple_tile(water.cell_size(positions, lead.display.triangles))
+        if self.preset.river is not None:  # no wind sea there: shorter ones
+            tile = min(tile, water.RIVER_TILE_MOST)
+        self._water.set_ripples(water.ripple_time(*self._water_time, tile), tile)
+        low, high = np.min([s.low for _, s in seas], 0), np.max([s.high for _, s in seas], 0)
+        extent = max(float(np.ptp([low[:2], high[:2]], axis=0).max()), 1e-6)
+
+        others = [
+            s
+            for s in self._shown.values()
+            if (s.mesh.visible or any(s.mesh is m for m in replaced))
+            and s.low is not None
+            and not self._is_sea(s.mesh.material)
+        ]
+        scenery = self.scenery if self.scenery is not None and self.scenery.group.visible else None
+        top = max(scenery.measure(), level) if scenery is not None else level
+        self._focus_shadow(renderer, level)
+        beds = [s.low[2] for s in others if s.kind == "bathymetry"]
+        depth = max(level - float(min(beds)), 1e-3 * extent) if beds else 0.1 * extent
+        clear = min(water.CLEAR_SHARE * depth, water.CLEAR_MOST)
+        over = level + 0.02 * max(float(np.ptp(z)) if len(z) else 0.0, 1e-3 * extent)
+        mirrors = any(s.high[2] > over for s in others) or top > over
+        river = self.preset.river
+        deep, light = water.water_colours(self.preset.water_color)
+        if river is not None:
+            deep, light = np.array(river[0]), np.array(river[1])
+            clear = min(clear, river[3])
+        absorb = water.ABSORB if river is None else water.RIVER_ABSORB
+        colour, strength, tint, around = scene_light(self.preset)
+        sun = np.asarray(colour) ** 2.2 * strength / self.preset.sun
+        # the light in the water: the sun's and the sky's, 1 in the look's own light
+        sky_light = np.asarray(tint) ** 2.2 * around / self.preset.ambient
+        dull = 0.45 * (1.0 - min(strength / self.preset.sun, 1.0))  # grey under clouds
+        deep, light = (c + (float(np.mean(c)) - c) * dull for c in (deep, light))
+        daylight = 0.55 * sun * max(self.sun_direction[2], 0.0) ** 0.3 / 0.7625 + 0.45 * sky_light
+        wave_height = max(4.0 * float(np.std(z)) if len(z) else 0.0, 0.04 * tile)
+        haze = water.HAZE_EXTENTS * extent
+        if self.preset.haze is not None:
+            haze = min(haze, max(self.preset.haze, 3.0 * extent))
+        box, shore = self._shore_map(lead)
+        solid = [(s.mesh, self._grass_from(s, depth)) for s in others]
+        solid += [(mesh, 0.0) for mesh in self._stand.values()]
+        for mesh, grass_from in solid:
+            material = getattr(mesh, "material", None)
+            if hasattr(material, "from_the_sea"):
+                material.shore = shore
+                material.set(
+                    has_sea=1.0,
+                    shore_box=box,
+                    sea_level=level,
+                    wave_reach=0.25 * wave_height,
+                    haze=haze,
+                    from_water=(*(0.45 * light * daylight), 1.0),
+                    grass_from=grass_from,
+                )
+        if scenery is not None:
+            green = max((self._grass_from(s, depth) for s in others), default=0.0)
+            for material in scenery.materials:
+                material.set(
+                    has_sea=1.0,
+                    sea_level=level,
+                    wave_reach=0.25 * wave_height,
+                    haze=haze,
+                    from_water=(*(0.45 * light * daylight), 1.0),
+                    grass_from=green if getattr(material, "is_land", False) else 0.0,
+                )
+        if self._spray is not None:
+            self._spray.light(self.sun_direction, 0.55 * sun, 0.42 * sky_light)
+        hidden = self._hide_for_pictures()
+        try:
+            values = self._water.prepare(
+                renderer, self.camera, self.scene, level, mirrors, bool(others)
+            )
+        finally:
+            for thing in hidden:
+                thing.visible = True
+        values.update(
+            deep=(*deep, 1.0),
+            scatter=(*light, 1.0),
+            absorb=(*(absorb / clear), 1.0 / clear),
+            sun_direction=(*self.sun_direction, 0.0),
+            sun_color=(*sun, 1.0),
+            daylight=(*daylight, 1.0),
+            level=level,
+            wave_height=wave_height,
+            ripple_tile=tile,
+            ripple_slope=self.sea_options["ripples"]
+            * water.ripple_slope(tile)
+            * (river[2] if river is not None else 1.0),
+            still=0.0 if river is None else 1.0,
+            haze=haze,
+            mirror_height=max([s.high[2] - level for s in others] + [top - level]),
+            relief=water.relief_gain(lead.display.normals),
+            foam_box=self._water.foam_box,
+            foam_amount=self._foam_amount(lead),
+            foam_tile=min(water.FOAM_SHARE * tile, water.FOAM_TILE_MOST),
+        )
+        around = [mesh.material for _, mesh in self._around.values() if mesh is not None]
+        for material in (*(s.mesh.material for _, s in seas), *around):
+            material.pictures(*self._water.pictures)
+            material.set(**values)
+
+    def _grass_from(self, shown: _Shown, depth: float) -> float:
+        """How high over the still water an item gets green (0: never): the bed drawn as
+        sand, above a beach whose height goes with the water's depth, so a time has one
+        picture and a flume a small beach."""
+        from lagoonviz.render import solids
+
+        display = shown.display
+        sand = shown.kind == "bathymetry" and display.values is None and not display.solid
+        return solids.BEACH_SHARE * depth if self.sea_options["grass"] and sand else 0.0
+
+    def _shore_map(self, lead: _Shown):
+        """Where the results have water, for what gets wet (made again when it changes)."""
+        from lagoonviz.render import solids
+
+        made = self._shore
+        if made is None or made[0] is not lead.display.triangles:
+            box, near = solids.shore(lead.display.positions, lead.display.triangles)
+            texture = gfx.Texture(near, dim=2, colorspace="physical")
+            made = self._shore = (lead.display.triangles, box, texture)
+        return made[1:]
+
+    def _foam_amount(self, lead: _Shown) -> float:
+        from lagoonviz.render.foam_layer import FOAM_AMOUNTS
+
+        if not self._water.has_foam or lead.display.values is not None:
+            return 0.0
+        return FOAM_AMOUNTS.get(getattr(lead.display, "foam", ""), 0.0)
+
+    def _hide_for_pictures(self) -> list:
+        """Hide all but the solid things of the scene (the water, the background, lines
+        drawn over the data, labels), for the water's pictures. Returns what to show
+        again."""
+        kept = [self.ambient, self.sun, self.camera, self.content, self.headlamp]
+        kept += self._stand.values()  # the bed's sides
+        kept += [self.scenery.group] if self.scenery is not None else []
+        hidden = [
+            thing
+            for thing in self.scene.children
+            if thing.visible and not any(thing is k for k in kept)
+        ]
+        hidden += [s.mesh for _, s in self._seas() if s.mesh.visible]
+        for thing in hidden:
+            thing.visible = False
+        return hidden
+
+    def _close_dents(self) -> None:
+        """The Sea and Harbour looks: SFLOW's surface goes on under ships at the level around
+        them (:mod:`lagoonviz.core.hull_dents`)."""
+        if not self.sea:
+            return
+        bodies = [
+            s.display
+            for s in self._shown.values()
+            if s.kind == "body" and s.display is not None and len(s.display.triangles)
+        ]
+        for item_id, shown in self._seas():
+            if shown.display is None or not shown.display.pressed or not bodies:
+                continue
+            raw, closed, by = self._dents.get(item_id, (None, None, ()))
+            if shown.display is not closed:
+                raw = shown.display
+            elif len(by) == len(bodies) and all(a is b for a, b in zip(by, bodies, strict=True)):
+                continue
+            from lagoonviz.core import hull_dents
+            from lagoonviz.render.water import cell_size
+
+            level = self._water_level(shown) if raw.level is None else raw.level
+            made = hull_dents.filled(
+                raw.positions,
+                raw.normals,
+                [(b.positions, b.triangles) for b in bodies],
+                level,
+                cell_size(raw.positions, raw.triangles),
+            )
+            now = raw if made is None else replace(raw, positions=made[0], normals=made[1])
+            if now is not shown.display:
+                geometry = shown.mesh.geometry
+                _update_buffer(geometry, "positions", now.positions)
+                _update_buffer(geometry, "normals", now.normals)
+                shown.low, shown.high = _corners(now.positions)
+                shown.display = now
+                self._update_around(item_id)
+            self._dents[item_id] = (raw, now, tuple(bodies))

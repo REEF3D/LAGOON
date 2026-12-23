@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### The large files in parts
+
+- `core/session.py`, `gui/main_window.py`, `render/scene3d.py` and `core/data/reef3d.py` (2,200
+  to 4,200 lines each) are split by subject (docs/architecture.md). Nothing behaves
+  differently, and everything is imported from where it was.
+
 ### Sections in the looks' menu
 
 - *View → Viewport look* has a bold header for each section: LAGOON's plain looks, its

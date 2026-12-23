@@ -1,0 +1,323 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Architect: Hans Bihs
+"""Sun, sky, shadows, surroundings, fog and film tones."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from lagoonviz.core.looks import sea_options
+from lagoonviz.render.scene_parts.common import (
+    HEADLAMP,
+    PLAN_HEADLAMP,
+    SHADOW_BIAS_TEXELS,
+    SHADOW_MAP_TEXELS,
+    STYLES,
+    _keep_off,
+    _look_background,
+    _map_up,
+    _seen_from,
+    _seen_on,
+    _sun_direction,
+)
+
+
+class LightPart:
+    """A part of :class:`SceneRenderer` (module doc)."""
+
+    def set_sun_direction(self, direction, surroundings: bool = True) -> None:
+        """Put the sun towards ``direction`` (a vector, z up), or back where the look
+        puts it (None). ``surroundings``: the sky's sun glow moves along now (it takes
+        a moment; while a slider moves, :meth:`refresh_surroundings` once it rests)."""
+        if direction is None:
+            self.sun_override = None
+            self.sun_direction = _sun_direction(STYLES[self.style_name])
+        else:
+            d = np.asarray(direction, float)
+            self.sun_override = d / max(float(np.linalg.norm(d)), 1e-12)
+            self.sun_direction = self.sun_override
+        self._light()
+        self._shadow_fit = None
+        self._fit_shadow()
+        if surroundings:
+            self.refresh_surroundings()
+
+    def set_sky(self, sky: str | None) -> None:
+        """The Sea look's weather (lagoonviz.core.looks.SKIES; None: its own): the light,
+        the background and what the water and the materials reflect."""
+        if sky == self.sky_override:
+            return
+        self.sky_override = sky
+        self._light()
+        self.refresh_surroundings()
+
+    def set_sea_look(self, changed: dict[str, bool | float] | None = None) -> None:
+        """What the Sea look draws besides the results (lagoonviz.core.looks.SEA_OPTIONS;
+        ``changed``: those that are not as by default)."""
+        self._sea_changed = dict(changed or {})
+        options = sea_options(changed, self.style_name)
+        if options == self.sea_options:
+            return
+        before, self.sea_options = self.sea_options, options
+        if before["ocean"] != options["ocean"]:
+            self._refresh_around()
+        if self._spray is not None and not options["spray"]:
+            self._spray.set(None)
+
+    def refresh_surroundings(self) -> None:
+        """A cinematic look's surroundings again, with the sun's glow where the sun is
+        now: the background and what the materials reflect (the glint on the water)."""
+        preset = self.preset
+        if preset is None or preset.background is not None and not self._shown:
+            return
+        from lagoonviz.render.cinematic import environment_texture, sun_key
+
+        texture = environment_texture(preset.name, sun=sun_key(self.sun_direction), sky=preset.sky)
+        if preset.background is None:
+            self.scene.remove(self.background)
+            self.background = _look_background(
+                STYLES[self.style_name], self.sun_direction, preset.sky
+            )
+            self.scene.add(self.background)
+        for shown in self._shown.values():
+            material = getattr(shown.mesh, "material", None)
+            if self._is_sea(material):
+                material.surroundings = texture
+            elif getattr(material, "env_map", None) is not None:
+                material.env_map = texture
+        for _, mesh in self._around.values():
+            if mesh is not None:
+                mesh.material.surroundings = texture
+
+    def _fit_shadow(self, part=None, whole=None) -> None:
+        """Point the sun along ``sun_direction``. With shadows, its shadow map is aimed
+        at what is shown: it covers the scene's bounding sphere, seen from the sun, so
+        any domain size gets the full map resolution. ``part``: the box to cover, of the
+        ``whole`` scene, whose rest still throws its shadow in there."""
+        corners = part
+        if corners is None:
+            corners = self.bounds(visible_only=False) if self.sun.cast_shadow else None
+        if corners is None:
+            # no shadow map to aim: only the direction counts (from the target to the
+            # light), so the target goes back to the origin
+            self._shadow_fit = None
+            self.sun.target.local.position = (0.0, 0.0, 0.0)
+            self.sun.local.position = tuple(self.sun_direction)
+            return
+        low, high = corners
+        centre = (low + high) / 2
+        radius = max(float(np.linalg.norm(high - low)) / 2, 1e-6)
+        fit = (*np.round(low, 3), *np.round(high, 3), *np.round(self.sun_direction, 6))
+        if fit == self._shadow_fit:
+            return
+        self._shadow_fit = fit
+        # the box seen from the sun: the shadow map covers just that (not the box's
+        # bounding sphere: a long flume left its texels many times too coarse)
+        width, height, depth = _seen_from(self.sun_direction, low, high)
+        margin = 0.02 * radius
+        width, height = width + 2 * margin, height + 2 * margin
+        if whole is not None:  # what stands outside the part, towards the sun
+            depth = max(depth, 2 * float(np.linalg.norm(whole[1] - whole[0])))
+        self.sun.target.local.position = tuple(centre)
+        self.sun.local.position = tuple(centre + self.sun_direction * (depth / 2 + margin))
+        shadow = getattr(self.sun, "shadow", None)
+        if shadow is None:
+            return
+        camera = shadow.camera
+        try:  # the map's rows run as :func:`_seen_from` reckons them
+            camera.world.reference_up = tuple(_map_up(self.sun_direction))
+        except AttributeError:
+            pass
+        camera.width, camera.height = width, height
+        reach = depth + 2 * margin
+        camera.depth_range = (0.0, reach)
+        texel = max(width, height) / SHADOW_MAP_TEXELS
+        shadow.bias = min(SHADOW_BIAS_TEXELS * texel / reach, 0.05)
+        shadow.cull_mode = "none"  # open surfaces (water, bed) cast shadows from both sides
+
+    def _focus_shadow(self, renderer, level: float) -> None:
+        """The Sea look: aim the shadow map at the part of the scene the camera sees from
+        near, so a boat's shadow shows in a harbour a kilometre long (over the whole of
+        it, a texel is as wide as the boat)."""
+        corners = self.bounds(visible_only=False) if self.sun.cast_shadow else None
+        if corners is None or getattr(self.sun, "shadow", None) is None:
+            return
+        low, high = corners
+        seen = _seen_on(self.camera, renderer.logical_size, level, low, high)
+        if seen is None:
+            return
+        a, b = seen
+        # in steps, so the map stays where it is while the camera moves a little
+        size = max(float((b - a).max()), 1e-6)
+        size = 2.0 ** (np.ceil(2 * np.log2(size)) / 2)
+        middle = np.round((a + b) / 2 / (size / 8)) * (size / 8)
+        wide = 0.5 * size * 1.125
+        box_low, box_high = low.copy(), high.copy()
+        box_low[:2] = np.maximum(low[:2], middle - wide)
+        box_high[:2] = np.minimum(high[:2], middle + wide)
+        if (box_high[:2] - box_low[:2] > 0).all():
+            self._fit_shadow((box_low, box_high), (low, high))
+
+    def _shadows(self, look: dict) -> bool:
+        """The sun casts shadows: the look has them, in 3D."""
+        return bool(look.get("shadows", False)) and not self.plan and not self.two_d
+
+    def _place_headlamp(self) -> None:
+        """On the camera in 3D (it shines along the view); in 2D from the top fixed in
+        the scene, shining as in the 3D view, so the light is the same."""
+        lamp = self.headlamp
+        home = self.scene if self.plan else self.camera
+        if lamp.parent is not home:
+            if lamp.parent is not None:
+                lamp.parent.remove(lamp)
+            home.add(lamp)
+        lamp.local.position = PLAN_HEADLAMP if self.plan else HEADLAMP
+
+    def _update_scenery(self) -> None:
+        """What stands round the results in the Sea and Harbour looks, as the options, the
+        items and the quays of the session want it."""
+        from lagoonviz.render import solids
+
+        wanted = self.sea and not self.plan and not self.two_d and solids.available()
+        bodies = [
+            (i, s)
+            for i, s in self._shown.items()
+            if s.kind == "body" and s.display is not None and s.mesh.visible
+        ]
+        ships = {i: getattr(s.display, "ship", "") if wanted else "" for i, s in bodies}
+        land = wanted and any(self.sea_options[k] for k in ("land", "trees", "houses"))
+        quays = self.quays if wanted else []
+        if self.scenery is None:
+            if not (land or quays or any(ships.values())):
+                return
+            from lagoonviz.render.harbour import Scenery
+
+            self.scenery = Scenery()
+            self.scenery.waits = self.scenery_ready is None
+            if self.scenery_ready is not None:
+                self.scenery.ready = self.scenery_ready
+        view = self.scenery
+        if view.group.parent is None:
+            self.scene.add(view.group)
+        view.group.visible = wanted
+        if not wanted:
+            view.hides.clear()
+            return
+        from lagoonviz.render.cinematic import environment_texture, sun_key
+
+        preset = self.preset
+        view.light = preset.env_intensity
+        view.set_surroundings(
+            environment_texture(preset.name, sun=sun_key(preset.sun_direction), sky=preset.sky)
+        )
+
+        def extent(s) -> float:  # of several cases the largest one counts
+            return 0.0 if s.low is None else float(np.ptp([s.low[:2], s.high[:2]], axis=0).max())
+
+        seas = [s for _, s in self._seas()]
+        level = self._water_level(max(seas, key=extent)) if seas else 0.0
+        for item_id in list(view.hides - set(ships)):
+            view.update_ships(item_id, None, None, level, "")
+        for item_id, shown in bodies:
+            view.update_ships(item_id, shown.mesh, shown.display, level, ships[item_id])
+        beds = [
+            s
+            for s in self._shown.values()
+            if s.kind == "bathymetry" and s.display is not None and s.mesh.visible
+        ]
+        beds.sort(key=extent, reverse=True)
+        view.update_quays(quays, level, beds[0].display.positions if beds else None)
+        bed = beds[0] if beds and land else None
+        solid = [
+            (i, s)
+            for i, s in self._shown.items()
+            if s.kind in ("structure", "dem", "body") and s.display is not None and s.mesh.visible
+        ]
+        view.update_land(
+            None if bed is None else bed.display.positions,
+            level,
+            bool(self.sea_options["land"]),
+            bool(self.sea_options["trees"]),
+            bool(self.sea_options["houses"]),
+            ((tuple(i for i, _ in solid), repr(quays)), lambda: _keep_off(solid, quays)),
+            None if bed is None else self._surface("bathymetry", bed.display)[0],
+            quays,
+        )
+
+    def _set_fog(self, fog: tuple[str, float]) -> None:
+        """The fog for the camera as it is now: clear up to the scene, half thick
+        ``fog[1]`` scene sizes into it."""
+        from lagoonviz.render.cinematic import fog_settings
+
+        corners = self.bounds(visible_only=True)
+        if corners is None:
+            corners = (np.zeros(3), np.ones(3))
+        position = np.asarray(self.camera.world.position, float)
+        start, density = fog_settings(fog[1], position, *corners)
+        near = float(getattr(self.camera, "near", 0.1) or 0.1)
+        far = float(getattr(self.camera, "far", 1000.0) or 1000.0)
+        self._fog.set(fog[0], near, far, start, density)
+
+    def _shade_corners(self, renderer, passes: tuple) -> tuple:
+        """The Sea look's darker corners: its pass first among the renderer's, set for
+        this draw; the passes the renderer has then."""
+        from lagoonviz.render import solids
+
+        kept = tuple(p for p in passes if p is not self._corners)
+        corners = self.bounds() if self.sea and not self.plan and not self.two_d else None
+        if corners is None or not solids.available():
+            if len(kept) != len(passes):
+                renderer.effect_passes = kept
+            return kept
+        if self._corners is None:
+            self._corners = solids.solid_classes()[1]()
+        self.camera.set_view_size(*renderer.logical_size)
+        extent = float(np.ptp(np.stack(corners)[:, :2], axis=0).max())
+        self._corners.set(self.camera, renderer.physical_size[1], 0.01 * max(extent, 1e-6))
+        if passes[:1] != (self._corners,):
+            passes = (self._corners, *kept)
+            renderer.effect_passes = passes
+        return passes
+
+    def _grade(self, renderer, passes: tuple) -> tuple:
+        """The film tones: last but the renderer's own passes, and only while no item is
+        coloured by values (its colours are the colour bar's)."""
+        coloured = any(s.has_values and s.mesh.visible for s in self._shown.values())
+        wanted = self.sea and self.sea_options["film"] and not coloured
+        wanted = wanted and not self.plan and not self.two_d
+        kept = tuple(p for p in passes if p is not self._film)
+        if wanted:
+            if self._film is None:
+                from lagoonviz.render.harbour import film_class
+
+                self._film = film_class()()
+            at = 1 if self._corners is not None and kept[:1] == (self._corners,) else 0
+            kept = (*kept[:at], self._film, *kept[at:])
+        if kept != passes:
+            renderer.effect_passes = kept
+        return kept
+
+    def apply_effects(self, renderer) -> None:
+        """The look's post effects on a renderer: the depth fog of the underwater look,
+        before the renderer's anti-aliasing; nothing for the other looks."""
+        passes = getattr(renderer, "effect_passes", None)
+        if passes is None:
+            return
+        passes = self._shade_corners(renderer, tuple(passes))
+        passes = self._grade(renderer, passes)
+        fog = self.preset.fog if self.preset is not None else None
+        kept = tuple(p for p in passes if p is not self._fog)
+        if fog is None:
+            if len(kept) != len(passes):
+                renderer.effect_passes = kept
+            return
+        if self._fog is None:
+            try:
+                from lagoonviz.render.cinematic import depth_fog_class
+
+                self._fog = depth_fog_class()(fog[0])
+            except (AttributeError, ImportError):  # an older pygfx: no fog
+                return
+        self._set_fog(fog)
+        if passes[:1] != (self._fog,):
+            renderer.effect_passes = (self._fog, *kept)
