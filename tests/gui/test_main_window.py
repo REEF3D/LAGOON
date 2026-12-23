@@ -789,7 +789,7 @@ def test_the_sea_looks_settings(window):
     window.set_viewport_look("studio")
     dialog, scene = window.show_sea_dialog(), window.session.scene
     assert not dialog.settings.isEnabled() and not dialog.other.isHidden()
-    dialog.choose.click()
+    dialog.choose["sea"].click()
     assert window.settings.value("view/look") == "sea"
     assert dialog.settings.isEnabled() and dialog.other.isHidden()
     boxes = dialog.boxes
@@ -811,6 +811,57 @@ def test_the_sea_looks_settings(window):
     dialog.own.click()
     assert scene.sea_look == {} and dialog.amounts["ripples"].value() == 100
     dialog.close()
+
+
+def test_the_harbour_looks_settings(window, tmp_path):
+    """The same window: what that look has by itself, its ships and quays."""
+    from harbour_case import make
+
+    session = window.session
+    window.set_viewport_look("studio")
+    dialog = window.show_sea_dialog()
+    dialog.choose["harbour"].click()
+    assert window.settings.value("view/look") == "harbour" and dialog.settings.isEnabled()
+    boxes = dialog.boxes
+    assert all(boxes[k].isChecked() for k in ("ocean", "spray", "grass", "land", "trees", "film"))
+    boxes["trees"].click()
+    assert session.scene.sea_look == {"trees": False} and not boxes["trees"].isChecked()
+    window.set_viewport_look("sea")  # each look its own, but for what was chosen
+    assert not boxes["land"].isChecked() and boxes["ocean"].isChecked()
+    window.set_viewport_look("harbour")
+    assert boxes["land"].isChecked() and not boxes["trees"].isChecked()
+    dialog.own.click()
+    assert session.scene.sea_look == {} and boxes["trees"].isChecked()
+    assert not dialog.ships.isEnabled()  # no bodies yet
+    session.open_case(make(tmp_path / "harbour"))
+    assert dialog.ships.isEnabled()
+    dialog.ships.setCurrentIndex(dialog.ships.findData("tanker"))
+    assert session.scene.get("body-1").properties["ship"] == "tanker"
+    session.undo()
+    assert dialog.ships.currentData() == "as computed"
+    # a quay clicked point by point: one for each stretch
+    dialog.deep.setValue(80)
+    window.viewport.lineDrawn.emit("river", [(0, 0), (1, 1)])  # not ours
+    window.viewport.lineDrawn.emit("quay", None)  # Esc
+    assert not session.scene.quays and not dialog.remove.isEnabled()
+    window.viewport.lineDrawn.emit("quay", [(150, 150), (0, 150), (-150, 150)])
+    assert [q["deep"] for q in session.scene.quays] == [80, 80] == [80] * dialog.quays.count()
+    assert session.scene.quays[0]["start"] == (0, 150)  # the water on the right-hand side
+    dialog.quays.setCurrentRow(0)
+    dialog.remove.click()
+    assert [q["start"] for q in session.scene.quays] == [(-150, 150)]
+    dialog.close()
+
+
+def test_each_look_has_its_own_sky(window):
+    dialog = window.show_sun_dialog()
+    dialog.look = lambda: "harbour"  # (no 3D view here to have a look)
+    dialog.show_sun()
+    assert dialog.sky.currentData() == "hazy" and window.session.scene.sky is None
+    dialog.sky.setCurrentIndex(dialog.sky.findData("fair"))
+    assert window.session.scene.sky == "fair"
+    dialog.sky.setCurrentIndex(dialog.sky.findData("hazy"))
+    assert window.session.scene.sky is None
 
 
 def test_sun_dialog_moves_the_light(window):

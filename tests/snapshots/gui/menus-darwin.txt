@@ -87,6 +87,7 @@ View
     [ ] Ocean (dark blue)
     ----
     [ ] Sea (cinematic)
+    [ ] Harbour (cinematic)
     [ ] Open ocean (cinematic)
     [ ] Wave flume (cinematic)
     [ ] Underwater (cinematic)
@@ -103,7 +104,7 @@ View
     [x] Medium
     [ ] Heavy
   Sun and sky...
-  Sea look...
+  Sea and Harbour look...
   Legend...
   ----
   [ ] Compare side by side  [Ctrl+Shift+2]

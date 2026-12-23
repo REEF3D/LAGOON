@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Architect: Hans Bihs
+"""The Harbour look in the 3D view (lagoonviz.render.harbour), off screen, on a GPU."""
+
+import threading
+
+import numpy as np
+import pytest
+from harbour_case import make
+from test_water import _view, gpu
+
+from lagoonviz.core import Session
+
+
+@pytest.fixture
+def harbour(tmp_path):
+    session = Session()
+    session.open_case(make(tmp_path / "harbour"))
+    session.set_property("body-1", "ship", "container ship")
+    session.add_quay((-150, 150), (150, 150), deep=50)
+    return session
+
+
+@gpu
+def test_the_harbour_look_draws_the_surroundings(harbour):
+    view = _view(harbour, "harbour")
+    first = view.render(0.0)[..., :3].astype(int)
+    drawn = view.scene.scenery._drawn
+    assert {"land", "trees", "quays", "ships body-1", "others body-1"} <= set(drawn)
+    # one ship is drawn in place of her hull; the buoy from the results' own points
+    group = drawn["ships body-1"][1]
+    assert len(group.children) == 1 and view.scene.scenery.hides == {"body-1"}
+    assert view.scene._shown["body-1"].mesh.visible  # hidden during the draw only
+    at = np.array(group.children[0].local.position)
+    view.render(1.0)
+    assert group is drawn["ships body-1"][1]  # not made again
+    assert np.array(group.children[0].local.position) - at == pytest.approx((10, 0, 0), abs=0.01)
+    assert np.abs(view.render(0.0)[..., :3].astype(int) - first).max() <= 2
+
+
+@gpu
+def test_the_surroundings_go_with_the_options_and_the_look(harbour):
+    view = _view(harbour, "harbour")
+    view.render(0.0)
+    scenery = view.scene.scenery
+    harbour.set_sea_look(land=False, trees=False)
+    harbour.remove_quay()
+    harbour.set_property("body-1", "ship", "as computed")
+    view.render(0.0)
+    assert not scenery._drawn and not scenery.hides
+    harbour.set_property("body-1", "ship", "tanker")
+    view.render(0.0)
+    assert scenery.hides
+    view.scene.set_style("studio")
+    view.render(0.0)
+    assert not scenery.group.visible and not scenery.hides
+
+
+@gpu
+def test_the_other_looks_have_none_of_it(harbour):
+    harbour.set_property("body-1", "ship", "as computed")
+    harbour.remove_quay()
+    for look in ("sea", "studio"):
+        view = _view(harbour, look)
+        view.render(0.0)
+        assert view.scene.scenery is None and view.scene._film is None
+
+
+@gpu
+def test_film_tones_leave_the_colours_of_values_alone(harbour):
+    view = _view(harbour, "harbour")
+    view.render(0.0)
+    film = view.scene._film
+    assert film is not None and film in view.renderer.effect_passes
+    harbour.set_property("free_surface-1", "colormap", "viridis")
+    view.render(0.0)
+    assert film not in view.renderer.effect_passes
+    harbour.undo()
+    view.render(0.0)
+    assert film in view.renderer.effect_passes
+    harbour.set_sea_look(film=False)
+    view.render(0.0)
+    assert film not in view.renderer.effect_passes
+
+
+@gpu
+def test_the_window_does_not_wait_for_the_surroundings(harbour):
+    """In the window they are made in a thread, and the view is told."""
+    view, told = _view(harbour, "harbour"), threading.Event()
+    view.scene.scenery_ready = told.set
+    view.render(0.0)
+    scenery = view.scene.scenery
+    assert not scenery.waits
+    for _ in range(100):
+        if {"land", "ships body-1", "quays"} <= set(scenery._drawn):
+            break
+        assert told.wait(30)
+        told.clear()
+        view.render(0.0)
+    assert {"land", "ships body-1", "quays"} <= set(scenery._drawn)
+
+
+@gpu
+def test_what_cannot_be_drawn_does_not_stop_the_picture(harbour, monkeypatch):
+    from lagoonviz.core import scenery as made
+
+    def fails(*_a, **_k):
+        raise RuntimeError("no land")
+
+    monkeypatch.setattr(made, "survey", fails)
+    view = _view(harbour, "harbour")
+    assert view.render(0.0).any()
+    assert "land" not in view.scene.scenery._drawn

@@ -555,15 +555,18 @@ class MainWindow(QMainWindow):
         self.act_sun = self._action(
             "S&un and sky...",
             self.show_sun_dialog,
-            tip="Where the light comes from, and the Sea look's weather; films use them too",
+            tip="Where the light comes from, and the Sea and Harbour looks' weather; films use "
+            "them too",
         )
         self.sun_dialog = None
         self.act_sea = self._action(
-            "S&ea look...",
+            "S&ea and Harbour look...",
             self.show_sea_dialog,
-            tip="The Sea look's background ocean, spray, grass on land and short waves",
+            tip="What these looks draw besides the results: the ocean, spray, grass, land, "
+            "trees, ships and quays",
         )
         self.sea_dialog = None
+        self._quay_from_3d = False
         self.act_legend = self._action(
             "&Legend...",
             self.show_legend_dialog,
@@ -1482,7 +1485,7 @@ class MainWindow(QMainWindow):
         return self.legend_dialog
 
     def show_sea_dialog(self):
-        """View → Sea look: what is drawn besides the results."""
+        """View → Sea and Harbour look: what is drawn besides the results."""
         from lagoonviz.gui.sea_dialog import SeaDialog
 
         if self.sea_dialog is None:
@@ -1490,13 +1493,29 @@ class MainWindow(QMainWindow):
                 self,
                 self.session,
                 look=lambda: str(self.settings.value("view/look", "studio")),
-                choose=lambda: self.set_viewport_look("sea"),
+                choose=self.set_viewport_look,
             )
             self.bridge.sceneChanged.connect(self.sea_dialog.on_scene)
+            self.sea_dialog.drawLine.connect(self._draw_quay)
+            self.viewport.lineDrawn.connect(self._quay_drawn)
         self.sea_dialog.show_options()
         self.sea_dialog.show()
         self.sea_dialog.raise_()
         return self.sea_dialog
+
+    def _draw_quay(self) -> None:
+        """The quay's edge is clicked in the 2D view from the top; then back to 3D."""
+        self._quay_from_3d = not self.viewport.two_d
+        self.viewport.start_line_drawing("", "quay")
+
+    def _quay_drawn(self, purpose: str, points) -> None:
+        if purpose != "quay":
+            return
+        for start, end in zip(points or (), (points or ())[1:], strict=False):
+            self.session.add_quay(start, end, deep=self.sea_dialog.deep.value())
+        if self._quay_from_3d:
+            self._quay_from_3d = False
+            self.viewport.set_2d(False)
 
     def set_viewport_look(self, name: str) -> None:
         """Background and lighting of the 3D view; remembered for the next start."""

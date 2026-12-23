@@ -242,6 +242,19 @@ def _sun_direction(look: dict) -> np.ndarray:
 HIGHLIGHT = "#ffd23f"
 
 
+def _keep_off(solid, quays) -> np.ndarray:
+    """Points nothing is planted near: of the shown structures and bodies, on quays."""
+    points = [s.display.positions[:: max(len(s.display.positions) // 4000, 1)] for _, s in solid]
+    for q in quays:
+        a, b = np.array(q["start"], float), np.array(q["end"], float)
+        d = b - a
+        left = np.array([-d[1], d[0]]) / max(float(np.hypot(*d)), 1e-9)
+        u, v = np.meshgrid(np.linspace(0, 1, 60), np.linspace(0, q["deep"], 20))
+        at = a + u.reshape(-1, 1) * d + v.reshape(-1, 1) * left
+        points.append(np.column_stack([at, np.zeros(len(at))]))
+    return np.concatenate(points) if points else np.zeros((0, 3))
+
+
 def _label(text: str, where, color: str):
     """A label at a point: its size fixed on screen, drawn over everything, with a
     dark outline so it reads on water and on sand (None if pygfx cannot draw text)."""
@@ -417,7 +430,16 @@ class SceneRenderer:
         self._water = None
         self._around: dict[str, tuple[object, gfx.Mesh | None]] = {}
         #: what this look draws besides the results (lagoonviz.core.looks.SEA_OPTIONS)
-        self.sea_options = sea_options()
+        self._sea_changed: dict[str, bool | float] = {}
+        self.sea_options = sea_options(None, self.style_name)
+        #: what is drawn round the results (lagoonviz.render.harbour), and what it needs:
+        #: the quays of the session; ``scenery_ready`` is called (from a thread) when
+        #: something made in the background is there (the window's; None: made at once,
+        #: for films and pictures)
+        self.scenery = None
+        self.quays: list[dict] = []
+        self.scenery_ready = None
+        self._film = None
         self._water_time: tuple[float, float | None] = (0.0, None)
         self._bed_heights: tuple[np.ndarray, object] | None = None  # bed positions -> heights
         #: background maps: a textured rectangle (or frame round the domain) per item,
@@ -552,7 +574,8 @@ class SceneRenderer:
 
     def as_look(self, kind: str, shown: DisplaySurface) -> DisplaySurface:
         """An item as the look shows it: in the Sea look water and bed in their default
-        colours by a variable are natural water and sand."""
+        colours by a variable are natural water and sand (in the Harbour look also
+        structures: of their material)."""
         from lagoonviz.core.looks import drawn_natural
 
         natural = self.sea and drawn_natural(self.style_name, kind, shown.default_colours)
@@ -779,7 +802,7 @@ class SceneRenderer:
         if mesh is not None:
             self.scene.remove(mesh)
 
-    def _prepare_water(self, renderer) -> None:
+    def _prepare_water(self, renderer, replaced=()) -> None:
         """The Sea look, before a draw: the pictures of what the water mirrors and of
         what is seen through it, the ripples of the time, and the water's settings."""
         seas = [(i, s) for i, s in self._seas() if s.mesh.visible]
@@ -794,6 +817,8 @@ class SceneRenderer:
         z = positions[:: max(len(positions) // 20000, 1), 2]
         z = z[np.isfinite(z)]
         tile = water.ripple_tile(water.cell_size(positions, lead.display.triangles))
+        if self.preset.river is not None:  # no wind sea there: shorter ones
+            tile = min(tile, water.RIVER_TILE_MOST)
         self._water.set_ripples(water.ripple_time(*self._water_time, tile), tile)
         low, high = np.min([s.low for _, s in seas], 0), np.max([s.high for _, s in seas], 0)
         extent = max(float(np.ptp([low[:2], high[:2]], axis=0).max()), 1e-6)
@@ -801,15 +826,24 @@ class SceneRenderer:
         others = [
             s
             for s in self._shown.values()
-            if s.mesh.visible and s.low is not None and not self._is_sea(s.mesh.material)
+            if (s.mesh.visible or any(s.mesh is m for m in replaced))
+            and s.low is not None
+            and not self._is_sea(s.mesh.material)
         ]
+        scenery = self.scenery if self.scenery is not None and self.scenery.group.visible else None
+        top = max(scenery.measure(), level) if scenery is not None else level
         self._focus_shadow(renderer, level)
         beds = [s.low[2] for s in others if s.kind == "bathymetry"]
         depth = max(level - float(min(beds)), 1e-3 * extent) if beds else 0.1 * extent
         clear = min(water.CLEAR_SHARE * depth, water.CLEAR_MOST)
         over = level + 0.02 * max(float(np.ptp(z)) if len(z) else 0.0, 1e-3 * extent)
-        mirrors = any(s.high[2] > over for s in others)
+        mirrors = any(s.high[2] > over for s in others) or top > over
+        river = self.preset.river
         deep, light = water.water_colours(self.preset.water_color)
+        if river is not None:
+            deep, light = np.array(river[0]), np.array(river[1])
+            clear = min(clear, river[3])
+        absorb = water.ABSORB if river is None else water.RIVER_ABSORB
         colour, strength, tint, around = scene_light(self.preset)
         sun = np.asarray(colour) ** 2.2 * strength / self.preset.sun
         # the light in the water: the sun's and the sky's, 1 in the look's own light
@@ -819,6 +853,8 @@ class SceneRenderer:
         daylight = 0.55 * sun * max(self.sun_direction[2], 0.0) ** 0.3 / 0.7625 + 0.45 * sky_light
         wave_height = max(4.0 * float(np.std(z)) if len(z) else 0.0, 0.04 * tile)
         haze = water.HAZE_EXTENTS * extent
+        if self.preset.haze is not None:
+            haze = min(haze, max(self.preset.haze, 3.0 * extent))
         box, shore = self._shore_map(lead)
         solid = [(s.mesh, self._grass_from(s, depth)) for s in others]
         solid += [(mesh, 0.0) for mesh in self._stand.values()]
@@ -835,6 +871,17 @@ class SceneRenderer:
                     from_water=(*(0.45 * light * daylight), 1.0),
                     grass_from=grass_from,
                 )
+        if scenery is not None:
+            green = max((self._grass_from(s, depth) for s in others), default=0.0)
+            for material in scenery.materials:
+                material.set(
+                    has_sea=1.0,
+                    sea_level=level,
+                    wave_reach=0.25 * wave_height,
+                    haze=haze,
+                    from_water=(*(0.45 * light * daylight), 1.0),
+                    grass_from=green if getattr(material, "is_land", False) else 0.0,
+                )
         if self._spray is not None:
             self._spray.light(self.sun_direction, 0.55 * sun, 0.42 * sky_light)
         hidden = self._hide_for_pictures()
@@ -848,16 +895,19 @@ class SceneRenderer:
         values.update(
             deep=(*deep, 1.0),
             scatter=(*light, 1.0),
-            absorb=(*(water.ABSORB / clear), 1.0 / clear),
+            absorb=(*(absorb / clear), 1.0 / clear),
             sun_direction=(*self.sun_direction, 0.0),
             sun_color=(*sun, 1.0),
             daylight=(*daylight, 1.0),
             level=level,
             wave_height=wave_height,
             ripple_tile=tile,
-            ripple_slope=self.sea_options["ripples"] * water.ripple_slope(tile),
+            ripple_slope=self.sea_options["ripples"]
+            * water.ripple_slope(tile)
+            * (river[2] if river is not None else 1.0),
+            still=0.0 if river is None else 1.0,
             haze=haze,
-            mirror_height=max((s.high[2] - level for s in others), default=0.0),
+            mirror_height=max([s.high[2] - level for s in others] + [top - level]),
             relief=water.relief_gain(lead.display.normals),
             foam_box=self._water.foam_box,
             foam_amount=self._foam_amount(lead),
@@ -902,6 +952,7 @@ class SceneRenderer:
         again."""
         kept = [self.ambient, self.sun, self.camera, self.content, self.headlamp]
         kept += self._stand.values()  # the bed's sides
+        kept += [self.scenery.group] if self.scenery is not None else []
         hidden = [
             thing
             for thing in self.scene.children
@@ -1120,7 +1171,8 @@ class SceneRenderer:
     def set_sea_look(self, changed: dict[str, bool | float] | None = None) -> None:
         """What the Sea look draws besides the results (lagoonviz.core.looks.SEA_OPTIONS;
         ``changed``: those that are not as by default)."""
-        options = sea_options(changed)
+        self._sea_changed = dict(changed or {})
+        options = sea_options(changed, self.style_name)
         if options == self.sea_options:
             return
         before, self.sea_options = self.sea_options, options
@@ -1329,6 +1381,7 @@ class SceneRenderer:
         """Switch the look (background and lights) of the viewport."""
         self.style_name = style if style in STYLES else DEFAULT_STYLE
         look = STYLES[self.style_name]
+        self.sea_options = sea_options(self._sea_changed, self.style_name)
         self.scene.remove(self.background)
         self.background = _look_background(look, self.sun_override, self.sky_override)
         self.scene.add(self.background)
@@ -2258,8 +2311,90 @@ class SceneRenderer:
         self.fit_plan_depth()
         self.face_camera()
         self.apply_effects(renderer)
-        self._prepare_water(renderer)
-        renderer.render(self.scene, self.camera)
+        self._update_scenery()
+        hidden = [
+            self._shown[i].mesh
+            for i in (self.scenery.hides if self.scenery is not None else ())
+            if i in self._shown and self._shown[i].mesh.visible
+        ]
+        try:
+            for mesh in hidden:  # (their ships are drawn in their place)
+                mesh.visible = False
+            self._prepare_water(renderer, hidden)
+            renderer.render(self.scene, self.camera)
+        finally:
+            for mesh in hidden:
+                mesh.visible = True
+
+    def _update_scenery(self) -> None:
+        """What stands round the results in the Sea and Harbour looks, as the options, the
+        items and the quays of the session want it."""
+        from lagoonviz.render import solids
+
+        wanted = self.sea and not self.plan and not self.two_d and solids.available()
+        bodies = [
+            (i, s)
+            for i, s in self._shown.items()
+            if s.kind == "body" and s.display is not None and s.mesh.visible
+        ]
+        ships = {i: getattr(s.display, "ship", "") if wanted else "" for i, s in bodies}
+        land = wanted and (self.sea_options["land"] or self.sea_options["trees"])
+        quays = self.quays if wanted else []
+        if self.scenery is None:
+            if not (land or quays or any(ships.values())):
+                return
+            from lagoonviz.render.harbour import Scenery
+
+            self.scenery = Scenery()
+            self.scenery.waits = self.scenery_ready is None
+            if self.scenery_ready is not None:
+                self.scenery.ready = self.scenery_ready
+        view = self.scenery
+        if view.group.parent is None:
+            self.scene.add(view.group)
+        view.group.visible = wanted
+        if not wanted:
+            view.hides.clear()
+            return
+        from lagoonviz.render.cinematic import environment_texture, sun_key
+
+        preset = self.preset
+        view.light = preset.env_intensity
+        view.set_surroundings(
+            environment_texture(preset.name, sun=sun_key(preset.sun_direction), sky=preset.sky)
+        )
+
+        def extent(s) -> float:  # of several cases the largest one counts
+            return 0.0 if s.low is None else float(np.ptp([s.low[:2], s.high[:2]], axis=0).max())
+
+        seas = [s for _, s in self._seas()]
+        level = self._water_level(max(seas, key=extent)) if seas else 0.0
+        for item_id in list(view.hides - set(ships)):
+            view.update_ships(item_id, None, None, level, "")
+        for item_id, shown in bodies:
+            view.update_ships(item_id, shown.mesh, shown.display, level, ships[item_id])
+        beds = [
+            s
+            for s in self._shown.values()
+            if s.kind == "bathymetry" and s.display is not None and s.mesh.visible
+        ]
+        beds.sort(key=extent, reverse=True)
+        view.update_quays(quays, level, beds[0].display.positions if beds else None)
+        bed = beds[0] if beds and land else None
+        solid = [
+            (i, s)
+            for i, s in self._shown.items()
+            if s.kind in ("structure", "dem", "body") and s.display is not None and s.mesh.visible
+        ]
+        view.update_land(
+            None if bed is None else bed.display.positions,
+            level,
+            bool(self.sea_options["land"]),
+            bool(self.sea_options["trees"]),
+            ((tuple(i for i, _ in solid), repr(quays)), lambda: _keep_off(solid, quays)),
+            None if bed is None else self._surface("bathymetry", bed.display)[0],
+            quays,
+        )
 
     def _camera_state(self) -> tuple:
         camera = self.camera
@@ -2359,6 +2494,24 @@ class SceneRenderer:
             renderer.effect_passes = passes
         return passes
 
+    def _grade(self, renderer, passes: tuple) -> tuple:
+        """The film tones: last but the renderer's own passes, and only while no item is
+        coloured by values (its colours are the colour bar's)."""
+        coloured = any(s.has_values and s.mesh.visible for s in self._shown.values())
+        wanted = self.sea and self.sea_options["film"] and not coloured
+        wanted = wanted and not self.plan and not self.two_d
+        kept = tuple(p for p in passes if p is not self._film)
+        if wanted:
+            if self._film is None:
+                from lagoonviz.render.harbour import film_class
+
+                self._film = film_class()()
+            at = 1 if self._corners is not None and kept[:1] == (self._corners,) else 0
+            kept = (*kept[:at], self._film, *kept[at:])
+        if kept != passes:
+            renderer.effect_passes = kept
+        return kept
+
     def apply_effects(self, renderer) -> None:
         """The look's post effects on a renderer: the depth fog of the underwater look,
         before the renderer's anti-aliasing; nothing for the other looks."""
@@ -2366,6 +2519,7 @@ class SceneRenderer:
         if passes is None:
             return
         passes = self._shade_corners(renderer, tuple(passes))
+        passes = self._grade(renderer, passes)
         fog = self.preset.fog if self.preset is not None else None
         kept = tuple(p for p in passes if p is not self._fog)
         if fog is None:

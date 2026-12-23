@@ -3632,9 +3632,9 @@ class Session:
         )
 
     def set_sky(self, sky: str | None = None) -> None:
-        """The sky of the Sea look: "clear", "fair", "cloudy", "overcast" or "hazy" (None:
-        the look's own, fair). It sets the clouds, the light on the scene and what the
-        water mirrors. View state: not an undo step."""
+        """The sky of the Sea and Harbour looks: "clear", "fair", "cloudy", "overcast" or "hazy"
+        (None: the look's own, fair and hazy). It sets the clouds, the light on the scene
+        and what the water mirrors. View state: not an undo step."""
         self.scene.set_sky(sky)
 
     def set_sea_look(
@@ -3644,13 +3644,18 @@ class Session:
         grass: bool | None = None,
         ripples: float | None = None,
         spray_strength: float | None = None,
+        land: bool | None = None,
+        trees: bool | None = None,
+        film: bool | None = None,
     ) -> dict[str, bool | float]:
-        """What the Sea look draws besides the results: the ``ocean`` round the domain out
-        to the horizon, the ``spray``, ``grass`` on land above the beach; how strong the
-        ``ripples`` are, the short waves drawn on the water (0: none, 1: as by default,
-        at most 2), and how high the spray is thrown, its ``spray_strength`` (the same, at
-        most 5). None: as it is. Returns all as they are then. View state: not an undo
-        step."""
+        """What the Sea and Harbour looks draw besides the results: the ``ocean`` round the domain
+        out to the horizon, the ``spray``, ``grass`` on land above the beach, ``land``
+        beyond the domain, ``trees`` and houses on it, and the ``film`` tones (the last
+        four by themselves in the Harbour look only); how strong the ``ripples`` are, the
+        short waves drawn on the water (0: none, 1: as by default, at most 2), and how high
+        the spray is thrown, its ``spray_strength`` (the same, at most 5). None: as it is.
+        Returns all as they are then (what was never set: as the Sea look has it). View
+        state: not an undo step."""
         from lagoonviz.core.looks import sea_options
 
         given = {
@@ -3659,11 +3664,38 @@ class Session:
             "grass": grass,
             "ripples": ripples,
             "spray_strength": spray_strength,
+            "land": land,
+            "trees": trees,
+            "film": film,
         }
         given = {name: value for name, value in given.items() if value is not None}
         if given:
             self.scene.set_sea_look(self.scene.sea_look | given)
         return sea_options(self.scene.sea_look)
+
+    def add_quay(self, start, end, deep: float = 150.0, top: float | None = None) -> dict:
+        """Draw a quay with a container terminal in the Harbour and Sea looks: its edge from
+        ``start`` to ``end`` (x, y), the terminal ``deep`` [m] on the land behind it, ``top``
+        its height [m] (None: as high as the land there). The water is on the deeper side,
+        as the bed has it; without a bed on the right-hand side, seen from ``start``. Drawn
+        only: REEF3D does not know of it. Returns the quay. View state: not an undo step."""
+        from lagoonviz.core.scenery import water_on_the_left
+
+        quay = {"start": start, "end": end, "deep": deep, "top": top}
+        for item in self.scene:
+            if item.kind == "bathymetry":
+                mesh = self.data.load(item.id)
+                if mesh is not None and water_on_the_left(start, end, mesh.points):
+                    quay |= {"start": end, "end": start}
+                break
+        self.scene.set_quays([*self.scene.quays, quay])
+        return self.scene.quays[-1]
+
+    def remove_quay(self, index: int = -1) -> None:
+        """Take one of the quays drawn (``session.scene.quays``) away, the last by default."""
+        quays = list(self.scene.quays)
+        del quays[index]
+        self.scene.set_quays(quays)
 
     def set_play_range(self, start: float | None = None, end: float | None = None) -> None:
         """Play only the part of the timeline from ``start`` to ``end`` (times); both
@@ -3827,6 +3859,8 @@ class Session:
         if self.scene.sea_look:
             options = ", ".join(f"{k}={v!r}" for k, v in self.scene.sea_look.items())
             lines.append(f"session.set_sea_look({options})")
+        if self.scene.quays:
+            lines.append(f"session.scene.set_quays({self.scene.quays!r})")
         if self.scene.play_range is not None:
             start, end = self.scene.play_range
             lines.append(f"session.set_play_range({start!r}, {end!r})")

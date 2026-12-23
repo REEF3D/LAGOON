@@ -89,6 +89,26 @@ class SceneItem:
         )
 
 
+def _chosen(options: dict[str, bool | float]) -> dict[str, bool | float]:
+    """The Sea look's options that were chosen: those that are not as by default, or that
+    another look has differently by itself."""
+    from lagoonviz.core.looks import OWN_OPTIONS, sea_options
+
+    whole, own = sea_options(options), sea_options()
+    differ = {name for given in OWN_OPTIONS.values() for name in given}
+    return {k: whole[k] for k in whole if k in options and (whole[k] != own[k] or k in differ)}
+
+
+def _quay(q: dict) -> dict:
+    """A quay's description, checked."""
+    start, end = (tuple(float(v) for v in q[k][:2]) for k in ("start", "end"))
+    if start == end:
+        raise ValueError("a quay needs two different ends")
+    deep = min(max(float(q.get("deep", 150.0)), 10.0), 1500.0)
+    top = None if q.get("top") is None else float(q["top"])
+    return {"start": start, "end": end, "top": top, "deep": deep}
+
+
 class Scene:
     """Ordered collection of scene items plus the current time.
 
@@ -120,6 +140,10 @@ class Scene:
         #: what the Sea look draws besides the results (lagoonviz.core.looks.SEA_OPTIONS):
         #: only the options changed from their defaults
         self.sea_look: dict[str, bool | float] = {}
+        #: quays with a terminal drawn on them (lagoonviz.core.scenery): dicts of "start"
+        #: and "end" (x, y; the water on the right-hand side), "deep" [m], "top" (None: as
+        #: high as the land behind the edge)
+        self.quays: list[dict] = []
         #: the part of the timeline that plays (start, end times); None: all of it
         self.play_range: tuple[float, float] | None = None
         #: the legend layout of films and saved images (lagoonviz.core.legend.LAYOUT):
@@ -279,10 +303,12 @@ class Scene:
     def set_sea_look(self, options: dict[str, bool | float]) -> None:
         """What the Sea look draws besides the results (lagoonviz.core.looks.SEA_OPTIONS);
         observers get "sea_look"."""
-        from lagoonviz.core.looks import sea_options
+        self.sea_look = _chosen(options)
+        self._notify("sea_look", None)
 
-        own = sea_options()
-        self.sea_look = {k: v for k, v in sea_options(options).items() if v != own[k]}
+    def set_quays(self, quays: list[dict]) -> None:
+        """The quays drawn in the Harbour and Sea looks; observers get "sea_look"."""
+        self.quays = [_quay(q) for q in quays]
         self._notify("sea_look", None)
 
     def set_play_range(self, play_range: tuple[float, float] | None) -> None:
@@ -343,6 +369,7 @@ class Scene:
             "sun": list(self.sun) if self.sun is not None else None,
             "sky": self.sky,
             "sea_look": dict(self.sea_look),
+            "quays": copy.deepcopy(self.quays),
             "play_range": list(self.play_range) if self.play_range is not None else None,
             "legend": dict(self.legend),
             "mode": self.mode,
@@ -379,7 +406,7 @@ class Scene:
         self.camera_path = bool(data.get("camera_path", False)) and bool(self.camera_keys)
         sun = data.get("sun")
         self.sun = (float(sun[0]), float(sun[1])) if isinstance(sun, list | tuple) else None
-        from lagoonviz.core.looks import SEA_OPTIONS, SKIES, sea_options
+        from lagoonviz.core.looks import SEA_OPTIONS, SKIES
 
         sky = data.get("sky")
         self.sky = sky if sky in SKIES else None
@@ -391,7 +418,8 @@ class Scene:
             ripples = item.properties.pop("ripples", "medium")
             if ripples in OLD_RIPPLES:
                 look["ripples"] = OLD_RIPPLES[ripples]
-        self.sea_look = {k: v for k, v in sea_options(look).items() if v != SEA_OPTIONS[k][2]}
+        self.sea_look = _chosen(look)
+        self.quays = [_quay(q) for q in data.get("quays") or []]
         played = data.get("play_range")
         self.play_range = (
             (float(played[0]), float(played[1])) if isinstance(played, list | tuple) else None

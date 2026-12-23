@@ -53,6 +53,87 @@ fn solid_patches(p: vec2<f32>, size: f32, pixel: f32) -> f32 {
     let seen = 1.0 - smoothstep(0.25, 0.7, pixel / size);
     return (solid_noise(turned / size + 17.3 * size) - 0.5) * seen;
 }
+fn solid_fbm(p: vec2<f32>, octaves: i32) -> f32 {
+    var q = p;
+    var sum = 0.0;
+    var share = 0.5;
+    for (var i = 0; i < octaves; i++) {
+        sum += share * solid_noise(q);
+        q = q * 2.03 + vec2<f32>(17.1, 5.3);
+        share *= 0.5;
+    }
+    return sum;
+}
+// 1 on the lines ``size`` apart, ``wide`` wide, fading where a pixel is wider
+fn solid_lines(x: f32, size: f32, wide: f32, pixel: f32) -> f32 {
+    let off = abs(fract(x / size + 0.5) - 0.5) * size;
+    let soft = max(wide, pixel);
+    return (1.0 - smoothstep(0.5 * soft, soft, off)) * min(wide / soft, 1.0);
+}
+// the fine detail and the weather on a surface of a kind (lagoonviz.core.scenery.DETAILS),
+// at a place of its own frame: its colour, and in w how much of it is glass
+fn solid_detail(kind: i32, base: vec3<f32>, at: vec3<f32>, n: vec3<f32>, pixel: f32)
+        -> vec4<f32> {
+    let upright = abs(n.z) < 0.6;
+    let along = select(at.x, at.y, abs(n.x) > 0.7);
+    var c = base;
+    if (kind == 1) {  // containers: dirt, rust that runs down
+        c *= 0.70 + 0.42 * solid_fbm(vec2<f32>(at.x * 0.35 + at.y, at.z * 0.5), 4);
+        let rust = smoothstep(0.72, 0.95, solid_noise(vec2<f32>(along * 1.9, at.z * 0.25)))
+            * (1.0 - smoothstep(0.2, 0.6, pixel));
+        c = mix(c, vec3<f32>(0.20, 0.10, 0.05), 0.35 * rust);
+        if (upright) { c *= 1.0 - 0.22 * solid_lines(along, 0.29, 0.10, pixel); }
+    } else if (kind == 2) {  // a hull: red below the water line, a white line, plates, rust
+        let worn = solid_fbm(vec2<f32>(at.x * 0.05, at.z * 0.35), 4);
+        c *= 0.84 + 0.32 * worn;
+        let runs = smoothstep(0.70, 0.97, solid_noise(vec2<f32>(at.x * 0.55, at.z * 0.05 + 3.0)));
+        c = mix(c, vec3<f32>(0.24, 0.13, 0.07), 0.40 * runs * smoothstep(0.45, 0.7, worn));
+        let e = max(0.05, pixel);
+        let line = smoothstep(1.25 - e, 1.25, at.z) * (1.0 - smoothstep(1.55, 1.55 + e, at.z));
+        c = mix(c, vec3<f32>(0.60, 0.60, 0.57), line);
+        let red = vec3<f32>(0.27, 0.055, 0.040) * (0.8 + 0.4 * worn);
+        c = mix(red, c, smoothstep(1.25 - e, 1.25, at.z));
+        c *= 0.55 + 0.45 * smoothstep(-0.1, 0.8, at.z);
+        c *= 1.0 - 0.16 * max(solid_lines(at.x, 11.0, 0.10, pixel),
+            solid_lines(at.z, 2.6, 0.10, pixel));
+    } else if (kind == 3 || kind == 4) {  // concrete, asphalt: stains, joints, wheel tracks
+        let worn = solid_fbm(vec2<f32>(at.x * 0.12 + at.z, at.y * 0.12 + at.z * 0.3), 5);
+        c *= 0.70 + 0.58 * worn;
+        if (!upright) {
+            c *= 1.0 - 0.35 * solid_lines(at.x, 10.0, 0.08, pixel);
+            c *= 1.0 - 0.28 * solid_lines(at.y, 7.5, 0.08, pixel);
+            let tracks = solid_noise(vec2<f32>(at.x * 0.03, at.y * 1.6));
+            c *= 1.0 - 0.24 * smoothstep(0.58, 0.9, tracks);
+        } else {
+            let runs = solid_noise(vec2<f32>(along * 0.6, at.z * 0.10));
+            c = mix(c, vec3<f32>(0.12, 0.11, 0.08), 0.45 * smoothstep(0.55, 0.9, runs));
+        }
+    } else if (kind == 5) {  // leaves: light and dark tufts, darker low down
+        c *= 0.42 + 1.2 * solid_fbm(vec2<f32>(at.x + 0.7 * at.z, at.y - 0.6 * at.z) * 0.9, 4);
+    } else if (kind == 6) {  // rows of windows
+        c *= 0.86 + 0.24 * solid_fbm(vec2<f32>(along * 0.2, at.z * 0.2), 3);
+        if (upright) {
+            let far = smoothstep(0.22, 0.7, pixel);
+            let floors = fract(at.z / 2.9);
+            let across = fract(along / 2.4);
+            let pane = f32(floors > 0.44 && floors < 0.72 && across > 0.33 && across < 0.67);
+            let glass = mix(pane, 0.095, far);
+            return vec4<f32>(mix(c, vec3<f32>(0.035, 0.045, 0.055), glass), glass);
+        }
+    } else if (kind == 7) {
+        return vec4<f32>(vec3<f32>(0.02, 0.03, 0.035), 1.0);
+    } else if (kind == 8) {  // sheds: sheet metal, gates
+        c *= 0.74 + 0.42 * solid_fbm(vec2<f32>(along * 0.05, at.z * 0.22), 4);
+        if (upright) {
+            c *= 1.0 - 0.14 * solid_lines(along, 0.9, 0.35, pixel);
+            let gate = fract(along / 14.0);
+            if (gate > 0.4 && gate < 0.68 && fract(at.z / 9.0) < 0.62) { c *= 0.6; }
+        }
+    } else {  // paint
+        c *= 0.84 + 0.30 * solid_fbm(vec2<f32>(at.x * 0.3 + at.y * 0.2, at.z * 0.3), 3);
+    }
+    return vec4<f32>(c, 0.0);
+}
 // tufts and hummocks: heights of the grass [m]
 fn solid_tufts(p: vec2<f32>, pixel: f32) -> f32 {
     return 0.55 * solid_patches(p, 3.1, pixel) + 0.22 * solid_patches(p, 0.9, pixel)
@@ -93,7 +174,19 @@ _CHANGES = (
         // too steep for it: earth
         let steep = 1.0 - smoothstep(0.55, 0.75, abs(surface_normal.z) + 0.15 * small);
         grass = mix(grass, vec3<f32>(0.150, 0.110, 0.070) * (1.0 + fine), steep);
+        // banks too steep for sand: stones
+        let bank = vec3<f32>(0.17, 0.155, 0.13) * (0.6 + 0.9 * solid_fbm(solid_xy * 0.8, 3));
+        solid_ground = mix(solid_ground, bank, steep);
         solid_ground = mix(solid_ground, grass, solid_green);
+    }
+    var solid_glass = 0.0;
+    if (u_material.detail > -0.5) {
+        let own = u_wobject.world_transform_inv * vec4<f32>(varyings.world_pos, 1.0);
+        let facing = transpose(u_wobject.world_transform) * vec4<f32>(surface_normal, 0.0);
+        let made = solid_detail(i32(u_material.detail + 0.5), solid_ground, own.xyz / own.w,
+            normalize(facing.xyz), solid_pixel);
+        solid_ground = made.rgb;
+        solid_glass = made.w;
     }
     let physical_albedo = solid_ground * (1.0 - u_material.wet * solid_wet);
 """,
@@ -117,6 +210,7 @@ _CHANGES = (
         """
         material.roughness = mix(material.roughness, 1.0, solid_green);
         material.roughness = mix(material.roughness, 0.30, 1.3 * u_material.wet * solid_wet);
+        material.roughness = mix(material.roughness, 0.08, solid_glass);
         // Punctual light""",
     ),
     (
@@ -259,6 +353,7 @@ def solid_classes():
             haze="f4",
             has_sea="f4",
             grass_from="f4",
+            detail="f4",  # lagoonviz.core.scenery.DETAILS; -1: none
         )
 
         from_the_sea = True  # it wants the settings of the sea it stands in
@@ -266,7 +361,7 @@ def solid_classes():
         def __init__(self, *args, wet: float = WET_ELSE, **kwargs):
             super().__init__(*args, **kwargs)
             self._store.shore = _no_shore()
-            self.set(wet=wet, has_sea=0.0, haze=1.0, wave_reach=1.0)
+            self.set(wet=wet, has_sea=0.0, haze=1.0, wave_reach=1.0, detail=-1.0)
 
         @property
         def shore(self):

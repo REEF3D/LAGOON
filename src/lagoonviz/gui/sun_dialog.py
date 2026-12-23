@@ -4,7 +4,7 @@
 
 Two sliders, the direction (azimuth, measured from +x towards +y) and the height
 above the horizon (elevation); the 3D view follows while they move. *Look's own*
-puts the sun back where the look has it. The *Sky* is the weather of the Sea look: its
+puts the sun back where the look has it. The *Sky* is the weather of the Sea and Harbour looks: its
 clouds, how much of the sun comes through, and what the water mirrors. The dialog stays
 open beside the window.
 """
@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from lagoonviz.core import Session
-from lagoonviz.core.looks import DEFAULT_SKY, SKIES, SKY_LOOKS
+from lagoonviz.core.looks import DEFAULT_SKY, OWN_SKIES, SKIES, SKY_LOOKS
 
 OWN = "The look's own sun."
 YOURS = "Your sun: films and path tracing use it too."
@@ -49,7 +49,7 @@ class SunDialog(QDialog):
         self.sky = QComboBox()
         for sky in SKIES:
             self.sky.addItem(sky.capitalize(), sky)
-        self.sky.setToolTip("The Sea look's weather: clouds, light and what the water mirrors")
+        self.sky.setToolTip("The weather: clouds, light and what the water mirrors")
         self.sky.currentIndexChanged.connect(lambda _i: self._sky_changed())
         form.addRow("Sky", self.sky)
         self.sky_label = form.labelForField(self.sky)
@@ -92,13 +92,16 @@ class SunDialog(QDialog):
         self._quiet = True
         self.azimuth.setValue(azimuth)
         self.elevation.setValue(max(elevation, 1.0))
-        self.sky.setCurrentIndex(self.sky.findData(self.session.scene.sky or DEFAULT_SKY))
+        self.sky.setCurrentIndex(self.sky.findData(self.session.scene.sky or self._own_sky()))
         for widget in (self.sky, self.sky_label):  # (the other looks have no made sky)
             widget.setVisible(self.look() in SKY_LOOKS)
         self._quiet = False
         own = self.session.scene.sun is None
         self.note.setText(OWN if own else YOURS)
         self.own.setEnabled(not own)
+
+    def _own_sky(self) -> str:
+        return OWN_SKIES.get(self.look() or "", DEFAULT_SKY)
 
     def _changed(self) -> None:
         if self._quiet:
@@ -110,7 +113,7 @@ class SunDialog(QDialog):
     def _sky_changed(self) -> None:
         if not self._quiet:
             sky = self.sky.currentData()
-            self.session.set_sky(None if sky == DEFAULT_SKY else sky)
+            self.session.set_sky(None if sky == self._own_sky() else sky)
 
     def reset(self) -> None:
         self.session.set_sun(None, None)

@@ -327,6 +327,8 @@ class Viewport3D(QWidget):
     #: (item, texture or None, error) of a flow texture made in its thread
     _lic_made = Signal(object, object, object)
     _foam_made = Signal(object, object, object)
+    #: what is drawn round the results is made (from its thread)
+    _scenery_made = Signal()
     #: the same for the frame a probe reads (every array)
     _probed = Signal(object, object, object)
     #: a background map item's map was made in a worker thread
@@ -603,7 +605,17 @@ class Viewport3D(QWidget):
             self.view.set_sun_direction(self.session.sun_direction())
         self.view.set_sky(self.session.scene.sky)
         self.view.set_sea_look(self.session.scene.sea_look)
+        self.view.quays = self.session.scene.quays
+        self._scenery_made.connect(self.redraw)
+        self.view.scenery_ready = self._tell_scenery
         self.refresh()
+
+    def _tell_scenery(self) -> None:
+        """The land, trees or ships drawn round the results are made (in a thread)."""
+        try:
+            self._scenery_made.emit()
+        except RuntimeError:  # the view was closed meanwhile
+            pass
 
     # ------------------------------------------------------------- state
     @property
@@ -1153,6 +1165,7 @@ class Viewport3D(QWidget):
         if event == "sea_look":
             before = self.view.sea_options
             self.view.set_sea_look(self.session.scene.sea_look)
+            self.view.quays = self.session.scene.quays
             if any(self.view.sea_options[k] != before[k] for k in ("spray", "spray_strength")):
                 self._update_foam()
             self.redraw()
@@ -1188,6 +1201,7 @@ class Viewport3D(QWidget):
             self.view.set_sun_direction(self.session.sun_direction())  # a loaded session's
             self.view.set_sky(self.session.scene.sky)
             self.view.set_sea_look(self.session.scene.sea_look)
+            self.view.quays = self.session.scene.quays
             self.refresh()
         elif event == "view":  # 2D or 3D, or the 2D side: everything is drawn again
             self.refresh()
@@ -1496,9 +1510,9 @@ class Viewport3D(QWidget):
         if points:
             self._trace_sketch()
         else:
+            order = ", upstream first" if purpose == "river" else ""
             self.statusMessage.emit(
-                f"Click the {purpose} point by point in the 2D view, upstream first · "
-                + self.TRACE_HELP
+                f"Click the {purpose} point by point in the 2D view{order} · " + self.TRACE_HELP
             )
 
     def stop_line_drawing(self, quiet: bool = False) -> None:
@@ -1588,7 +1602,7 @@ class Viewport3D(QWidget):
             if button != 1:
                 return
             if on is not None:
-                tracing["grab"] = {"index": on, "moved": False}
+                tracing["grab"] = {"index": on, "moved": False, "at": (x, y)}
                 self._trace_pan(False)  # the drag moves the point, not the view
                 self.canvas.setCursor(Qt.ClosedHandCursor)
                 return
@@ -1622,6 +1636,10 @@ class Viewport3D(QWidget):
         grab = tracing["grab"]
         if grab is not None:
             if grab["index"] is not None and point is not None:
+                x, y = getattr(event, "x", 0.0), getattr(event, "y", 0.0)
+                x0, y0 = grab.get("at", (x, y))
+                if not grab["moved"] and abs(x - x0) + abs(y - y0) <= 4:
+                    return  # a click's own tremble
                 trace.move(grab["index"], point)
                 grab["moved"] = True
                 self._trace_sketch()

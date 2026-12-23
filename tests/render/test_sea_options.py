@@ -17,7 +17,8 @@ def test_the_session_keeps_them(tmp_path):
     session.scene.subscribe(lambda event, _id: events.append(event))
     given = session.set_sea_look(grass=True, ripples=5)
     assert given.pop("spray_strength") == 1.0
-    assert given == {"ocean": True, "spray": True, "grass": True, "ripples": 2.0}
+    harbours = {"land": False, "trees": False, "film": False}  # (by itself only there)
+    assert given == harbours | {"ocean": True, "spray": True, "grass": True, "ripples": 2.0}
     assert events == ["sea_look"] and not session.stack.can_undo
     assert session.set_sea_look() == given | {"spray_strength": 1.0} and events == [
         "sea_look"
@@ -28,10 +29,13 @@ def test_the_session_keeps_them(tmp_path):
     assert "session.set_sea_look(grass=True, ripples=2.0)" in session.to_script()
     assert Session.from_script(session.to_script()).scene.sea_look == changed
     session.set_sea_look(grass=False, ripples=1)
-    assert session.scene.sea_look == {} and "set_sea_look" not in session.to_script()
+    # off is kept too: the Harbour look has grass by itself
+    assert session.scene.sea_look == {"grass": False}
+    session.scene.set_sea_look({})
+    assert "set_sea_look" not in session.to_script()
     assert session.set_sea_look(spray_strength=9)["spray_strength"] == 5.0
-    with pytest.raises(ValueError, match="unknown trees"):
-        sea_options({"trees": True})
+    with pytest.raises(ValueError, match="unknown palms"):
+        sea_options({"palms": True})
 
 
 def test_older_sessions_keep_what_they_had(reef3d_run, tmp_path):

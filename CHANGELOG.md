@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### The Harbour look
+
+- A new viewport look, *Harbour*, after the ray-traced film of CORAL validation 70 (Hamburg):
+  low sun in haze, river water with long mirror images, weathered surfaces, film tones. For
+  the 3D view, saved images and films (`--style harbour`), on LAGOON's own renderer.
+- Surroundings around the results (`lagoonviz.core.scenery`): land beyond the domain, trees and
+  houses, ships with deck and cargo in place of long hulls (a body's *Ships drawn as*), quays
+  with a container terminal (`session.add_quay`, or clicked in the 2D view). Drawn, not
+  computed; the ships move as REEF3D has them.
+- *View → Sea and Harbour look...* (was *Sea look...*) has all of it; `set_sea_look` takes `land`,
+  `trees` and `film`.
+- Drawing a line in the 2D view: a click on the last point ends it also when the mouse
+  trembles by a pixel (it moved the point before).
+
 ### Smooth films and playing, between the outputs
 
 - *Smooth* on the timeline (the wave button) and in *Export animation*, `--smooth` in

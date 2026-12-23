@@ -1,0 +1,431 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Architect: Hans Bihs
+"""The surroundings of the Harbour and Sea looks in the 3D view (:mod:`lagoonviz.core.scenery`
+makes them): ships' decks and cargo, quays, the land beyond the domain, trees and houses;
+and the film tones over the finished picture.
+
+:class:`Scenery` keeps what is drawn beside the results in one group. What takes a moment
+to make (the land, the ships found among the bodies) is made in a thread when the view asks
+for that (:attr:`Scenery.waits` False) and shows when it is there.
+"""
+
+from __future__ import annotations
+
+import logging
+from functools import lru_cache
+
+import numpy as np
+
+from lagoonviz.core import scenery as made
+
+log = logging.getLogger("lagoon.scenery")
+
+#: roughness of the surfaces by their detail
+_ROUGH = {
+    "paint": 0.55,
+    "container": 0.55,
+    "hull": 0.42,
+    "concrete": 0.9,
+    "paving": 0.92,
+    "leaves": 1.0,
+    "windows": 0.7,
+    "glass": 0.08,
+    "shed": 0.7,
+}
+
+
+class Scenery:
+    """What is drawn beside the results; :meth:`update` before a draw."""
+
+    def __init__(self) -> None:
+        import pygfx as gfx
+
+        self.group = gfx.Group()
+        #: make everything at once (films, pictures), or in a thread (the window), which
+        #: then calls ``ready`` (from that thread) for another draw
+        self.waits = True
+        self.ready = lambda: None
+        self._pool = None
+        self._coming: dict = {}
+        self._have: dict = {}  # name -> (what it was made from, what was made)
+        self._drawn: dict = {}  # name -> (what it was made from, its group)
+        self._materials: list = []
+        self._surroundings = None
+        self.light = 1.0  # how strongly the surfaces mirror the surroundings
+        #: items whose own mesh stays hidden while ships are drawn for them
+        self.hides: set[str] = set()
+        self._rest: dict = {}
+        self._seen: dict = {}  # name -> (the array last given, the one it was as, a number)
+
+    # ------------------------------------------------------------- making
+    def _make(self, name: str, key, work):
+        """What ``work()`` makes, made once for a ``key``; None while it is on its way."""
+        have = self._have.get(name)
+        if have is not None and _same(have[0], key):
+            return have[1]
+        if self.waits:
+            result = self._tried(name, work)
+            self._have[name] = (key, result)
+            return result
+        coming = self._coming.get(name)
+        if coming is not None and coming[1].done():
+            self._have[name] = (coming[0], coming[1].result())
+            del self._coming[name]
+            if _same(self._have[name][0], key):
+                return self._have[name][1]
+            coming = None
+        if coming is None:
+            if self._pool is None:
+                from concurrent.futures import ThreadPoolExecutor
+
+                self._pool = ThreadPoolExecutor(1, thread_name_prefix="lagoon-scenery")
+            future = self._pool.submit(self._tried, name, work)
+            self._coming[name] = (key, future)
+            future.add_done_callback(lambda _: self.ready())
+        return None
+
+    @staticmethod
+    def _tried(name: str, work):
+        try:
+            return work()
+        except Exception:  # noqa: BLE001 (the results are there without it)
+            log.warning("no %s drawn", name, exc_info=True)
+            return None
+
+    def _as_before(self, name: str, given, same) -> int:
+        """A number that stays while ``same(before, given)``: each output is read anew, so
+        an array is another one every time though it says the same."""
+        seen = self._seen.get(name)
+        if seen is not None and seen[0] is given:
+            return seen[2]
+        if seen is not None and same(seen[1], given):
+            self._seen[name] = (given, seen[1], seen[2])
+            return seen[2]
+        number = seen[2] + 1 if seen is not None else 0
+        self._seen[name] = (given, given, number)
+        return number
+
+    def _show(self, name: str, key, build) -> None:
+        """Put ``build()``'s objects in the picture, once for a ``key``."""
+        drawn = self._drawn.get(name)
+        if drawn is not None and _same(drawn[0], key):
+            return
+        self.drop(name)
+        import pygfx as gfx
+
+        group = gfx.Group()
+        for thing in build():
+            group.add(thing)
+        self.group.add(group)
+        self._drawn[name] = (key, group)
+
+    def drop(self, name: str) -> None:
+        drawn = self._drawn.pop(name, None)
+        if drawn is not None:
+            self.group.remove(drawn[1])
+            gone = {id(m) for m in _materials_of(drawn[1])}
+            self._materials = [m for m in self._materials if id(m) not in gone]
+
+    def clear(self) -> None:
+        for name in list(self._drawn):
+            self.drop(name)
+        self.hides.clear()
+        self._rest.clear()
+
+    def shown(self, name: str):
+        drawn = self._drawn.get(name)
+        return None if drawn is None else drawn[1]
+
+    @property
+    def materials(self) -> list:
+        return self._materials
+
+    def set_surroundings(self, texture) -> None:
+        """The cube map the surfaces mirror."""
+        if texture is not self._surroundings:
+            self._surroundings = texture
+            for material in self._materials:
+                material.env_map = texture
+
+    # ------------------------------------------------------------- objects
+    def _material(self, detail: str, colour: str | None = None, env: float = 1.0):
+        from lagoonviz.render.solids import solid_classes
+
+        material = solid_classes()[0](
+            wet=0.0,
+            side="both",
+            roughness=_ROUGH.get(detail, 0.8),
+            metalness=0.0,
+            color_mode="uniform" if colour else "vertex",
+            color=colour or "#ffffff",
+        )
+        material.env_map = self._surroundings
+        material.env_map_intensity = env * self.light
+        material.set(detail=float(made.DETAILS.get(detail, -1)))
+        self._materials.append(material)
+        return material
+
+    def _meshes(self, solids: dict, count: int | None = None) -> list:
+        import pygfx as gfx
+
+        out = []
+        for detail, solid in solids.items():
+            n = len(solid.points)
+            geometry = gfx.Geometry(
+                positions=solid.points.reshape(-1, 3),
+                indices=np.arange(3 * n, dtype=np.uint32).reshape(-1, 3),
+                normals=solid.normals.reshape(-1, 3),
+                colors=np.repeat(solid.colors, 3, 0),  # (linear light, as vertex colours are)
+            )
+            material = self._material(detail)
+            if count is None:
+                mesh = gfx.Mesh(geometry, material)
+            else:
+                mesh = gfx.InstancedMesh(geometry, material, count)
+            mesh.cast_shadow = mesh.receive_shadow = True
+            out.append(mesh)
+        return out
+
+    # ------------------------------------------------------------- the parts
+    def update_ships(self, item_id: str, mesh, display, level: float, kind: str) -> None:
+        """Ships among a bodies item, drawn as ``kind``, moving as the results say; none
+        with "" or where none are found."""
+        name = f"ships {item_id}"
+        if not kind:
+            self._as_computed(item_id)
+            return
+        # found once for a mesh of these triangles; the points then carry her along
+        key = (self._as_before(name, display.triangles, np.array_equal), kind)
+        points, triangles, normals = display.positions, display.triangles, display.normals
+
+        def work():
+            ships = made.find_ships(points, triangles, level)
+            return ships, [
+                made.dress_ship(ship, points, triangles, normals, kind, k)
+                for k, ship in enumerate(ships)
+            ]
+
+        found = self._make(name, key, work)
+        if not found or not found[0]:
+            self._as_computed(item_id)
+            return
+        ships, dresses = found
+        self._show(name, key, lambda: [_group(self._meshes(d)) for d in dresses])
+        for ship, group in zip(ships, self.shown(name).children, strict=True):
+            group.local.matrix = ship.moved(display.positions)
+        self._leftovers(item_id, mesh, ships)
+        self.hides.add(item_id)
+
+    def _as_computed(self, item_id: str) -> None:
+        for name in (f"ships {item_id}", f"others {item_id}"):
+            self.drop(name)
+        self.hides.discard(item_id)
+        self._rest.pop(item_id, None)
+
+    def _leftovers(self, item_id: str, mesh, ships) -> None:
+        """The other bodies of the item, whose mesh is hidden: drawn from the same points."""
+        import pygfx as gfx
+
+        kept = self._rest.get(item_id)
+        if kept is not None and kept[0] is mesh.geometry.positions:
+            if kept[1] is not None:
+                kept[1].material = mesh.material
+            return
+        rest = np.ones(len(mesh.geometry.indices.data), bool)
+        for ship in ships:
+            rest[ship.triangles] = rest[ship.cargo] = False
+        other = None
+        name = f"others {item_id}"
+        self.drop(name)
+        if rest.any():
+            geometry = gfx.Geometry(
+                positions=mesh.geometry.positions,
+                indices=np.array(mesh.geometry.indices.data[rest]),
+                normals=mesh.geometry.normals,
+                texcoords=mesh.geometry.texcoords,
+            )
+            other = gfx.Mesh(geometry, mesh.material)
+            other.cast_shadow = other.receive_shadow = True
+            self._show(name, id(mesh.geometry.positions), lambda: [other])
+        self._rest[item_id] = (mesh.geometry.positions, other)
+
+    def update_quays(self, quays, level: float, bed=None) -> None:
+        """Quays with their terminals (``lagoonviz.core.scene.Scene.quays``); as high as
+        the ``bed`` (its points) behind the edge where they do not say."""
+        key = (repr(quays), round(level, 1), self._as_before("bed", bed, _same_bed))
+        if not quays:
+            self.drop("quays")
+            return
+        dressed = self._make(
+            "quays",
+            key,
+            lambda: [
+                (
+                    made.dress_quay(
+                        q["start"], q["end"], made.quay_top(q, bed, level), level, q["deep"], 3 + k
+                    ),
+                    made.quay_frame(q["start"], q["end"], level),
+                )
+                for k, q in enumerate(quays)
+            ],
+        )
+        if dressed is None:
+            return
+
+        def build():
+            groups = []
+            for solids, frame in dressed:
+                group = _group(self._meshes(solids))
+                group.local.matrix = frame
+                groups.append(group)
+            return groups
+
+        self._show("quays", key, build)
+
+    def update_land(
+        self, bed, level: float, beyond: bool, trees: bool, keep_off, colour, quays=()
+    ) -> None:
+        """The land beyond the domain, and trees and houses on all of it. ``bed``: its
+        points; ``keep_off``: gives the points nothing is planted near."""
+        if bed is None or not (beyond or trees):
+            for name in ("land", "trees", "houses"):
+                self.drop(name)
+            return
+        ground = self._as_before("bed", bed, _same_bed)
+        key = (ground, round(level, 1), beyond, trees, keep_off[0])
+
+        def work():
+            land = made.survey(bed, level, beyond, quays)
+            if land is None:
+                return None
+            off = keep_off[1]()
+            planted = made.trees(land, level, off) if trees else None
+            return (
+                made.land_beyond(land, level) if beyond else None,
+                None if planted is None else (planted, made.near_ones(planted, land)),
+                made.houses(land, level, off) if trees else None,
+            )
+
+        parts = self._make("land", key, work)
+        if parts is None:
+            if self.waits or "land" not in self._coming:
+                for name in ("land", "trees", "houses"):
+                    self.drop(name)
+            return
+        ground, planted, built = parts
+        self._show("land", key, lambda: self._ground(ground, colour))
+        self._show("trees", key, lambda: self._trees(planted))
+        self._show("houses", key, lambda: self._meshes(built) if built else [])
+
+    def _ground(self, ground, colour) -> list:
+        if ground is None:
+            return []
+        import pygfx as gfx
+
+        points, triangles, normals = ground
+        material = self._material("ground", colour)
+        material.is_land = True
+        mesh = gfx.Mesh(
+            gfx.Geometry(positions=points, indices=triangles, normals=normals), material
+        )
+        mesh.receive_shadow, mesh.cast_shadow = True, False
+        return [mesh]
+
+    def _trees(self, planted) -> list:
+        if planted is None:
+            return []
+        planted, near = planted
+        out = []
+        for kind in range(8):
+            own = planted[near if kind < 4 else ~near][kind % 4 :: 4]
+            if not len(own):
+                continue
+            m = np.zeros((len(own), 4, 4), np.float32)
+            c, s = np.cos(own[:, 4]) * own[:, 3], np.sin(own[:, 4]) * own[:, 3]
+            wide = 0.8 + 0.7 * np.modf(own[:, 4] * 7.7)[0]
+            m[:, 0, 0], m[:, 0, 1], m[:, 1, 0], m[:, 1, 1] = c * wide, -s * wide, s * wide, c * wide
+            m[:, 2, 2], m[:, 3, 3] = own[:, 3], 1.0
+            m[:, :3, 3] = own[:, :3]
+            for mesh in self._meshes(made.crown(kind % 4, kind < 4), len(own)):
+                mesh.instance_buffer.data["matrix"] = m.transpose(0, 2, 1)
+                mesh.instance_buffer.update_full()
+                out.append(mesh)
+        return out
+
+    def measure(self) -> float:
+        """How high the highest thing drawn stands [m], -inf for none."""
+        top = -np.inf
+        for name in ("quays", *(n for n in self._drawn if n.startswith("ships"))):
+            group = self.shown(name)
+            for part in group.children if group is not None else ():
+                for mesh in part.children:
+                    z = float(mesh.geometry.positions.data[:, 2].max())
+                    top = max(top, z + float(part.local.matrix[2, 3]))
+        return top
+
+
+def _group(meshes):
+    import pygfx as gfx
+
+    group = gfx.Group()
+    for mesh in meshes:
+        group.add(mesh)
+    return group
+
+
+def _same(a, b) -> bool:
+    return a == b
+
+
+def _same_bed(before, bed) -> bool:
+    """As good as the same ground: a bed that REEF3D moves carries the same land about."""
+    if before is None or bed is None or before.shape != bed.shape:
+        return before is bed
+    some = slice(None, None, max(len(bed) // 20000, 1))
+    return bool(np.nanmax(np.abs(before[some] - bed[some]), initial=0.0) < 1.0)
+
+
+def _materials_of(thing) -> list:
+    found = [thing.material] if getattr(thing, "material", None) is not None else []
+    for child in thing.children:
+        found += _materials_of(child)
+    return found
+
+
+# ======================================================================== film tones
+_FILM = """
+    fn film_hash(p: vec2<f32>) -> f32 {
+        let q = fract(p * vec2<f32>(0.1031, 0.1030));
+        let r = q + dot(q, q.yx + 33.33);
+        return fract((r.x + r.y) * r.x);
+    }
+    @fragment
+    fn fs_main(varyings: Varyings) -> @location(0) vec4<f32> {
+        let at = vec2<i32>(varyings.position.xy);
+        let color = textureLoad(colorTex, at, 0);
+        let size = vec2<f32>(textureDimensions(colorTex));
+        var c = max(color.rgb, vec3<f32>(0.0));
+        let grey = dot(c, vec3<f32>(0.30, 0.55, 0.15));
+        c = mix(vec3<f32>(grey), c, 0.95) * vec3<f32>(0.80, 0.81, 0.83);
+        // shadows deeper, lights rolled off softly
+        c = select(c, c * (0.80 + 0.80 * c), c < vec3<f32>(0.25));
+        c = c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14);
+        c = mix(c, c * c * (3.0 - 2.0 * c), 0.30);
+        let off = (varyings.position.xy - 0.5 * size) / size.x;
+        c *= 1.0 - 0.42 * dot(off, off) * 2.0;
+        let grain = (film_hash(varyings.position.xy) - 0.5) * 0.012;
+        c += grain * sqrt(max(c, vec3<f32>(0.0)));
+        return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), color.a);
+    }
+"""
+
+
+@lru_cache(maxsize=1)
+def film_class():
+    """The pass over the finished picture, made on the first use."""
+    from pygfx.renderers.wgpu import EffectPass
+
+    class FilmPass(EffectPass):
+        wgsl = _FILM
+
+    return FilmPass

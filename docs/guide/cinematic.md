@@ -4,7 +4,7 @@ For showcase pictures rather than for reading values.
 
 ## Cinematic looks
 
-*View → Viewport look* has six cinematic looks besides Studio and Ocean:
+*View → Viewport look* has seven cinematic looks besides Studio and Ocean:
 
 === "Sea"
 
@@ -13,6 +13,14 @@ For showcase pictures rather than for reading values.
     [The Sea look](#the-sea-look).
 
     ![Sea](../images/look-sea.png)
+
+=== "Harbour"
+
+    A port or a coast in hazy, low sun: river water, land with trees beyond the
+    domain, and, where you ask for them, ships with their cargo and quays with cranes. See
+    [The Harbour look](#the-harbour-look).
+
+    ![Harbour](../images/look-harbour.png)
 
 === "Open ocean"
 
@@ -100,7 +108,7 @@ gloss. Bodies in their default colour are painted hulls.
   the bed has its default colours. The beach is as high over the still water as 5 % of the
   water's largest depth. The grass is drawn, not data: it says nothing of what grows there.
 
-*View → Sea look...* turns the background ocean, the spray and the grass on or off, and
+*View → Sea and Harbour look...* turns the background ocean, the spray and the grass on or off, and
 sets how strong the **short waves** on the water are (0 to 200 %) and how high the **spray**
 is thrown (0 to 500 %); the view follows at once. The spray's 100 % is what follows from the
 results.
@@ -111,7 +119,7 @@ session.set_sea_look(ocean=False, grass=True, ripples=0.5, spray_strength=1.5)
 ```
 
 What is REEF3D's and what is drawn: the surface's shape and its waves inside the domain
-are the results. The *short waves* (*View → Sea look...*) are small waves below what
+are the results. The *short waves* (*View → Sea and Harbour look...*) are small waves below what
 the grid resolves; they only tilt the light and leave the heights as they are. The sea
 around the domain is drawn too. Both follow the time of the data, so a film comes out
 the same every time. With outputs far apart the ripples run slower than they would in
@@ -122,6 +130,47 @@ The first picture with white water takes a few seconds in a large case (the outp
 it are read); the view shows the water without it until then. Bubbles are in
 path tracing only.
 Path traced, the Sea look is a coast under the same sky, without these settings.
+
+## The Harbour look
+
+*View → Viewport look → Harbour* is the Sea look in the light of the Hamburg film
+(REEF3D::CORAL validation 70, the passing container ship): a low sun in haze, grey-green
+water full of silt with long, broken mirror images, and the soft tones of a film. White
+water, spray, sun and sky work as in the Sea look. It also draws surroundings:
+
+- **Land beyond the domain:** where the bed is land at the domain's edge, it goes on, with a
+  winding shore and low hills. Not around domains smaller than 250 m, such as flumes.
+- **Trees and houses** on that land and on the land in the domain, away from structures,
+  bodies and quays.
+- **Ships:** *Ships drawn as* in the window below (or in a body's Properties) gives every long
+  hull among the bodies paint, a deck, a deckhouse and cargo: *container ship*, *tanker* or
+  *bulk carrier*. Found are hulls of 45 m and more that float; buoys, caissons and small boats
+  stay as they are. She moves exactly as REEF3D computed. *As computed*, the default, shows the
+  body itself.
+- **Quays:** *Draw a quay...*, then click its edge in the 2D view and the last point again to
+  end. A container terminal with cranes and stacks stands on the land behind it, as high as
+  the bed there and as deep as set beside the button.
+- **Film tones:** softer colours, deeper shadows, a little grain. They stay off while anything
+  is coloured by values, so those colours are those of the colour bar.
+
+*View → Sea and Harbour look...* switches each on or off; land, trees and film tones can be
+switched on in the Sea look too. The first time, land and ships appear a moment after the
+picture. In a script:
+
+```python
+session.set_property("body-1", "ship", "container ship")
+session.add_quay((-518, 0), (518, 0), deep=320)   # its edge; the water side is found
+session.set_sea_look(trees=False)
+write_movie(session, "harbour.mp4", times, style="harbour", smooth=True)
+```
+
+!!! warning "Drawn, not computed"
+
+    The land beyond the domain, trees, houses, cargo, deckhouses, cranes and terminals are
+    drawings. REEF3D does not know of them: no wind shelter, no loads, no mass. Say so where
+    you show such a picture.
+
+Path traced, the Harbour look is the Sea look's coast, without the surroundings.
 
 ## Path tracing with Blender
 

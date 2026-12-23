@@ -215,6 +215,8 @@ class DisplaySurface:
     #: water: how much white water the Sea look draws where it breaks and at hulls
     #: ("none", "light", "medium", "heavy")
     foam: str = "medium"
+    #: what a floating body's ships are drawn as in the Sea and Harbour looks ("": as they are)
+    ship: str = ""
 
 
 @dataclass
@@ -2772,6 +2774,7 @@ class DataManager:
             water=is_water(item),
             level=self.still_water_level(item_id, mesh) if item.kind in WATER_KINDS else None,
             foam=str(props.get("foam", "medium")),
+            ship="" if props.get("ship", "as computed") == "as computed" else str(props["ship"]),
         )
 
     def has_default_colours(self, item_id: str) -> bool:

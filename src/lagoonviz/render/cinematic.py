@@ -33,7 +33,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from lagoonviz.core.looks import DEFAULT_SKY, LOOK_SUNS
+from lagoonviz.core.looks import DEFAULT_SKY, LOOK_SUNS, OWN_SKIES
 
 # ======================================================================== presets
 
@@ -84,6 +84,11 @@ class Preset:
     #: or "sea" (ripples, glitter, the view into the water, mirror images and the sea to
     #: the horizon: lagoonviz.render.water)
     water: str = "smooth"
+    #: such water of its own: (deep, light from inside) as linear colours, how much its
+    #: ripples are of the sea's, and how far one sees into it [m]; None: the sea's
+    river: tuple[tuple[float, ...], tuple[float, ...], float, float] | None = None
+    #: the haze over land and water: half thick after so many metres (None: by the domain)
+    haze: float | None = None
     #: the colour of floating bodies in their default colour and material (a painted hull)
     body: str | None = None
     sky_size: int = 256  # texels across a face of the surroundings' cube map
@@ -133,6 +138,25 @@ SEA = Preset(
     water="sea",
     body="#d3d7d5",
     sky_size=1024,
+)
+#: a port on a tidal river, as in the film of the ships at the Athabaskakai: hazy air, a low
+#: warm sun, grey-green water with long mirror images, weathered surfaces, film tones, and
+#: what stands around such a place (lagoonviz.core.scenery)
+HARBOUR = replace(
+    SEA,
+    name="harbour",
+    label="Harbour",
+    ground="#6f7d7c",
+    sun_direction=LOOK_SUNS["harbour"],
+    sun_color="#ffe2b8",
+    sun=5.2,
+    ambient=0.22,
+    headlamp=0.0,
+    env_intensity=0.62,
+    water_color="#5d665a",
+    sky=OWN_SKIES["harbour"],
+    river=((0.110, 0.135, 0.095), (0.125, 0.145, 0.095), 0.52, 1.2),
+    haze=5200.0,
 )
 WAVE_FLUME = Preset(
     "wave_flume",
@@ -208,7 +232,9 @@ DIORAMA_CLASSIC = replace(
     bed=None,
     structure=None,
 )
-PRESETS = {p.name: p for p in (SEA, OPEN_OCEAN, WAVE_FLUME, UNDERWATER, DIORAMA, DIORAMA_CLASSIC)}
+PRESETS = {
+    p.name: p for p in (SEA, HARBOUR, OPEN_OCEAN, WAVE_FLUME, UNDERWATER, DIORAMA, DIORAMA_CLASSIC)
+}
 
 
 # ======================================================================== materials
@@ -361,7 +387,8 @@ def clouded_colours(d: np.ndarray, preset: Preset, light: float = 1.0) -> np.nda
         direct, around = daylight(sun[2], preset.sky)
         bright = min(float(0.5 * direct.mean() + 0.5 * around.mean()), 1.2) ** 0.45
         down = (np.clip(-flat[under, 2], 0.0, 1.0) ** 0.4)[:, None]
-        out[under] = haze * 0.90 + (_rgb(preset.ground) * bright - haze * 0.90) * down
+        rim = haze * (0.90 if preset.haze is None else 1.0)  # (in thick haze: no edge)
+        out[under] = rim + (_rgb(preset.ground) * bright - rim) * down
     return out.reshape(d.shape)
 
 

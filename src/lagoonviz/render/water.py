@@ -39,6 +39,7 @@ import numpy as np
 RIPPLE_TEXELS = 256
 RIPPLE_CELLS = 24.0
 RIPPLE_TILE_MOST = 60.0
+RIVER_TILE_MOST = 26.0
 #: the ripples' slope (root mean square) at sea: a fresh breeze, as in the yacht film
 RIPPLE_SLOPE = 0.15
 #: the colours of the water: light from inside it (crests, shallows); the deep water is
@@ -46,6 +47,8 @@ RIPPLE_SLOPE = 0.15
 DEEP_SHADE = np.array([0.36, 0.29, 0.46])
 #: how much of red, green and blue light is lost over the look's absorption length
 ABSORB = np.array([1.9, 0.85, 0.75])
+#: the same in a river full of silt: the blue goes first
+RIVER_ABSORB = np.array([1.15, 1.0, 1.6])
 #: the absorption length: this share of the water's depth, at most so many metres
 CLEAR_SHARE = 0.35
 CLEAR_MOST = 5.0
@@ -581,7 +584,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     if (r.z < 0.02) { r.z = 0.02 + (0.02 - r.z) * 0.3; }
     // ripples finer than those drawn spread the sky in them by some 10 degrees: no clouds
     // with sharp outlines (the picture's level 6), nor the dark below the horizon
-    let small_ones = clamp(m.ripple_slope / 0.04, 0.0, 1.0);
+    let small_ones = clamp(m.ripple_slope / 0.04, 0.0, 1.0) * (1.0 - 0.6 * m.still);
     r = normalize(r + vec3<f32>(0.0, 0.0, 0.10 * max(small_ones, rough)));
     var mirrored = sky(r, max(1.0 + 3.0 * rough, 6.0 * small_ones));
     if (m.has_mirror > 0.5) {
@@ -612,7 +615,8 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     let light = 0.35 + 0.65 * lit;
     // seen from above there is little sky in the water and the waves show by the light in
     // it: a slope turned to the sun takes in more of it than one turned away
-    let slope_seen = m.relief * n0.xy + 1.3 * (n.xy - n0.xy) * (1.0 - rough);
+    let relief_seen = m.relief * (1.0 - 0.6 * m.still);
+    let slope_seen = relief_seen * n0.xy + 1.3 * (n.xy - n0.xy) * (1.0 - rough);
     let relief = clamp(1.0 + side * dot(slope_seen, flat_s), 0.38, 2.2);
     var body = m.deep.rgb * (0.45 + 0.30 * lit) * mix(1.0, relief, 0.75)
         + m.scatter.rgb * relief
@@ -621,7 +625,8 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     body *= m.daylight.rgb;
 
     // air beaten into it makes it pale and green
-    let pale = m.scatter.rgb * (0.55 + 0.75 * lit) + vec3<f32>(0.02, 0.05, 0.05) * m.daylight.rgb;
+    let air = mix(vec3<f32>(0.02, 0.05, 0.05), vec3<f32>(0.03), m.still);
+    let pale = m.scatter.rgb * (0.55 + 0.75 * lit) + air * m.daylight.rgb;
     body = mix(body, pale, 0.6 * thick);
 
     $$ if use_map
@@ -688,7 +693,8 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         // haze: far off the sea takes the colour of the sky over the horizon
         if (!parallel) {
             let haze = 1.0 - exp(-distance / m.haze);
-            color = mix(color, sky(normalize(vec3<f32>(-v.xy, 0.015)), 3.0) * 0.94, haze);
+            let air = sky(normalize(vec3<f32>(-v.xy, 0.015)), 3.0);
+            color = mix(color, air * mix(0.94, 1.0, m.still), haze);
         }
     } else {
         // from under water: the sky through Snell's window, the deep around it
@@ -761,6 +767,7 @@ def water_classes():
             ripple_tile="f4",
             ripple_slope="f4",
             haze="f4",
+            still="f4",  # 1: a river's water: mirror images long and clear
             mirror_height="f4",
             relief="f4",
             foam_box="4xf4",

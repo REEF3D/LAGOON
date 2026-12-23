@@ -11,6 +11,7 @@ start from it and scripts know it without a renderer.
 LOOK_SUNS: dict[str, tuple[float, float, float]] = {
     "open_ocean": (-0.75, -0.35, 0.56),  # low, from the side: long shadows, a glint
     "sea": (-0.88, 0.24, 0.41),  # low (24 degrees), ahead and to the side: glitter
+    "harbour": (-0.844, 0.449, 0.292),  # low (17 degrees): long shadows, warm light
     "wave_flume": (0.0, 0.25, 1.0),  # the ceiling lights, nearly overhead
     "underwater": (-0.2, -0.1, 1.0),  # light from above through the surface
     "diorama": (-0.5, -0.6, 1.0),  # high and to the front: soft, short shadows
@@ -21,7 +22,9 @@ LOOK_SUNS: dict[str, tuple[float, float, float]] = {
 SKIES: tuple[str, ...] = ("clear", "fair", "cloudy", "overcast", "hazy")
 DEFAULT_SKY = "fair"
 #: the looks whose sky it is
-SKY_LOOKS: tuple[str, ...] = ("sea",)
+SKY_LOOKS: tuple[str, ...] = ("sea", "harbour")
+#: their own sky
+OWN_SKIES: dict[str, str] = {"harbour": "hazy"}
 
 #: what the Sea look draws besides the results: (label, tip, as by default). True or False
 #: is on or off, a number an amount (1: as by default, 0: none, at most as in SEA_MOST). The
@@ -44,6 +47,22 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "Land above the beach drawn as grass, not as sand (the bed in its default colours)",
         False,
     ),
+    "land": (
+        "Land beyond the domain",
+        "Land at the domain's edge goes on beyond it, with hills. Drawn, not surveyed",
+        False,
+    ),
+    "trees": (
+        "Trees and houses",
+        "Trees and houses on the land, away from quays and structures. Drawn, not surveyed",
+        False,
+    ),
+    "film": (
+        "Film tones",
+        "The picture graded like a film: softer colours, deeper shadows, darker corners. "
+        "Not while something is coloured by values: its colours stay those of the colour bar",
+        False,
+    ),
     "ripples": (
         "Short waves",
         "How strong the short waves are that are drawn on the water, below what the grid "
@@ -58,11 +77,19 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
     ),
 }
 SEA_MOST: dict[str, float] = {"ripples": 2.0, "spray_strength": 5.0}
+#: a look's own settings where they are others than the Sea look's
+OWN_OPTIONS: dict[str, dict[str, bool | float]] = {
+    "harbour": {"grass": True, "land": True, "trees": True, "film": True}
+}
 
 
-def sea_options(changed: dict[str, bool | float] | None = None) -> dict[str, bool | float]:
-    """All of :data:`SEA_OPTIONS`, with what was changed of them."""
+def sea_options(
+    changed: dict[str, bool | float] | None = None, look: str | None = None
+) -> dict[str, bool | float]:
+    """All of :data:`SEA_OPTIONS`, with what was changed of them; as ``look`` has them by
+    itself (None: the Sea look)."""
     options = {name: own for name, (_, _, own) in SEA_OPTIONS.items()}
+    options |= OWN_OPTIONS.get(look or "", {})
     unknown = set(changed or {}) - set(options)
     if unknown:
         raise ValueError(f"unknown {', '.join(sorted(unknown))}: {', '.join(options)}")
@@ -78,7 +105,10 @@ DEFAULT_SUN: tuple[float, float, float] = (-0.9, -0.4, 0.6)
 #: looks that show things as they are in nature: item kinds that such a look draws in
 #: natural colours (water, sand) while they have their default colours by a variable.
 #: Any other variable, colour map or solid colour chosen is kept
-NATURAL_KINDS: dict[str, tuple[str, ...]] = {"sea": ("free_surface", "amr", "bathymetry")}
+NATURAL_KINDS: dict[str, tuple[str, ...]] = {
+    "sea": ("free_surface", "amr", "bathymetry"),
+    "harbour": ("free_surface", "amr", "bathymetry", "structure"),
+}
 
 
 def drawn_natural(look: str | None, kind: str, default_colours: bool) -> bool:

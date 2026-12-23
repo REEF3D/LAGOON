@@ -739,6 +739,13 @@ KINDS: dict[str, KindSpec] = {
         {
             **_data_source("bodies"),
             "material": PropertySpec("steel", "Material", choices=MATERIALS),
+            "ship": PropertySpec(
+                "as computed",
+                "Ships drawn as",
+                choices=("as computed", "container ship", "tanker", "bulk carrier"),
+                tip="In the Harbour and Sea looks: long hulls get paint, deck, deckhouse and "
+                "cargo. Drawn only; they move as REEF3D computed",
+            ),
             **_SHADOW,
             **_colouring("none", "viridis"),
         },
