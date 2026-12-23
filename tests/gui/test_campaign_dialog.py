@@ -20,6 +20,7 @@ def flume(tmp_path):
 @pytest.fixture
 def dialog(qtbot, flume):
     dialog = CampaignDialog([flume], cores=4)
+    dialog.confirm = lambda: True
     qtbot.addWidget(dialog)
     dialog.show()
     return dialog
@@ -133,3 +134,79 @@ def test_from_ready_to_run(window, qtbot, tmp_path, monkeypatch):  # noqa: F811
     ready.refresh()
     ready.campaign_button.click()
     assert window.run_mode and seen == [str((tmp_path / "mine").resolve())]
+
+
+def test_the_table_is_not_lost_by_a_key(dialog, qtbot):
+    dialog.campaign.add_column("Wave height")
+    dialog.campaign.add_column("M 10")
+    dialog.combine({"H": "0.05, 0.1", "M 10": "4, 5"})
+    dialog.table.setCurrentCell(1, 1)
+    qtbot.keyClick(dialog.table, Qt.Key_Backspace)  # the cell, not the run
+    assert dialog.campaign.rows[1] == ["", "5"] and len(dialog.campaign.rows) == 4
+    dialog.table.item(1, 1).setText("0.05")
+    dialog.wait()
+    assert "5 processes" in _check(dialog, 1) and not dialog.ok.isEnabled()  # of 4 cores
+    asked = []
+    dialog.confirm = lambda: asked.append(1) or False
+    qtbot.keyClick(dialog, Qt.Key_Escape)
+    assert asked and dialog.isVisible()
+
+
+def test_elsewhere(dialog, tmp_path):
+    (tmp_path / "big disk").mkdir()
+    dialog.set_parent_folder(tmp_path / "big disk")
+    assert "big disk" in dialog.where.text()
+    assert dialog.campaign.folder == tmp_path / "big disk" / "flume_campaign"
+
+
+def test_pause_add_and_open(window, qtbot, flume, monkeypatch):  # noqa: F811
+    from lagoonviz.core.campaigns import Campaign
+
+    window.set_mode("run")
+    page = window.run_page
+    page.ask = lambda text, button: True
+    campaign = Campaign(flume, "heights")
+    campaign.add_column("Wave height")
+    campaign.combine({"H": "0.04, 0.06"})
+    page.queue.pause(True)
+    page.create_campaign(campaign)
+    folder = str((flume.parent / "heights").resolve())
+    qtbot.waitUntil(lambda: page.campaign == folder, timeout=10000)
+    card = page._campaign_cards[folder]
+    assert card.pause.text() == "Pause"
+    card.pause.click()
+    page.wait()
+    assert (
+        folder in page.queue.held and card.pause.text() == "Go on" and "paused" in card.note.text()
+    )
+    page.queue.pause(False)
+    page.step()
+    page.wait()
+    assert not page.queue.busy_cores()
+
+    def more(dialog):
+        assert dialog.windowTitle() == "Add runs to heights" and not dialog.ok.isEnabled()
+        assert not dialog.table.item(0, 1).flags() & Qt.ItemIsEditable
+        dialog.table.setCurrentCell(0, 1)
+        dialog.delete_rows()
+        dialog.clear_cells()
+        dialog.take_text("0.08\n0.09\n")
+        dialog.wait()
+        assert [r[0] for r in dialog.campaign.rows] == ["0.04", "0.06", "0.08", "0.09"]
+        assert "2 new runs" in dialog.said.text() and dialog.ok.isEnabled()
+        return QDialog.Accepted
+
+    monkeypatch.setattr(CampaignDialog, "exec", more)
+    {a.text(): a for a in page.campaign_menu(folder).actions()}["Add runs…"].trigger()
+    qtbot.waitUntil(lambda: len(page.queue.jobs) == 4, timeout=10000)
+    page.wait()
+    card.pause.click()
+    assert _wait(qtbot, page, lambda: all(j.state == "done" for j in page.queue.jobs))
+    assert card.pause.isHidden() and "4 of 4 done" in card.note.text()
+    actions = {a.text(): a for a in page.campaign_menu(folder).actions()}
+    actions["Take the campaign out of the queue"].trigger()
+    page.wait()
+    assert not page.queue.jobs
+    page.open_campaign(folder)
+    page.wait()
+    assert [j.state for j in page.queue.jobs] == ["done"] * 4 and page.campaign == folder

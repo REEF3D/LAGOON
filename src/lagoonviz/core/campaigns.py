@@ -23,18 +23,28 @@ Two kinds of parameters (:func:`parameters` lists those of a case):
   by hand in the files since (:func:`hand_changes`) is kept in every run.
 - **a value of ctrl.txt or control.txt**: this value changes, nothing else does.
 
-``campaign.csv`` (the table) and ``campaign.json`` (the case, the parameters) stay in
-the campaign's folder.
+The campaign's folder keeps the table (``campaign.csv``), the parameters
+(``campaign.json``) and the case as it was (``000_case``), so that runs can be added
+later, whatever has become of the case::
+
+    campaign = Campaign.open("~/runs/periods")
+    campaign.combine({"Wave height": "0.15", "B 93:2": "2, 3"})   # added to the table
+    campaign.create()                                             # only the new ones
+
+Runs are made in a folder of their own and moved in place at the end: a full disk, a
+cancelled or killed LAGOON leaves no half made campaign.
 """
 
 from __future__ import annotations
 
 import copy
 import csv
+import glob
 import io
 import itertools
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -49,7 +59,7 @@ from lagoonviz.core.scenario_fields import FIELDS
 from lagoonviz.core.scenarios import SCENARIOS, SOLVER_CODES, Scenario, recorded_scenario
 
 CTRL, CONTROL = "ctrl.txt", "control.txt"
-TABLE, RECORD = "campaign.csv", "campaign.json"
+TABLE, RECORD, BASE = "campaign.csv", "campaign.json", "000_case"
 #: more runs than this are taken for a mistake (a range with too small a step)
 MOST_RUNS = 2000
 #: what is not copied from the case into the runs: results, films, programs
@@ -363,8 +373,19 @@ def parse_table(text: str) -> tuple[list[str], list[list[str]]]:
         rows = [[line.strip()] for line in lines]
     else:
         rows = list(csv.reader(io.StringIO("\n".join(lines)), delimiter=separator))
-    rows = [[cell.strip() for cell in row] for row in rows]
-    if all(_is_number(c) for c in rows[0] if c):
+    return _with_header([[cell.strip() for cell in row] for row in rows])
+
+
+def _with_header(rows: list[list[str]]) -> tuple[list[str], list[list[str]]]:
+    """(header, rows): lines above the names (a title) and empty columns at the end are
+    left out."""
+    while rows and rows[0] and all(not row[-1] for row in rows if len(row) == len(rows[0])):
+        width = len(rows[0]) - 1
+        rows = [row[:width] for row in rows]
+    widest = max((sum(map(bool, row)) for row in rows), default=0)
+    while len(rows) > 1 and sum(map(bool, rows[0])) == 1 < widest:
+        rows = rows[1:]
+    if not rows or all(_is_number(c) for c in rows[0] if c):
         return [], rows
     return rows[0], rows[1:]
 
@@ -373,7 +394,12 @@ def read_table_file(path: str | Path) -> tuple[list[str], list[list[str]]]:
     """(header, rows) of a CSV, text or Excel file (its first sheet)."""
     path = Path(path).expanduser()
     if path.suffix.lower() not in (".xlsx", ".xlsm"):
-        return parse_table(path.read_text(encoding="utf-8-sig", errors="replace"))
+        data = path.read_bytes()
+        encoding = "utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+        try:
+            return parse_table(data.decode(encoding))
+        except UnicodeDecodeError:  # Excel's plain CSV
+            return parse_table(data.decode("cp1252", errors="replace"))
     from openpyxl import load_workbook
 
     book = load_workbook(path, read_only=True, data_only=True)
@@ -388,11 +414,7 @@ def read_table_file(path: str | Path) -> tuple[list[str], list[list[str]]]:
                 rows.append(cells)
     finally:
         book.close()
-    while rows and all(not row[-1] for row in rows):  # empty columns at the end
-        rows = [row[:-1] for row in rows]
-    if rows and all(_is_number(c) for c in rows[0] if c):
-        return [], rows
-    return (rows[0], rows[1:]) if rows else ([], [])
+    return _with_header(rows)
 
 
 def _is_number(text: str) -> bool:
@@ -441,6 +463,7 @@ class Checked:
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     cells: int = 0
+    processes: int = 1
     #: seconds on one process and bytes of output, roughly; None: not known
     work: float | None = None
     output: float | None = None
@@ -456,12 +479,38 @@ class Campaign:
             raise FileNotFoundError(f"{self.case} has no {CTRL}")
         self.name = name or f"{self.case.name}_campaign"
         self.parent = Path(parent).expanduser() if parent else self.case.parent
+        if parent is None and (self.parent / RECORD).is_file():  # a run of a campaign
+            self.parent = self.parent.parent
         self.columns: list[Parameter] = []
         self.rows: list[list[str]] = []
+        #: the runs that are there already (:meth:`open`), the first rows of the table
+        self.made: list[str] = []
+
+    @classmethod
+    def open(cls, folder: str | Path) -> Campaign:
+        """A campaign that was made: its table, to add runs to it."""
+        folder = Path(folder).expanduser().resolve()
+        record = _record(folder)
+        kept = folder / BASE
+        case = kept if (kept / CTRL).is_file() else Path(record["case"])
+        try:
+            campaign = cls(case, folder.name, folder.parent)
+        except FileNotFoundError:
+            raise ValueError(f"{folder.name}: the case it was made from is gone ({case})") from None
+        for one in record["parameters"]:
+            campaign.add_column(one["key"])
+        campaign.rows = [[str(v) for v in run["values"]] for run in record["runs"]]
+        campaign.made = [run["folder"] for run in record["runs"]]
+        return campaign
 
     @property
     def folder(self) -> Path:
         return self.parent / self.name
+
+    @property
+    def new(self) -> range:
+        """The rows of the runs still to be made."""
+        return range(len(self.made), len(self.rows))
 
     # --------------------------------------------------------------- the table
     def add_column(self, what: str | Parameter) -> Parameter:
@@ -475,6 +524,8 @@ class Campaign:
         return one
 
     def remove_column(self, index: int) -> None:
+        if self.made:
+            raise ValueError("the runs that are there differ by this parameter")
         del self.columns[index]
         for row in self.rows:
             del row[index]
@@ -488,7 +539,8 @@ class Campaign:
         """Every combination of the values given for the parameters (by key, label or
         what :func:`find_parameter` knows; as :func:`parse_values` reads them), the
         last one changing fastest; parameters not given keep the case's value. The
-        table is these runs then; returns how many."""
+        table is these runs then (those that are there already stay before them, and are
+        not made twice); returns how many runs it has."""
         given = {}
         for name, text in values.items():
             one = next((c for c in self.columns if name in (c.key, c.label)), None)
@@ -500,7 +552,10 @@ class Campaign:
         count = math.prod(len(v) for v in lists)
         if count > MOST_RUNS:
             raise ValueError(f"these are {count:,} runs (at most {MOST_RUNS:,})")
-        self.rows = [list(row) for row in itertools.product(*lists)] if lists else []
+        rows = [list(row) for row in itertools.product(*lists)] if lists else []
+        there = self.rows[: len(self.made)]
+        have = {tuple(c.parse(v) for c, v in zip(self.columns, r, strict=True)) for r in there}
+        self.rows = there + [row for row in rows if tuple(row) not in have]
         return len(self.rows)
 
     def take_table(self, header: list[str], rows: list[list[str]]) -> int:
@@ -527,7 +582,16 @@ class Campaign:
         if len(rows) > MOST_RUNS:
             raise ValueError(f"{len(rows):,} runs (at most {MOST_RUNS:,})")
         taken = [[row[k] if k < len(row) else "" for k in keep] for row in rows]
-        if header:
+        if header and self.made:  # added to the runs that are there, in their order
+            keys = [c.key for c in columns]
+            for one in columns:
+                if all(c.key != one.key for c in self.columns):
+                    self.add_column(one)
+            self.rows += [
+                [row[keys.index(c.key)] if c.key in keys else c.value for c in self.columns]
+                for row in taken
+            ]
+        elif header:
             self.columns, self.rows = columns, taken
         else:
             self.rows += taken
@@ -550,7 +614,7 @@ class Campaign:
                 parts.append(self.columns[k].symbol + value)
             name = re.sub(r"[^\w.+-]", "", "_".join([f"{number:0{digits}d}", *parts]))
             out.append(name[:80].rstrip("."))
-        return out
+        return self.made + out[len(self.made) :]
 
     def problems(self) -> dict[int, str]:
         """What is wrong with the rows (by row): a cell that is no value, a run that is
@@ -650,9 +714,11 @@ class Campaign:
         restart = ControlFile.read(self.case / CTRL).int("I 40", 0) > 0
         found = []
         for path in sorted(self.case.iterdir()):
-            if path.name in (CTRL, CONTROL):
+            if path.name in (CTRL, CONTROL) or OUTPUT_FILES.search(path.name):
                 continue
-            if path.is_file() and not OUTPUT_FILES.search(path.name):
+            if path.is_symlink() and not path.exists():
+                raise ValueError(f"{path.name} is a link to a file that is not there")
+            if path.is_file():
                 found.append(path)
             elif path.is_dir() and restart and "STATE" in path.name.upper():
                 found.append(path)
@@ -674,7 +740,12 @@ class Campaign:
             for name, file in files.items():
                 if file:
                     file.write(place / name)
-            for path in self._inputs():
+            try:
+                inputs = self._inputs()
+            except (OSError, ValueError) as error:
+                out.errors.append(str(error))
+                return out
+            for path in inputs:
                 (place / path.name).symlink_to(path)
             report = check_case(place)
             for finding in report.problems:
@@ -686,6 +757,7 @@ class Campaign:
                 elif finding.level == "warning":
                     out.warnings.append(text)
             setup = read_setup(place)
+            out.processes = max(files[CTRL].int("M 10", 1), 1)
             if setup.cells is not None:
                 nx, ny, nz = setup.cells
                 out.cells = int(nx * ny * (1 if setup.solver == "SFLOW" else nz))
@@ -700,12 +772,13 @@ class Campaign:
 
     # --------------------------------------------------------------- made
     def create(self, progress=None) -> list[Path]:
-        """Make the campaign's folder with a case folder per run; ``progress(done of 1,
-        text)``. An existing campaign is never written over."""
+        """Make the campaign's folder with a case folder per run, or the runs added to
+        one that is there (:meth:`open`); returns the new ones. ``progress(done of 1,
+        text)`` may raise to cancel. All of them or none."""
         from lagoonviz.core.remote import refuse_to_write
 
-        if not self.rows:
-            raise ValueError("the table has no runs")
+        if not self.new:
+            raise ValueError("the table has no new runs" if self.made else "the table has no runs")
         wrong = self.problems()
         if wrong:
             index, text = next(iter(wrong.items()))
@@ -714,60 +787,143 @@ class Campaign:
             raise ValueError(f"{self.name!r} is not a name for a folder")
         folder = self.folder
         refuse_to_write(folder / TABLE)
-        if folder.exists() and any(folder.iterdir()):
+        if self.made:
+            if [r["folder"] for r in _record(folder)["runs"]] != self.made:
+                raise ValueError(f"{self.name} was changed meanwhile: open it again")
+        elif folder.exists() and any(p.name != ".DS_Store" for p in folder.iterdir()):
             raise FileExistsError(f"{folder} is there already: choose another name")
-        texts = [self.files(k) for k in range(len(self.rows))]  # all, before any is made
-        inputs = self._inputs()
         names = self.names()
-        new = not folder.exists()
-        folder.mkdir(parents=True, exist_ok=True)
+        texts = {k: self.files(k) for k in self.new}  # all, before any is made
+        inputs = self._inputs()
+        if not self.parent.is_dir():
+            raise FileNotFoundError(f"{self.parent} is not there")
+        _room_for(self.parent, inputs, len(texts) + 1)
+        making = self._making()
         try:
-            made = []
-            for index, (name, files) in enumerate(zip(names, texts, strict=True)):
+            making.mkdir()
+            if not self.made:
+                self._make(making / BASE, inputs, self._case_files())
+            for done, (index, files) in enumerate(texts.items()):
                 if progress is not None:
-                    progress(index / len(names), name)
-                run = folder / name
-                run.mkdir()
-                for path in inputs:
-                    _copy(path, run / path.name)
-                for file_name, file in files.items():
-                    if file:
-                        file.write(run / file_name)
-                made.append(run)
-            self._write_table(names)
-        except BaseException:  # full disk, cancelled: nothing half made stays
-            for run in made:
-                shutil.rmtree(run, ignore_errors=True)
-            for name in (*names, TABLE, RECORD):
-                left = folder / name
-                shutil.rmtree(left, ignore_errors=True) if left.is_dir() else left.unlink(
-                    missing_ok=True
-                )
-            if new:
-                folder.rmdir()
-            raise
-        return made
+                    progress(done / len(texts), names[index])
+                self._make(making / names[index], inputs, files)
+            if self.made:
+                for index in texts:
+                    if (folder / names[index]).exists():
+                        raise FileExistsError(f"{folder / names[index]} is there already")
+                moved = []
+                try:
+                    for index in texts:
+                        (making / names[index]).rename(folder / names[index])
+                        moved.append(names[index])
+                    self._write_table(folder, names)
+                except BaseException:
+                    for name in moved:
+                        (folder / name).rename(making / name)
+                    raise
+            else:
+                self._write_table(making, names)
+                if folder.exists():  # empty
+                    shutil.rmtree(folder)
+                making.rename(folder)
+        finally:
+            shutil.rmtree(making, ignore_errors=True)
+        self.made = names
+        return [folder / names[k] for k in texts]
 
-    def _write_table(self, names: list[str]) -> None:
-        with open(self.folder / TABLE, "w", newline="", encoding="utf-8") as file:
-            table = csv.writer(file)
-            table.writerow(["run", *(c.title for c in self.columns)])
-            for name, row in zip(names, self.rows, strict=True):
-                table.writerow(
-                    [name, *(c.parse(v) for c, v in zip(self.columns, row, strict=True))]
-                )
+    def _making(self) -> Path:
+        """Where the runs are made; what a LAGOON that was killed left there goes."""
+        for left in self.parent.glob(f".{glob.escape(self.name)}.making-*"):
+            pid = left.name.rsplit("-", 1)[1]
+            if pid.isdigit() and not _alive(int(pid)):
+                shutil.rmtree(left, ignore_errors=True)
+        return self.parent / f".{self.name}.making-{os.getpid()}"
+
+    def _case_files(self) -> dict[str, ControlFile]:
+        return {n: ControlFile.read(self.case / n) for n in (CTRL, CONTROL)}
+
+    @staticmethod
+    def _make(run: Path, inputs: list[Path], files: dict[str, ControlFile]) -> None:
+        run.mkdir()
+        for path in inputs:
+            _copy(path, run / path.name)
+        for name, file in files.items():
+            if file:
+                file.write(run / name)
+
+    def _write_table(self, folder: Path, names: list[str]) -> None:
+        rows = [[c.parse(v) for c, v in zip(self.columns, row, strict=True)] for row in self.rows]
+        table = io.StringIO()
+        writer = csv.writer(table, lineterminator="\n")
+        writer.writerow(["run", *(c.title for c in self.columns)])
+        writer.writerows([name, *row] for name, row in zip(names, rows, strict=True))
+        source = self.case
+        if self.made:
+            source = _record(folder)["case"]
         record = {
             "version": 1,
-            "case": str(self.case),
+            "case": str(source),
             "parameters": [
                 {"key": c.key, "label": c.label, "unit": c.unit, "symbol": c.symbol}
                 for c in self.columns
             ],
-            "runs": [
-                {"folder": name, "values": row} for name, row in zip(names, self.rows, strict=True)
-            ],
+            "runs": [{"folder": n, "values": row} for n, row in zip(names, rows, strict=True)],
         }
-        (self.folder / RECORD).write_text(json.dumps(record, indent=1, ensure_ascii=False))
+        texts = {
+            TABLE: table.getvalue(),
+            RECORD: json.dumps(record, indent=1, ensure_ascii=False),
+        }
+        for name, text in texts.items():
+            new = folder / f".{name}.new"
+            new.write_text(text, encoding="utf-8")
+            new.replace(folder / name)
+
+
+def _record(folder: Path) -> dict:
+    """What a campaign's folder says of itself; ValueError when it is none."""
+    try:
+        record = json.loads((folder / RECORD).read_text(encoding="utf-8"))
+        assert all(isinstance(r["folder"], str) for r in record["runs"])
+        assert all(isinstance(p["key"], str) for p in record["parameters"])
+    except OSError:
+        raise ValueError(f"{folder} is no campaign (it has no {RECORD})") from None
+    except (ValueError, KeyError, TypeError, AssertionError):
+        raise ValueError(f"{folder / RECORD} does not read") from None
+    return record
+
+
+def campaign_runs(folder: str | Path) -> list[Path]:
+    """The case folders of a campaign's runs that are there, in their order."""
+    folder = Path(folder).expanduser().resolve()
+    runs = [folder / r["folder"] for r in _record(folder)["runs"]]
+    return [run for run in runs if (run / CTRL).is_file()]
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def _room_for(folder: Path, inputs: list[Path], copies: int) -> None:
+    """OSError when the copies of the input files do not fit on the disk (large ones
+    are cloned on a Mac and take none)."""
+    one = 0
+    for path in inputs:
+        files = path.rglob("*") if path.is_dir() else [path]
+        for file in files:
+            size = file.stat().st_size if file.is_file() else 0
+            one += 0 if sys.platform == "darwin" and size > CLONE else size
+    free = shutil.disk_usage(folder).free
+    if one * copies > free - 1e8:
+        raise OSError(
+            f"the input files of {copies} runs take {one * copies / 1e9:.3g} GB, "
+            f"{free / 1e9:.3g} GB are free"
+        )
 
 
 def _copy(source: Path, target: Path) -> None:
@@ -791,6 +947,7 @@ __all__ = [
     "Campaign",
     "Checked",
     "Parameter",
+    "campaign_runs",
     "case_scenario",
     "find_parameter",
     "hand_changes",

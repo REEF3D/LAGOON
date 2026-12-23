@@ -13,6 +13,17 @@
   CSV or Excel file. Every run goes through the input check before it is made.
 - The Run mode shows how far each campaign is, and its runs alone.
 - New cases from a scenario keep it in a comment line of ctrl.txt.
+- A campaign whose last three runs failed is held instead of trying all the others; each
+  campaign can be paused and go on by itself, and be stopped as a whole.
+- *Add runs…* to a campaign later: it keeps its own copy of the case (`000_case`). *Open…*
+  brings a campaign's folder back into the queue with the runs it still lacks.
+- The folders are made aside and moved in place: a full disk, a cancelled or killed
+  LAGOON leaves no half made campaign. The disk's room is looked at first.
+- In the dialog: runs with more processes than the Mac has cores are said; Delete empties
+  cells instead of deleting runs; closing asks before a table is lost; *Elsewhere…* for
+  another disk; tables with a title line, and Excel's UTF-16 and Windows CSV files, are read.
+- A queue of hundreds of waiting runs no longer keeps a core busy while a program is
+  missing. The Dock icon jumps once for a campaign, not for each of its runs.
 
 ### The Run mode, hardened
 

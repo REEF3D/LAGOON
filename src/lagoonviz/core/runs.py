@@ -85,6 +85,8 @@ STOP_GRACE = 10.0
 #: a run is not started with less than this free on its disk, and a running one warns
 #: below the second [bytes]
 DISK_NEEDED, DISK_LOW = 200e6, 2e9
+#: a campaign is held when this many of its runs in a row failed
+FAILURES = 3
 MPIRUN_PLACES = ("/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin")
 
 
@@ -334,6 +336,9 @@ class RunQueue:
         self.paused = False
         #: how many cores the runs may take together (None: the Mac's usual_cores)
         self.core_limit: int | None = None
+        #: campaigns (their folders) of which no run is started, and why
+        self.held: dict[str, str] = {}
+        self._released: dict[str, float] = {}  # when one was last let go on
         #: why no waiting run starts, in words ("" when nothing is wrong)
         self.blocked = ""
         self._status: dict[str, object] = {}
@@ -438,6 +443,10 @@ class RunQueue:
             jobs.append(job)
         self.jobs = jobs
         self.paused = bool(data.get("paused", False))
+        campaigns = data.get("campaigns")
+        campaigns = campaigns if isinstance(campaigns, dict) else {}
+        self.held = {f: str(c["held"]) for f, c in campaigns.items() if c.get("held")}
+        self._released = {f: float(c.get("released") or 0.0) for f, c in campaigns.items()}
         limit = data.get("cores")
         self.core_limit = limit if isinstance(limit, int) and limit > 0 else None
         self._seen = stamp
@@ -451,10 +460,17 @@ class RunQueue:
         return data if isinstance(data, dict) and isinstance(data.get("jobs"), list) else None
 
     def _write(self) -> None:
+        campaigns = dict.fromkeys(j.campaign for j in self.jobs if j.campaign)
+        self.held = {f: why for f, why in self.held.items() if f in campaigns}
         data = {
             "version": 2,
             "paused": self.paused,
             "cores": self.core_limit,
+            "campaigns": {
+                f: {"held": self.held.get(f, ""), "released": self._released.get(f, 0.0)}
+                for f in campaigns
+                if f in self.held or f in self._released
+            },
             "jobs": [asdict(j) for j in self.jobs],
         }
         text = json.dumps(data, indent=1)
@@ -522,6 +538,36 @@ class RunQueue:
             there = {j.case for j in self.jobs}
             jobs = [j for j in jobs if j.case not in there]
             self.jobs = self.jobs + jobs
+        return jobs
+
+    def open_campaign(self, folder: str | Path) -> list[Job]:
+        """The runs of a campaign's folder that are not in the queue: those that have
+        finished as done, the others waiting. A campaign that was not in the queue is
+        held, so that nothing starts before it is let go on."""
+        from lagoonviz.core.campaigns import campaign_runs
+
+        folder = Path(folder).expanduser().resolve()
+        runs = campaign_runs(folder)
+        with self._locked():
+            known = str(folder) in self.campaigns()
+            there = {j.case for j in self.jobs}
+            new = [r for r in runs if str(r) not in there]
+            jobs = self.add_many(new, folder)
+            for job in jobs:
+                exit_file = job.run_folder / "exit"
+                try:
+                    code = int(exit_file.read_text().split()[0])
+                    job.started = (job.run_folder / "run.sh").stat().st_mtime
+                    job.ended = max(exit_file.stat().st_mtime, job.started)
+                except (OSError, ValueError, IndexError):
+                    job.started = job.ended = 0.0
+                    continue  # not run yet, or interrupted
+                if code == 0:
+                    job.state, job.exit_code, job.progress = "done", 0, 1.0
+                else:
+                    job.started = job.ended = 0.0
+            if not known and any(j.state == "waiting" for j in jobs):
+                self.held.setdefault(str(folder), "opened")
         return jobs
 
     def campaigns(self) -> dict[str, list[Job]]:
@@ -656,50 +702,61 @@ class RunQueue:
                 same = job in self.jobs and job.pid == looked[job.id]
                 if same and job.state == "running" and self._follow(job, commands):
                     changed.append(job)
+                    if job.state == "failed":
+                        self._hold_failing(job)
         changed += self._start_waiting()
         return changed
 
     def _start_waiting(self) -> list[Job]:
         changed: list[Job] = []
         blocked = ""
-        looked: set[str] = set()
-        while True:
-            with self._locked(write=False):
-                job = next(
-                    (j for j in self.jobs if j.state == "waiting" and j.id not in looked), None
-                )
-                full = self.busy_cores() >= self.cores
-                if job is None or self.paused or full:
-                    self.blocked = blocked
-                    return changed
-            looked.add(job.id)
+        with self._locked(write=False):
+            waiting = [j for j in self.jobs if j.state == "waiting"]
+        for job in waiting:
+            if self.paused or self.busy_cores() >= self.cores:
+                break
+            if job.campaign in self.held:
+                continue
             # ---- as its files are now, without holding the queue
-            problem = hold = ""
-            looked_at, grid, before = False, False, ""
+            problem = hold = before = ""
+            grid = looked_at = False
+            facts = (job.solver, job.processes, job.cells)
             try:
                 facts = self._case_facts(job.folder)
-                if facts[1] <= self.cores - self.busy_cores() or not self.busy_cores():
+                if self._fits(facts[1]):
                     looked_at = True
                     problem, hold, grid = self._before(job, facts[1])
-                    before = _last_run(job.folder, facts[0])
+                    if not problem and not hold:
+                        before = _last_run(job.folder, facts[0])
+                elif not job.message and facts == (job.solver, job.processes, job.cells):
+                    continue
             except FileNotFoundError:
                 problem = f"{job.folder} is not there (moved, deleted, or its disk not connected)"
             except (OSError, ValueError) as error:
                 problem = f"its input files do not read: {error}"
+            if hold.endswith("Programs…"):
+                blocked = hold
+                if self.programs.reef3d is None:  # nothing can start: no need to look on
+                    with self._locked():
+                        for one in self.jobs:
+                            if one.state == "waiting":
+                                one.message = hold
+                    break
+            if hold and hold == job.message:
+                continue
             # ---- started, if it is still to be and still fits
             with self._locked():
-                if job.state != "waiting" or job not in self.jobs or self.paused:
+                mine = job.state == "waiting" and job in self.jobs
+                if not mine or self.paused or job.campaign in self.held:
                     continue
                 if problem:
                     job.state, job.message, job.ended = "failed", problem, time.time()
+                    self._hold_failing(job)
                     changed.append(job)
                     continue
                 job.solver, job.processes, job.cells = facts
                 job.message = hold
-                busy = self.busy_cores()
-                if not looked_at or hold or (busy and job.processes > self.cores - busy):
-                    if hold.endswith("Programs…"):
-                        blocked = hold
+                if hold or not looked_at or not self._fits(facts[1]):
                     continue
                 job.before = before
                 try:
@@ -707,7 +764,43 @@ class RunQueue:
                 except OSError as error:
                     job.state, job.ended = "failed", time.time()
                     job.message = f"it did not start: {error.strerror or error}"
+                    self._hold_failing(job)
                 changed.append(job)
+        self.blocked = blocked
+        return changed
+
+    def _fits(self, processes: int) -> bool:
+        busy = self.busy_cores()
+        return not busy or processes <= self.cores - busy
+
+    # --------------------------------------------------------------- campaigns
+    def hold_campaign(self, folder: str, why: str = "paused") -> None:
+        """Start no more runs of a campaign (the running ones go on)."""
+        with self._locked():
+            self.held[folder] = why
+
+    def release_campaign(self, folder: str) -> None:
+        """A held campaign goes on; the failures so far no longer count."""
+        with self._locked():
+            self.held.pop(folder, None)
+            self._released[folder] = time.time()
+
+    def _hold_failing(self, job: Job) -> None:
+        """Hold a campaign when its last runs all failed: the others would too."""
+        if not job.campaign or job.campaign in self.held:
+            return
+        since = self._released.get(job.campaign, 0.0)
+        ended = [
+            j
+            for j in self.jobs
+            if j.campaign == job.campaign and j.state in ("done", "failed") and j.ended > since
+        ]
+        last = sorted(ended, key=lambda j: j.ended)[-FAILURES:]
+        if len(last) == FAILURES and all(j.state == "failed" for j in last):
+            same = len({j.message for j in last}) == 1
+            self.held[job.campaign] = f"the last {FAILURES} runs failed" + (
+                f": {last[-1].message}" if same else ""
+            )
 
     def _before(self, job: Job, processes: int) -> tuple[str, str, bool]:
         """(why the run cannot be, why it has to wait, whether its grid is to be made)."""

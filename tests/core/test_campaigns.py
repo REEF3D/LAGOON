@@ -5,11 +5,15 @@ anew with what was changed by hand kept, or one value changed), the queue."""
 
 import json
 import re
+import shutil
+import sys
+import time
 
 import pytest
 
 from lagoonviz.core.campaigns import (
     Campaign,
+    campaign_runs,
     case_scenario,
     find_parameter,
     hand_changes,
@@ -98,8 +102,14 @@ def test_the_scenario_is_set_up_anew(flume):
     assert text[0] == "run,Wave height [m],Wave period [s]" and len(text) == 7
     record = json.loads((campaign.folder / "campaign.json").read_text())
     assert record["runs"][5] == {"folder": "006_H0.1_T2.5", "values": ["0.1", "2.5"]}
-    with pytest.raises(FileExistsError):  # never over one that is there
+    assert not list(flume.parent.glob(".*making*"))
+    with pytest.raises(ValueError):  # made already
         campaign.create()
+    other = Campaign(flume, "periods")
+    other.add_column("Wave height")
+    other.add_row()
+    with pytest.raises(FileExistsError):  # never over one that is there
+        other.create()
 
 
 def test_changes_by_hand_are_kept(flume):
@@ -204,6 +214,20 @@ def test_nothing_half_made_stays(flume, monkeypatch):
     with pytest.raises(OSError):
         campaign.create()
     assert not campaign.folder.exists()
+    monkeypatch.undo()
+
+    def cancelled(fraction, _text):
+        if fraction > 0.5:
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        campaign.create(cancelled)
+    # what a killed LAGOON left there (no process has this number)
+    left = flume.parent / ".c.making-99999999"
+    left.mkdir()
+    assert sorted(p.name for p in flume.parent.iterdir()) == [left.name, "flume"]
+    assert len(campaign.create()) == 3
+    assert sorted(p.name for p in flume.parent.iterdir()) == ["c", "flume"]
 
 
 def test_tables_pasted_and_read(flume, tmp_path):
@@ -267,3 +291,153 @@ def test_a_campaign_in_the_queue(flume, tmp_path):
     again.save()
     assert again.clear_done("/another") == 0
     assert again.clear_done(folder) == 2
+
+
+def test_runs_are_added_later(flume):
+    campaign = Campaign(flume, "c")
+    campaign.add_column("Wave height")
+    campaign.combine({"H": "0.05, 0.1"})
+    first = campaign.create()
+    (first[0] / "result").write_text("kept")
+    shutil.rmtree(flume)  # the case has gone: the campaign has its own copy
+    again = Campaign.open(campaign.folder)
+    assert again.made == ["001_H0.05", "002_H0.1"] and not again.new
+    with pytest.raises(ValueError):
+        again.create()
+    with pytest.raises(ValueError):
+        again.remove_column(0)
+    again.combine({"H": "0.05, 0.075, 0.1, 0.125"})  # what is there is not made twice
+    assert [r[0] for r in again.rows] == ["0.05", "0.1", "0.075", "0.125"]
+    again.take_table(["Wave period", "Wave height"], [["3", "0.05"]])  # one more parameter
+    assert again.rows[-1] == ["0.05", "3"] and again.rows[0] == ["0.05", "2"]
+    late = Campaign.open(campaign.folder)
+    late.add_row(["0.2"])
+    made = again.create()
+    assert [f.name for f in made] == ["003_H0.075_T2", "004_H0.125_T2", "005_H0.05_T3"]
+    assert (first[0] / "result").read_text() == "kept"
+    assert _read(made[2]).values("B 93") == [0.05, 3.0]
+    assert campaign_runs(campaign.folder) == [*first, *made]
+    with pytest.raises(ValueError, match="open it again"):  # another window was first
+        late.create()
+    for folder in (flume.parent, first[0]):
+        with pytest.raises(ValueError):
+            Campaign.open(folder)
+
+
+def test_a_campaign_of_a_run_is_beside_its_campaign(flume):
+    campaign = Campaign(flume, "c")
+    campaign.add_column("Wave height")
+    campaign.add_row()
+    run = campaign.create()[0]
+    assert Campaign(run, "d").folder == flume.parent / "d"
+
+
+def test_inputs_that_are_not_there_and_disks_that_are_full(flume, monkeypatch):
+    campaign = Campaign(flume, "c")
+    campaign.add_column("Wave height")
+    campaign.add_row()
+    (flume / "solid.stl").symlink_to(flume / "gone.stl")
+    assert "solid.stl" in campaign.check(0).errors[0]
+    with pytest.raises(ValueError):
+        campaign.create()
+    (flume / "solid.stl").unlink()
+    (flume / "geo.dat").write_text("1 2 3\n")
+    usage = shutil.disk_usage(flume)
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: usage._replace(free=1000))
+    with pytest.raises(OSError, match="free"):
+        campaign.create()
+    assert not campaign.folder.exists()
+
+
+def test_tables_as_excel_writes_them(tmp_path):
+    text = "My waves;\nWave height;Wave period\n0,05;1,5\n"
+    for encoding in ("utf-8-sig", "utf-16", "cp1252"):
+        (tmp_path / "t.csv").write_bytes(text.encode(encoding))
+        assert read_table_file(tmp_path / "t.csv") == (
+            ["Wave height", "Wave period"],
+            [["0,05", "1,5"]],
+        )
+
+
+def _stand_ins(tmp_path, reef3d):
+    folder = tmp_path / "bin"
+    folder.mkdir(exist_ok=True)
+    bodies = {
+        "REEF3D": reef3d,
+        "DiveMESH": "mkdir -p DIVEMesh_Grid; touch DIVEMesh_Grid/grid-000001.dat",
+    }
+    for name, body in bodies.items():
+        (folder / name).write_text(f"#!/bin/sh\n{body}\n")
+        (folder / name).chmod(0o755)
+    return Programs(folder / "REEF3D", folder / "DiveMESH", None)
+
+
+def _until(queue, done, timeout=30.0):
+    start = time.time()
+    while time.time() - start < timeout:
+        queue.step()
+        if done():
+            return True
+        time.sleep(0.03)
+    return False
+
+
+@pytest.mark.skipif(sys.platform.startswith("win"), reason="shell scripts")
+def test_a_failing_campaign_is_held(flume, tmp_path):
+    """After three failed runs in a row the others are not tried, until told to."""
+    campaign = Campaign(flume, "c")
+    campaign.add_column("Wave height")
+    campaign.combine({"H": "0.05 to 0.14 step 0.01"})
+    programs = _stand_ins(tmp_path, "echo nan values; exit 1")
+    store = tmp_path / "runs.json"
+    queue = RunQueue(store, programs=programs, machine=Machine(cores=1))
+    jobs = queue.add_many(campaign.create(), campaign.folder)
+    single = queue.add(WaveFlume().write(tmp_path / "single"))  # not of the campaign
+    folder = str(campaign.folder)
+    assert _until(queue, lambda: single.state == "failed")
+    assert sum(j.state == "failed" for j in jobs) == 3
+    assert "3 runs failed" in queue.held[folder] and "NaN" in queue.held[folder]
+    again = RunQueue.load(store, programs=programs, machine=Machine(cores=1))
+    assert again.held == queue.held
+    # put right and let go on: the failures before no longer count
+    _stand_ins(tmp_path, "exit 0")
+    queue.release_campaign(folder)
+    assert _until(queue, lambda: all(j.state in ("done", "failed") for j in jobs))
+    assert sum(j.state == "done" for j in jobs) == 7 and not queue.held
+
+
+@pytest.mark.skipif(sys.platform.startswith("win"), reason="shell scripts")
+def test_a_campaign_is_opened_again(flume, tmp_path):
+    campaign = Campaign(flume, "c")
+    campaign.add_column("Wave height")
+    campaign.combine({"H": "0.05, 0.1, 0.12"})
+    programs = _stand_ins(tmp_path, "exit 0")
+    queue = RunQueue(tmp_path / "a.json", programs=programs, machine=Machine(cores=1))
+    jobs = queue.add_many(campaign.create(), campaign.folder)
+    assert _until(queue, lambda: jobs[0].state == "done")
+    queue.hold_campaign(str(campaign.folder))
+    assert _until(queue, lambda: not queue.busy_cores())
+    done = [j.name for j in jobs if j.state == "done"]
+    other = RunQueue(tmp_path / "b.json", programs=programs, machine=Machine(cores=1))
+    found = other.open_campaign(campaign.folder)
+    assert [j.name for j in found if j.state == "done"] == done and len(found) == 3
+    assert found[0].ended == pytest.approx(jobs[0].ended, abs=0.1)
+    other.step()
+    assert not other.busy_cores()  # nothing starts by itself
+    assert other.open_campaign(campaign.folder) == []
+    other.release_campaign(str(campaign.folder))
+    assert _until(other, lambda: all(j.state == "done" for j in found))
+
+
+def test_many_waiting_runs_are_followed_quickly(flume, tmp_path):
+    campaign = Campaign(flume, "c")
+    campaign.add_column("N 47")
+    campaign.combine({"N 47": "0.1 to 0.3999 step 0.001"})
+    queue = RunQueue(tmp_path / "runs.json", programs=Programs(), machine=Machine(cores=2))
+    jobs = queue.add_many(campaign.create(), campaign.folder)
+    assert len(jobs) == 300
+    queue.step()
+    start = time.time()
+    queue.step()
+    assert time.time() - start < 0.5  # (it was 1.3 s, every two seconds)
+    assert all("Programs" in j.message for j in jobs)

@@ -11,13 +11,16 @@ parameter. Each run is checked as it would be made (the input check, in a thread
 below, how many runs, what is wrong, roughly how long and how much output.
 
 *Create and queue* makes the case folders (``lagoonviz.core.campaigns``) and puts them
-into the Run mode's queue.
+into the Run mode's queue. The same dialog adds runs to a campaign that is there
+(``CampaignDialog(campaign=...)``): its runs stand first in the table and stay as they
+are.
 """
 
 from __future__ import annotations
 
 import html
 import logging
+import shutil
 import threading
 from pathlib import Path
 
@@ -36,6 +39,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMenu,
+    QMessageBox,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -68,6 +72,7 @@ class _Checker:
 
     def __init__(self) -> None:
         self._version = 0
+        self._case: tuple = ()  # the case's files as they were at the last check
         self._thread: threading.Thread | None = None
         self.results: dict[tuple, Checked] = {}
 
@@ -78,11 +83,11 @@ class _Checker:
     def start(self, campaign: Campaign) -> None:
         self._version += 1
         version, before = self._version, self._thread
-        columns = tuple(c.key for c in campaign.columns)
+        self._case = _stamp(campaign.case)
         wanted = [
             (index, key)
-            for index, row in enumerate(campaign.rows)
-            if (key := (str(campaign.case), columns, tuple(row))) not in self.results
+            for index in campaign.new
+            if (key := self._key(campaign, index)) not in self.results
         ]
         work = Campaign(campaign.case, campaign.name, campaign.parent)
         work.columns = list(campaign.columns)
@@ -106,13 +111,16 @@ class _Checker:
     def stop(self) -> None:
         self._version += 1
 
-    def of(self, campaign: Campaign, index: int) -> Checked | None:
+    def _key(self, campaign: Campaign, index: int) -> tuple:
         columns = tuple(c.key for c in campaign.columns)
-        return self.results.get((str(campaign.case), columns, tuple(campaign.rows[index])))
+        return str(campaign.case), self._case, columns, tuple(campaign.rows[index])
+
+    def of(self, campaign: Campaign, index: int) -> Checked | None:
+        return self.results.get(self._key(campaign, index))
 
 
 class _Table(QTableWidget):
-    """The runs: pasting a block of cells from Excel, deleting rows."""
+    """The runs: pasting a block of cells from Excel, emptying cells."""
 
     def __init__(self, dialog: CampaignDialog) -> None:
         super().__init__()
@@ -122,17 +130,29 @@ class _Table(QTableWidget):
         if event.matches(QKeySequence.Paste):
             self.dialog.paste()
         elif event.key() in (Qt.Key_Delete, Qt.Key_Backspace):
-            self.dialog.delete_rows()
+            self.dialog.clear_cells()
         else:
             super().keyPressEvent(event)
 
 
 class CampaignDialog(QDialog):
     """New campaign (module doc). ``cases``: the case folders offered; ``cores``: how
-    many the runs may take together (for the time)."""
+    many the runs may take together (for the time); ``most``: how many the Mac has;
+    ``campaign``: the one that is there, to add runs to."""
 
-    def __init__(self, cases=(), cores: int = 1, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        cases=(),
+        cores: int = 1,
+        parent: QWidget | None = None,
+        most: int = 0,
+        campaign: Campaign | None = None,
+    ) -> None:
         super().__init__(parent)
+        self.most = most or max(cores, 1)
+        self.adding = campaign is not None
+        #: asks before a table is thrown away
+        self.confirm = self._confirm
         self.setObjectName("campaignDialog")
         self.setWindowTitle("New campaign")
         self.resize(980, 640)
@@ -140,7 +160,9 @@ class CampaignDialog(QDialog):
         self.campaign: Campaign | None = None
         self.checker = _Checker()
         self._filling = False
+        self._kept_for: tuple = (None, {})
         self._name_typed = False
+        self._parent: Path | None = None  # chosen with Elsewhere...
 
         self.case_box = QComboBox()
         self.case_box.setObjectName("campaignCase")
@@ -158,11 +180,19 @@ class CampaignDialog(QDialog):
         case_row = QHBoxLayout()
         case_row.addWidget(self.case_box, 1)
         case_row.addWidget(browse)
+        self.place_button = QPushButton("Elsewhere…")
+        self.place_button.setAutoDefault(False)
+        self.place_button.setToolTip("The folder in which the campaign's folder is made")
+        self.place_button.clicked.connect(self._place)
+        browse.setAutoDefault(False)
+        where_row = QHBoxLayout()
+        where_row.addWidget(self.where, 1)
+        where_row.addWidget(self.place_button)
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
         form.addRow("The case", case_row)
         form.addRow("Name", self.name)
-        form.addRow("", self.where)
+        form.addRow("", where_row)
 
         self.choice = QComboBox()
         self.choice.setObjectName("campaignParameter")
@@ -247,7 +277,19 @@ class CampaignDialog(QDialog):
         self._poll.timeout.connect(self._checked)
         self.case_box.currentIndexChanged.connect(self._case_chosen)
         self._message = ""
+        if campaign is not None:
+            self.setWindowTitle(f"Add runs to {campaign.name}")
+            self.ok.setText("Add and queue")
+            for widget in (self.case_box, browse, self.name, self.place_button):
+                widget.setEnabled(False)
+            self.case_box.clear()
+            self.case_box.addItem(str(campaign.case), str(campaign.case))
         self._case_chosen()
+        if campaign is not None:
+            self.name.setText(campaign.name)
+            self.campaign = campaign
+            self._name_changed()
+            self.fill()
 
     # --------------------------------------------------------------- the case
     def _browse(self) -> None:
@@ -255,6 +297,22 @@ class CampaignDialog(QDialog):
         folder = QFileDialog.getExistingDirectory(self, "The case to vary", start)
         if folder:
             self.set_case(folder)
+
+    def _place(self) -> None:
+        if self.campaign is None:
+            return
+        folder = QFileDialog.getExistingDirectory(
+            self, "Where the campaign's folder is made", str(self.campaign.parent)
+        )
+        if folder:
+            self.set_parent_folder(folder)
+
+    def set_parent_folder(self, folder: str | Path) -> None:
+        self._parent = Path(folder)
+        self.campaign.parent = self._parent
+        if not self._name_typed:
+            self.name.setText(_free(self._parent, self.campaign.name))
+        self._name_changed()
 
     def set_case(self, folder: str | Path) -> None:
         index = self.case_box.findData(str(folder))
@@ -269,7 +327,7 @@ class CampaignDialog(QDialog):
         self.choice.clear()
         if folder:
             try:
-                self.campaign = Campaign(folder)
+                self.campaign = Campaign(folder, parent=self._parent)
             except (OSError, ValueError) as error:
                 self._message = str(error)
         if self.campaign is not None:
@@ -347,7 +405,11 @@ class CampaignDialog(QDialog):
         menu.deleteLater()
 
     def remove_parameter(self, column: int) -> None:
-        self.campaign.remove_column(column)
+        try:
+            self.campaign.remove_column(column)
+            self._message = ""
+        except ValueError as error:
+            self._message = str(error)
         self.fill()
 
     # --------------------------------------------------------------- the runs
@@ -360,11 +422,18 @@ class CampaignDialog(QDialog):
             self.table.setFocus()
 
     def delete_rows(self) -> None:
-        chosen = sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True)
-        for row in chosen:
+        chosen = {i.row() for i in self.table.selectedIndexes()} & set(self.campaign.new)
+        for row in sorted(chosen, reverse=True):
             del self.campaign.rows[row]
         if chosen:
             self.fill()
+
+    def clear_cells(self) -> None:
+        """Delete and Backspace empty the selected cells, as in Excel."""
+        last = len(self.campaign.columns) if self.campaign is not None else 0
+        for index in self.table.selectedIndexes():
+            if 1 <= index.column() <= last and index.row() in self.campaign.new:
+                self.table.item(index.row(), index.column()).setText("")
 
     def paste(self) -> None:
         self.take_text(QGuiApplication.clipboard().text())
@@ -381,7 +450,10 @@ class CampaignDialog(QDialog):
         if header:  # one word into one cell
             rows = [header]
         columns = self.campaign.columns
+        made = len(self.campaign.made)
         top = max(self.table.currentRow(), 0)
+        if top < made:  # those that are there stay as they are: below them
+            top = len(self.campaign.rows)
         left = max(self.table.currentColumn() - 1, 0)
         if not columns or left + max(len(r) for r in rows) > len(columns):
             self._message = "Add the parameters first, or copy the line with their names too."
@@ -463,7 +535,11 @@ class CampaignDialog(QDialog):
                     item.setForeground(QColor(COLORS["dim"]))
                     self.table.setItem(r, c, item)
                 for c, text in enumerate(row):
-                    self.table.setItem(r, c + 1, QTableWidgetItem(text))
+                    item = QTableWidgetItem(text)
+                    if r < len(self.campaign.made):
+                        item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                        item.setForeground(QColor(COLORS["dim"]))
+                    self.table.setItem(r, c + 1, item)
             header = self.table.horizontalHeader()
             header.setSectionResizeMode(QHeaderView.ResizeToContents)
             header.setSectionResizeMode(len(columns) + 1, QHeaderView.Stretch)
@@ -515,17 +591,22 @@ class CampaignDialog(QDialog):
             self.table.item(row, 0).setText(name)
             seen = self.checker.of(self.campaign, row)
             item = self.table.item(row, last)
-            if row in wrong:
+            if row < len(self.campaign.made):
+                text, colour = "there already", COLORS["dim"]
+            elif row in wrong:
                 text, colour = wrong[row], RED
             elif seen is None:
                 text, colour = "…", COLORS["dim"]
+            elif seen.processes > self.most:
+                text = f"{seen.processes} processes (M 10), this computer has {self.most} cores"
+                colour = RED
             elif seen.errors:
                 text, colour = "; ".join(seen.errors), RED
             elif seen.warnings:
                 text, colour = "; ".join(seen.warnings), AMBER
             else:
                 text, colour = "good", GREEN
-            if seen is not None and row not in wrong and seen.cells and not seen.errors:
+            if seen is not None and row >= len(self.campaign.made) and seen.cells and colour != RED:
                 text = f"{seen.cells:,} cells · {text}"
             item.setText(text)
             item.setToolTip(text)
@@ -545,11 +626,20 @@ class CampaignDialog(QDialog):
         elif not campaign.columns:
             parts.append("Choose what varies, then give the values of each run.")
         else:
-            seen = [self.checker.of(campaign, k) for k in range(len(rows))]
+            rows = [rows[k] for k in campaign.new]
+            made = len(campaign.made)
+            seen = [self.checker.of(campaign, k) for k in campaign.new]
             wrong = campaign.problems() if wrong is None else wrong
-            errors = sum(k in wrong or bool(s and s.errors) for k, s in enumerate(seen))
-            careful = sum(k not in wrong and bool(s and s.warnings) for k, s in enumerate(seen))
-            text = f"<b>{len(rows)} run{'s' if len(rows) != 1 else ''}</b>"
+            stops = [
+                k in wrong or bool(s and (s.errors or s.processes > self.most))
+                for k, s in enumerate(seen, made)
+            ]
+            errors = sum(stops)
+            careful = sum(
+                bool(s and s.warnings) and not n for s, n in zip(seen, stops, strict=True)
+            )
+            new = "new " if made else ""
+            text = f"<b>{len(rows)} {new}run{'s' if len(rows) != 1 else ''}</b>"
             work = [s.work for s in seen if s is not None and s.work is not None]
             output = [s.output for s in seen if s is not None and s.output is not None]
             if rows and len(work) == len(rows):
@@ -557,6 +647,9 @@ class CampaignDialog(QDialog):
                 text += "s" if self.cores != 1 else ""
             if rows and len(output) == len(rows):
                 text += f" · about {_size(sum(output))} of output"
+                free = _free_space(campaign.parent)
+                if free is not None and sum(output) > free:
+                    text += f" <span style='color:{RED}'>({_size(free)} free)</span>"
             parts.append(text)
             if errors:
                 bad = True
@@ -566,18 +659,47 @@ class CampaignDialog(QDialog):
                 )
             if careful:
                 parts.append(f"<span style='color:{AMBER}'>{careful} with a warning</span>")
-            for label, codes in campaign.kept().items():
+            for label, codes in self._kept().items():
                 parts.append(
                     f"<span style='color:{AMBER}'>{', '.join(codes)}: changed by hand in the "
                     f"case, so the same in every run, whatever the {label.lower()}</span>"
                 )
             if any(s is None for s in seen):
                 parts.append("checking …")
-            if campaign.folder.exists() and campaign.name:
+            if not made and campaign.name and _taken(campaign.folder):
                 bad = True
                 parts.append(f"<span style='color:{RED}'>this name is taken</span>")
         self.said.setText(" · ".join(parts[:2]) + "".join(f"<br>{p}" for p in parts[2:]))
         self.ok.setEnabled(bool(rows) and not bad and bool(campaign and campaign.name))
+
+    def _kept(self) -> dict[str, list[str]]:
+        """What does not follow, worked out once for a table (it makes the scenario's
+        files for every value)."""
+        key = (
+            str(self.campaign.case),
+            tuple(c.key for c in self.campaign.columns),
+            tuple(map(tuple, self.campaign.rows)),
+        )
+        if self._kept_for[0] != key:
+            self._kept_for = (key, self.campaign.kept())
+        return self._kept_for[1]
+
+    def _confirm(self) -> bool:
+        yes = QMessageBox.question(
+            self,
+            self.windowTitle(),
+            "Close without making the runs? The table is not kept.",
+            QMessageBox.Discard | QMessageBox.Cancel,
+            QMessageBox.Cancel,
+        )
+        return yes == QMessageBox.Discard
+
+    def reject(self) -> None:
+        """Escape, Cancel: asked first when there is a table to lose."""
+        rows = len(self.campaign.new) if self.campaign is not None else 0
+        if rows > 1 and not self.confirm():
+            return
+        super().reject()
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         if event.key() in (Qt.Key_Return, Qt.Key_Enter):
@@ -604,7 +726,8 @@ class CombineDialog(QDialog):
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
         for k, one in enumerate(campaign.columns):
-            there = list(dict.fromkeys(row[k] for row in campaign.rows if row[k]))
+            rows = campaign.rows[len(campaign.made) :] or campaign.rows
+            there = list(dict.fromkeys(row[k] for row in rows if row[k]))
             edit = QLineEdit(", ".join(there) or one.value)
             edit.setPlaceholderText(
                 ", ".join(one.options) or "0.05, 0.1, 0.15  or  1 to 3 step 0.5"
@@ -614,8 +737,12 @@ class CombineDialog(QDialog):
             self.edits[one.key] = edit
         hint = QLabel(
             "Values with commas between them (0.05, 0.1, 0.15), a range (1 to 3 step 0.5) or "
-            "a number of values (5 from 1 to 3). The last parameter changes fastest. The runs "
-            "in the table are replaced."
+            "a number of values (5 from 1 to 3). The last parameter changes fastest. "
+            + (
+                "Runs that are there already are not made again."
+                if campaign.made
+                else "The runs in the table are replaced."
+            )
         )
         hint.setWordWrap(True)
         hint.setStyleSheet(f"color: {COLORS['dim']};")
@@ -660,6 +787,31 @@ def _size(n: float) -> str:
             return f"{n:.3g} {unit}"
         n /= 1000
     return f"{n:.3g} TB"
+
+
+def _stamp(case: Path) -> tuple:
+    out = []
+    for name in ("ctrl.txt", "control.txt"):
+        try:
+            stat = (case / name).stat()
+            out.append((stat.st_mtime_ns, stat.st_size))
+        except OSError:
+            out.append(None)
+    return tuple(out)
+
+
+def _free_space(folder: Path) -> float | None:
+    try:
+        return shutil.disk_usage(folder).free
+    except OSError:
+        return None
+
+
+def _taken(folder: Path) -> bool:
+    try:
+        return folder.exists() and any(p.name != ".DS_Store" for p in folder.iterdir())
+    except OSError:
+        return True
 
 
 def _free(parent: Path, name: str) -> str:

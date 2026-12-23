@@ -243,16 +243,29 @@ case and a table of the values that vary:
    them, paste cells from Excel, or read a CSV or Excel file whose first line names the
    parameters (*From file…*).
 
-Every run is checked as it would be made: *Check* says how many cells it has and what
-the input check finds. Below the table are the number of runs and, for cases from a
-scenario, roughly how long they take and how much they write. *Create and queue* makes
-the folders and puts the runs at the end of the queue. Large input files (bathymetry)
-are cloned on a Mac's disk and take no extra space.
+Every run is checked as it would be made: *Check* says how many cells it has, what the
+input check finds, and whether it needs more processes than the Mac has cores. Below the
+table are the number of runs and, for cases from a scenario, roughly how long they take
+and how much they write (in red when the disk has less free). *Create and queue* makes
+the folders, all of them or none, and puts the runs at the end of the queue.
+*Elsewhere…* makes the campaign's folder in another place, a larger disk say. Large
+input files (bathymetry) are cloned on a Mac's disk and take no extra space.
 
-On the left of the Run mode each campaign has a card with how far it is. A click shows
-its runs only; a right click runs again what needs a look, stops its running runs or
-takes the campaign out of the queue. The table stays in the campaign's folder as
-`campaign.csv`.
+On the left of the Run mode each campaign has a card with how far it is; a click shows
+its runs only.
+
+- *Pause* starts no more of its runs, *Go on* does again; other runs are not affected.
+- **When three of its runs in a row fail, a campaign is held**, as the others most likely
+  would too: the card says why. *Go on* continues with the next runs.
+- A right click: *Add runs…* (the same dialog; the runs that are there stay as they are),
+  *Run its next runs first*, *Run again what needs a look*, *Stop the campaign*, *Take the
+  campaign out of the queue*.
+- *Open…* brings a campaign's folder back into the queue: what has finished as done, the
+  rest waiting until *Go on*.
+
+The campaign's folder keeps the table (`campaign.csv`), what LAGOON needs to go on with
+it (`campaign.json`) and the case as it was (`000_case`): runs can be added even when the
+case has been changed or deleted since.
 
 Cases made from a scenario before this version have no record of it: there only single
 values can vary. Other Macs and a table of the results come in the next versions.

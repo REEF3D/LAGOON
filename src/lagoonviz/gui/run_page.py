@@ -294,11 +294,13 @@ class RunCard(QFrame):
     def contextMenuEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         self.menuRequested.emit(self.job_id, event.globalPos())
 
-    def show_job(self, job: Job, progress, selected: bool, campaign: bool = True) -> None:
-        """``campaign``: say which campaign the run is of."""
+    def show_job(
+        self, job: Job, progress, selected: bool, campaign: bool = True, held: bool = False
+    ) -> None:
+        """``campaign``: say which campaign the run is of; ``held``: that one is held."""
         shown = (
             *(job.name, job.solver, job.processes, job.cells, job.state, job.message),
-            *(job.started, job.ended, job.stopping, selected, campaign),
+            *(job.started, job.ended, job.stopping, selected, campaign, held),
             *((progress.fraction, progress.time, progress.stage) if progress else ()),
         )
         if shown == self._shown:  # (drawing hundreds of cards again takes time)
@@ -335,7 +337,7 @@ class RunCard(QFrame):
         elif job.state in ("failed", "stopped"):
             self.note.setText(job.message or job.state)
         else:
-            self.note.setText(job.message or "waiting")
+            self.note.setText("its campaign is paused" if held else job.message or "waiting")
         colour = STATE_COLOURS.get(job.state, COLORS["dim"])
         border = (
             COLORS["accent"]
@@ -426,6 +428,7 @@ class CampaignCard(QFrame):
 
     clicked = Signal(str)
     menuRequested = Signal(str, QPoint)
+    pauseRequested = Signal(str)
 
     def __init__(self, folder: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -447,7 +450,14 @@ class CampaignCard(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 6, 8, 6)
         layout.setSpacing(2)
-        for widget in (title, self.bar, self.note):
+        self.pause = QPushButton("Pause")
+        self.pause.setObjectName("campaignPause")
+        self.pause.clicked.connect(lambda: self.pauseRequested.emit(self.folder))
+        top = QHBoxLayout()
+        top.addWidget(title, 1)
+        top.addWidget(self.pause)
+        layout.addLayout(top)
+        for widget in (self.bar, self.note):
             layout.addWidget(widget)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt naming)
@@ -457,7 +467,8 @@ class CampaignCard(QFrame):
     def contextMenuEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         self.menuRequested.emit(self.folder, event.globalPos())
 
-    def show_runs(self, jobs: list[Job], cores: int, selected: bool) -> None:
+    def show_runs(self, jobs: list[Job], cores: int, selected: bool, held: str = "") -> None:
+        """``held``: why none of its runs is started ("": they are)."""
         done = [j for j in jobs if j.state == "done"]
         running = [j for j in jobs if j.state == "running"]
         look = sum(j.state in ("failed", "stopped") for j in jobs)
@@ -472,7 +483,19 @@ class CampaignCard(QFrame):
         if done and left > 0:  # as long as the finished ones took, on the cores there are
             work = [(j.ended - j.started) * j.processes for j in done]
             note.append(f"roughly {duration(left * sum(work) / len(work) / cores)} left")
-        self.note.setText(" · ".join(note))
+        text = html.escape(" · ".join(note))
+        if held:
+            colour = COLORS["dim"] if held in ("paused", "opened") else STATE_COLOURS["failed"]
+            why = "paused" if held in ("paused", "opened") else f"held: {held}"
+            text += f"<br><span style='color:{colour}'>{html.escape(why)}</span>"
+        self.note.setText(text)
+        self.pause.setText("Go on" if held else "Pause")
+        self.pause.setVisible(bool(held) or any(j.state == "waiting" for j in jobs))
+        self.pause.setToolTip(
+            "Start its waiting runs"
+            if held
+            else "Start no more of its runs (the running ones go on)"
+        )
         border = COLORS["accent"] if selected else COLORS["border"]
         self.setStyleSheet(
             f"QFrame#campaignCard {{ background: {COLORS['base']}; "
@@ -560,7 +583,15 @@ class RunPage(QWidget):
         left.addWidget(hint)
         self.campaigns_title = QLabel("<b>CAMPAIGNS</b>")
         left.addSpacing(10)
-        left.addWidget(self.campaigns_title)
+        self.open_campaign_button = QPushButton("Open…")
+        self.open_campaign_button.setToolTip(
+            "A campaign's folder back into the queue, with the runs it still lacks"
+        )
+        self.open_campaign_button.clicked.connect(self._open_campaign)
+        campaigns_top = QHBoxLayout()
+        campaigns_top.addWidget(self.campaigns_title, 1)
+        campaigns_top.addWidget(self.open_campaign_button)
+        left.addLayout(campaigns_top)
         self.campaigns_holder = QWidget()
         self.campaigns_list = QVBoxLayout(self.campaigns_holder)
         self.campaigns_list.setContentsMargins(0, 0, 0, 0)
@@ -766,10 +797,53 @@ class RunPage(QWidget):
         cases += [c for c in self.open_cases() if (Path(c) / "ctrl.txt").is_file()]
         cases += [j.case for j in self.queue.jobs if not j.campaign and j.folder.is_dir()]
         cases = list(dict.fromkeys(str(Path(c).expanduser().resolve()) for c in cases))
-        dialog = CampaignDialog(cases, self.queue.cores, self)
+        self._campaign_dialog(CampaignDialog(cases, self.queue.cores, self, self._most()))
+
+    def _most(self) -> int:
+        return self.queue.machine.cores
+
+    def _campaign_dialog(self, dialog) -> None:
         if dialog.exec() == QDialog.Accepted:
             self.create_campaign(dialog.campaign)
         dialog.deleteLater()
+
+    def add_runs(self, folder: str) -> None:
+        """The dialog that adds runs to a campaign that is there."""
+        from lagoonviz.core.campaigns import Campaign
+        from lagoonviz.gui.campaign_dialog import CampaignDialog
+
+        try:
+            campaign = Campaign.open(folder)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Runs cannot be added", str(error))
+            return
+        self._campaign_dialog(
+            CampaignDialog((), self.queue.cores, self, self._most(), campaign=campaign)
+        )
+
+    def _open_campaign(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "A campaign's folder", str(Path.home()))
+        if folder:
+            self.open_campaign(folder)
+
+    def open_campaign(self, folder: str | Path) -> None:
+        """A campaign's folder back into the queue: what has finished as done, the rest
+        waiting, but held until *Go on*."""
+        resolved = str(Path(folder).expanduser().resolve())
+        if self._change(lambda: self.queue.open_campaign(resolved)):
+            jobs = self.queue.campaigns().get(resolved, [])
+            left = sum(j.state == "waiting" for j in jobs)
+            self.message.emit(
+                f"{Path(resolved).name}: {left} of {len(jobs)} runs to do"
+                + (" (Go on starts them)" if resolved in self.queue.held else "")
+            )
+            self.show_campaign(resolved)
+
+    def pause_campaign(self, folder: str) -> None:
+        if folder in self.queue.held:
+            self._change(lambda: self.queue.release_campaign(folder))
+        else:
+            self._change(lambda: self.queue.hold_campaign(folder))
 
     def create_campaign(self, campaign) -> None:
         """Make a campaign's case folders and queue them (a thread, with its progress)."""
@@ -813,8 +887,10 @@ class RunPage(QWidget):
         running = [j for j in jobs if j.state == "running"]
         menu = QMenu(self)
         for text, there, act in (
-            ("Run again what needs a look", look, lambda: self._each(self.queue.retry, look)),
-            ("Stop the running ones", running, lambda: self._stop_all(running)),
+            ("Add runs…", True, lambda: self.add_runs(folder)),
+            ("Run its next runs first", waiting, lambda: self._each(self._first, waiting[::-1])),
+            ("Run again what needs a look", look, lambda: self._again(folder, look)),
+            ("Stop the campaign", running, lambda: self._stop_all(folder, running)),
             (
                 "Take the waiting ones out",
                 waiting,
@@ -833,13 +909,21 @@ class RunPage(QWidget):
         menu.addAction("Show folder").triggered.connect(lambda: _show_folder(Path(folder)))
         return menu
 
-    def _stop_all(self, jobs: list[Job]) -> None:
+    def _first(self, job: Job) -> None:
+        self.queue.move(job, 0)
+
+    def _again(self, folder: str, jobs: list[Job]) -> None:
+        if self._change(lambda: self.queue.release_campaign(folder)):
+            self._each(self.queue.retry, jobs)
+
+    def _stop_all(self, folder: str, jobs: list[Job]) -> None:
         if self.ask(
-            f"Stop {len(jobs)} run{'s' if len(jobs) > 1 else ''}? The waiting ones then start: "
-            "take them out first, or pause the queue, if they should not.",
+            f"Stop {len(jobs)} running run{'s' if len(jobs) > 1 else ''} of "
+            f"{Path(folder).name}? The waiting ones stay, paused.",
             "Stop",
         ):
-            self._each(self.queue.stop, jobs)
+            if self._change(lambda: self.queue.hold_campaign(folder)):
+                self._each(self.queue.stop, jobs)
 
     def _each(self, act, jobs: list[Job]) -> None:
         def change() -> None:
@@ -917,13 +1001,25 @@ class RunPage(QWidget):
             return
         changed, problem = self.follower.take()
         ended = False
+        campaigns = self.queue.campaigns()
         for job in changed:
             if job.state == "done":
                 self.message.emit(f"Run finished: {job.name}")
             elif job.state == "failed":
                 self.message.emit(f"Run needs a look: {job.name}: {job.message}")
-            ended |= job.state in ("done", "failed")
-        if ended:  # (the Dock icon jumps when LAGOON is not in front)
+            ended |= job.state in ("done", "failed") and not job.campaign
+        for folder in {j.campaign for j in changed if j.campaign and j.state != "running"}:
+            runs, name = campaigns.get(folder, []), Path(folder).name
+            if folder in self.queue.held and self.queue.held[folder] not in ("paused", "opened"):
+                self.message.emit(f"{name} is held: {self.queue.held[folder]}")
+                ended = True
+            elif runs and not any(j.state in ("waiting", "running") for j in runs):
+                look = sum(j.state != "done" for j in runs)
+                self.message.emit(
+                    f"Campaign finished: {name}, {len(runs) - look} of {len(runs)} done"
+                )
+                ended = True
+        if ended:  # (the Dock icon jumps when LAGOON is not in front; once a campaign)
             QApplication.alert(self.window())
         self._problem = problem
         if self.isVisible() or changed:
@@ -960,7 +1056,13 @@ class RunPage(QWidget):
                     card.menuRequested.connect(self._menu)
                     self._cards[job.id] = card
                 progress = self.queue.progress(job) if job.state == "running" else None
-                card.show_job(job, progress, job.id == self.selected, not self.campaign)
+                card.show_job(
+                    job,
+                    progress,
+                    job.id == self.selected,
+                    not self.campaign,
+                    job.campaign in self.queue.held,
+                )
                 if card.parent() is not lane.holder or lane.cards.indexOf(card) != index:
                     lane.place(card, index)
                 card.setVisible(True)
@@ -1001,10 +1103,11 @@ class RunPage(QWidget):
                 card = CampaignCard(folder)
                 card.clicked.connect(self._campaign_clicked)
                 card.menuRequested.connect(self._campaign_menu)
+                card.pauseRequested.connect(self.pause_campaign)
                 self._campaign_cards[folder] = card
                 self.campaigns_list.insertWidget(index, card)
-            card.show_runs(jobs, self.queue.cores, folder == self.campaign)
-        self.campaigns_title.setVisible(bool(campaigns))
+            held = self.queue.held.get(folder, "")
+            card.show_runs(jobs, self.queue.cores, folder == self.campaign, held)
         self.all_button.setVisible(bool(self.campaign))
         name = html.escape(Path(self.campaign).name)
         self.queue_title.setText(f"<b>QUEUE</b> · {name}" if self.campaign else "<b>QUEUE</b>")
@@ -1044,7 +1147,12 @@ class RunPage(QWidget):
         self.detail_bar.setVisible(fraction is not None)
         self.detail_bar.setValue(int(1000 * (fraction or 0.0)))
         text = {
-            "waiting": "Waiting: " + (job.message or "for free cores"),
+            "waiting": "Waiting: "
+            + (
+                "its campaign is paused (Go on)"
+                if job.campaign in self.queue.held
+                else job.message or "for free cores"
+            ),
             "running": "Stopping…" if job.stopping else "Running",
             "done": "Finished",
             "failed": "Needs a look: " + (job.message or "failed"),
