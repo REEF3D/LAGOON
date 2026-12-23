@@ -3,7 +3,7 @@
 """View → Sea and Harbour look: what these looks draw besides the results, for the 3D view
 and films.
 
-The background ocean, the spray, grass, land beyond the domain, trees and film tones on or
+The background ocean, the spray, grass, land beyond the domain, trees, houses and film tones on or
 off, and sliders for how strong the short waves on the water and the spray are; what the
 floating bodies' ships are drawn as, and quays with a terminal, clicked in the 2D view. The
 3D view follows at once. The dialog stays open beside the window. In the other looks its

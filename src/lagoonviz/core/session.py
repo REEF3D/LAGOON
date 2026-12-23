@@ -3648,11 +3648,12 @@ class Session:
         trees: bool | None = None,
         film: bool | None = None,
         look: str | None = None,
+        houses: bool | None = None,
     ) -> dict[str, bool | float]:
         """What the Sea and Harbour looks draw besides the results: the ``ocean`` round the domain
-        out to the horizon, the ``spray``, ``land`` beyond the domain (with grass and
-        trees unless these are switched off), ``grass`` on land above the beach, ``trees``
-        and houses, and the ``film`` tones (the last four by themselves in the Harbour
+        out to the horizon, the ``spray``, ``land`` beyond the domain (with grass, trees
+        and houses unless these are switched off), ``grass`` on land above the beach,
+        ``trees``, ``houses``, and the ``film`` tones (the last five by themselves in the Harbour
         look only; with ``look``, "sea" or "harbour", they are set for that look alone);
         how strong the ``ripples`` are, the short waves drawn on the water (0: none, 1: as
         by default, at most 2), and how high the spray is thrown, its ``spray_strength``
@@ -3668,6 +3669,7 @@ class Session:
             "spray_strength": spray_strength,
             "land": land,
             "trees": trees,
+            "houses": houses,
             "film": film,
         }
         given = {name: value for name, value in given.items() if value is not None}

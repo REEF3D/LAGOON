@@ -142,7 +142,7 @@ water, spray, sun and sky work as in the Sea look. It also draws surroundings:
 
 - **Land beyond the domain:** where the bed is land at the domain's edge, it goes on, with a
   winding shore and low hills. Not around domains smaller than 250 m, such as flumes.
-- **Trees and houses** on that land and on the land in the domain, away from structures,
+- **Trees** and **houses**, each switched by itself, on that land and on the land in the domain, away from structures,
   bodies and quays.
 - **Ships:** *Ships drawn as* in the window below (or in a body's Properties) gives every long
   hull among the bodies paint, a deck, a deckhouse and cargo: *container ship*, *tanker* or
@@ -157,14 +157,14 @@ water, spray, sun and sky work as in the Sea look. It also draws surroundings:
   structures in their default colours are drawn as ropes and in their material here.
 
 *View → Sea and Harbour look...* switches each on or off, in the Sea look too: there a tick at
-*Land beyond the domain* is enough for a coast, grass and trees come with it. Each of the two
-looks keeps its own land, grass, trees and film tones; the rest holds for both. The first time, land and ships appear a moment after the
+*Land beyond the domain* is enough for a coast: grass, trees and houses come with it. Each of the
+two looks keeps its own land, grass, trees, houses and film tones; the rest holds for both. The first time, land and ships appear a moment after the
 picture. In a script:
 
 ```python
 session.set_property("body-1", "ship", "container ship")
 session.add_quay((-518, 0), (518, 0), deep=320)   # its edge; the water side is found
-session.set_sea_look(trees=False, look="harbour")    # without look: in both
+session.set_sea_look(houses=False, look="harbour")   # trees stay; without look: in both
 write_movie(session, "harbour.mp4", times, style="harbour", smooth=True)
 ```
 

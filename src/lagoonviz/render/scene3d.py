@@ -2384,7 +2384,7 @@ class SceneRenderer:
             if s.kind == "body" and s.display is not None and s.mesh.visible
         ]
         ships = {i: getattr(s.display, "ship", "") if wanted else "" for i, s in bodies}
-        land = wanted and (self.sea_options["land"] or self.sea_options["trees"])
+        land = wanted and any(self.sea_options[k] for k in ("land", "trees", "houses"))
         quays = self.quays if wanted else []
         if self.scenery is None:
             if not (land or quays or any(ships.values())):
@@ -2437,6 +2437,7 @@ class SceneRenderer:
             level,
             bool(self.sea_options["land"]),
             bool(self.sea_options["trees"]),
+            bool(self.sea_options["houses"]),
             ((tuple(i for i, _ in solid), repr(quays)), lambda: _keep_off(solid, quays)),
             None if bed is None else self._surface("bathymetry", bed.display)[0],
             quays,

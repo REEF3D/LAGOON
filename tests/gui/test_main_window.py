@@ -827,14 +827,15 @@ def test_the_harbour_looks_settings(window, tmp_path):
     dialog.choose["harbour"].click()
     assert window.settings.value("view/look") == "harbour" and dialog.settings.isEnabled()
     boxes = dialog.boxes
-    assert all(boxes[k].isChecked() for k in ("ocean", "spray", "grass", "land", "trees", "film"))
+    everything = ("ocean", "spray", "grass", "land", "trees", "houses", "film")
+    assert all(boxes[k].isChecked() for k in everything)
     boxes["trees"].click()
     assert session.scene.sea_look == {"looks": {"harbour": {"trees": False}}}
-    assert not boxes["trees"].isChecked()
+    assert not boxes["trees"].isChecked() and boxes["houses"].isChecked()
     window.set_viewport_look("sea")  # each look its own
     assert not boxes["land"].isChecked() and boxes["ocean"].isChecked()
     boxes["land"].click()  # a coast there too: grass and trees come with it
-    assert boxes["grass"].isChecked() and boxes["trees"].isChecked()
+    assert all(boxes[k].isChecked() for k in ("grass", "trees", "houses"))
     boxes["land"].click()
     assert not boxes["grass"].isChecked()
     window.set_viewport_look("harbour")

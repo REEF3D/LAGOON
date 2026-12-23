@@ -151,14 +151,19 @@ def test_behind_a_quay_is_land_also_where_the_domain_ends_in_water():
 # ======================================================================== the session
 def test_the_looks_have_their_own_options():
     sea, harbour = sea_options(), sea_options(None, "harbour")
-    assert not any(sea[k] for k in ("grass", "land", "trees", "film"))
-    assert all(harbour[k] for k in ("grass", "land", "trees", "film"))
+    assert not any(sea[k] for k in ("grass", "land", "trees", "houses", "film"))
+    assert all(harbour[k] for k in ("grass", "land", "trees", "houses", "film"))
     assert set(sea) == set(harbour) == set(SEA_OPTIONS)
     assert not sea_options({"trees": False}, "harbour")["trees"]  # chosen: in both
     # land in the Sea look too: with grass and trees, unless these were switched off
     coast = sea_options({"land": True}, "sea")
     assert coast["land"] and coast["grass"] and coast["trees"] and not coast["film"]
     assert not sea_options({"land": True, "trees": False})["trees"]
+    for off, stays in (("trees", "houses"), ("houses", "trees")):  # each by itself
+        options = sea_options({off: False}, "harbour")
+        assert options[stays] and not options[off]
+        options = sea_options({"land": True, off: False})
+        assert options[stays] and not options[off]
     assert not sea_options({"land": False})["grass"]
     one = {"looks": {"sea": {"land": True}, "harbour": {"trees": False}}}  # each its own
     assert sea_options(one, "sea")["trees"] and not sea_options(one, "harbour")["trees"]

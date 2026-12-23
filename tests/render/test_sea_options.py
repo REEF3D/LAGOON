@@ -17,7 +17,7 @@ def test_the_session_keeps_them(tmp_path):
     session.scene.subscribe(lambda event, _id: events.append(event))
     given = session.set_sea_look(grass=True, ripples=5)
     assert given.pop("spray_strength") == 1.0
-    harbours = {"land": False, "trees": False, "film": False}  # (by itself only there)
+    harbours = dict.fromkeys(("land", "trees", "houses", "film"), False)  # (only there)
     assert given == harbours | {"ocean": True, "spray": True, "grass": True, "ripples": 2.0}
     assert events == ["sea_look"] and not session.stack.can_undo
     assert session.set_sea_look() == given | {"spray_strength": 1.0} and events == [

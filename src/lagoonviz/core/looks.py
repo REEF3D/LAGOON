@@ -44,8 +44,8 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
     ),
     "land": (
         "Land beyond the domain",
-        "Land at the domain's edge goes on beyond it, with hills, grass and trees (these can be "
-        "switched off below). Drawn, not surveyed",
+        "Land at the domain's edge goes on beyond it, with hills, grass, trees and houses (these "
+        "can be switched off below). Drawn, not surveyed",
         False,
     ),
     "grass": (
@@ -54,8 +54,15 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         False,
     ),
     "trees": (
-        "Trees and houses",
-        "Trees and houses on the land, away from quays and structures. Drawn, not surveyed",
+        "Trees",
+        "Woods, rows along the shore and single trees on the land, away from quays and "
+        "structures. Drawn, not surveyed",
+        False,
+    ),
+    "houses": (
+        "Houses",
+        "Villages and sheds on the land and a town behind it, away from quays and structures. "
+        "Drawn, not surveyed",
         False,
     ),
     "film": (
@@ -80,25 +87,25 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
 SEA_MOST: dict[str, float] = {"ripples": 2.0, "spray_strength": 5.0}
 #: a look's own settings where they are others than the Sea look's
 OWN_OPTIONS: dict[str, dict[str, bool | float]] = {
-    "harbour": {"grass": True, "land": True, "trees": True, "film": True}
+    "harbour": {"grass": True, "land": True, "trees": True, "houses": True, "film": True}
 }
 
 
 #: what each look keeps for itself when it is chosen in one of them; the rest holds for both
-LOOKS_OWN: tuple[str, ...] = ("land", "grass", "trees", "film")
+LOOKS_OWN: tuple[str, ...] = ("land", "grass", "trees", "houses", "film")
 
 
 def sea_options(changed: dict | None = None, look: str | None = None) -> dict[str, bool | float]:
     """All of :data:`SEA_OPTIONS`, with what was changed of them (for all looks, and under
     "looks" for one: ``{"ocean": False, "looks": {"sea": {"land": True}}}``); as ``look`` has
-    them by itself (None: the Sea look). Land switched on brings grass and trees, unless
-    these were switched off."""
+    them by itself (None: the Sea look). Land switched on brings grass, trees and houses,
+    unless these were switched off."""
     options = {name: own for name, (_, _, own) in SEA_OPTIONS.items()}
     options |= OWN_OPTIONS.get(look or "", {})
     given = {k: v for k, v in (changed or {}).items() if k != "looks"}
     given |= (changed or {}).get("looks", {}).get(look or "sea", {})
     if given.get("land"):  # not a desert
-        options |= {"grass": True, "trees": True}
+        options |= {"grass": True, "trees": True, "houses": True}
     unknown = set(given) - set(options)
     if unknown:
         raise ValueError(f"unknown {', '.join(sorted(unknown))}: {', '.join(options)}")

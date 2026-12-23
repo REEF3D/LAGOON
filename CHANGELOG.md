@@ -17,7 +17,7 @@
   with a container terminal (`session.add_quay`, or clicked in the 2D view). Drawn, not
   computed; the ships move as REEF3D has them.
 - *View → Sea and Harbour look...* (was *Sea look...*) has all of it; `set_sea_look` takes `land`,
-  `trees` and `film`. *Land beyond the domain* makes a coast in the Sea look too; each of the
+  `trees`, `houses` and `film`. Trees and houses are switched each by itself. *Land beyond the domain* makes a coast in the Sea look too; each of the
   two looks keeps its own.
 
 ### Captions

@@ -44,7 +44,7 @@ def test_the_surroundings_go_with_the_options_and_the_look(harbour):
     view = _view(harbour, "harbour")
     view.render(0.0)
     scenery = view.scene.scenery
-    harbour.set_sea_look(land=False, trees=False)
+    harbour.set_sea_look(land=False, trees=False, houses=False)
     harbour.remove_quay()
     harbour.set_property("body-1", "ship", "as computed")
     view.render(0.0)
@@ -55,6 +55,17 @@ def test_the_surroundings_go_with_the_options_and_the_look(harbour):
     view.scene.set_style("studio")
     view.render(0.0)
     assert not scenery.group.visible and not scenery.hides
+
+
+@gpu
+def test_trees_and_houses_each_by_themselves(harbour):
+    view = _view(harbour, "harbour")
+    for trees, houses in ((True, True), (True, False), (False, True)):
+        harbour.set_sea_look(trees=trees, houses=houses)
+        view.render(0.0)
+        drawn = view.scene.scenery._drawn
+        there = [bool(drawn.get(k) and drawn[k][1].children) for k in ("trees", "houses")]
+        assert there == [trees, houses]
 
 
 @gpu

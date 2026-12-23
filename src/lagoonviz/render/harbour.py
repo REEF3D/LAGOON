@@ -283,16 +283,24 @@ class Scenery:
         self._show("quays", key, build)
 
     def update_land(
-        self, bed, level: float, beyond: bool, trees: bool, keep_off, colour, quays=()
+        self,
+        bed,
+        level: float,
+        beyond: bool,
+        trees: bool,
+        houses: bool,
+        keep_off,
+        colour,
+        quays=(),
     ) -> None:
-        """The land beyond the domain, and trees and houses on all of it. ``bed``: its
+        """The land beyond the domain, and trees or houses on all of it. ``bed``: its
         points; ``keep_off``: gives the points nothing is planted near."""
-        if bed is None or not (beyond or trees):
+        if bed is None or not (beyond or trees or houses):
             for name in ("land", "trees", "houses"):
                 self.drop(name)
             return
         ground = self._as_before("bed", bed, _same_bed)
-        key = (ground, round(level, 1), beyond, trees, keep_off[0])
+        key = (ground, round(level, 1), beyond, trees, houses, keep_off[0])
 
         def work():
             land = made.survey(bed, level, beyond, quays)
@@ -303,7 +311,7 @@ class Scenery:
             return (
                 made.land_beyond(land, level) if beyond else None,
                 None if planted is None else (planted, made.near_ones(planted, land)),
-                made.houses(land, level, off) if trees else None,
+                made.houses(land, level, off) if houses else None,
             )
 
         parts = self._make("land", key, work)
