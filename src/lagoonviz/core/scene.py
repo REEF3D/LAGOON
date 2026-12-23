@@ -42,6 +42,7 @@ VIEW_EVENTS = (
     "play_range",
     "highlight",
     "legend",
+    "captions",
     "georef_tried",
 )
 
@@ -89,14 +90,22 @@ class SceneItem:
         )
 
 
-def _chosen(options: dict[str, bool | float]) -> dict[str, bool | float]:
-    """The Sea look's options that were chosen: those that are not as by default, or that
-    another look has differently by itself."""
-    from lagoonviz.core.looks import OWN_OPTIONS, sea_options
+def _chosen(options: dict) -> dict:
+    """The Sea and Harbour looks' options that were chosen: those that are not as by default,
+    or that the looks have differently by themselves; under "looks" those of one look."""
+    from lagoonviz.core.looks import LOOKS_OWN, SKY_LOOKS, sea_options
 
-    whole, own = sea_options(options), sea_options()
-    differ = {name for given in OWN_OPTIONS.values() for name in given}
-    return {k: whole[k] for k in whole if k in options and (whole[k] != own[k] or k in differ)}
+    flat = {k: v for k, v in options.items() if k != "looks"}
+    whole, own = sea_options(flat), sea_options()
+    out: dict = {k: whole[k] for k in whole if k in flat and (whole[k] != own[k] or k in LOOKS_OWN)}
+    looks = {}
+    for look, given in (options.get("looks") or {}).items():
+        if look not in SKY_LOOKS:
+            raise ValueError(f"unknown look {look!r}: {', '.join(SKY_LOOKS)}")
+        kept = {k: bool(v) for k, v in given.items() if k in LOOKS_OWN}
+        if kept:
+            looks[look] = kept
+    return out | ({"looks": looks} if looks else {})
 
 
 def _quay(q: dict) -> dict:
@@ -139,7 +148,7 @@ class Scene:
         self.sky: str | None = None
         #: what the Sea look draws besides the results (lagoonviz.core.looks.SEA_OPTIONS):
         #: only the options changed from their defaults
-        self.sea_look: dict[str, bool | float] = {}
+        self.sea_look: dict[str, Any] = {}
         #: quays with a terminal drawn on them (lagoonviz.core.scenery): dicts of "start"
         #: and "end" (x, y; the water on the right-hand side), "deep" [m], "top" (None: as
         #: high as the land behind the edge)
@@ -149,6 +158,8 @@ class Scene:
         #: the legend layout of films and saved images (lagoonviz.core.legend.LAYOUT):
         #: only the settings changed from it
         self.legend: dict[str, Any] = {}
+        #: the captions of films and saved images (lagoonviz.core.captions); {}: none
+        self.captions: dict[str, Any] = {}
         #: "results" or "setup" (see MODES); changed by the SetMode command
         self.mode: str = "results"
         #: whether each set-up item is shown in the other mode (it keeps its own
@@ -300,7 +311,7 @@ class Scene:
         self.sky = sky
         self._notify("sky", None)
 
-    def set_sea_look(self, options: dict[str, bool | float]) -> None:
+    def set_sea_look(self, options: dict[str, Any]) -> None:
         """What the Sea look draws besides the results (lagoonviz.core.looks.SEA_OPTIONS);
         observers get "sea_look"."""
         self.sea_look = _chosen(options)
@@ -328,6 +339,15 @@ class Scene:
         full = layout(settings)
         self.legend = {k: v for k, v in full.items() if v != LAYOUT[k]}
         self._notify("legend", None)
+
+    def set_captions(self, settings: dict[str, Any]) -> None:
+        """The captions of films and saved images (lagoonviz.core.captions), {}: none;
+        observers get "captions"."""
+        from lagoonviz.core.captions import any_captions, captions
+
+        full = captions(settings)
+        self.captions = full if any_captions(full) else {}
+        self._notify("captions", None)
 
     def inputs_changed(self, case_id: str) -> None:
         """A case's input files (ctrl.txt, control.txt) were edited: observers get
@@ -368,10 +388,11 @@ class Scene:
             "camera_path": self.camera_path,
             "sun": list(self.sun) if self.sun is not None else None,
             "sky": self.sky,
-            "sea_look": dict(self.sea_look),
+            "sea_look": copy.deepcopy(self.sea_look),
             "quays": copy.deepcopy(self.quays),
             "play_range": list(self.play_range) if self.play_range is not None else None,
             "legend": dict(self.legend),
+            "captions": copy.deepcopy(self.captions),
             "mode": self.mode,
             "other_visibility": dict(self.other_visibility),
             "counters": dict(self._counters),
@@ -411,7 +432,7 @@ class Scene:
         sky = data.get("sky")
         self.sky = sky if sky in SKIES else None
         look = data.get("sea_look") or {}
-        look = {k: v for k, v in look.items() if k in SEA_OPTIONS}
+        look = {k: v for k, v in look.items() if k in SEA_OPTIONS or k == "looks"}
         for item in items:  # (two were settings of each free surface once)
             if item.properties.pop("sea_around", True) is False:
                 look["ocean"] = False
@@ -424,6 +445,15 @@ class Scene:
         self.play_range = (
             (float(played[0]), float(played[1])) if isinstance(played, list | tuple) else None
         )
+        self.captions = {}
+        if isinstance(data.get("captions"), dict):
+            from lagoonviz.core.captions import any_captions, captions
+
+            try:
+                full = captions(data["captions"])
+                self.captions = full if any_captions(full) else {}
+            except (TypeError, ValueError):  # another version's
+                pass
         self.legend = {}
         legend = data.get("legend")
         if isinstance(legend, dict):

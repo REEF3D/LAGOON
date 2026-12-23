@@ -217,6 +217,8 @@ class DisplaySurface:
     foam: str = "medium"
     #: what a floating body's ships are drawn as in the Sea and Harbour looks ("": as they are)
     ship: str = ""
+    #: water: SFLOW's, whose surface under a ship lies as deep as her draft
+    pressed: bool = False
 
 
 @dataclass
@@ -2774,8 +2776,13 @@ class DataManager:
             water=is_water(item),
             level=self.still_water_level(item_id, mesh) if item.kind in WATER_KINDS else None,
             foam=str(props.get("foam", "medium")),
+            pressed=item.kind == "free_surface" and self._solver_of(item_id) == "SFLOW",
             ship="" if props.get("ship", "as computed") == "as computed" else str(props["ship"]),
         )
+
+    def _solver_of(self, item_id: str) -> str:
+        dataset = self.dataset(item_id)
+        return str(getattr(dataset, "solver", "") or "").upper()
 
     def has_default_colours(self, item_id: str) -> bool:
         """Whether an item is coloured as its kind is by default (a free surface by eta)."""

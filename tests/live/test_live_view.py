@@ -355,10 +355,10 @@ def test_smooth_playing_in_the_window(live, tmp_path, look, interval):
     timeline.play_button.click()
     between, times = set(), set()
     until = time.monotonic() + 30.0
-    while time.monotonic() < until and len(between) < 6:
+    while time.monotonic() < until and min(len(between), len(times)) < 6:
         live.settle()
         times.add(session.scene.time)
-        between |= {k.share for k in port._shown_keys.values() if k.share}
+        between |= {(k.index, k.share) for k in port._shown_keys.values() if k.share}
     assert len(between) >= 6 and len(times) >= 6
     timeline.play_button.click()
     live.wait_for_data()

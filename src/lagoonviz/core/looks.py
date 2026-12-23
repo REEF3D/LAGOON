@@ -42,14 +42,15 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "Off: the foam on the water stays",
         True,
     ),
+    "land": (
+        "Land beyond the domain",
+        "Land at the domain's edge goes on beyond it, with hills, grass and trees (these can be "
+        "switched off below). Drawn, not surveyed",
+        False,
+    ),
     "grass": (
         "Grass on land",
         "Land above the beach drawn as grass, not as sand (the bed in its default colours)",
-        False,
-    ),
-    "land": (
-        "Land beyond the domain",
-        "Land at the domain's edge goes on beyond it, with hills. Drawn, not surveyed",
         False,
     ),
     "trees": (
@@ -83,17 +84,25 @@ OWN_OPTIONS: dict[str, dict[str, bool | float]] = {
 }
 
 
-def sea_options(
-    changed: dict[str, bool | float] | None = None, look: str | None = None
-) -> dict[str, bool | float]:
-    """All of :data:`SEA_OPTIONS`, with what was changed of them; as ``look`` has them by
-    itself (None: the Sea look)."""
+#: what each look keeps for itself when it is chosen in one of them; the rest holds for both
+LOOKS_OWN: tuple[str, ...] = ("land", "grass", "trees", "film")
+
+
+def sea_options(changed: dict | None = None, look: str | None = None) -> dict[str, bool | float]:
+    """All of :data:`SEA_OPTIONS`, with what was changed of them (for all looks, and under
+    "looks" for one: ``{"ocean": False, "looks": {"sea": {"land": True}}}``); as ``look`` has
+    them by itself (None: the Sea look). Land switched on brings grass and trees, unless
+    these were switched off."""
     options = {name: own for name, (_, _, own) in SEA_OPTIONS.items()}
     options |= OWN_OPTIONS.get(look or "", {})
-    unknown = set(changed or {}) - set(options)
+    given = {k: v for k, v in (changed or {}).items() if k != "looks"}
+    given |= (changed or {}).get("looks", {}).get(look or "sea", {})
+    if given.get("land"):  # not a desert
+        options |= {"grass": True, "trees": True}
+    unknown = set(given) - set(options)
     if unknown:
         raise ValueError(f"unknown {', '.join(sorted(unknown))}: {', '.join(options)}")
-    for name, value in (changed or {}).items():
+    for name, value in given.items():
         amount = not isinstance(options[name], bool)
         options[name] = min(max(float(value), 0.0), SEA_MOST[name]) if amount else bool(value)
     return options
@@ -107,7 +116,7 @@ DEFAULT_SUN: tuple[float, float, float] = (-0.9, -0.4, 0.6)
 #: Any other variable, colour map or solid colour chosen is kept
 NATURAL_KINDS: dict[str, tuple[str, ...]] = {
     "sea": ("free_surface", "amr", "bathymetry"),
-    "harbour": ("free_surface", "amr", "bathymetry", "structure"),
+    "harbour": ("free_surface", "amr", "bathymetry", "structure", "mooring"),
 }
 
 

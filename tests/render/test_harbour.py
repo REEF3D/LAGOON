@@ -3,6 +3,7 @@
 """The Harbour look in the 3D view (lagoonviz.render.harbour), off screen, on a GPU."""
 
 import threading
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -81,6 +82,28 @@ def test_film_tones_leave_the_colours_of_values_alone(harbour):
     harbour.set_sea_look(film=False)
     view.render(0.0)
     assert film not in view.renderer.effect_passes
+
+
+@gpu
+def test_sflows_water_is_closed_round_a_ship(harbour):
+    """Under a ship SFLOW's surface lies at her keel: not so in the picture."""
+    view = _view(harbour, "harbour")
+    view.render(0.0)
+    shown = view.scene._shown["free_surface-1"]
+    raw = shown.display
+    assert raw.pressed
+    p = raw.positions.copy()
+    under = (np.abs(p[:, 0]) < 60) & (np.abs(p[:, 1] - 60) < 15)
+    p[under, 2] = 5.0 - 7.0
+    view.scene.update("free_surface", replace(raw, positions=p))
+    view.scene.render(view.renderer)
+    drawn = shown.mesh.geometry.positions.data
+    assert under.any() and np.abs(drawn[under, 2] - 5.0).max() < 0.2
+    view.scene.set_style("studio")
+    view.scene.update("free_surface", replace(raw, positions=p))
+    view.scene.render(view.renderer)
+    drawn = view.scene._shown["free_surface-1"].mesh.geometry.positions.data
+    assert np.array_equal(drawn, p)  # the results
 
 
 @gpu

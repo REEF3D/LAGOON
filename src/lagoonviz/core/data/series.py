@@ -10,6 +10,7 @@ by tabs and spaces; names may carry units (``Ue [m/s]``).
     REEF3D_NHFLOW_6DOF/REEF3D_6DOF_forces_0.dat  Fx Fy Fz Mx My Mz ... of body 0
     REEF3D_NHFLOW_6DOF/REEF3D_6DOF_position_0.dat, _velocity_0.dat, _mooring_force_k.dat
     REEF3D_FNPF_Force_ALE/REEF3D_FNPF_ALE_Force-1.dat
+    REEF3D_CORAL/berth.dat                       REEF3D::CORAL's output (motions, line tensions ...)
 
 :func:`find_series` lists such files in a case folder; :func:`read_series` reads
 one into a :class:`TimeSeries`.
@@ -41,6 +42,8 @@ SERIES_FOLDERS = {
 }
 #: REEF3D's folder of the wave theory's time series (P 58), of no solver
 WAVE_THEORY_FOLDER = "REEF3D_Log-Wave"
+#: REEF3D::CORAL's output in a coupled run (its ``output ... file``)
+CORAL_FOLDER = "REEF3D_CORAL"
 #: the sea at the case from MET Norway, written for the set-up (lagoonviz.core.sea)
 SEA_FOLDER = "LAGOON_Sea"
 SEA_NAMES = {
@@ -258,11 +261,11 @@ def read_series(path: str | Path) -> TimeSeries:
     lines = text.splitlines()
     header_at = None
     for number, line in enumerate(lines):
-        if _time_header(line.split()):
+        if _time_header(line.lstrip("# ").split()):  # (CORAL's: # t kcs_x kcs_y ...)
             header_at = number
             break
     if header_at is not None:
-        names = _split(lines[header_at])
+        names = _split(lines[header_at].lstrip("# "))
         names[0] = "time" if names[0].lower() in ("t", "t[s]", "time[s]") else names[0]
         body_from = header_at + 1
         count = next((_numbers(line) for line in lines[body_from:] if line.strip()), 0)
@@ -352,6 +355,8 @@ def find_series(case_dir: Path) -> dict[str, SeriesFile]:
             solver, group = "REEF3D", "wave theory"
         elif folder.name == SEA_FOLDER and folder.is_dir():
             solver, group = "MET", "sea conditions"
+        elif folder.name == CORAL_FOLDER and folder.is_dir():
+            solver, group = "CORAL", "CORAL"
         else:
             match = _FOLDER.match(folder.name)
             if not match or not folder.is_dir():

@@ -76,6 +76,20 @@ def test_a_ship_is_dressed_within_her_lines(kind):
         assert (solid.colors >= 0).all() and (solid.colors <= 1).all()
 
 
+def test_ships_come_the_longest_first_wherever_they_are():
+    small = hull(80.0, 13.0)
+    for a, b in ((-200, 200), (200, -200)):
+        points, triangles, _ = _mesh(small + (a, 0, LEVEL), hull() + (b, 0, LEVEL))
+        assert [round(s.length) for s in scenery.find_ships(points, triangles, LEVEL)] == [120, 80]
+
+
+def test_the_deck_line_is_the_hulls_own():
+    points, triangles, _ = _mesh(hull() + (0, 0, LEVEL))
+    (ship,) = scenery.find_ships(points, triangles, LEVEL)
+    assert len(ship.x) == 25 and ship.x[-1] == pytest.approx(60) and ship.half[-1] < 0.1
+    assert ship.half[:18] == pytest.approx(9.0) and (np.diff(ship.half[18:]) < 0).all()
+
+
 def test_what_is_no_ship_stays_as_it_is():
     short, wide = hull(30.0, 6.0), hull(120.0, 90.0)
     for shape in (short, wide, hull() + (0, 0, 30.0)):  # (and one that flies)
@@ -141,6 +155,29 @@ def test_the_looks_have_their_own_options():
     assert all(harbour[k] for k in ("grass", "land", "trees", "film"))
     assert set(sea) == set(harbour) == set(SEA_OPTIONS)
     assert not sea_options({"trees": False}, "harbour")["trees"]  # chosen: in both
+    # land in the Sea look too: with grass and trees, unless these were switched off
+    coast = sea_options({"land": True}, "sea")
+    assert coast["land"] and coast["grass"] and coast["trees"] and not coast["film"]
+    assert not sea_options({"land": True, "trees": False})["trees"]
+    assert not sea_options({"land": False})["grass"]
+    one = {"looks": {"sea": {"land": True}, "harbour": {"trees": False}}}  # each its own
+    assert sea_options(one, "sea")["trees"] and not sea_options(one, "harbour")["trees"]
+    assert not sea_options({"looks": {"harbour": {"land": True}}})["land"]
+
+
+def test_each_look_keeps_its_own_land(tmp_path):
+    session = Session()
+    assert session.set_sea_look(land=True, ripples=0.5, look="sea")["trees"]
+    assert session.set_sea_look(land=False, look="harbour")["land"] is False
+    looks = {"sea": {"land": True}, "harbour": {"land": False}}
+    assert session.scene.sea_look == {"ripples": 0.5, "looks": looks}
+    session.save(tmp_path / "s.lagoon-session")
+    assert Session.open(tmp_path / "s.lagoon-session").scene.sea_look == session.scene.sea_look
+    assert Session.from_script(session.to_script()).scene.sea_look == session.scene.sea_look
+    session.set_sea_look(land=True)  # without a look: for both
+    assert session.scene.sea_look == {"ripples": 0.5, "land": True}
+    with pytest.raises(ValueError, match="unknown look"):
+        session.set_sea_look(land=True, look="studio")
 
 
 def test_the_session_keeps_quays_and_ships(tmp_path):

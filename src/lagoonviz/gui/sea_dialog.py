@@ -183,4 +183,5 @@ class SeaDialog(QDialog):
 
     def _changed(self, name: str, value) -> None:
         if not self._quiet:
-            self.session.set_sea_look(**{name: value})
+            look = self.look()
+            self.session.set_sea_look(**{name: value}, look=look if look in SKY_LOOKS else None)

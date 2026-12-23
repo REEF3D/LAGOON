@@ -3647,16 +3647,18 @@ class Session:
         land: bool | None = None,
         trees: bool | None = None,
         film: bool | None = None,
+        look: str | None = None,
     ) -> dict[str, bool | float]:
         """What the Sea and Harbour looks draw besides the results: the ``ocean`` round the domain
-        out to the horizon, the ``spray``, ``grass`` on land above the beach, ``land``
-        beyond the domain, ``trees`` and houses on it, and the ``film`` tones (the last
-        four by themselves in the Harbour look only); how strong the ``ripples`` are, the
-        short waves drawn on the water (0: none, 1: as by default, at most 2), and how high
-        the spray is thrown, its ``spray_strength`` (the same, at most 5). None: as it is.
-        Returns all as they are then (what was never set: as the Sea look has it). View
-        state: not an undo step."""
-        from lagoonviz.core.looks import sea_options
+        out to the horizon, the ``spray``, ``land`` beyond the domain (with grass and
+        trees unless these are switched off), ``grass`` on land above the beach, ``trees``
+        and houses, and the ``film`` tones (the last four by themselves in the Harbour
+        look only; with ``look``, "sea" or "harbour", they are set for that look alone);
+        how strong the ``ripples`` are, the short waves drawn on the water (0: none, 1: as
+        by default, at most 2), and how high the spray is thrown, its ``spray_strength``
+        (the same, at most 5). None: as it is. Returns all as they are then in the
+        ``look`` (None: the Sea look). View state: not an undo step."""
+        from lagoonviz.core.looks import LOOKS_OWN, sea_options
 
         given = {
             "ocean": ocean,
@@ -3670,8 +3672,17 @@ class Session:
         }
         given = {name: value for name, value in given.items() if value is not None}
         if given:
-            self.scene.set_sea_look(self.scene.sea_look | given)
-        return sea_options(self.scene.sea_look)
+            before = dict(self.scene.sea_look)
+            looks = {k: dict(v) for k, v in before.pop("looks", {}).items()}
+            for name, value in given.items():
+                if look is not None and name in LOOKS_OWN:
+                    looks.setdefault(look, {})[name] = value
+                else:  # for both looks
+                    before[name] = value
+                    for own in looks.values():
+                        own.pop(name, None)
+            self.scene.set_sea_look(before | {"looks": looks})
+        return sea_options(self.scene.sea_look, look)
 
     def add_quay(self, start, end, deep: float = 150.0, top: float | None = None) -> dict:
         """Draw a quay with a container terminal in the Harbour and Sea looks: its edge from
@@ -3727,6 +3738,29 @@ class Session:
         current.update(settings)
         self.scene.set_legend(current)
         return layout(self.scene.legend)
+
+    def set_captions(self, **settings) -> dict:
+        """Words and numbers on films and saved images (lagoonviz.core.captions): a
+        ``title``, a ``subtitle``, a ``note`` (lower right), their ``size`` (1: as by
+        default) and ``numbers``, a list of dicts along the lower edge, each read from a
+        time series of the run at the picture's time:
+
+            session.set_captions(
+                title="REEF3D::SFLOW + CORAL",
+                numbers=[
+                    {"label": "Passing ship", "value": 8, "unit": "knots", "decimals": 0},
+                    {"label": "Highest load in its lines", "source": "coral_berth",
+                     "columns": "peg_*_tension", "factor": 1e-3, "unit": "kN", "decimals": 0},
+                ],
+            )
+
+        What is not given stays; ``reset=True`` first takes all away. Returns them. View
+        state: not an undo step."""
+        from lagoonviz.core.captions import captions
+
+        reset = bool(settings.pop("reset", False))
+        self.scene.set_captions(({} if reset else dict(self.scene.captions)) | settings)
+        return captions(self.scene.captions)
 
     def legend_layout(self) -> dict:
         """The whole legend layout (:meth:`set_legend`)."""
@@ -3857,8 +3891,12 @@ class Session:
         if self.scene.sky is not None:
             lines.append(f"session.set_sky({self.scene.sky!r})")
         if self.scene.sea_look:
-            options = ", ".join(f"{k}={v!r}" for k, v in self.scene.sea_look.items())
-            lines.append(f"session.set_sea_look({options})")
+            looks = {None: self.scene.sea_look, **self.scene.sea_look.get("looks", {})}
+            for look, chosen in looks.items():
+                options = [f"{k}={v!r}" for k, v in chosen.items() if k != "looks"]
+                if options:
+                    options += [f"look={look!r}"] if look else []
+                    lines.append(f"session.set_sea_look({', '.join(options)})")
         if self.scene.quays:
             lines.append(f"session.scene.set_quays({self.scene.quays!r})")
         if self.scene.play_range is not None:
@@ -3867,6 +3905,9 @@ class Session:
         if self.scene.legend:
             settings = ", ".join(f"{k}={v!r}" for k, v in self.scene.legend.items())
             lines.append(f"session.set_legend({settings})")
+        if self.scene.captions:
+            settings = ", ".join(f"{k}={v!r}" for k, v in self.scene.captions.items() if v)
+            lines.append(f"session.set_captions({settings})")
         return "\n".join(lines) + "\n"
 
     @staticmethod

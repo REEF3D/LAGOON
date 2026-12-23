@@ -3,6 +3,7 @@
 """The Sea look's white water (lagoonviz.render.foam_layer): where it comes from, how it
 is carried along and fades, and that a time has one picture."""
 
+import math
 from collections import OrderedDict
 
 import numpy as np
@@ -72,6 +73,19 @@ def test_foam_goes_with_the_water_and_fades(layer):
     centre = [canvas.cell * ((later * a).sum() / later.sum() + 0.5) for a in (x, y)]
     assert centre == pytest.approx([40.0, 25.0], abs=0.2)
     assert later.sum() == pytest.approx(field.sum() * np.exp(-5 / 4), rel=0.02)
+
+
+def test_foam_is_carried_back_from_the_output_after():
+    """Smooth playing: from the next output back, and far when outputs are far apart."""
+    canvas = Canvas((0.0, 0.0), (100.0, 50.0), 0.5)
+    field = canvas.empty()
+    field[40:44, 100:104] = 1.0
+    flow = _sea(canvas, u=2.0, v=0.0)
+    back = canvas.carried(field, flow, -5.0, math.inf)
+    assert back.sum() == pytest.approx(field.sum(), rel=0.05)  # none cut off
+    rows, columns = np.nonzero(back > 0.3)
+    assert columns.mean() == pytest.approx(101.5 - 10.0 / canvas.cell, abs=0.6)
+    assert not canvas.carried(field, flow, -600.0, math.inf).any()  # out of the domain
 
 
 def test_small_water_has_short_lived_foam():

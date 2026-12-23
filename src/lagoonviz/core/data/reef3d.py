@@ -1030,8 +1030,8 @@ class Case:
                 word in item.path.stem for word in ("forces", "position")
             ):
                 continue  # velocities and mooring lines stay available, not shown
-            if item.group == "wave theory":
-                continue  # (REEF3D writes one even without P 58)
+            if item.group in ("wave theory", "CORAL"):
+                continue  # (REEF3D writes one even without P 58; CORAL's: available)
             picked.append(item)
         return picked[:limit]
 

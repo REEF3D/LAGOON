@@ -17,7 +17,15 @@
   with a container terminal (`session.add_quay`, or clicked in the 2D view). Drawn, not
   computed; the ships move as REEF3D has them.
 - *View → Sea and Harbour look...* (was *Sea look...*) has all of it; `set_sea_look` takes `land`,
-  `trees` and `film`.
+  `trees` and `film`. *Land beyond the domain* makes a coast in the Sea look too; each of the
+  two looks keeps its own.
+
+### Captions
+
+- *View → Captions...* and `session.set_captions`: a title, a line under it, a note and numbers
+  of the run that go with the time, on films and saved images (`lagoonviz.core.captions`).
+- REEF3D::CORAL's output (`REEF3D_CORAL/*.dat`: motions, line tensions, fenders) is read as time
+  series, for plots, statistics and captions.
 - Drawing a line in the 2D view: a click on the last point ends it also when the mouse
   trembles by a pixel (it moved the point before).
 
@@ -58,6 +66,8 @@
 - Playing no longer hangs: a picture that got lost is asked for again, white water that
   takes long comes later, an error at a picture is logged and playing goes on. The status
   bar says what playing waits for.
+- White water no longer stops when outputs lie minutes apart (it is carried back from the
+  output after, and was carried by a negative reach), and none of it is cut off in between.
 
 ### The results of a campaign
 

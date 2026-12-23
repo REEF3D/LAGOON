@@ -334,7 +334,8 @@ def write_movie(
     """Film the session. Returns what was written: the movie file, or the folder of
     PNGs. Stops early (keeping what was written) when ``progress`` returns False.
     ``legend``: the time and the colour bars on the frames, where the session's
-    legend layout puts them (:meth:`Session.set_legend`). ``smooth``: at times between
+    legend layout puts them (:meth:`Session.set_legend`); the session's captions
+    (:meth:`Session.set_captions`) are always on them. ``smooth``: at times between
     outputs (:func:`smooth_times`) the water and what moves are drawn between them
     (:mod:`lagoonviz.core.data.between`), not as at the output before."""
     path = Path(path).expanduser()
@@ -400,6 +401,9 @@ def write_movie(
     ahead = {i: readers.submit(preload, times[i]) for i in range(min(read_ahead, len(times)))}
     written = None
     done = 0
+    from lagoonviz.render.captions import caption_overlay
+
+    captions = caption_overlay(session)
     try:
         for number, time in enumerate(times):
             clock = time_module.perf_counter()
@@ -417,6 +421,10 @@ def write_movie(
                 spent["overlay"] += time_module.perf_counter() - clock
             else:
                 image = np.array(image, copy=True)  # the next drawing may reuse the buffer
+            if captions is not None:
+                clock = time_module.perf_counter()
+                image = captions(image, time)
+                spent["overlay"] += time_module.perf_counter() - clock
             clock = time_module.perf_counter()
             if written is not None:
                 written.result()  # one frame at a time in the encoder's queue

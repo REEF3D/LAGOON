@@ -15,6 +15,7 @@ from functools import lru_cache
 import numpy as np
 
 from lagoonviz.core import Session
+from lagoonviz.core.captions import make_room
 from lagoonviz.core.legend import colour_bars, place, plain
 
 INK = (30, 40, 51, 255)
@@ -50,7 +51,7 @@ class LegendOverlay:
         from PIL import Image, ImageDraw
 
         session = self.session
-        settings = session.legend_layout()
+        settings = make_room(session.legend_layout(), session.scene.captions)
         bars = colour_bars(session, look=self.look)
         height, width = image.shape[:2]
         seconds = session.data.time_in_seconds()

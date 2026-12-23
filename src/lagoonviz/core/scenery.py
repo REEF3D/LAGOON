@@ -83,7 +83,12 @@ class Builder:
         p = np.asarray(points, float).reshape(-1, 3, 3)
         if normals is None:
             n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
-            n /= np.linalg.norm(n, axis=1)[:, None] + 1e-20
+            size = np.linalg.norm(n, axis=1)
+            if (size < 1e-9).any():  # without area, at a stem for one
+                some = size >= 1e-9
+                p, n, size = p[some], n[some], size[some]
+                color = np.asarray(color)[some] if np.ndim(color) == 2 else color
+            n /= size[:, None]
             normals = np.repeat(n[:, None], 3, 1)
         else:  # corners turned so that they run as the normals say
             normals = np.array(normals, float).reshape(-1, 3, 3)
@@ -243,7 +248,8 @@ def find_ships(points: np.ndarray, triangles: np.ndarray, level: float) -> list[
         if on_deck:
             ship.cargo = np.concatenate(on_deck)
         ships.append(ship)
-    return ships
+    # the longest first, so that each keeps her paint wherever she is
+    return sorted(ships, key=lambda ship: -round(ship.length, 1))
 
 
 def _hull(p, t, own, level) -> Hull | None:
@@ -280,6 +286,7 @@ def _hull(p, t, own, level) -> Hull | None:
     half = np.interp(x, x[good], half[good])
     if half[:3].mean() < half[-3:].mean():  # the sharp end is the bow
         ahead, along, side, half = -ahead, -along, -side, half[::-1]
+    x, half = _deck_line(along[upper], np.abs(side[upper]), x, half, length)
     frame = np.eye(4)
     frame[:3, 0] = (*ahead, 0)
     frame[:3, 1] = (-ahead[1], ahead[0], 0)
@@ -298,6 +305,22 @@ def _hull(p, t, own, level) -> Hull | None:
         points=index[some],
         at=np.stack([along, side, z], 1)[some],
     )
+
+
+def _deck_line(along, out, x, half, length):
+    """Her breadth at the deck where the mesh has its corners, stem and stern included,
+    if there are enough of them; else as given."""
+    at, which = np.unique(np.round(along, 1), return_inverse=True)
+    widest = np.zeros(len(at))
+    np.maximum.at(widest, which.ravel(), out)
+    # (corners inside the deck lie within her lines)
+    kept = widest > 0.9 * np.interp(at, x, half)
+    # towards the stem she only gets narrower: what is wider than all ahead of it
+    ahead = np.maximum.accumulate(widest[::-1])[::-1]
+    kept |= (at > 0.42 * length) & (widest >= ahead)
+    kept &= (at < 0.42 * length) | (widest >= ahead)
+    kept[-1] = True
+    return (at[kept], widest[kept]) if kept.sum() >= 12 else (x, half)
 
 
 def dress_ship(hull: Hull, points, triangles, normals, kind: str, number: int = 0) -> dict:
@@ -320,11 +343,15 @@ def dress_ship(hull: Hull, points, triangles, normals, kind: str, number: int = 
         _container_ship(b, hull, size, big, paint)
     else:
         _tanker(b, hull, size, big, paint, bulk=kind == "bulk carrier")
-    # mooring gear on the forecastle and at the stern
+    # mooring gear on the forecastle and at the stern, inside the bulwark
     for x, y in ((0.455, 0.35), (0.455, -0.35), (-0.475, 0.45), (-0.475, -0.45)):
-        w = float(np.interp(x * hull.length, hull.x, hull.half)) * y
         x0, z0 = x * hull.length, hull.deck + (_FORE * big if x > 0 else 0.0)
-        b.box(x0 - 1.4, x0 + 1.4, w - 1.1, w + 1.1, z0, z0 + 1.5, (0.25, 0.32, 0.27))
+        room = float(np.interp(x0 + 1.4, hull.x, hull.half)) - 0.4
+        wide = min(1.1, 0.45 * room)
+        if wide < 0.3:
+            continue
+        w = np.sign(y) * min(abs(y) * (room + 0.4), room - wide)
+        b.box(x0 - 1.4, x0 + 1.4, w - wide, w + wide, z0, z0 + 1.5, (0.25, 0.32, 0.27))
     return b.solids()
 
 
@@ -335,15 +362,17 @@ def _flare(b: Builder, hull: Hull, paint) -> None:
     """Bulwark all round and a raised forecastle: the lines of the deck carried up."""
     big = float(np.clip(hull.beam / 32.0, 0.35, 1.6))
     x = np.r_[-0.5 * hull.length, hull.x, 0.5 * hull.length]
-    half = np.r_[hull.half[0], hull.half, 0.15]
+    fine = hull.x[-1] > 0.49 * hull.length  # her stem is among the stations
+    half = np.r_[hull.half[0], hull.half, hull.half[-1] if fine else 0.15]
     s = np.unique(np.r_[np.linspace(x[0], x[-1], 90), np.linspace(0.42, 0.5, 14) * hull.length])
+    s = np.unique(np.round(np.r_[s, hull.x], 2)) if fine else s
     y = np.interp(s, x, half)
     ahead = np.clip((s / hull.length - 0.40) / 0.04, 0, 1)
     fore = ahead * ahead * (3 - 2 * ahead)
     top = hull.deck + 1.1 * big**0.5 + fore * _FORE * big
     lean = fore * np.clip((s / hull.length - 0.42) / 0.08, 0, 1)  # she flares at the bow
-    low = np.stack([s, y, np.full(s.size, hull.deck - 0.05)], 1)
-    high = np.stack([s + 2.6 * big * lean**2, y + 1.3 * big * lean * (1 - lean * 0.6), top], 1)
+    low = np.stack([s, y, np.full(s.size, hull.deck - 0.35)], 1)
+    high = np.stack([s + 2.6 * big * lean**2, y + 1.6 * big * lean * (1 - lean), top], 1)
     for side in (1, -1):
         m = np.array([1, side, 1])
         p, q = low * m, high * m
@@ -360,15 +389,21 @@ def _flare(b: Builder, hull: Hull, paint) -> None:
         )
     m = np.array([1, -1, 1])
     b.quad(low[0] * m, low[0], high[0], high[0] * m, paint, "hull")
+    if low[-1, 1] > 0.02:  # a blunt stem
+        b.quad(low[-1], low[-1] * m, high[-1] * m, high[-1], paint, "hull")
     # the forecastle's deck
     k = np.flatnonzero(fore > 0.98)
-    up = np.array([0, 0, -0.9 * big**0.5])
+    # (its edge on the bulwark's inside, 0.9 m or so below the top)
+    part = 1 - 0.9 * big**0.5 / (high[:, 2] - low[:, 2])
+    edge = low + part[:, None] * (high - low)
+    edge[:, 1] = np.maximum(edge[:, 1] - 0.12, 0.0)
     for i, j in zip(k[:-1], k[1:], strict=True):
-        ends = high[i] * m + up, high[i] + up, high[j] + up, high[j] * m + up
+        ends = edge[i] * m, edge[i], edge[j], edge[j] * m
         b.quad(ends[0], ends[3], ends[2], ends[1], (0.30, 0.13, 0.10))
     if len(k):
-        a = high[k[0]] + up
-        b.quad((a[0], -a[1], hull.deck), (a[0], a[1], hull.deck), a, a * m, WHITE)
+        a, w = edge[k[0]], min(low[k[0], 1], edge[k[0], 1]) - 0.15
+        z = hull.deck
+        b.quad((a[0], -w, z), (a[0], w, z), (a[0], w, a[2]), (a[0], -w, a[2]), WHITE)
     x0, z0 = 0.47 * hull.length, hull.deck + _FORE * big
     b.tube((x0, 0, z0), (x0, 0, z0 + 11 * big**0.5), 0.35 * big**0.5, WHITE, end=0.12)
 

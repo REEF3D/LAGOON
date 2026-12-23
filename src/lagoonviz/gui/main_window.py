@@ -573,6 +573,12 @@ class MainWindow(QMainWindow):
             tip="Where films put the time and the colour bars, and the 3D view's bars",
         )
         self.legend_dialog = None
+        self.act_captions = self._action(
+            "&Captions...",
+            self.show_captions_dialog,
+            tip="A title and numbers of the run on films and saved images",
+        )
+        self.captions_dialog = None
         self.act_reset_layout = self._action("&Reset layout", self.reset_layout)
         self.act_about = self._action("&About LAGOON", self.about)
         self.act_profile = self._action(
@@ -686,6 +692,7 @@ class MainWindow(QMainWindow):
         view_menu.addAction(self.act_sun)
         view_menu.addAction(self.act_sea)
         view_menu.addAction(self.act_legend)
+        view_menu.addAction(self.act_captions)
         view_menu.addSeparator()
         view_menu.addAction(self.act_compare)
         view_menu.addAction(self.act_full_screen)
@@ -1484,6 +1491,18 @@ class MainWindow(QMainWindow):
         self.legend_dialog.show()
         self.legend_dialog.raise_()
         return self.legend_dialog
+
+    def show_captions_dialog(self):
+        """View → Captions: a title and numbers of the run on films and saved images."""
+        from lagoonviz.gui.captions_dialog import CaptionsDialog
+
+        if self.captions_dialog is None:
+            self.captions_dialog = CaptionsDialog(self, self.session)
+            self.bridge.sceneChanged.connect(self.captions_dialog.on_scene)
+        self.captions_dialog.show_captions()
+        self.captions_dialog.show()
+        self.captions_dialog.raise_()
+        return self.captions_dialog
 
     def show_sea_dialog(self):
         """View → Sea and Harbour look: what is drawn besides the results."""

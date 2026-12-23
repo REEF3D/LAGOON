@@ -104,6 +104,8 @@ gloss. Bodies in their default colour are painted hulls.
   weather is a picture and changes nothing in the results; clouds stand still in a film.
 - **Background ocean:** the sea goes on from the domain to the horizon, the waves at the
   domain's edge dying out in it.
+- **Land beyond the domain:** off by itself. On, a coast goes on beyond the domain with grass,
+  trees and houses instead of open sea, see [The Harbour look](#the-harbour-look).
 - **Grass on land:** off by itself. On, land above the beach is grass and not sand, while
   the bed has its default colours. The beach is as high over the still water as 5 % of the
   water's largest depth. The grass is drawn, not data: it says nothing of what grows there.
@@ -151,16 +153,18 @@ water, spray, sun and sky work as in the Sea look. It also draws surroundings:
   end. A container terminal with cranes and stacks stands on the land behind it, as high as
   the bed there and as deep as set beside the button.
 - **Film tones:** softer colours, deeper shadows, a little grain. They stay off while anything
-  is coloured by values, so those colours are those of the colour bar.
+  is coloured by values, so those colours are those of the colour bar. Mooring lines and
+  structures in their default colours are drawn as ropes and in their material here.
 
-*View → Sea and Harbour look...* switches each on or off; land, trees and film tones can be
-switched on in the Sea look too. The first time, land and ships appear a moment after the
+*View → Sea and Harbour look...* switches each on or off, in the Sea look too: there a tick at
+*Land beyond the domain* is enough for a coast, grass and trees come with it. Each of the two
+looks keeps its own land, grass, trees and film tones; the rest holds for both. The first time, land and ships appear a moment after the
 picture. In a script:
 
 ```python
 session.set_property("body-1", "ship", "container ship")
 session.add_quay((-518, 0), (518, 0), deep=320)   # its edge; the water side is found
-session.set_sea_look(trees=False)
+session.set_sea_look(trees=False, look="harbour")    # without look: in both
 write_movie(session, "harbour.mp4", times, style="harbour", smooth=True)
 ```
 

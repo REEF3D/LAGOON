@@ -175,7 +175,8 @@ class Canvas:
             return self.empty()
         # the part with foam, and as far as it can get
         u, v = flow.on(self)
-        reach = int(math.ceil(dt * max(np.abs(u).max(), np.abs(v).max()) / self.cell)) + 3
+        fastest = max(np.abs(u).max(), np.abs(v).max())
+        reach = int(math.ceil(abs(dt) * fastest / self.cell)) + 3  # (dt < 0: carried back)
         r0, r1 = max(rows.min() - reach, 0), min(rows.max() + reach + 1, self.shape[0])
         c0, c1 = max(columns.min() - reach, 0), min(columns.max() + reach + 1, self.shape[1])
         rr, cc = np.mgrid[r0:r1, c0:c1].astype(np.float32)

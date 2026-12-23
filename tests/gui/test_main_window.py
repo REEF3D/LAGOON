@@ -799,7 +799,11 @@ def test_the_sea_looks_settings(window):
     boxes["ocean"].click()
     boxes["grass"].click()
     dialog.amounts["ripples"].setValue(40)
-    assert scene.sea_look == {"ocean": False, "grass": True, "ripples": 0.4}
+    assert scene.sea_look == {
+        "ocean": False,
+        "ripples": 0.4,
+        "looks": {"sea": {"grass": True}},
+    }
     strength = dialog.amounts["spray_strength"]
     assert strength.maximum() == 500 and dialog.amounts["ripples"].maximum() == 200
     strength.setValue(150)
@@ -825,9 +829,14 @@ def test_the_harbour_looks_settings(window, tmp_path):
     boxes = dialog.boxes
     assert all(boxes[k].isChecked() for k in ("ocean", "spray", "grass", "land", "trees", "film"))
     boxes["trees"].click()
-    assert session.scene.sea_look == {"trees": False} and not boxes["trees"].isChecked()
-    window.set_viewport_look("sea")  # each look its own, but for what was chosen
+    assert session.scene.sea_look == {"looks": {"harbour": {"trees": False}}}
+    assert not boxes["trees"].isChecked()
+    window.set_viewport_look("sea")  # each look its own
     assert not boxes["land"].isChecked() and boxes["ocean"].isChecked()
+    boxes["land"].click()  # a coast there too: grass and trees come with it
+    assert boxes["grass"].isChecked() and boxes["trees"].isChecked()
+    boxes["land"].click()
+    assert not boxes["grass"].isChecked()
     window.set_viewport_look("harbour")
     assert boxes["land"].isChecked() and not boxes["trees"].isChecked()
     dialog.own.click()
@@ -850,6 +859,42 @@ def test_the_harbour_looks_settings(window, tmp_path):
     dialog.quays.setCurrentRow(0)
     dialog.remove.click()
     assert [q["start"] for q in session.scene.quays] == [(-150, 150)]
+    dialog.close()
+
+
+def test_captions_in_their_window(window, tmp_path):
+    """View > Captions: words, and a number read from the run."""
+    from harbour_case import make
+
+    folder = make(tmp_path / "harbour")
+    (folder / "REEF3D_CORAL").mkdir()
+    (folder / "REEF3D_CORAL" / "berth.dat").write_text("# t x a_T b_T\n0 1 10 20\n1 3 40 30\n")
+    session = window.session
+    session.open_case(folder)
+    session.set_time(1.0)
+    dialog = window.show_captions_dialog()
+    assert not dialog.none.isEnabled() and not dialog.remove.isEnabled()
+    dialog.fields["title"].setText("Berth")
+    dialog.fields["title"].editingFinished.emit()
+    dialog.add.click()
+    source, column = dialog.table.cellWidget(0, 1), dialog.table.cellWidget(0, 2)
+    source.setCurrentIndex(source.findData("coral_berth"))
+    assert [column.itemText(k) for k in range(column.count())] == ["x", "a_T", "b_T"]
+    column.setCurrentText("*_T")
+    column.lineEdit().editingFinished.emit()
+    number = session.scene.captions["numbers"][0]
+    assert (number["source"], number["columns"], number["value"]) == ("coral_berth", "*_T", None)
+    assert dialog.table.cellWidget(0, 8).text() == "40.0"
+    source.setCurrentIndex(0)  # a fixed number
+    column.setCurrentText("8")
+    column.lineEdit().editingFinished.emit()
+    assert session.scene.captions["numbers"][0]["value"] == 8.0
+    session.set_captions(title="By a script")  # the window follows
+    assert dialog.fields["title"].text() == "By a script" and dialog.table.rowCount() == 1
+    dialog.remove.click()
+    assert session.scene.captions["numbers"] == []
+    dialog.none.click()
+    assert session.scene.captions == {} and dialog.fields["title"].text() == ""
     dialog.close()
 
 

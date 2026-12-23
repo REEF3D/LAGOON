@@ -240,6 +240,8 @@ def _sun_direction(look: dict) -> np.ndarray:
 
 #: the set-up editor's selected command in the 3D view
 HIGHLIGHT = "#ffd23f"
+#: mooring lines in the Harbour look
+ROPE = "#4a463c"
 
 
 def _keep_off(solid, quays) -> np.ndarray:
@@ -440,6 +442,9 @@ class SceneRenderer:
         self.quays: list[dict] = []
         self.scenery_ready = None
         self._film = None
+        #: SFLOW's surfaces with the dents of the ships closed: (as given, as drawn, the
+        #: bodies it was made with)
+        self._dents: dict[str, tuple] = {}
         self._water_time: tuple[float, float | None] = (0.0, None)
         self._bed_heights: tuple[np.ndarray, object] | None = None  # bed positions -> heights
         #: background maps: a textured rectangle (or frame round the domain) per item,
@@ -575,13 +580,14 @@ class SceneRenderer:
     def as_look(self, kind: str, shown: DisplaySurface) -> DisplaySurface:
         """An item as the look shows it: in the Sea look water and bed in their default
         colours by a variable are natural water and sand (in the Harbour look also
-        structures: of their material)."""
+        structures: of their material, and mooring lines: ropes)."""
         from lagoonviz.core.looks import drawn_natural
 
         natural = self.sea and drawn_natural(self.style_name, kind, shown.default_colours)
         if not natural or shown.values is None:
             return shown
-        return replace(shown, values=None, variable="none", bands=())
+        rope = {"color": ROPE} if kind == "mooring" else {}
+        return replace(shown, values=None, variable="none", bands=(), **rope)
 
     def update(self, kind: str, shown: DisplaySurface) -> None:
         """Create or update the mesh (or lines) of an item from its display data."""
@@ -2311,6 +2317,7 @@ class SceneRenderer:
         self.fit_plan_depth()
         self.face_camera()
         self.apply_effects(renderer)
+        self._close_dents()
         self._update_scenery()
         hidden = [
             self._shown[i].mesh
@@ -2325,6 +2332,45 @@ class SceneRenderer:
         finally:
             for mesh in hidden:
                 mesh.visible = True
+
+    def _close_dents(self) -> None:
+        """The Sea and Harbour looks: SFLOW's surface goes on under ships at the level around
+        them (:mod:`lagoonviz.core.hull_dents`)."""
+        if not self.sea:
+            return
+        bodies = [
+            s.display
+            for s in self._shown.values()
+            if s.kind == "body" and s.display is not None and len(s.display.triangles)
+        ]
+        for item_id, shown in self._seas():
+            if shown.display is None or not shown.display.pressed or not bodies:
+                continue
+            raw, closed, by = self._dents.get(item_id, (None, None, ()))
+            if shown.display is not closed:
+                raw = shown.display
+            elif len(by) == len(bodies) and all(a is b for a, b in zip(by, bodies, strict=True)):
+                continue
+            from lagoonviz.core import hull_dents
+            from lagoonviz.render.water import cell_size
+
+            level = self._water_level(shown) if raw.level is None else raw.level
+            made = hull_dents.filled(
+                raw.positions,
+                raw.normals,
+                [(b.positions, b.triangles) for b in bodies],
+                level,
+                cell_size(raw.positions, raw.triangles),
+            )
+            now = raw if made is None else replace(raw, positions=made[0], normals=made[1])
+            if now is not shown.display:
+                geometry = shown.mesh.geometry
+                _update_buffer(geometry, "positions", now.positions)
+                _update_buffer(geometry, "normals", now.normals)
+                shown.low, shown.high = _corners(now.positions)
+                shown.display = now
+                self._update_around(item_id)
+            self._dents[item_id] = (raw, now, tuple(bodies))
 
     def _update_scenery(self) -> None:
         """What stands round the results in the Sea and Harbour looks, as the options, the

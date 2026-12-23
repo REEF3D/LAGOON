@@ -34,12 +34,16 @@ def render_session(
     style: str = "studio",
     scale: float = 1.0,
 ) -> np.ndarray:
-    """Draw the session's visible items and return an (h, w, 4) uint8 RGBA image.
+    """Draw the session's visible items, with its captions if it has any, and return an
+    (h, w, 4) uint8 RGBA image.
     ``scale``: image pixels to a pixel of the view drawn (2: the view of half the
     size, twice as sharp)."""
+    from lagoonviz.render.captions import caption_overlay
     from lagoonviz.render.movie import OffscreenView
 
-    return OffscreenView(session, size, style, view, scale).render(time)
+    image = OffscreenView(session, size, style, view, scale).render(time)
+    captions = caption_overlay(session)
+    return image if captions is None else captions(image, session.scene.time)
 
 
 #: the image formats of :func:`write_image`, by suffix
@@ -74,6 +78,11 @@ def render_image(
         from lagoonviz.render.legend_overlay import LegendOverlay
 
         image = LegendOverlay(session, style)(image, session.scene.time)
+    from lagoonviz.render.captions import caption_overlay
+
+    captions = caption_overlay(session)
+    if captions is not None:
+        image = captions(image, session.scene.time)
     write_image(path, image, dpi)
     return path
 

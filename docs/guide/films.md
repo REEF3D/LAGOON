@@ -39,6 +39,31 @@ session.set_legend(bars="lower right", time="upper left", length=0.35, box=True)
 write_movie(session, "wave.mp4", legend=True)
 ```
 
+## Captions
+
+*View → Captions...* puts words and numbers on films and saved images: a title and a line
+under it (upper left), a note (lower right, such as *8 times real time*) and numbers along
+the lower edge that go with the time. A number is a column of a time series of the run:
+wave gauges, forces, motions, or REEF3D::CORAL's output (`REEF3D_CORAL/*.dat`). Several columns,
+by commas or with `*`, give the highest of them. *Now* shows each at the time of the view. The
+time and the colour bars move to the upper right where a caption stands in their corner.
+In a script:
+
+```python
+session.set_captions(
+    title="REEF3D::SFLOW + CORAL",
+    subtitle="a 368 m ship passes the Athabaskakai, Hamburg",
+    note="8 times real time",
+    numbers=[
+        {"label": "Passing ship", "value": 8, "unit": "knots", "decimals": 0},
+        {"label": "Ship at the quay", "source": "coral_berth", "columns": "kcs_x",
+         "unit": "m", "from_start": True, "signs": ["forward", "aft"]},
+        {"label": "Highest load in its lines", "source": "coral_berth",
+         "columns": "peg_*_tension", "factor": 0.001, "unit": "kN", "decimals": 0},
+    ],
+)
+```
+
 ## Without a screen
 
 ```bash
