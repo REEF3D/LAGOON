@@ -79,7 +79,7 @@ class Sources(_Pieces):
 class Thrown(_Pieces):
     """Pieces thrown between two outputs: each with its birth [s], start, first velocity,
     size [m], a number of its own (0..1), its kind, the time [s] to its own top and that of
-    the strongest throw at its place."""
+    the strongest throw at its place, and how many times finer it is than by the height."""
 
     birth: np.ndarray
     start: np.ndarray
@@ -89,10 +89,11 @@ class Thrown(_Pieces):
     kind: np.ndarray
     rise: np.ndarray
     scale: np.ndarray
+    fine: np.ndarray
 
     @classmethod
     def none(cls):
-        return cls(*(np.zeros(s) for s in (0, (0, 3), (0, 3), 0, 0, 0, 0, 0)))
+        return cls(*(np.zeros(s) for s in (0, (0, 3), (0, 3), 0, 0, 0, 0, 0, 0)))
 
 
 @dataclass
@@ -166,10 +167,13 @@ def throw(
     cell: float = 1.0,
     before: Sources | None = None,
     span: tuple[float, float] | None = None,
+    fine: float = 1.0,
 ) -> Thrown:
     """What is thrown from t0 to t1: by the places ``before`` (as at t0) less and less, by
     those ``now`` (as at t1) more and more. The same ``seed`` throws the same. ``span``:
-    the times of ``before`` and ``now`` where t0 to t1 is only a part of it."""
+    the times of ``before`` and ``now`` where t0 to t1 is only a part of it. ``fine``: so
+    many times smaller the drops are than such a throw's, and the more of them, as far as
+    :data:`MOST` allows."""
     first, last = span or (t0, t1)
     rng = np.random.default_rng(seed)
     if before is None:
@@ -190,15 +194,17 @@ def throw(
             most = 1.5 * MOST[kind] * (t1 - t0) / max(float(np.quantile(flight, 0.9)), t1 - t0)
             if due.sum() > most:
                 due = due * np.minimum(height / np.quantile(height, 0.95), 1.0) ** 2
-                due = due * min(most / max(due.sum(), 1e-9), 1.0)
+            room = most / max(due.sum(), 1e-9)
+            finer = float(np.clip(room ** (2 / 3), 1.0, fine)) if kind == DROPS else 1.0
+            due = due * min(room, finer**1.5)
             i = np.repeat(np.arange(len(due)), np.floor(due + rng.random(len(due))).astype(int))
             birth = t0 + (t1 - t0) * rng.random(len(i))
             kept = rng.random(len(i)) < part((birth - first) / (last - first))
-            parts.append(_pieces(rng, places[i[kept]], kind, birth[kept], its_time, cell))
+            parts.append(_pieces(rng, places[i[kept]], kind, birth[kept], its_time, cell, finer))
     return Thrown.together(parts)
 
 
-def _pieces(rng, places: Sources, kind: int, birth, its_time: float, cell: float) -> Thrown:
+def _pieces(rng, places: Sources, kind: int, birth, its_time, cell: float, fine: float) -> Thrown:
     """Pieces of a kind thrown one from each of the places (some times the same place)."""
     n = len(places)
     if not n:
@@ -226,13 +232,12 @@ def _pieces(rng, places: Sources, kind: int, birth, its_time: float, cell: float
     velocity[:, 2] = up * share * (1 + rng.normal(0, 0.04, n).clip(-0.1, 0.0))
     size = _SIZE[kind] * height
     if kind == DROPS:  # many fine ones, few large
-        size = size * np.minimum(np.exp(rng.normal(-0.35, 0.5, n)), 2.6)
+        size = size / fine * np.minimum(np.exp(rng.normal(-0.35, 0.5, n)), 2.6)
     else:
         size = size * rng.uniform(0.6, 1.35, n) * (0.45 + 0.55 * share)
     rise = velocity[:, 2] / G
-    return Thrown(
-        birth, start, velocity, size, rng.random(n), np.full(n, float(kind)), rise, up / G
-    )
+    one = np.ones(n)
+    return Thrown(birth, start, velocity, size, rng.random(n), kind * one, rise, up / G, fine * one)
 
 
 def fly(thrown: list[Thrown], time: float) -> Spray:
@@ -249,7 +254,10 @@ def fly(thrown: list[Thrown], time: float) -> Spray:
             continue
         # the air slows fine drops more than large ones, and mist most
         if kind == DROPS:
-            drag = np.clip(0.30 * _SIZE[DROPS] * (G * f.scale**2 / 2) / f.size, 0.08, 1.4) / f.scale
+            drag = np.clip(
+                0.30 * _SIZE[DROPS] * (G * f.scale**2 / 2) / (f.fine * f.size), 0.08, 1.4
+            )
+            drag = drag / f.scale
         else:
             drag = {SHEET: 0.25, MIST: 1.7}[kind] / rise
         ends = np.zeros((len(f), 3))
@@ -263,6 +271,7 @@ def fly(thrown: list[Thrown], time: float) -> Spray:
             size, opacity = f.size * (0.6 + 1.5 * part), 0.95 * fade_in * (1 - part**1.5)
             streak = streak * 1.6
         elif kind == DROPS:
+            streak = streak / f.fine[:, None]
             size, opacity = f.size, 0.9 * fade_in * (1 - part) ** 0.6
         else:
             size, opacity = f.size * (0.5 + 1.6 * part), 0.26 * np.sin(np.pi * part**0.6)

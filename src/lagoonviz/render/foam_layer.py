@@ -57,8 +57,12 @@ HULL_LENGTH = 10.0
 #: what stands still in the waves (a pile, a mole's stones) throws white water at this
 #: share of that speed: the water runs up it and falls back
 STANDING = 0.35
+#: and stones (a mole's rocks, DEM elements, a porous structure), rough and full of gaps,
+#: at this one: they break the water up that a wall would let slide by
+ROUGH = 0.13
+ROUGH_ROLES = ("porous", "rocks", "dem")
 #: how high a breaking crest and a wave at a wall throw water, in their own heights
-CREST_THROW, WALL_THROW = 1.7, 2.5
+CREST_THROW, WALL_THROW, ROUGH_THROW = 1.7, 2.5, 6.0
 #: item kinds that stand or float in the water
 BODIES = ("body", "structure", "dem")
 
@@ -349,6 +353,13 @@ class FoamLayer(WhiteWater):
             if self.session.scene.get(i).kind in BODIES and data.shown(i)
         ]
 
+    def _standing(self, item_id: str) -> float:
+        """The share of a hull's speed at which water makes white water on an item that
+        stands: :data:`STANDING`, or :data:`ROUGH` on stones and porous structures."""
+        dataset = self.session.data.dataset(item_id)
+        rough = dataset is not None and dataset.role in ROUGH_ROLES
+        return ROUGH if rough else STANDING
+
     def _output(self, time: float):
         """(flow, dabs) of the output at a time: the water, and where it breaks: points,
         the crest's velocity there; None without a surface."""
@@ -456,9 +467,19 @@ class FoamLayer(WhiteWater):
             except (OSError, ValueError, KeyError):
                 continue
             if a is not None and b is not None:
-                self._paint_body(field, a, b, start[0], end[0], t1 - t0)
+                standing = self._standing(item_id)
+                self._paint_body(field, a, b, start[0], end[0], t1 - t0, standing)
 
-    def _paint_body(self, field, a: _Body, b: _Body, flow0: Flow, flow1: Flow, dt: float) -> None:
+    def _paint_body(
+        self,
+        field,
+        a: _Body,
+        b: _Body,
+        flow0: Flow,
+        flow1: Flow,
+        dt: float,
+        standing: float = STANDING,
+    ) -> None:
         """A body's white water on its way from ``a`` to ``b``: along its waterline, and
         where it has been: its wake."""
         moving = dt > 0 and a.points.shape == b.points.shape
@@ -486,7 +507,7 @@ class FoamLayer(WhiteWater):
                 climbs = np.maximum(climbs, 0.0) / dt
             v = np.maximum(v, climbs)
             length = self._length(box)
-            strength = hull_strength(v if far > 0 else v / STANDING, length)
+            strength = hull_strength(v if far > 0 else v / standing, length)
             # most where it pushes into the water, less along its sides and behind it
             push = np.maximum((normal * past).sum(axis=1), climbs)
             push = np.clip(push / np.maximum(v, 1e-9), 0.0, 1.0)
@@ -600,7 +621,14 @@ class FoamLayer(WhiteWater):
             if key not in self._thrown:
                 seed = [int(np.searchsorted(self.outputs, now)), part]
                 self._thrown[key] = throw(
-                    after, t0, t1, seed, self.finest, before=before, span=(last, now)
+                    after,
+                    t0,
+                    t1,
+                    seed,
+                    self.finest,
+                    before=before,
+                    span=(last, now),
+                    fine=self._fine,
                 )
                 while len(self._thrown) > 64:
                     self._thrown.popitem(last=False)
@@ -638,8 +666,9 @@ class FoamLayer(WhiteWater):
     def _body_sources(self, start, end, t0: float, t1: float) -> list[Sources]:
         """Water that runs into something goes up it: the faster and the higher the wave,
         the higher, while it still rises there; and a hull pushes it aside at its bow."""
-        parts = []
-        for item_id in self._body_items():
+        parts, stones = [], []
+        items = {item_id: self._standing(item_id) for item_id in self._body_items()}
+        for item_id, standing in items.items():
             try:
                 a, b = self._body_at(item_id, t0), self._body_at(item_id, t1)
             except (OSError, ValueError, KeyError):
@@ -657,22 +686,46 @@ class FoamLayer(WhiteWater):
             # at a wall what comes in goes up: how fast the water climbs it says so, too
             climbs = (level - start[0].sample(where)[:, 0]) / max(t1 - t0, 1e-9)
             hits = np.maximum(np.where(still, np.maximum(into, climbs), into), 0.0)
-            strength = hull_strength(hits / STANDING, self._length(box))
-            wall = np.sqrt(2 * G * WALL_THROW * end[0].over(where) + (1.5 * hits) ** 2)
-            wall = wall * _smooth(0.0, 0.5, climbs / np.maximum(hits, 1e-9))
+            # (more spray wished for: gentler waves throw some, too)
+            gentle = hits * np.sqrt(max(self.strength, 1.0))
+            strength = hull_strength(gentle / standing, self._length(box))
+            rough = standing < STANDING
+            high = ROUGH_THROW if rough else WALL_THROW
+            wall = np.sqrt(2 * G * high * end[0].over(where) + (1.5 * hits) ** 2)
+            # while it rises; between stones as long as it runs into them
+            rises = np.maximum(climbs, 0.6 * into) if rough else climbs
+            wall = wall * _smooth(0.0, 0.5, rises / np.maximum(hits, 1e-9))
             up = np.where(still, wall, 0.9 * hits) * strength
             up = up * np.sqrt(self.strength)
             keep = up > slowest(self.finest)
-            parts.append(
-                Sources(
-                    np.column_stack([where, level])[keep],
-                    up[keep],
-                    (0.18 * into[:, None] * normal + 0.5 * moves)[keep],
-                    long[keep],
-                    moves[keep],
-                )
+            made = Sources(
+                np.column_stack([where, level])[keep],
+                up[keep],
+                (0.18 * into[:, None] * normal + 0.5 * moves)[keep],
+                long[keep],
+                moves[keep],
             )
+            (stones if rough else parts).append(made)
+        if stones:
+            parts.append(self._one_a_cell(Sources.together(stones)))
         return parts
+
+    def _one_a_cell(self, places: Sources) -> Sources:
+        """The strongest place of each grid cell, for all of its edge: stones have far more
+        waterline than a wall as long, much of it hidden, and lie in porous structures."""
+        if not len(places):
+            return places
+        cell = np.floor((places.at[:, :2] - self.canvas.low) / self.finest).astype(np.int64)
+        order = np.lexsort((-places.up, cell[:, 0], cell[:, 1]))
+        _, first = np.unique(cell[order], axis=0, return_index=True)
+        chosen = places[order[first]]
+        chosen.long = np.full(len(chosen), 0.8 * self.finest)
+        return chosen
+
+    @property
+    def _fine(self) -> float:
+        """Spray wished higher than the results have it has more drops, not larger ones."""
+        return max(self.strength, 1.0)
 
     def _wanted_spray(self, time: float) -> Spray | None:
         """The spray as the session wants it: off, or this strong."""

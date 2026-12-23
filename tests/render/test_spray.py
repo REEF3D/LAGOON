@@ -11,7 +11,7 @@ from test_foam_layer import _box, _sea
 from test_water import _view, gpu
 
 from lagoonviz.render import spray
-from lagoonviz.render.foam_layer import Canvas, FoamLayer, _Body
+from lagoonviz.render.foam_layer import ROUGH, STANDING, Canvas, FoamLayer, _Body
 from lagoonviz.render.spray import DROPS, MIST, SHEET, Sources, Spray, fly, longest, throw
 
 
@@ -84,6 +84,18 @@ def test_a_flume_and_the_sea_throw_as_many():
     assert np.allclose(a.at, 100 * b.at) and np.allclose(a.size, 100 * b.size)
 
 
+def test_higher_spray_has_more_drops_not_larger_ones():
+    fine, high = 4.0, _sources(up=2 * 3.0, n=4)
+    normal, coarse, many = (
+        fly([throw(sources, 0.0, 0.1, 1, fine=f)], 0.3)
+        for sources, f in ((_sources(up=3.0, n=4), 1.0), (high, 1.0), (high, fine))
+    )
+    size = [np.median(s.size[s.kind == DROPS]) for s in (normal, coarse, many)]
+    assert size[1] > 3 * size[0] and size[2] == pytest.approx(size[0], rel=0.1)
+    assert (many.kind == DROPS).sum() > 4 * (coarse.kind == DROPS).sum()
+    assert many.at[:, 2].max() == pytest.approx(coarse.at[:, 2].max(), rel=0.15)  # as high
+
+
 def test_there_is_a_limit():
     made = fly([throw(_sources(n=4000), 0.0, 0.5, 1)], 0.5)
     for kind, most in spray.MOST.items():
@@ -119,11 +131,14 @@ def _layer():
     return layer
 
 
-def _at_wall(monkeypatch, before, after, dt=0.5):
+def _at_wall(monkeypatch, before, after, dt=0.5, standing=(STANDING,), strength=1.0):
     """What a wall in the water throws while the water goes from one state to another."""
     points, faces = _box((48, 20, -10), (52, 40, 10))
     layer = _layer()
-    monkeypatch.setattr(layer, "_body_items", lambda: ["structure-1"], raising=False)
+    layer.strength = strength
+    items = dict(enumerate(standing))  # (as many of them in the same place)
+    monkeypatch.setattr(layer, "_body_items", lambda: list(items), raising=False)
+    monkeypatch.setattr(layer, "_standing", items.get, raising=False)
     monkeypatch.setattr(layer, "_body_at", lambda *_: _Body(points, faces), raising=False)
     states = [(_sea(layer.canvas, **state), None) for state in (before, after)]
     return Sources.together(layer._body_sources(*states, 0.0, dt))
@@ -134,6 +149,26 @@ def test_water_that_climbs_a_wall_is_thrown_up(monkeypatch):
     made = _at_wall(monkeypatch, {"eta": 0.0}, {"eta": 1.0})
     assert len(made) and 2.0 < np.median(made.up) < 8.0
     assert np.allclose(made.at[:, 2], 1.0)
+
+
+def test_stones_break_up_what_a_wall_lets_slide_by(monkeypatch):
+    """A mole's stones, DEM elements, a porous structure: spray in gentler waves."""
+    gentle = {"eta": 0.0, "u": 0.65}, {"eta": 0.1, "u": 0.65}
+    assert not len(_at_wall(monkeypatch, *gentle))
+    stones = _at_wall(monkeypatch, *gentle, standing=(ROUGH,))
+    assert len(stones) and stones.at[:, 0].max() < 49  # where the water comes from
+    # one place a cell, however many stones and structures lie in each other
+    twice = _at_wall(monkeypatch, *gentle, standing=(ROUGH, ROUGH))
+    assert len(twice) == len(stones) and np.allclose(twice.up, stones.up)
+    cells = np.floor(stones.at[:, :2])
+    assert len(np.unique(cells, axis=0)) == len(cells)
+    assert not len(_at_wall(monkeypatch, {"eta": 0.0}, {"eta": 0.005}, standing=(ROUGH,)))
+
+
+def test_much_spray_comes_from_gentler_waves_too(monkeypatch):
+    waves = {"eta": 0.0}, {"eta": 0.25}
+    assert not len(_at_wall(monkeypatch, *waves))
+    assert len(_at_wall(monkeypatch, *waves, strength=5.0))
 
 
 def test_falling_and_quiet_water_throws_none(monkeypatch):

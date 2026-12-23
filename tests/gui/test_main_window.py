@@ -796,6 +796,7 @@ def test_the_sea_looks_settings(window):
     dialog.amounts["ripples"].setValue(40)
     assert scene.sea_look == {"ocean": False, "grass": True, "ripples": 0.4}
     strength = dialog.amounts["spray_strength"]
+    assert strength.maximum() == 500 and dialog.amounts["ripples"].maximum() == 200
     strength.setValue(150)
     assert scene.sea_look["spray_strength"] == 1.5 and strength.isEnabled()
     boxes["spray"].click()  # off: its slider is grey

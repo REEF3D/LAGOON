@@ -29,6 +29,7 @@ def test_the_session_keeps_them(tmp_path):
     assert Session.from_script(session.to_script()).scene.sea_look == changed
     session.set_sea_look(grass=False, ripples=1)
     assert session.scene.sea_look == {} and "set_sea_look" not in session.to_script()
+    assert session.set_sea_look(spray_strength=9)["spray_strength"] == 5.0
     with pytest.raises(ValueError, match="unknown trees"):
         sea_options({"trees": True})
 

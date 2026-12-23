@@ -74,7 +74,8 @@ gloss. Bodies in their default colour are painted hulls.
   fingers, tears into drops, seen as streaks along their flight, and leaves mist; sun and sky
   light it, also through it from behind. Its height follows from the crest's
   height and the water's speed in the results, so gentle waves and slow model hulls throw
-  next to none. The drops themselves are drawn, not computed: do not read a splash height
+  next to none. Stones (DEM elements, a mole's rocks) and porous structures break the water up
+  more easily than a smooth wall. The drops themselves are drawn, not computed: do not read a splash height
   or overtopping from them.
 - **White water** where the results have it: at the crests REEF3D flags as breaking (in
   CFD, where the surface is steep, fast and churned), along the waterline of bodies, structures and
@@ -98,8 +99,9 @@ gloss. Bodies in their default colour are painted hulls.
   water's largest depth. The grass is drawn, not data: it says nothing of what grows there.
 
 *View → Sea look...* turns the background ocean, the spray and the grass on or off, and
-sets how strong the **short waves** on the water are and how high the **spray** is thrown
-(0 to 200 %; 100 % for the spray is what follows from the results); the view follows at once.
+sets how strong the **short waves** on the water are (0 to 200 %) and how high the **spray**
+is thrown (0 to 500 %); the view follows at once. The spray's 100 % is what follows from the
+results; above it gentler waves throw some, too.
 The settings are saved with the session and films use them too. In a script:
 
 ```python

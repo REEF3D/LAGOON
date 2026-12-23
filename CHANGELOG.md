@@ -29,11 +29,13 @@
   light from the water, haze, darker corners; the shadow map covers what is seen from near.
 - Spray (`lagoonviz.render.spray`) off breaking crests, where waves run into walls, piles
   and stones, and at hulls' bows, by the crest's height and the water's speed: a sheet with
-  fingers that tears into streaking drops and mist, with a shader of its own; as much as
+  fingers that tears into streaking drops and mist, with a shader of its own; more easily at
+  stones and porous structures than at walls; as much as
   *White water* says. Foam also where water climbs a wall it cannot get past. AMR patch
   borders are not drawn on natural water.
 - *View → Sea look...* (`session.set_sea_look`): the background ocean, the spray and grass on
-  land on or off, and sliders for how strong the short waves on the water and the spray are;
+  land on or off, and sliders for how strong the short waves on the water (to 200 %) and the spray
+  (to 500 %) are;
   saved with the session. The free surface's *Sea around* and *Ripples* went there (older sessions keep
   what they had).
 

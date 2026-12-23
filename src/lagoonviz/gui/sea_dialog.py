@@ -72,7 +72,7 @@ class SeaDialog(QDialog):
         self.show_options()
 
     def _amount(self, rows: QGridLayout, name: str, label: str, tip: str) -> None:
-        most = round(100 * SEA_MOST)
+        most = round(100 * SEA_MOST[name])
         slider = self.sliders[name] = QSlider(Qt.Horizontal)
         slider.setRange(0, most)
         slider.setMinimumWidth(160)

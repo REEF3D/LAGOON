@@ -3647,9 +3647,10 @@ class Session:
     ) -> dict[str, bool | float]:
         """What the Sea look draws besides the results: the ``ocean`` round the domain out
         to the horizon, the ``spray``, ``grass`` on land above the beach; how strong the
-        ``ripples`` are, the short waves drawn on the water, and how high the spray is
-        thrown, its ``spray_strength`` (both 1: as by default, 0: none, at most 2). None:
-        as it is. Returns all as they are then. View state: not an undo step."""
+        ``ripples`` are, the short waves drawn on the water (0: none, 1: as by default,
+        at most 2), and how high the spray is thrown, its ``spray_strength`` (the same, at
+        most 5). None: as it is. Returns all as they are then. View state: not an undo
+        step."""
         from lagoonviz.core.looks import sea_options
 
         given = {

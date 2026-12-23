@@ -24,7 +24,7 @@ DEFAULT_SKY = "fair"
 SKY_LOOKS: tuple[str, ...] = ("sea",)
 
 #: what the Sea look draws besides the results: (label, tip, as by default). True or False
-#: is on or off, a number an amount (1: as by default, 0: none, at most SEA_MOST). The
+#: is on or off, a number an amount (1: as by default, 0: none, at most as in SEA_MOST). The
 #: session keeps them (Scene.sea_look); films use them too
 SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
     "ocean": (
@@ -53,11 +53,12 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
     "spray_strength": (
         "Spray strength",
         "How high the spray is thrown. 100 %: as follows from the crest's height and the "
-        "water's speed in the results; 200 %: twice as high; 0 %: none",
+        "water's speed in the results; 200 %: twice as high, and from gentler waves, too; "
+        "0 %: none",
         1.0,
     ),
 }
-SEA_MOST = 2.0
+SEA_MOST: dict[str, float] = {"ripples": 2.0, "spray_strength": 5.0}
 
 
 def sea_options(changed: dict[str, bool | float] | None = None) -> dict[str, bool | float]:
@@ -68,7 +69,7 @@ def sea_options(changed: dict[str, bool | float] | None = None) -> dict[str, boo
         raise ValueError(f"unknown {', '.join(sorted(unknown))}: {', '.join(options)}")
     for name, value in (changed or {}).items():
         amount = not isinstance(options[name], bool)
-        options[name] = min(max(float(value), 0.0), SEA_MOST) if amount else bool(value)
+        options[name] = min(max(float(value), 0.0), SEA_MOST[name]) if amount else bool(value)
     return options
 
 
