@@ -1018,8 +1018,9 @@ def test_ice_floes_and_rod_trees(tmp_path):
 @pytest.mark.parametrize("solver", ["NHFLOW", "SFLOW", "CFD", "SEASTATE"])
 def test_ice_floes_of_the_other_solvers(tmp_path, solver):
     """REEF3D_<SOLVER>_ICE is the ice of that run, in the folder and in its store."""
-    from lagoonviz.core.data.reef3d import open_case
     from reef3d_fixtures import write_ice
+
+    from lagoonviz.core.data.reef3d import open_case
 
     run = tmp_path / "ice"
     run.mkdir()
