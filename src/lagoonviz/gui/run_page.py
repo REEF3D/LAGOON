@@ -11,7 +11,9 @@ iterations, the run monitor's warnings, the end of its output; *Stop*, *Retry*,
 *Remove*, *Show folder* and *Open in Results*. Above: *Add case…*, *Add the open
 cases*, *Pause queue* and *Programs…* (REEF3D, DIVEMesh and mpirun, found or chosen
 once). Waiting cards are dragged up and down to change the order; a right click on a
-card has its actions.
+card has its actions. *New campaign…* makes many runs from a case and a table of
+parameters (``gui.campaign_dialog``); on the left each campaign with how far it is, a
+click shows its runs only.
 
 The queue (``lagoonviz.core.runs.RunQueue``) starts the waiting runs up to the cores
 allowed, DIVEMesh first where the grid is missing or old; the runs go on when LAGOON
@@ -67,6 +69,8 @@ log = logging.getLogger(__name__)
 STEP_MS, POLL_MS = 2000, 60
 #: a run going on for longer than this is not stopped without asking [s]
 ASK_AFTER = 120.0
+#: a column shows at most this many cards (a campaign may have hundreds of runs)
+MOST_CARDS = 150
 #: a dragged card
 CARD_MIME = "application/x-lagoon-run"
 SETTINGS = {"reef3d": "run/reef3d", "divemesh": "divemesh/program", "mpirun": "run/mpirun"}
@@ -261,6 +265,7 @@ class RunCard(QFrame):
         for widget in (self.title, self.tags, self.bar, self.note):
             layout.addWidget(widget)
         self.waiting = False
+        self._shown: tuple | None = None
         self._pressed: QPoint | None = None
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt naming)
@@ -289,11 +294,22 @@ class RunCard(QFrame):
     def contextMenuEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         self.menuRequested.emit(self.job_id, event.globalPos())
 
-    def show_job(self, job: Job, progress, selected: bool) -> None:
+    def show_job(self, job: Job, progress, selected: bool, campaign: bool = True) -> None:
+        """``campaign``: say which campaign the run is of."""
+        shown = (
+            *(job.name, job.solver, job.processes, job.cells, job.state, job.message),
+            *(job.started, job.ended, job.stopping, selected, campaign),
+            *((progress.fraction, progress.time, progress.stage) if progress else ()),
+        )
+        if shown == self._shown:  # (drawing hundreds of cards again takes time)
+            return
+        self._shown = shown
         self.title.setText(f"<b>{html.escape(job.name)}</b>")
         parts = [job.solver or "REEF3D", f"{job.processes} core{'s' if job.processes > 1 else ''}"]
         if job.cells:
             parts.append(f"{job.cells:,} cells")
+        if campaign and job.campaign:
+            parts.append(Path(job.campaign).name)
         self.tags.setText(" · ".join(parts))
         self.waiting = job.state == "waiting"
         running = job.state == "running"
@@ -358,6 +374,10 @@ class Lane(QFrame):
         self.cards = QVBoxLayout(self.holder)
         self.cards.setContentsMargins(0, 0, 0, 0)
         self.cards.setSpacing(6)
+        self.more = QLabel()
+        self.more.setStyleSheet(f"color: {COLORS['dim']};")
+        self.more.setVisible(False)
+        self.cards.addWidget(self.more)
         self.cards.addStretch(1)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -386,7 +406,7 @@ class Lane(QFrame):
         place = 0
         for index in range(self.cards.count()):
             card = self.cards.itemAt(index).widget()
-            if card is not None:
+            if isinstance(card, RunCard):
                 middle = card.mapTo(self, QPoint(0, card.height() // 2)).y()
                 place += y > middle
         return place
@@ -399,6 +419,65 @@ class Lane(QFrame):
         job_id = bytes(event.mimeData().data(CARD_MIME)).decode()
         self.dropped.emit(job_id, self.place_at(event.position().toPoint().y()))
         event.acceptProposedAction()
+
+
+class CampaignCard(QFrame):
+    """A campaign: its name and how far it is. A click shows its runs only."""
+
+    clicked = Signal(str)
+    menuRequested = Signal(str, QPoint)
+
+    def __init__(self, folder: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.folder = folder
+        self.setObjectName("campaignCard")
+        self.setFrameShape(QFrame.StyledPanel)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(f"{folder}\nClick: show its runs only. Right click: its actions")
+        title = QLabel(f"<b>{html.escape(Path(folder).name)}</b>")
+        title.setWordWrap(True)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 1000)
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(6)
+        self.note = QLabel()
+        self.note.setObjectName("campaignNote")
+        self.note.setWordWrap(True)
+        self.note.setStyleSheet(f"color: {COLORS['dim']};")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setSpacing(2)
+        for widget in (title, self.bar, self.note):
+            layout.addWidget(widget)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        if event.button() == Qt.LeftButton:
+            self.clicked.emit(self.folder)
+
+    def contextMenuEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        self.menuRequested.emit(self.folder, event.globalPos())
+
+    def show_runs(self, jobs: list[Job], cores: int, selected: bool) -> None:
+        done = [j for j in jobs if j.state == "done"]
+        running = [j for j in jobs if j.state == "running"]
+        look = sum(j.state in ("failed", "stopped") for j in jobs)
+        going = sum(j.progress or 0.0 for j in running)
+        self.bar.setValue(int(1000 * (len(done) + look + going) / max(len(jobs), 1)))
+        note = [f"{len(done)} of {len(jobs)} done"]
+        if running:
+            note.append(f"{len(running)} running")
+        if look:
+            note.append(f"{look} need{'s' if look == 1 else ''} a look")
+        left = sum(j.state == "waiting" for j in jobs) + len(running) - going
+        if done and left > 0:  # as long as the finished ones took, on the cores there are
+            work = [(j.ended - j.started) * j.processes for j in done]
+            note.append(f"roughly {duration(left * sum(work) / len(work) / cores)} left")
+        self.note.setText(" · ".join(note))
+        border = COLORS["accent"] if selected else COLORS["border"]
+        self.setStyleSheet(
+            f"QFrame#campaignCard {{ background: {COLORS['base']}; "
+            f"border: {2 if selected else 1}px solid {border}; border-radius: 6px; }}"
+        )
 
 
 # ======================================================================== the page
@@ -425,6 +504,10 @@ class RunPage(QWidget):
         self._problem = ""
         self._log_of = ""  # the run whose output is shown
         self.open_cases = lambda: []  # the window gives the case folders it has open
+        #: the open cases with unsaved edits (names); ``save_open(True)`` saves them
+        self.save_open = lambda save=False: []
+        self._campaign_cards: dict[str, CampaignCard] = {}
+        self.campaign = ""  # the one whose runs are shown ("": all runs)
 
         # ---- above
         self.add_button = QPushButton("Add case…")
@@ -433,6 +516,9 @@ class RunPage(QWidget):
         self.add_open_button = QPushButton("Add the open cases")
         self.add_open_button.setToolTip("Add the cases open in LAGOON that are not in the queue")
         self.add_open_button.clicked.connect(self.add_open)
+        self.campaign_button = QPushButton("New campaign…")
+        self.campaign_button.setToolTip("Many runs from one case and a table of parameters")
+        self.campaign_button.clicked.connect(lambda: self.new_campaign())
         self.pause_button = QPushButton("Pause queue")
         self.pause_button.setCheckable(True)
         self.pause_button.setToolTip("Start no more runs (the running ones go on); again to go on")
@@ -451,6 +537,7 @@ class RunPage(QWidget):
         for button in (
             self.add_button,
             self.add_open_button,
+            self.campaign_button,
             self.pause_button,
             self.programs_button,
         ):
@@ -471,7 +558,19 @@ class RunPage(QWidget):
         hint.setWordWrap(True)
         hint.setStyleSheet(f"color: {COLORS['dim']};")
         left.addWidget(hint)
-        left.addStretch(1)
+        self.campaigns_title = QLabel("<b>CAMPAIGNS</b>")
+        left.addSpacing(10)
+        left.addWidget(self.campaigns_title)
+        self.campaigns_holder = QWidget()
+        self.campaigns_list = QVBoxLayout(self.campaigns_holder)
+        self.campaigns_list.setContentsMargins(0, 0, 0, 0)
+        self.campaigns_list.addStretch(1)
+        campaigns = QScrollArea()
+        campaigns.setWidgetResizable(True)
+        campaigns.setFrameShape(QFrame.NoFrame)
+        campaigns.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        campaigns.setWidget(self.campaigns_holder)
+        left.addWidget(campaigns, 1)
         machines.setMinimumWidth(200)
         machines.setMaximumWidth(280)
 
@@ -480,8 +579,13 @@ class RunPage(QWidget):
         self.lanes["Waiting"].dropped.connect(self._dropped)
         self.clear_button = QPushButton("Clear")
         self.clear_button.setFlat(True)
-        self.clear_button.setToolTip("The finished runs out of the queue; their folders stay")
-        self.clear_button.clicked.connect(lambda: self._change(self.queue.clear_done))
+        self.clear_button.setToolTip(
+            "The finished runs shown out of the queue; their folders stay. A campaign that "
+            "goes on keeps its finished ones"
+        )
+        self.clear_button.clicked.connect(
+            lambda: self._change(lambda: self.queue.clear_done(self.campaign))
+        )
         self.lanes["Done"].top.addWidget(self.clear_button)
         lanes = QWidget()
         lanes_layout = QHBoxLayout(lanes)
@@ -490,7 +594,8 @@ class RunPage(QWidget):
             lanes_layout.addWidget(lane, 1)
         self.empty = QLabel(
             "No runs yet. *Add case…* takes a case folder, *Add the open cases* the cases "
-            "open in LAGOON; in the set-up, *Ready to run?* › *Run REEF3D* adds its case."
+            "open in LAGOON, *New campaign…* makes many runs from one case; in the set-up, "
+            "*Ready to run?* › *Run REEF3D* adds its case."
         )
         self.empty.setWordWrap(True)
         self.empty.setTextFormat(Qt.MarkdownText)
@@ -498,7 +603,16 @@ class RunPage(QWidget):
         middle = QWidget()
         middle_layout = QVBoxLayout(middle)
         middle_layout.setContentsMargins(0, 0, 0, 0)
-        middle_layout.addWidget(QLabel("<b>QUEUE</b>"))
+        self.queue_title = QLabel("<b>QUEUE</b>")
+        self.queue_title.setObjectName("queueTitle")
+        self.all_button = QPushButton("Show all runs")
+        self.all_button.setFlat(True)
+        self.all_button.clicked.connect(lambda: self.show_campaign(""))
+        heading = QHBoxLayout()
+        heading.addWidget(self.queue_title)
+        heading.addWidget(self.all_button)
+        heading.addStretch(1)
+        middle_layout.addLayout(heading)
         self.notice = QLabel()
         self.notice.setObjectName("runNotice")
         self.notice.setWordWrap(True)
@@ -637,6 +751,105 @@ class RunPage(QWidget):
             self.message.emit("No open case with a ctrl.txt to add")
         return added
 
+    # --------------------------------------------------------------- campaigns
+    def new_campaign(self, case: str | Path | None = None):
+        """The dialog of a new campaign, then its runs made and queued."""
+        from lagoonviz.gui.campaign_dialog import CampaignDialog
+
+        unsaved = self.save_open()
+        if unsaved and self.ask(
+            f"{', '.join(unsaved)}: edited and not saved. A campaign starts from the files.",
+            "Save",
+        ):
+            self.save_open(True)
+        cases = [str(case)] if case else []
+        cases += [c for c in self.open_cases() if (Path(c) / "ctrl.txt").is_file()]
+        cases += [j.case for j in self.queue.jobs if not j.campaign and j.folder.is_dir()]
+        cases = list(dict.fromkeys(str(Path(c).expanduser().resolve()) for c in cases))
+        dialog = CampaignDialog(cases, self.queue.cores, self)
+        if dialog.exec() == QDialog.Accepted:
+            self.create_campaign(dialog.campaign)
+        dialog.deleteLater()
+
+    def create_campaign(self, campaign) -> None:
+        """Make a campaign's case folders and queue them (a thread, with its progress)."""
+        from lagoonviz.gui.jobs import run_job
+
+        def work(progress):
+            folders = campaign.create(progress)
+            return self.queue.add_many(folders, campaign.folder)
+
+        def finish(jobs) -> None:
+            self.show_campaign(str(campaign.folder.resolve()))
+            self.message.emit(f"{campaign.name}: {len(jobs)} runs in the queue")
+            self.step()
+
+        run_job(
+            self.window(),
+            "Making the campaign's runs",
+            work,
+            finish,
+            lambda text: QMessageBox.warning(self, "The campaign was not made", text),
+        )
+
+    def show_campaign(self, folder: str) -> None:
+        """Only the runs of a campaign in the columns ("": all)."""
+        self.campaign = folder
+        self.refresh()
+
+    def _campaign_clicked(self, folder: str) -> None:
+        self.show_campaign("" if folder == self.campaign else folder)
+
+    def _campaign_menu(self, folder: str, where: QPoint) -> None:
+        menu = self.campaign_menu(folder)
+        menu.exec(where)
+        menu.deleteLater()
+
+    def campaign_menu(self, folder: str) -> QMenu:
+        """A campaign's right-click menu."""
+        jobs = self.queue.campaigns().get(folder, [])
+        look = [j for j in jobs if j.state in ("failed", "stopped")]
+        waiting = [j for j in jobs if j.state == "waiting"]
+        running = [j for j in jobs if j.state == "running"]
+        menu = QMenu(self)
+        for text, there, act in (
+            ("Run again what needs a look", look, lambda: self._each(self.queue.retry, look)),
+            ("Stop the running ones", running, lambda: self._stop_all(running)),
+            (
+                "Take the waiting ones out",
+                waiting,
+                lambda: self._each(self.queue.remove, waiting),
+            ),
+            (
+                "Take the campaign out of the queue",
+                jobs and not running,
+                lambda: self._each(self.queue.remove, jobs),
+            ),
+        ):
+            action = menu.addAction(text)
+            action.setEnabled(bool(there))
+            action.triggered.connect(lambda _c=False, act=act: act())
+        menu.addSeparator()
+        menu.addAction("Show folder").triggered.connect(lambda: _show_folder(Path(folder)))
+        return menu
+
+    def _stop_all(self, jobs: list[Job]) -> None:
+        if self.ask(
+            f"Stop {len(jobs)} run{'s' if len(jobs) > 1 else ''}? The waiting ones then start: "
+            "take them out first, or pause the queue, if they should not.",
+            "Stop",
+        ):
+            self._each(self.queue.stop, jobs)
+
+    def _each(self, act, jobs: list[Job]) -> None:
+        def change() -> None:
+            with self.queue.together():
+                for job in jobs:
+                    if self.queue.get(job.id) is not None:
+                        act(job)
+
+        self._change(change)
+
     def _add_dialog(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "A case folder to run", str(Path.home()))
         if folder:
@@ -669,6 +882,9 @@ class RunPage(QWidget):
         job = self.queue.get(job_id)
         if job not in waiting:  # it has started meanwhile
             return
+        if self.campaign:  # among the campaign's runs: before the one it was put before
+            own = [j for j in waiting if j.campaign == self.campaign]
+            place = waiting.index(own[place]) if place < len(own) else waiting.index(own[-1]) + 1
         place -= place > waiting.index(job)  # (it is taken out before it is put in)
         self._change(lambda: self.queue.move(job, place))
 
@@ -725,9 +941,17 @@ class RunPage(QWidget):
                 card.deleteLater()
         if self.selected not in alive:
             self.selected = ""
+        self._refresh_campaigns()
+        if self.campaign:
+            jobs = [j for j in jobs if j.campaign == self.campaign]
+        shown = set()
         for column, lane in self.lanes.items():
             in_lane = [j for j in jobs if j.state in COLUMNS[column]]
             lane.set_count(len(in_lane))
+            lane.more.setText(f"… and {len(in_lane) - MOST_CARDS} more")
+            lane.more.setVisible(len(in_lane) > MOST_CARDS)
+            in_lane = in_lane[:MOST_CARDS]
+            shown.update(j.id for j in in_lane)
             for index, job in enumerate(in_lane):
                 card = self._cards.get(job.id)
                 if card is None:
@@ -736,9 +960,14 @@ class RunPage(QWidget):
                     card.menuRequested.connect(self._menu)
                     self._cards[job.id] = card
                 progress = self.queue.progress(job) if job.state == "running" else None
-                card.show_job(job, progress, job.id == self.selected)
+                card.show_job(job, progress, job.id == self.selected, not self.campaign)
                 if card.parent() is not lane.holder or lane.cards.indexOf(card) != index:
                     lane.place(card, index)
+                card.setVisible(True)
+        for job_id, card in self._cards.items():
+            if job_id not in shown:
+                card.setVisible(False)
+        jobs = self.queue.jobs
         running = [j for j in jobs if j.state == "running"]
         self.machine_card.update_load(len(running), self.queue.busy_cores())
         self.machine_card.set_limit(self.queue.cores)
@@ -757,7 +986,33 @@ class RunPage(QWidget):
         )
         self._show_detail()
 
+    def _refresh_campaigns(self) -> None:
+        campaigns = self.queue.campaigns()
+        if self.campaign not in campaigns:
+            self.campaign = ""
+        for folder in list(self._campaign_cards):
+            if folder not in campaigns:
+                card = self._campaign_cards.pop(folder)
+                card.setParent(None)
+                card.deleteLater()
+        for index, (folder, jobs) in enumerate(campaigns.items()):
+            card = self._campaign_cards.get(folder)
+            if card is None:
+                card = CampaignCard(folder)
+                card.clicked.connect(self._campaign_clicked)
+                card.menuRequested.connect(self._campaign_menu)
+                self._campaign_cards[folder] = card
+                self.campaigns_list.insertWidget(index, card)
+            card.show_runs(jobs, self.queue.cores, folder == self.campaign)
+        self.campaigns_title.setVisible(bool(campaigns))
+        self.all_button.setVisible(bool(self.campaign))
+        name = html.escape(Path(self.campaign).name)
+        self.queue_title.setText(f"<b>QUEUE</b> · {name}" if self.campaign else "<b>QUEUE</b>")
+
     def select(self, job_id: str) -> None:
+        job = self.queue.get(job_id)
+        if job is not None and self.campaign and job.campaign != self.campaign:
+            self.campaign = ""
         self.selected = job_id
         self.refresh()
 

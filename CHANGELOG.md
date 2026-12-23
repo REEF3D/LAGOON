@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Campaigns: many runs from one case
+
+- *New campaign…* in the Run mode (*Campaign…* in *Ready to run?*): a case and a table of
+  parameters make the runs, a folder each, and queue them (`lagoonviz.core.campaigns`).
+- Parameters of the scenario a case was made from (wave height, period, depth, discharge,
+  resolution, solver …) set each run up anew: the grid, zones, gauges and simulated time
+  follow; what was changed by hand is kept. Or any number of ctrl.txt and control.txt.
+- The table: all combinations of values and ranges, typed, pasted from Excel, or from a
+  CSV or Excel file. Every run goes through the input check before it is made.
+- The Run mode shows how far each campaign is, and its runs alone.
+- New cases from a scenario keep it in a comment line of ctrl.txt.
+
 ### The Run mode, hardened
 
 - *Stop* only ever ends the run's own processes. Before, after a restart of the Mac the

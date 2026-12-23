@@ -277,6 +277,8 @@ class Job:
     time: float | None = None
     progress: float | None = None
     machine: str = "This Mac"
+    #: the folder of the campaign it belongs to (core.campaigns; "": none)
+    campaign: str = ""
 
     @property
     def folder(self) -> Path:
@@ -498,6 +500,42 @@ class RunQueue:
             self.jobs.append(job)
         return job
 
+    def add_many(self, cases, campaign: str | Path = "") -> list[Job]:
+        """Several new case folders at the end of the queue, in their order (the runs of
+        a campaign: its folder)."""
+        jobs = []
+        for case in cases:
+            folder = Path(case).expanduser().resolve()
+            solver, processes, cells = self._case_facts(folder)
+            jobs.append(
+                Job(
+                    str(folder),
+                    name=folder.name,
+                    solver=solver,
+                    processes=processes,
+                    cells=cells,
+                    machine=self.machine.name,
+                    campaign=str(Path(campaign).expanduser().resolve()) if campaign else "",
+                )
+            )
+        with self._locked():
+            there = {j.case for j in self.jobs}
+            jobs = [j for j in jobs if j.case not in there]
+            self.jobs = self.jobs + jobs
+        return jobs
+
+    def campaigns(self) -> dict[str, list[Job]]:
+        """The runs in the queue by campaign (its folder), in the queue's order."""
+        out: dict[str, list[Job]] = {}
+        for job in self.jobs:
+            if job.campaign:
+                out.setdefault(job.campaign, []).append(job)
+        return out
+
+    def together(self):
+        """Several changes written as one: ``with queue.together(): ...``."""
+        return self._locked()
+
     def _case_facts(self, folder: Path) -> tuple[str, int, int]:
         """(solver, processes, cells) of a case, read again when its files change."""
         from lagoonviz.core.data.setup import read_setup
@@ -537,11 +575,17 @@ class RunQueue:
             self.jobs = [j for j in self.jobs if j.id != job.id]
         self._status.pop(job.id, None)
 
-    def clear_done(self) -> int:
-        """The finished runs out of the queue (their files stay); how many."""
+    def clear_done(self, campaign: str = "") -> int:
+        """The finished runs out of the queue (their files stay), or only those of a
+        campaign; how many. A campaign that still goes on keeps its finished ones."""
         with self._locked():
+            going = {j.campaign for j in self.jobs if j.state in ("waiting", "running")} - {""}
             before = len(self.jobs)
-            self.jobs = [j for j in self.jobs if j.state != "done"]
+            self.jobs = [
+                j
+                for j in self.jobs
+                if j.state != "done" or j.campaign in going or (campaign and j.campaign != campaign)
+            ]
             return before - len(self.jobs)
 
     def move(self, job: Job, to: int) -> None:
@@ -624,7 +668,8 @@ class RunQueue:
                 job = next(
                     (j for j in self.jobs if j.state == "waiting" and j.id not in looked), None
                 )
-                if job is None or self.paused:
+                full = self.busy_cores() >= self.cores
+                if job is None or self.paused or full:
                     self.blocked = blocked
                     return changed
             looked.add(job.id)

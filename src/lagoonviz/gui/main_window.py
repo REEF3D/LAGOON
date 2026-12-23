@@ -160,6 +160,7 @@ class MainWindow(QMainWindow):
 
         self.run_page = RunPage(self.settings)
         self.run_page.open_cases = self._open_case_folders
+        self.run_page.save_open = self._save_open_inputs
         self.run_page.openRequested.connect(self.open_run_results)
         self.run_page.message.connect(lambda text: self.statusBar().showMessage(text, 8000))
         self.central.addWidget(self.run_page)
@@ -879,6 +880,21 @@ class MainWindow(QMainWindow):
                 if folder is not None and address_of(folder) is None:
                     out.append(str(folder))
         return out
+
+    def _save_open_inputs(self, save: bool = False) -> list[str]:
+        """The open cases whose input files have unsaved edits (saved with ``save``)."""
+        names = []
+        for item in list(self.session.scene):
+            if item.kind == "case" and self.session.inputs_modified(item.id):
+                names.append(item.name)
+                if save:
+                    self.session.save_inputs(item.id)
+        return names
+
+    def new_campaign(self, folder) -> None:
+        """A campaign from a case (Ready to run? › Campaign...), in the Run mode."""
+        self.set_mode("run")
+        self.run_page.new_campaign(folder)
 
     def run_case(self, folder) -> None:
         """A case into the Run mode's queue, and the Run mode shown (Ready to run? ›

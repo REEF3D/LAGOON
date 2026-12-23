@@ -14,7 +14,6 @@ its *Ready to run?* page.
 from __future__ import annotations
 
 import html
-from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -38,126 +37,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from lagoonviz.core.scenario_fields import FIELDS, Field
 from lagoonviz.core.scenarios import SCENARIOS, SOLVER_USE
 from lagoonviz.gui.theme import COLORS
 
 COLOURS = {"error": "#c0392b", "warning": "#b8860b", "note": "#2b6fb6"}
 
-
-@dataclass(frozen=True)
-class Field:
-    """A value a scenario asks: its attribute, words, unit, range and a line of help."""
-
-    name: str
-    label: str
-    unit: str = ""
-    low: float = 0.0
-    high: float = 1e6
-    decimals: int = 3
-    step: float = 0.1
-    help: str = ""
-    #: shown for 0 (the value LAGOON works out)
-    zero: str = ""
-    kind: str = "float"  # "float", "int", "bool"
-
-
-FIELDS: dict[str, list[Field]] = {
-    "wave_flume": [
-        Field("depth", "Water depth", "m", 0.01, 1e4, 3, 0.1, "Still water depth in the flume"),
-        Field("height", "Wave height", "m", 0.0, 1e3, 3, 0.01, "From trough to crest"),
-        Field("period", "Wave period", "s", 0.1, 1e3, 3, 0.1, "Regular waves"),
-        Field(
-            "test_section",
-            "Test section",
-            "wavelengths",
-            0.5,
-            100,
-            1,
-            1.0,
-            "Between the generation zone (one wavelength) and the beach (two)",
-        ),
-        Field(
-            "width",
-            "Width",
-            "m",
-            0.0,
-            1e4,
-            3,
-            0.1,
-            "0: a 2D flume, a vertical slice along it",
-            zero="2D (a slice)",
-        ),
-        Field(
-            "resolution",
-            "Resolution",
-            "cells",
-            0.0,
-            1000,
-            0,
-            5,
-            "Cells per wavelength (FNPF, NHFLOW) or over the wave height (CFD)",
-            zero="recommended",
-        ),
-        Field("layers", "Layers in z", "", 2, 200, 0, 1, "FNPF and NHFLOW", kind="int"),
-        Field(
-            "duration",
-            "Simulated time",
-            "s",
-            0.0,
-            1e7,
-            1,
-            1.0,
-            "0: until the waves have crossed the flume, plus ten periods",
-            zero="worked out",
-        ),
-        Field("processes", "Processes", "", 1, 100000, 0, 1, "MPI processes", kind="int"),
-    ],
-    "open_channel": [
-        Field("discharge", "Discharge", "m³/s", 0.0, 1e6, 4, 0.1, "Through the whole width"),
-        Field("width", "Channel width", "m", 0.01, 1e5, 3, 0.1),
-        Field("depth", "Water depth", "m", 0.01, 1e4, 3, 0.1, "At the outflow"),
-        Field("length", "Channel length", "m", 0.1, 1e6, 2, 1.0),
-        Field(
-            "roughness",
-            "Bed roughness ks",
-            "m",
-            0.0,
-            10,
-            4,
-            0.001,
-            "Equivalent sand roughness: about 2.5 grain sizes",
-        ),
-        Field(
-            "two_d",
-            "2D (a slice along the channel)",
-            kind="bool",
-            help="Off: the whole width with its side walls",
-        ),
-        Field(
-            "resolution",
-            "Cells over the depth",
-            "",
-            0.0,
-            500,
-            0,
-            1,
-            "CFD: cells, NHFLOW: layers",
-            zero="recommended",
-        ),
-        Field(
-            "duration",
-            "Simulated time",
-            "s",
-            0.0,
-            1e7,
-            1,
-            1.0,
-            "0: three times the time the water needs to pass through",
-            zero="worked out",
-        ),
-        Field("processes", "Processes", "", 1, 100000, 0, 1, "MPI processes", kind="int"),
-    ],
-}
 
 DESCRIPTIONS = {
     "wave_flume": "Regular waves along a flume: a generation zone, the test section, a "

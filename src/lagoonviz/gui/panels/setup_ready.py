@@ -59,6 +59,12 @@ class ReadyPage(QWidget):
             "REEF3D on this Mac (the run goes on when LAGOON closes)"
         )
         self.run_button.clicked.connect(self._run)
+        self.campaign_button = QPushButton("Campaign…")
+        self.campaign_button.setObjectName("readyCampaign")
+        self.campaign_button.setToolTip(
+            "Many runs from this case: a table of the values that vary (Run mode)"
+        )
+        self.campaign_button.clicked.connect(self._campaign)
         self.copy_button = QPushButton("Copy the REEF3D command")
         self.copy_button.setToolTip(
             "The command that starts REEF3D in the case folder, for a terminal"
@@ -73,6 +79,7 @@ class ReadyPage(QWidget):
         for button in (self.save_button, self.divemesh_button, self.check_button):
             buttons.addWidget(button)
         buttons.addStretch(1)
+        buttons.addWidget(self.campaign_button)
         buttons.addWidget(self.run_button)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -95,7 +102,13 @@ class ReadyPage(QWidget):
 
         case = self.panel.case_id
         has_case = bool(case) and case in self.session.scene
-        for button in (self.check_button, self.divemesh_button, self.copy_button, self.run_button):
+        for button in (
+            self.check_button,
+            self.divemesh_button,
+            self.copy_button,
+            self.run_button,
+            self.campaign_button,
+        ):
             button.setEnabled(has_case)
         unsaved = self.session.inputs_modified(case) if has_case else []
         self.save_button.setEnabled(bool(unsaved))
@@ -137,6 +150,12 @@ class ReadyPage(QWidget):
 
     def _run(self) -> None:
         """The case into the Run mode's queue (saved first), the Run mode shown."""
+        self._in_run_mode("run_case")
+
+    def _campaign(self) -> None:
+        self._in_run_mode("new_campaign")
+
+    def _in_run_mode(self, what: str) -> None:
         case = self.panel.case_id
         if not case:
             return
@@ -144,8 +163,8 @@ class ReadyPage(QWidget):
             self.panel.save()
         folder = self.session.data.case_folder(case)
         window = self.window()
-        if folder is not None and hasattr(window, "run_case"):
-            window.run_case(folder)
+        if folder is not None and hasattr(window, what):
+            getattr(window, what)(folder)
 
     def _copy(self) -> None:
         text = getattr(self, "_launch", "")

@@ -222,8 +222,40 @@ awake while a run goes on (`caffeinate`). *Programs…* says where REEF3D, DIVEM
 mpirun are: found on the PATH, in `~/Codelite` (`REEF3D/bin`, `DIVEMesh/bin`) or
 Homebrew's `/opt/homebrew/bin`, or chosen once.
 
-Campaigns (many runs from one case and a table of parameters), other Macs and a
-table of the results come in the next versions.
+### Campaigns: many runs from one case
+
+*New campaign…* (or *Campaign…* in the set-up's *Ready to run?*) makes many runs from a
+case and a table of the values that vary:
+
+1. **The case** and a name: the campaign's folder, beside the case, with a case folder
+   per run in it (`001_H0.05_T1.5`, …). The case itself is not changed.
+2. **What varies**: chosen from the list, or typed (`N 47`, `B 93:2` for the second value
+   of B 93, `control B 1`).
+    - For a case made from a scenario, the first ones are the scenario's: wave height,
+      period, depth, discharge, resolution, the solver, … Each run is set up anew for
+      them, so the grid, the zones, the gauges and the simulated time follow. What you
+      changed by hand in the files is kept in every run; where that stops something from
+      following (a simulated time typed in N 41, say) the dialog says so.
+    - Any other number of ctrl.txt and control.txt: only that value changes. M 10 goes
+      into both files.
+3. **The runs**: *All combinations…* takes the values of each parameter (`0.05, 0.1`,
+   `1 to 3 step 0.5`, `5 from 1 to 3`) and makes a run of every combination. Or type
+   them, paste cells from Excel, or read a CSV or Excel file whose first line names the
+   parameters (*From file…*).
+
+Every run is checked as it would be made: *Check* says how many cells it has and what
+the input check finds. Below the table are the number of runs and, for cases from a
+scenario, roughly how long they take and how much they write. *Create and queue* makes
+the folders and puts the runs at the end of the queue. Large input files (bathymetry)
+are cloned on a Mac's disk and take no extra space.
+
+On the left of the Run mode each campaign has a card with how far it is. A click shows
+its runs only; a right click runs again what needs a look, stops its running runs or
+takes the campaign out of the queue. The table stays in the campaign's folder as
+`campaign.csv`.
+
+Cases made from a scenario before this version have no record of it: there only single
+values can vary. Other Macs and a table of the results come in the next versions.
 
 ## A running simulation
 

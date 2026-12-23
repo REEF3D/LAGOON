@@ -276,11 +276,19 @@ class Scenario:
         return found
 
     def files(self) -> dict[str, str]:
-        """The texts of control.txt and ctrl.txt."""
+        """The texts of control.txt and ctrl.txt; ctrl.txt ends with the scenario itself
+        (:meth:`record`)."""
         return {
             "control.txt": "\n".join(self.control_lines()) + "\n",
-            "ctrl.txt": "\n".join(self.ctrl_lines()) + "\n",
+            "ctrl.txt": "\n".join([*self.ctrl_lines(), self.record()]) + "\n",
         }
+
+    def record(self) -> str:
+        """The scenario and its values as a comment line, from which
+        :func:`recorded_scenario` makes it again: a campaign varies them."""
+        name = next(n for n, kind in SCENARIOS.items() if kind is type(self))
+        values = (f"{f.name}={getattr(self, f.name)}" for f in fields(self))
+        return " ".join([RECORD, name, *values])
 
     def write(self, folder: str | Path, overwrite: bool = False) -> Path:
         """Write control.txt and ctrl.txt into ``folder`` (made if needed); an existing
@@ -816,6 +824,31 @@ def scenario(name: str, **values) -> Scenario:
     return SCENARIOS[name](**values)
 
 
+RECORD = "// LAGOON scenario:"
+
+
+def recorded_scenario(ctrl_text: str) -> Scenario | None:
+    """The scenario a ctrl.txt was made by (its record line), None without one."""
+    for line in ctrl_text.splitlines():
+        if not line.startswith(RECORD):
+            continue
+        name, *pairs = line[len(RECORD) :].split() or [""]
+        kind = SCENARIOS.get(name)
+        if kind is None:
+            return None
+        types = {f.name: type(f.default) for f in fields(kind)}
+        values = {}
+        for pair in pairs:
+            key, _, text = pair.partition("=")
+            if key in types:
+                try:
+                    values[key] = text == "True" if types[key] is bool else types[key](text)
+                except ValueError:
+                    return None
+        return kind(**values)
+    return None
+
+
 __all__ = [
     "OpenChannel",
     "RULES",
@@ -823,6 +856,7 @@ __all__ = [
     "Scenario",
     "WaveFlume",
     "breaking_height",
+    "recorded_scenario",
     "group_velocity",
     "scenario",
     "wave_theory",
