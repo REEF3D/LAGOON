@@ -116,6 +116,16 @@
   saved with the session. The free surface's *Sea around* and *Ripples* went there (older sessions keep
   what they had).
 
+### CORAL: a monopile's buoyancy on its wall
+
+- The monopile builder gives CORAL the buoyancy as the water's pressure on the
+  pile's wall (*Buoyancy on the wall*, on by default; `morison ... wall_pressure
+  seabed <z>`, CORAL patches 0231 and 0233): the pile stands in the soil, so the
+  water does not lift it, as in HydroDyn. The water inside the pile moves with it
+  but stands on the soil plug. Before, CORAL's ρgA per metre upwards lifted the
+  pile by its steel's volume (the example: 0.25 MN of 8.9 MN at the mudline), or
+  without the water inside by its whole volume (6.7 MN).
+
 ### CORAL: the tower base's fatigue of a turbine from OpenFAST
 
 - A tower given as ElastoDyn's table of mass and stiffness has no wall, so its base

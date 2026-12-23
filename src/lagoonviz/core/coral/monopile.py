@@ -262,6 +262,12 @@ class Loads:
     strips: int = 2
     #: the water inside the pile (below z = 0) moves with it
     flooded: bool = True
+    #: the buoyancy as the water's pressure on the pile's wall (CORAL's wall_pressure,
+    #: patches 0231 and 0233): the pile stands in the soil, so the water does not lift
+    #: it, and the water inside stands on the soil plug (as HydroDyn); off: CORAL's
+    #: rho g A per metre upwards, which lifts the pile by its steel's volume (by its
+    #: whole volume when not flooded)
+    wall_pressure: bool = True
     #: a 2D REEF3D case (one cell across): the fluid's gradients in its plane
     plane: bool = False
     slam: str = ""
@@ -656,9 +662,10 @@ class Monopile(Turbine):
             flooded = ""
             if L.flooded and a.z < 0 and not a.tabled:
                 flooded = f" flooded {a.D - 2 * a.t:.6g}"
+            wall = f" wall_pressure seabed {self.seabed:g}" if L.wall_pressure else ""
             lines.append(
                 f"morison {name}_w member {name} Cd {L.Cd:g} Ca {L.Ca:g} n {max(1, L.strips)}"
-                f"{flooded} model {L.model}"
+                f"{flooded}{wall} model {L.model}"
                 + (" plane" if L.plane and self.waves.kind == "reef3d" and not standalone else "")
             )
         if L.slam and self.waves.kind != "none" and not standalone:

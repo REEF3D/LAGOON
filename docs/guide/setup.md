@@ -335,7 +335,8 @@ lines for a reference turbine).
   or clay along the embedded pile); the RNA (mass, centre of mass from the tower's
   top, inertia; or its parts and the rotor); the steel and the outfitting factor; the wave
   loads (Morison, Rainey or Kristiansen-Faltinsen, Cd, Ca, the water inside the
-  pile, slamming of breaking waves); the waves (from the REEF3D case or CORAL's
+  pile, slamming of breaking waves; the buoyancy on the pile's wall, so none on a
+  pile standing in the soil, as HydroDyn, or Archimedes' upwards); the waves (from the REEF3D case or CORAL's
   own regular or JONSWAP waves), the damping in the first mode, the time step.
 - **Estimate** (always shown): the masses and the first fore-aft frequencies from
   a beam model of the same structure, with the water that moves with the pile and
