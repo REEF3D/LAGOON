@@ -429,13 +429,30 @@ def section_fatigue(columns: dict, prefix: str, D: float, t: float, curve: str, 
     return spots
 
 
+def wall(station, E: float) -> float:
+    """A station's wall thickness: its own, or for a tower given as a table of mass and
+    stiffness (an OpenFAST import: ElastoDyn has no wall) the tube of its diameter whose
+    second moment of area is EI/E, (D^4 - (D - 2t)^4) pi/64 = EI/E; 0 if none fits."""
+    if station.t > 0:
+        return station.t
+    if station.EI <= 0 or station.D <= 0 or E <= 0:
+        return 0.0
+    rest = station.D**4 - 64.0 * station.EI / (E * math.pi)
+    if rest <= 0:
+        return 0.0
+    return 0.5 * (station.D - rest**0.25)
+
+
 def sections(model, settings: Settings) -> list[tuple[str, str, float, float, str, float]]:
-    """The model's welded sections: (label, sensor prefix, D, t, S-N curve, SCF)."""
+    """The model's welded sections: (label, sensor prefix, D, t, S-N curve, SCF). A
+    tower given as a table takes the wall of its stiffness (:func:`wall`)."""
     found = []
     n = model.name
+    E = getattr(getattr(model, "steel", None), "E", 2.1e11)
     tower = sorted(getattr(model, "tower", []) or [], key=lambda s: s.z)
-    if tower and tower[0].t > 0:
-        found.append(("tower base", f"{n}_twr", tower[0].D, tower[0].t, settings.tower_curve,
+    t_tower = wall(tower[0], E) if tower else 0.0
+    if tower and 0 < t_tower < tower[0].D / 2:
+        found.append(("tower base", f"{n}_twr", tower[0].D, t_tower, settings.tower_curve,
                       settings.tower_scf))  # fmt: skip
     pile = sorted(getattr(model, "pile", []) or [], key=lambda s: s.z)
     if model.kind == "monopile" and pile and pile[0].t > 0:
@@ -550,4 +567,14 @@ def evaluate(model, scatter: Scatter, folder) -> LongTerm:
         result.spots.append(LongSpot(where, side, point, float(sum(by_state)), by_state))
     if missing:
         result.notes.insert(0, f"{len(missing)} of {count} sea states not run yet")
+    tower = sorted(getattr(model, "tower", []) or [], key=lambda s: s.z)
+    if tower and tower[0].t <= 0:
+        E = getattr(getattr(model, "steel", None), "E", 2.1e11)
+        t = wall(tower[0], E)
+        result.notes.append(
+            f"tower base: the wall {1000 * t:.1f} mm of the tower table's stiffness at D "
+            f"{tower[0].D:g} m"
+            if t > 0
+            else "tower base: no wall fits the tower table's stiffness at its diameter: left out"
+        )
     return result

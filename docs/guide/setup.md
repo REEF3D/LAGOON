@@ -367,7 +367,9 @@ cut-in and cut-out and idling outside, when it is modelled) in the case's
 `CORAL_longterm` folder, several at once in the background; *Stop* ends them and
 a later run goes on where it stopped. *Write the runs only* writes the folders
 and `run_all.sh` for a cluster, *Evaluate* reads what there is. The hot spots:
-the tower base and a monopile at the mudline as girth welds (the nominal stress
+the tower base and a monopile at the mudline as girth welds (a tower imported
+from OpenFAST, a table of mass and stiffness, gets the wall of the tube of its
+diameter whose second moment of area is EI/E, said with the results; the nominal stress
 N/A + M/W at 16 points around the tube times the weld's SCF; the D curve in air
 and in seawater with cathodic protection, with the thickness correction) and a
 jacket's joints (below). Each sea state's damage per second, weighted by its

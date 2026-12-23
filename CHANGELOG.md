@@ -116,6 +116,15 @@
   saved with the session. The free surface's *Sea around* and *Ripples* went there (older sessions keep
   what they had).
 
+### CORAL: the tower base's fatigue of a turbine from OpenFAST
+
+- A tower given as ElastoDyn's table of mass and stiffness has no wall, so its base
+  was left out of the long-term fatigue. Its wall now follows from its stiffness
+  and diameter (AeroDyn's tower diameter, else the tube of its mass and
+  stiffness): (D⁴ − (D − 2t)⁴) π/64 = EI/E (`longterm.wall`), said with the
+  results. The OC4 jacket's tower base: 32.0 mm at 5.6 m, the tube the table was
+  made from.
+
 ### CORAL: long-term fatigue runs start settled
 
 - Each sea state's run begins with CORAL's static equilibrium (*Start settled*,
