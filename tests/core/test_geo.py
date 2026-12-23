@@ -1089,6 +1089,23 @@ class FakeWorld:
         return ("\n".join(rows) + "\n").encode()
 
 
+def test_a_window_reaches_past_all_its_edges(tmp_path):
+    """What is read of a raster holds every point of the window asked for (with rasterio
+    the last row or column was missing, and the heights there were another source's)."""
+    n, size = 60, 10.0
+    cols, rows = np.meshgrid(np.arange(n) + 0.5, np.arange(n) + 0.5)
+    path = tmp_path / "plane.tif"
+    write_geotiff(path, 5.0 + 0.1 * cols * size + 0.2 * rows * size, 0.0, 600.0, size)
+    rng = np.random.default_rng(2)
+    for _ in range(40):
+        x0, y0 = rng.uniform(30.0, 300.0, 2)
+        x1, y1 = np.array([x0, y0]) + rng.uniform(5.0, 200.0, 2)
+        image = read_raster(path, window=(x0, y0, x1, y1))
+        assert image.shape[0] * image.shape[1] < 0.5 * n * n  # not all of it
+        x, y = np.meshgrid(np.linspace(x0, x1, 7), np.linspace(y0, y1, 7))
+        np.testing.assert_allclose(image.sample(x, y), 5.0 + 0.1 * x + 0.2 * (600.0 - y), atol=1e-3)
+
+
 def test_geo_dat_from_the_world_outside_europe(tmp_path, monkeypatch):
     from lagoonviz.core.geo import download
 

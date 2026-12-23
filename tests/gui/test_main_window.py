@@ -313,7 +313,7 @@ def test_properties_list_data_variables(window, reef3d_run):
     window.scene_tree.select("free_surface-1")
     combo = window.properties.editors["variable"]
     choices = [combo.itemText(i) for i in range(combo.count())]
-    assert choices == ["none", "velocity", "velocity.x", "velocity.y", "velocity.z", "eta"]
+    assert choices == ["Solid colour", "velocity", "velocity.x", "velocity.y", "velocity.z", "eta"]
     combo.setCurrentText("velocity.x")
     props = window.session.scene.get("free_surface-1").properties
     assert props["variable"] == "velocity.x"
@@ -374,6 +374,9 @@ def test_bed_colour_map_and_colour_by(window, reef3d_run):
     bed = next(i.id for i in session.scene if i.kind == "bathymetry")
     window.scene_tree.select(bed)
     editors = window.properties.editors
+    # (it opens coloured by its depth)
+    assert session.scene.get(bed).properties["variable"] == "depth"
+    editors["variable"].setCurrentText("Solid colour")
     # plain sand: the colour map still works, it picks the bed's one colour
     assert editors["colormap"].isEnabled() and not editors["vmin"].isEnabled()
     editors["colormap"].setCurrentText("white")
@@ -754,8 +757,10 @@ def test_a_statistics_map_from_the_add_menu(window, tmp_path, qtbot):
     item = next(i.id for i in session.scene if i.kind == "statistics")
     qtbot.waitUntil(lambda: session.data.dataset(item) is not None, timeout=20000)
     assert session.scene.get(item).properties["variable"] == "Hs"
-    window.scene_tree.select(item)
-    assert "outputs" in window.properties.info.text()
+    # the new item is selected since it was added: its Properties follow the finished map
+    assert window.properties.item_id == item
+    qtbot.waitUntil(lambda: "outputs" in window.properties.info.text(), timeout=5000)
+    assert window.properties.editors["variable"].currentData() == "Hs"
 
 
 def test_viewport_look_is_remembered(window):
@@ -1409,11 +1414,22 @@ def test_a_performance_report(window, tmp_path, qtbot):
     assert window.profiler is None and not window.act_profile.isChecked()
 
 
+def _turn_wheel(widget, notches=-1):
+    """The wheel over a widget as the window system reports it: to the window, so Qt
+    finds the widget and gives it the focus if its focus policy says so."""
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    top = widget.window()
+    at = QPointF(widget.mapTo(top, widget.rect().center()))
+    QTest.wheelEvent(top.windowHandle(), at, QPoint(0, 120 * notches))
+    QApplication.processEvents()
+
+
 def test_the_wheel_scrolls_the_panel_not_its_fields(qtbot):
     """Over a number box or a choice list in a scrolled panel the wheel scrolls the
     panel (unless the field has the focus); outside one the field keeps it."""
-    from PySide6.QtCore import QPoint, QPointF
-    from PySide6.QtGui import QWheelEvent
     from PySide6.QtWidgets import (
         QApplication,
         QComboBox,
@@ -1427,54 +1443,74 @@ def test_the_wheel_scrolls_the_panel_not_its_fields(qtbot):
     from lagoonviz.gui import wheel_guard
 
     wheel_guard.install()
-    area = QScrollArea()
-    inner = QWidget()
-    column = QVBoxLayout(inner)
-    spin, combo = QSpinBox(), QComboBox()
-    spin.setRange(0, 100)
-    spin.setValue(50)
-    combo.addItems(["a", "b", "c"])
-    combo.setCurrentIndex(1)
-    column.addWidget(spin)
-    column.addWidget(combo)
-    for _ in range(40):
-        column.addWidget(QSpinBox())
-    area.setWidget(inner)
-    area.setWidgetResizable(True)
-    area.resize(200, 150)
-    qtbot.addWidget(area)
-    area.show()
+    for kind in ("number", "choice"):
+        area = QScrollArea()
+        inner = QWidget()
+        column = QVBoxLayout(inner)
+        first = QLineEdit()
+        column.addWidget(first)
+        if kind == "number":
+            field = QSpinBox()
+            field.setRange(0, 100)
+            field.setValue(50)
+        else:
+            field = QComboBox()
+            field.addItems([str(n) for n in range(100)])
+            field.setCurrentIndex(50)
+        value = field.value if kind == "number" else field.currentIndex
+        column.addWidget(field)
+        for _ in range(40):
+            column.addWidget(QSpinBox())
+        area.setWidget(inner)
+        area.setWidgetResizable(True)
+        area.resize(200, 150)
+        qtbot.addWidget(area)
+        area.show()
+        qtbot.waitExposed(area)
+        first.setFocus()
+        QApplication.processEvents()
+        assert wheel_guard.guarded(field) and not wheel_guard.guarded(area.verticalScrollBar())
+        _turn_wheel(field)
+        assert value() == 50 and not field.hasFocus(), kind
+        assert area.verticalScrollBar().value() > 0, kind  # the panel scrolled instead
+        area.verticalScrollBar().setValue(0)
+        field.setFocus()  # clicked into: the wheel is the field's
+        qtbot.waitUntil(field.hasFocus, timeout=1000)
+        assert not wheel_guard.guarded(field)
+        _turn_wheel(field)
+        assert value() != 50, kind
     outside = QSlider()
     outside.setRange(0, 100)
     outside.setValue(50)
     qtbot.addWidget(outside)
     outside.show()
-
-    def wheel(widget):
-        centre = QPointF(widget.rect().center())
-        event = QWheelEvent(
-            centre,
-            QPointF(widget.mapToGlobal(QPoint(int(centre.x()), int(centre.y())))),
-            QPoint(0, 0),
-            QPoint(0, -120),
-            Qt.NoButton,
-            Qt.NoModifier,
-            Qt.NoScrollPhase,
-            False,
-        )
-        QApplication.sendEvent(widget, event)
-
-    assert wheel_guard.guarded(spin) and wheel_guard.guarded(combo)
-    assert not wheel_guard.guarded(outside) and not wheel_guard.guarded(area.verticalScrollBar())
-    wheel(spin)
-    wheel(combo)
-    assert spin.value() == 50 and combo.currentIndex() == 1
-    assert area.verticalScrollBar().value() > 0  # the panel scrolled instead
-    spin.setFocus()  # clicked into: the wheel is the field's
-    qtbot.waitUntil(spin.hasFocus, timeout=1000)
-    assert not wheel_guard.guarded(spin)
-    wheel(outside)  # not in a panel: as before
+    qtbot.waitExposed(outside)
+    assert not wheel_guard.guarded(outside)
+    _turn_wheel(outside)  # not in a panel: as before
     assert outside.value() != 50
+
+
+def test_the_wheel_over_the_properties_changes_nothing(window, reef3d_run, qtbot):
+    """Scrolling down the Properties: no value or choice the mouse passes is changed."""
+    from PySide6.QtWidgets import QAbstractSlider, QAbstractSpinBox, QApplication, QComboBox
+
+    window.resize(1200, 700)
+    window.open_case(reef3d_run)
+    window.scene_tree.select("free_surface-1")
+    window.scene_tree.tree.setFocus()
+    QApplication.processEvents()
+    before = dict(window.session.scene.get("free_surface-1").properties)
+    fields = [
+        f
+        for f in window.properties.editors.values()
+        if isinstance(f, (QAbstractSpinBox, QComboBox, QAbstractSlider))
+        and not f.visibleRegion().isEmpty()
+    ]
+    assert len(fields) >= 3
+    for field in fields:
+        if not field.visibleRegion().isEmpty():  # (scrolled away by now)
+            _turn_wheel(field)
+    assert window.session.scene.get("free_surface-1").properties == before
 
 
 def test_frame_and_fit_range_shortcuts(window, reef3d_run):
@@ -1496,7 +1532,7 @@ def test_frame_and_fit_range_shortcuts(window, reef3d_run):
     window.act_previous_frame.trigger()  # not before the first
     assert timeline.frame_of(window.session.scene.time) == 0
     # nothing coloured selected: said so, nothing changed
-    window.properties.show_item("")
+    window.scene_tree.tree.setCurrentItem(None)
     window.act_fit_range.trigger()
     assert "Select an item" in window.statusBar().currentMessage()
     window.scene_tree.select("free_surface-1")

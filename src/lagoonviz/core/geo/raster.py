@@ -192,17 +192,24 @@ def cut(image: GeoImage, window: tuple[float, float, float, float], pad: int = 2
     more round it)."""
     x0, y0, x1, y1 = window
     col, row = image.pixel([x0, x1, x0, x1], [y0, y0, y1, y1])
-    rows, cols = image.shape
-    c0 = int(max(np.floor(col.min()) - pad, 0))
-    c1 = int(min(np.ceil(col.max()) + pad, cols))
-    r0 = int(max(np.floor(row.min()) - pad, 0))
-    r1 = int(min(np.ceil(row.max()) + pad, rows))
-    if c1 <= c0 or r1 <= r0:
-        raise RasterError(f"{image.name or 'the raster'} does not reach the area")
+    c0, c1, r0, r1 = _part(col, row, image.shape, pad, image.name)
     t = image.transform
     x, y = image.world(c0, r0)
     transform = (float(x), t[1], t[2], float(y), t[4], t[5])
     return GeoImage(image.data[r0:r1, c0:c1], transform, image.crs, image.nodata, image.name)
+
+
+def _part(col, row, shape, pad: int, name: str = "") -> tuple[int, int, int, int]:
+    """The columns and rows (first, one past the last) of the pixels that hold the points
+    (``col``, ``row``: fractional) and ``pad`` more round them, within the raster."""
+    rows, cols = shape
+    c0 = int(max(np.floor(np.min(col)) - pad, 0))
+    c1 = int(min(np.ceil(np.max(col)) + pad, cols))
+    r0 = int(max(np.floor(np.min(row)) - pad, 0))
+    r1 = int(min(np.ceil(np.max(row)) + pad, rows))
+    if c1 <= c0 or r1 <= r0:
+        raise RasterError(f"{name or 'the raster'} does not reach the area")
+    return c0, c1, r0, r1
 
 
 def _read_asc(path: Path) -> GeoImage:
@@ -264,13 +271,19 @@ def _read_tiff(path: Path, window) -> GeoImage:
 
 def _read_rasterio(path: Path, window) -> GeoImage:
     import rasterio
-    from rasterio.windows import from_bounds
+    from rasterio.windows import Window
 
     with rasterio.open(path) as source:
         area = None
         if window is not None:
-            area = from_bounds(*window, transform=source.transform).round_offsets().round_lengths()
-            area = area.intersection(rasterio.windows.Window(0, 0, source.width, source.height))
+            # (whole pixels round all of it: a window's offset rounded down and its length
+            # up can end a pixel short of the window's south and east edges)
+            x0, y0, x1, y1 = window
+            t, shape = source.transform, (source.height, source.width)
+            whole = GeoImage(np.empty((0, 0)), (t.c, t.a, t.b, t.f, t.d, t.e))
+            col, row = whole.pixel([x0, x1, x0, x1], [y0, y0, y1, y1])
+            c0, c1, r0, r1 = _part(col, row, shape, 2, path.name)
+            area = Window(c0, r0, c1 - c0, r1 - r0)
         if source.count >= 3 and source.dtypes[0] == "uint8":
             data = np.moveaxis(
                 source.read(indexes=list(range(1, min(source.count, 4) + 1)), window=area), 0, -1

@@ -159,16 +159,18 @@ def _look_background(look: dict, sun=None, weather: str | None = None) -> gfx.Ba
     return _background(look["background"])
 
 
+def _map_up(sun) -> np.ndarray:
+    """What is up on the sun's shadow map: z; with the sun straight above, y."""
+    return np.array([0.0, 1.0, 0.0] if abs(float(sun[2])) > 0.999 else [0.0, 0.0, 1.0])
+
+
 def _seen_from(sun, low, high) -> tuple[float, float, float]:
     """The width, height and depth of the box (``low``, ``high``) seen along the sun's
     light (``sun``: towards the sun), in the frame pygfx's shadow camera takes when
     it looks at the box with z up (across, up, along the light)."""
     sun = np.asarray(sun, float) / max(float(np.linalg.norm(sun)), 1e-12)
     forward = -sun
-    up = np.array([0.0, 0.0, 1.0])
-    if abs(float(forward @ up)) > 0.999:  # straight down: y is up on the map
-        up = np.array([0.0, 1.0, 0.0])
-    right = np.cross(forward, up)
+    right = np.cross(forward, _map_up(sun))
     right /= np.linalg.norm(right)
     upward = np.cross(right, forward)
     corners = np.array(
@@ -1187,7 +1189,7 @@ class SceneRenderer:
             return
         camera = shadow.camera
         try:  # the map's rows run as :func:`_seen_from` reckons them
-            camera.world.reference_up = (0.0, 0.0, 1.0)
+            camera.world.reference_up = tuple(_map_up(self.sun_direction))
         except AttributeError:
             pass
         camera.width, camera.height = width, height

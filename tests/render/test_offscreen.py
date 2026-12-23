@@ -5,6 +5,7 @@ Vulkan driver on Linux so these run there too. With ``LAGOON_TEST_OUTPUT`` set,
 the rendered images are written to that folder for a visual check.
 """
 
+import itertools
 import os
 from pathlib import Path
 
@@ -174,13 +175,14 @@ def test_styles(reef3d_run):
 
 
 def test_gauges_in_plot_colours(tmp_path):
-    from reef3d_fixtures import make_run
+    from reef3d_fixtures import make_run, show_plots
 
     from lagoonviz.render.scene3d import SceneRenderer
 
     run = make_run(tmp_path / "gauged", frames=5, volume=False, print_interval=0.5, series=True)
     session = Session()
     session.open_case(run)
+    show_plots(session)  # (they open switched off)
     image = render_session(session, (480, 270), time=1.0, view="perspective")
     _keep("render_gauges.png", image)
     green = np.array([0x3A, 0x9A, 0x5B])  # third plot colour: gauge P3
@@ -216,9 +218,20 @@ def test_sun_casts_shadows_over_the_whole_scene(reef3d_run):
         view.update(session.scene.get(item_id).kind, session.data.display(item_id, mesh))
     assert view.sun.cast_shadow
     assert all(shown.mesh.receive_shadow for shown in view._shown.values())
-    camera = view.sun.shadow.camera
+    # wherever the sun stands, every corner of the scene is on the shadow map
     low, high = (np.asarray(b) for b in view.content.get_world_bounding_box())
-    assert camera.width >= np.linalg.norm(high - low) * 0.99
+    ends = zip(low, high, strict=True)
+    corners = np.array([(*corner, 1.0) for corner in itertools.product(*ends)])
+    for sun in (None, (0.3, -0.8, 0.5), (0.9, 0.1, 0.15), (0.02, 0.01, 1.0), (0.0, 0.0, 1.0)):
+        view.set_sun_direction(sun)
+        shadow = view.sun.shadow
+        shadow._update_matrix(view.sun)  # as pygfx does when it draws the map
+        onto = shadow.camera.projection_matrix @ shadow.camera.world.inverse_matrix
+        on_map = corners @ onto.T
+        on_map = on_map[:, :3] / on_map[:, 3:]
+        assert np.abs(on_map[:, :2]).max() <= 1.0, sun
+        assert on_map[:, 2].min() >= 0.0 and on_map[:, 2].max() <= 1.0, sun
+        assert np.abs(on_map[:, :2]).max() > 0.8, sun  # and not much more than the scene
     image = render_session(session, (320, 180), style="studio")
     _keep("render_shadows.png", image)
 

@@ -116,6 +116,23 @@
   dialog's connection apart while the window closed the dialog, each waiting for the
   other.
 
+### Fixed: the wheel changed values in the Properties
+
+- Scrolling with the mouse over a number, a choice list or a slider of a panel changed
+  it: Qt gave the field the focus before LAGOON looked, so it counted as clicked into.
+  Now only a field that was clicked into takes the wheel; else the panel scrolls.
+
+### Fixed: heights missing at the south and east edges of a cut-out
+
+- With rasterio installed, the part read of a large raster (Copernicus' land heights
+  among them) could end up to a pixel short of the area's south and east edges. In a
+  geo.dat of a small area (below about 600 m with 30 m pixels) land there came out as
+  sea. Such a geo.dat made before should be made again.
+
+### Fixed: shadows with the sun straight above
+
+- The shadow map was turned against the scene, which could leave some of it without shadows.
+
 ### New cases from a scenario, the set-up in plain words, Ready to run?
 
 - *File → New case from a scenario…*: a wave flume (FNPF, NHFLOW or CFD) or an
