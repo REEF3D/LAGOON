@@ -16,6 +16,7 @@ QWidget
   Floating bodies: checkbox '' on
   Structures: checkbox '' on
   Regions: checkbox '' on
+  Mesh refinement: checkbox '' on
   Solids: checkbox '' off
   Bed: checkbox '' on
   Curvilinear grid: checkbox '' on

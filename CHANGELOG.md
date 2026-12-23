@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Mesh refinement in the set-up
+
+- *Domain and grid › Mesh refinement* sets the levels (G 1), adds and draws boxes (G 10; in
+  CFD G 15 with heights) and lists each level's cell size and cells before the run.
+- The 3D view and the sketch show the refined tiles of every level as REEF3D lays them out,
+  for SFLOW, FNPF, NHFLOW, SEASTATE and CFD (also G 11, G 16, stretched and curvilinear
+  grids); before, the sketch had only the boxes, and nothing for CFD.
+- The input check warns of boxes the solver does not read or that refine nothing.
+- In a script: `session.add_refinement_box`.
 ### Results, real surroundings, night, ship waves and shots in the Sea and Harbour looks
 
 - **Results on the realistic water:** a tint by the free surface's variable, contour lines,

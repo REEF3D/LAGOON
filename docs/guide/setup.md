@@ -131,7 +131,8 @@ set-up* adds another one. Each group can be switched off in its properties:
 | Forces | force boxes and Morison cylinders | P 81, P 85 |
 | Floating bodies | bodies, centre of gravity, moorings, nets | X 23, X 110 – X 164, X 311 – X 322 |
 | Structures | direct forcing and porous structures | A 581 – A 589, B 210 – B 291 |
-| Regions | refinement boxes, wind areas, prescribed water levels | A 276, A 277, A 372, F 72, S 74 |
+| Regions | wind areas, prescribed water levels and others | A 276, A 277, A 372, F 72, S 74 |
+| Mesh refinement | the boxes given and the tiles REEF3D refines for them, each level in its colour | G 1, G 10, G 11; CFD: G 15, G 16 |
 | Solids | outlines of DIVEMesh's solids (off: they are a structure item) | S |
 | Bed | DIVEMesh's topo objects | T |
 | Labels | the numbers of gauges and probes, the kinds of the sides | |
@@ -286,6 +287,35 @@ The *Solids* tool (*Structures › Solids*) works the same way for solids:
 domain ends at the still water, up to half the water depth above it). DIVEMesh's
 solids are meshed by *Run DIVEMesh*; NHFLOW takes them as A 580 says (0: they raise
 the bed, 1: immersed). In a script: `session.add_structure("S 33", [12.0, 2.5, 0.4])`.
+
+## Mesh refinement
+
+*Domain and grid › Mesh refinement* refines the grid where it is needed, for SFLOW,
+FNPF, NHFLOW, SEASTATE and CFD alike:
+
+- **Levels** (G 1): how many times the cells are halved.
+- **Add box** puts a box in the middle of the domain, **Draw box** drags its plan in the
+  2D top view of the 3D view (Esc stops). The box is refined to the finest level: G 10
+  over the whole depth; in CFD G 15 with its heights, with waves a band around the
+  still water. Its values are in the rows below. G 11 keeps a box coarse (not in CFD);
+  G 16 refines a box up to a level of its own (CFD).
+- **The table** lists the levels as REEF3D will lay them out: their cell size, how many
+  columns (cells in CFD) each has, and how many a grid as fine everywhere would take.
+
+REEF3D refines whole tiles of G 4 cells, keeps some cells of every level around the next
+finer one, and refines nothing next to an in- or outflow side and, but for CFD, in a
+relaxation zone. LAGOON does the same before the run, so the 3D view, the sketch and the
+table show the refined region itself, not only the boxes (dashed). What the run flags by
+itself (a floating body G 12, the free surface G 20 – G 24, solids G 25, ...) is named, not
+counted; on several processes REEF3D may add a few tiles where the edge of a level would
+lie on the edge between two of them. A stretched grid (B 101 – B 103) is laid out exactly
+once DIVEMesh has run; a grid of several blocks is not.
+
+*Check* and *Ready to run?* warn of boxes the solver does not read (G 10 in CFD, G 15 in
+the others), boxes that refine nothing (outside the domain, in a relaxation zone, too
+close to an open side) and settings with which CFD runs without refinement (N 40, F 40,
+...). In a script: `session.add_refinement_box([10, 14, 0, 2])`, in CFD with zs and ze and,
+for a level of its own, `level=1`.
 
 ## Structures for REEF3D::CORAL
 
@@ -990,18 +1020,18 @@ heights B 10 gives (0 – 1 m, or a box higher than the water).
   its scale and the coastline at the still water level; the sides (inflow with its
   discharge W 10, outflow written beside them), relaxation zones hatched, gauges
   and probes numbered, DIVEMesh's solids filled; for a refined grid (G 1) the
-  refinement boxes (G 10) and faint lines of the level-0 grid;
+  refined tiles of each level, the boxes given (dashed) and faint lines of the level-0
+  grid;
 - the **side view**: a section through the middle of the domain, the bed filled
   with sand and the water above it, the zones it crosses hatched; a long, flat
   domain gets a vertical scale, given in the title (only the side view for a 2D
-  case);
+  case); the refined levels in it too, in CFD with their heights;
 - a **table of the main facts**: module, domain, cells, still water, waves,
   generation and absorption, inflow, simulated time, output interval, refinement,
   processes;
-- for a refined grid, **the levels**: their cell size and about how many columns
-  each has (level 0 the whole domain, the finest the boxes, those between with a
-  nesting buffer of G 3 cells), against a uniform grid as fine as the finest
-  level; cells the run flags (G 12, G 20 - G 23) come on top;
+- for a refined grid, **the levels**: their cell size and how many columns (cells in
+  CFD) each has, against a uniform grid as fine as the finest level; cells the run
+  flags by itself (G 12, G 20 – G 27) come on top;
 - the legend.
 
 For FNPF, NHFLOW and SFLOW, whose σ-grids reach from the bed to the free surface,

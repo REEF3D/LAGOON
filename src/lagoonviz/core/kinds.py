@@ -313,6 +313,7 @@ SETUP_GROUPS = {
     "bodies": "Floating bodies",
     "structures": "Structures",
     "regions": "Regions",
+    "refinement": "Mesh refinement",
     "solids": "Solids",
     "bed": "Bed",
     "curvgrid": "Curvilinear grid",
@@ -334,7 +335,9 @@ _SETUP_TIPS = {
     "forces": "Force boxes (P 81) and Morison cylinders (P 85)",
     "bodies": "Floating bodies, centre of gravity, moorings (X 23, X 110 - X 164, X 311 - X 322)",
     "structures": "Direct forcing (A 581 - A 589) and porous (B 210 - B 291) structures",
-    "regions": "Refinement boxes, wind areas and other regions (A 276, A 372, F 72, S 74)",
+    "regions": "Wind areas, water level regions and others (A 276, A 372, F 72, S 74)",
+    "refinement": "Mesh refinement (G 1): the boxes given (G 10, G 11; CFD: G 15, G 16) and "
+    "the tiles REEF3D refines for them, each level in its colour",
     "solids": "Outlines of DIVEMesh's solids (S); the solids themselves are a structure item",
     "bed": "The bed's topo objects (T); geo.dat's points are an item of their own",
     "curvgrid": "The curvilinear grid of curvgrid.dat (G 50 2) or blocks.dat (G 50 1), on the bed",

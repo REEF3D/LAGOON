@@ -182,6 +182,7 @@ def setup_figure(source, spec: FigureSpec | None = None, case: str | None = None
             ax = figure.add_subplot(grid[index])
             image = _bed_plan(ax, raster, setup.water_level)
             _solids(ax, solids, (0, 1))
+            _tiles(ax, refinement, "plan")
             _draw(ax, marks, (0, 1))
             _side_labels(ax, setup)
             if refinement is not None:
@@ -200,6 +201,7 @@ def setup_figure(source, spec: FigureSpec | None = None, case: str | None = None
         where = _bed_side(ax, profile, setup)
         _solids(ax, solids, (0, 2))
         _zones_side(ax, marks, setup, where)
+        _tiles(ax, refinement, "side")
         side_marks = [
             m for m in marks if m.group != "water" and not _y_side(m) and not _refinement_box(m)
         ]
@@ -370,7 +372,7 @@ def _bed_side(ax, profile, setup: CaseSetup) -> float | None:
 
 
 def _refinement_box(mark) -> bool:
-    """A box of the mesh refinement (ctrl.txt G 10, G 11): drawn in plan only."""
+    """A box of the mesh refinement in columns (ctrl.txt G 10, G 11): in plan only."""
     return mark.code in ("G 10", "G 11") and mark.file == "ctrl.txt"
 
 
@@ -431,6 +433,8 @@ def _draw(ax, marks, axes: tuple[int, int]) -> None:
     # areas first (the still water, relaxation zones), then the lines over them
     order = sorted(marks, key=lambda m: m.faces is None)
     for mark in order:
+        if mark.group == "refinement" and mark.code == "G 1":
+            continue  # the levels' tiles: _tiles
         if mark.faces is not None and len(mark.faces) and b == 1:
             if mark.group == "water":
                 continue  # in plan its outline is the domain's, the bed shows the depth
@@ -448,7 +452,9 @@ def _draw(ax, marks, axes: tuple[int, int]) -> None:
         if len(mark.segments):
             lines = mark.segments[:, :, [a, b]]
             width = 2.0 if mark.group == "sides" else 1.1 if mark.group == "domain" else 0.9
-            style = "--" if mark.code == "G 11" and mark.file == "ctrl.txt" else "-"
+            style = "-"
+            if mark.group == "refinement":  # as given: the tiles refined for them are filled
+                style = ":" if mark.code == "G 11" else "--"
             ax.add_collection(
                 LineCollection(
                     lines, colors=mark.color, linewidths=width, linestyles=style, zorder=4
@@ -524,6 +530,36 @@ def _level0_grid(ax, setup: CaseSetup) -> None:
     ax.add_collection(LineCollection(lines, colors="white", linewidths=0.25, alpha=0.5, zorder=1.5))
 
 
+def _tiles(ax, refinement, view: str) -> None:
+    """The refined tiles of each level, filled and outlined in its colour."""
+    if refinement is None:
+        return
+    from matplotlib.collections import LineCollection
+    from matplotlib.colors import ListedColormap
+
+    from lagoonviz.core.data.refinement import corners, level_color, outline
+
+    across, keep = (2, [0, 1]) if view == "plan" else (1, [0, 2])
+    for level in refinement.levels[1:]:
+        if level.tiles is None or not level.tiles.any():
+            continue
+        color = level_color(level.level)
+        if refinement.curvilinear is None or view == "plan":
+            seen = level.tiles.any(axis=across)
+            ax.pcolormesh(
+                *corners(refinement, level.level, view),
+                np.where(seen, 1.0, np.nan).T,
+                cmap=ListedColormap([color]),
+                alpha=0.22,
+                linewidth=0,
+                zorder=2.2,
+                rasterized=True,
+            )
+        lines = outline(refinement, level.level, view)[:, :, keep]
+        if len(lines):
+            ax.add_collection(LineCollection(lines, colors=color, linewidths=0.8, zorder=4.2))
+
+
 def _outline(triangles: np.ndarray) -> np.ndarray:
     """The outline of a flat convex area given as triangles (2D points), in order."""
     points = np.unique(np.round(triangles.reshape(-1, 2), 12), axis=0)
@@ -571,29 +607,24 @@ def _table(ax, facts: list[tuple[str, str]], spec: FigureSpec, columns: int = 2)
 
 
 def _levels(ax, refinement, spec: FigureSpec) -> None:
-    """The levels of a refined grid: cell size, where, about how many columns,
+    """The levels of a refined grid: cell size, how many columns or cells, where,
     against a uniform grid as fine as the finest level."""
     ax.axis("off")
+    unit = refinement.unit
     rows = []
-    total = 0
     for level in refinement.levels:
-        total += level.columns
-        rows.append(
-            (
-                f"Level {level.level} · {level.size:.3g} m",
-                f"≈ {_millions(level.columns)} columns, {level.where}",
-            )
-        )
-    ux, uy = refinement.uniform_cells
-    fewer = refinement.uniform / max(total, 1)
-    rows.append(
-        (
-            f"Uniform · {refinement.levels[-1].size:.3g} m",
-            f"{_millions(refinement.uniform)} columns ({ux} × {uy}): refined ≈ {fewer:.2g}× fewer",
-        )
-    )
+        size = f"{level.size:.3g}"
+        if level.size_max > 1.05 * level.size:
+            size += f" – {level.size_max:.3g}"
+        known = level.level == 0 or level.tiles is not None
+        amount = f"{_millions(level.cells)} {unit}, " if known and level.cells else ""
+        rows.append((f"Level {level.level} · {size} m", amount + level.where))
+    text = f"{_millions(refinement.uniform)} {unit}"
+    if refinement.refined:
+        text += f", {refinement.uniform / max(refinement.total, 1):.2g}× as many"
+    rows.append((f"Uniform · {refinement.levels[-1].size:.3g} m", text))
     if refinement.flagged:
-        rows.append(("", "plus the cells the run flags: " + ", ".join(refinement.flagged)))
+        rows.append(("", "plus what the run flags: " + ", ".join(refinement.flagged)))
     text_pt = _char_pt(spec) * (max(len(r[0]) for r in rows) + 2)
     n = len(rows)
     for row, (name, text) in enumerate(rows):
@@ -643,7 +674,14 @@ def _legend(marks, raster=None, solids=None, setup: CaseSetup | None = None) -> 
                 facecolor="none", edgecolor=mark.color, hatch="////", label=mark.legend
             )
         elif len(mark.segments):
-            style = "--" if mark.code == "G 11" and mark.file == "ctrl.txt" else "-"
+            style = "-"
+            if mark.group == "refinement":
+                if mark.code == "G 1":  # a level's tiles
+                    seen[mark.legend] = Patch(
+                        facecolor=mark.color + "38", edgecolor=mark.color, label=mark.legend
+                    )
+                    continue
+                style = ":" if mark.code == "G 11" else "--"
             width = 2.0 if mark.group == "sides" else 1.2
             seen[mark.legend] = Line2D(
                 [], [], color=mark.color, lw=width, ls=style, label=mark.legend

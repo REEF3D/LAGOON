@@ -256,14 +256,16 @@ def test_refinement_levels_and_columns(river):
     refinement = read_setup(river).refinement()
     sizes = [level.size for level in refinement.levels]
     assert sizes == [2.0, 1.0, 0.5]
-    assert refinement.levels[0].columns == 200 * 100  # the whole domain at 2 m
-    # the finest level fills the boxes: 100 x 100 m and 300 x 100 m at 0.5 m
-    assert refinement.levels[2].columns == (100 * 100 + 300 * 100) / 0.25
-    assert refinement.levels[2].columns < refinement.levels[1].columns * 4
+    assert refinement.levels[0].cells == 200 * 100  # the whole domain at 2 m
+    # the finest level fills the boxes: 100 x 100 m and 300 x 100 m at 0.5 m, in whole
+    # tiles, but for what lies close to the in- and outflow
+    boxes = (100 * 100 + 300 * 100) / 0.25
+    assert 0.8 * boxes < refinement.levels[2].cells < 1.2 * boxes
+    assert refinement.levels[2].cells < refinement.levels[1].cells * 4
     assert refinement.uniform == 800 * 400
     assert refinement.flagged == ["surface jumps (G 20)"]
     marks = [m for m in read_setup(river).marks() if m.code == "G 10" and m.file == "ctrl.txt"]
-    assert len(marks) == 2 and marks[0].group == "regions"
+    assert len(marks) == 2 and marks[0].group == "refinement"
 
 
 def test_the_facts_table(river, basin):

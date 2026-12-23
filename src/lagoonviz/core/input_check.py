@@ -172,6 +172,7 @@ def check_case(case_dir: str | Path) -> InputReport:
         try:
             _waves(report, setup)
             _open_channel(report, setup)
+            _refinement(report, setup)
         except (ValueError, ZeroDivisionError, OverflowError):  # numbers that make no sense
             pass
     _cost(report, setup, ranks)
@@ -253,6 +254,14 @@ def _output_and_end(report: InputReport, ctrl) -> None:
                 "faster to open)",
             )
         )
+
+
+def _refinement(report: InputReport, setup) -> None:
+    """The mesh refinement: boxes REEF3D does not read or that refine nothing."""
+    from lagoonviz.core.data.refinement import check_refinement
+
+    for where, message in check_refinement(setup):
+        report.problems.append(Finding("warning", where, message))
 
 
 def _depth(setup) -> float | None:
@@ -469,6 +478,10 @@ def _open_channel(report: InputReport, setup) -> None:
         )
 
 
+def _levels(count: int) -> str:
+    return f"{count} level{'s' if count != 1 else ''}"
+
+
 def _cost(report: InputReport, setup, ranks: int) -> None:
     """The grid's size, per process, and the time per iteration from the last run
     in the folder (when it had the same grid)."""
@@ -480,7 +493,20 @@ def _cost(report: InputReport, setup, ranks: int) -> None:
         nz = 1
     cells = nx * ny * nz
     facts.append(("Grid", f"{nx} x {ny} x {nz} = {cells:,} cells"))
-    per_rank = cells / max(ranks, 1)
+    refined = 0
+    plan = setup.refinement()
+    if plan is not None and plan.refined:
+        layers = 1 if plan.solver in ("CFD", "SFLOW", "SEASTATE") else nz
+        grows = 2 if layers > 1 and setup.ctrl.int("G 6", 0) == 1 else 1
+        refined = sum(level.cells * layers * grows**level.level for level in plan.levels[1:])
+        facts.append(
+            (
+                "Refined",
+                f"{refined:,} more cells on {_levels(len(plan.levels) - 1)} (G 1), the finest "
+                f"{plan.levels[-1].size:.3g} m",
+            )
+        )
+    per_rank = (cells + refined) / max(ranks, 1)
     facts.append(("Per process", f"{per_rank:,.0f} cells on each of {ranks}"))
     if ranks > 1 and per_rank < FEW_CELLS:
         report.problems.append(

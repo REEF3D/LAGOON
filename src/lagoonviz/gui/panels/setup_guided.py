@@ -67,6 +67,7 @@ EXTRA_NODES = [
 TOOLS = {
     "bed.bathymetry": "map_tab",
     "bed.river": "river_tab",
+    "grid.refinement": "refinement_tab",
     "grid.multiblock": "blocks_tab",
     "structures.porous": "porous_tab",
     "structures.solids": "solids_tab",
@@ -738,6 +739,7 @@ class GuidedSetup(QWidget):
         tool = self._tool_pages.get(node_id)
         self.tools.setCurrentWidget(tool if tool is not None else self.tools.widget(0))
         self.tools.setVisible(tool is not None)
+        self._fit_tool(tool)
         path = self.schema.title_path(node_id) if node is not None else title
         if node is None or node.depth == 0:
             entries: list[Entry] = []
@@ -770,6 +772,16 @@ class GuidedSetup(QWidget):
             self._mark_rows(solver)
         self.form_area.setVisible(bool(entries) or tool is None)
         self._show_writes(node_id, files)
+
+    def _fit_tool(self, tool: QWidget | None) -> None:
+        """A tool that says so (``compact``) takes the height it needs, the settings
+        below it the rest; the others share the page with them."""
+        height = 16777215  # Qt's "no limit"
+        if tool is not None and getattr(tool, "compact", False):
+            width = max(self.tools.width(), 1)
+            height = max(tool.sizeHint().height(), tool.layout().heightForWidth(width))
+        if self.tools.maximumHeight() != height:
+            self.tools.setMaximumHeight(height)
 
     def _build_form(self, entries: list[Entry], solver: str) -> None:
         body = QWidget()

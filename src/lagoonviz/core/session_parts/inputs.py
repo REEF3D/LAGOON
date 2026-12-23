@@ -132,6 +132,42 @@ class InputsPart:
         )
         return len(self.input_file(kind.file, case_id).entries(code)) - 1
 
+    def add_refinement_box(
+        self, box=None, level: int | None = None, area=None, case: str | None = None
+    ) -> int:
+        """A box of the mesh refinement, one undo step: ``box`` xs, xe, ys, ye (SFLOW,
+        FNPF, NHFLOW, SEASTATE: G 10) or xs, xe, ys, ye, zs, ze (CFD: G 15); default
+        the middle of the domain, or over a plan ``area`` (x0, x1, y0, y1). ``level``
+        (CFD): only up to that level (G 16). Without refined levels yet one is added
+        (G 1 1). Returns the box's occurrence."""
+        from lagoonviz.core.data.refinement import SOLVERS, default_box
+
+        case_id = self._case_id(case)
+        setup = self.data.case_setup(case_id, create=True)
+        solver = setup.solver
+        if solver not in SOLVERS:
+            raise ValueError(f"{solver or 'the case'} has no mesh refinement")
+        cfd = solver == "CFD"
+        if level is not None and not cfd:
+            raise ValueError("only CFD has boxes of a level of their own (G 16)")
+        values = [float(v) for v in (default_box(setup, area) if box is None else box)]
+        count = 6 if cfd else 4
+        if len(values) != count:
+            raise ValueError(f"{solver}'s boxes take {count} values, got {len(values)}")
+        code = "G 10" if not cfd else "G 15" if level is None else "G 16"
+        line = values if level is None else [int(level), *values]
+
+        def change(f):
+            if f.int("G 1", 0) <= 0:
+                f.set("G 1", [int(level or 1)])
+            f.add(code, line)
+
+        script = f"session.add_refinement_box({values!r}"
+        if level is not None:
+            script += f", level={int(level)}"
+        self._edit_input("ctrl.txt", case, change, script, "Add refinement box")
+        return len(self.input_file("ctrl.txt", case_id).entries(code)) - 1
+
     def structure_default(self, code: str, case: str | None = None, area=None) -> list[float]:
         """The line of a structure ``code`` over a plan area (x0, x1, y0, y1; default
         the middle of the domain), from the bed (the domain's bottom) up: a porous one

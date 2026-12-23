@@ -152,7 +152,11 @@ class MainWindow(
         self.setup_panel.map_tab.northUp.connect(self.viewport.point_north)
         self.setup_panel.map_tab.view_centre = self.viewport.view_centre
         # the Porous and Solids tabs draw a structure's plan there too
-        for tab in (self.setup_panel.porous_tab, self.setup_panel.solids_tab):
+        for tab in (
+            self.setup_panel.porous_tab,
+            self.setup_panel.solids_tab,
+            self.setup_panel.refinement_tab,
+        ):
             tab.drawArea.connect(self.viewport.start_domain_drawing)
             self.viewport.areaDrawn.connect(tab.area_drawn)
         # the River tab: an area drawn, the banks' points dragged there
