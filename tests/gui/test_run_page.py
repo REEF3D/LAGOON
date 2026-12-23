@@ -7,7 +7,8 @@ import sys
 import time
 
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtWidgets import QTabBar
 
 from lagoonviz.core import Session
 from lagoonviz.core.scenarios import WaveFlume
@@ -46,7 +47,15 @@ def window(qtbot, tmp_path, monkeypatch):
             )
         ),
     )
-    settings.setValue("run/mpirun", str(_program(bin_ / "mpirun", 'shift 2\nexec "$@"\n')))
+    settings.setValue(
+        "run/mpirun",
+        str(
+            _program(
+                bin_ / "mpirun",
+                'while [ "$1" != -np ]; do [ $# = 0 ] && exit; shift; done; shift 2\nexec "$@"\n',
+            )
+        ),
+    )
     win = MainWindow(Session(), settings=settings)
     win.ask_before_discard = False
     qtbot.addWidget(win)
@@ -59,6 +68,7 @@ def _wait(qtbot, page, done, timeout=15.0):
     start = time.time()
     while time.time() - start < timeout and not done():
         page.step()
+        page.wait()
         qtbot.wait(50)
     return done()
 
@@ -92,13 +102,15 @@ def test_stop_and_open(window, qtbot, tmp_path, monkeypatch):
     window.set_mode("run")
     page = window.run_page
     job = page.add(folder)
+    page.wait()
     assert job is not None and job.state == "running"
     assert page.add(folder) is job  # not twice
     assert _wait(qtbot, page, lambda: "t 1" in page._cards[job.id].note.text())
     assert page._cards[job.id].parent() is page.lanes["Running"].holder
     assert page.stop_button.isEnabled()
+    assert not page.remove_button.isEnabled()  # stopped first
     page.stop_button.click()
-    assert job.state == "stopped"
+    assert _wait(qtbot, page, lambda: job.state == "stopped")
     page.refresh()
     assert page._cards[job.id].parent() is page.lanes["Needs a look"].holder
     page.open_button.click()  # the case opened (here in the set-up: the stand-in
@@ -107,3 +119,89 @@ def test_stop_and_open(window, qtbot, tmp_path, monkeypatch):
     window.set_mode("run")
     page.remove_button.click()
     assert page.queue.jobs == [] and not page._cards
+
+
+def test_order_limits_and_questions(window, qtbot, tmp_path):
+    window.set_mode("run")
+    page = window.run_page
+    page.pause_button.click()
+    jobs = [page.add(WaveFlume().write(tmp_path / n)) for n in "abc"]
+    page.wait()
+    lane = page.lanes["Waiting"]
+    order = lambda: [j.name for j in page.queue.in_column("Waiting")]  # noqa: E731
+    assert order() == ["a", "b", "c"] and page.queue.paused
+    # c dragged above a; from its menu down again
+    assert lane.place_at(0) == 0 and lane.place_at(10_000) == 3
+    lane.dropped.emit(jobs[2].id, 0)
+    assert order() == ["c", "a", "b"]
+    lane.dropped.emit(jobs[2].id, 2)  # between a and b
+    assert order() == ["a", "c", "b"]
+    menu = {a.text(): a for a in page.card_menu(jobs[1].id).actions()}
+    assert menu["Run next"].isEnabled() and not menu["Move down"].isEnabled()
+    menu["Run next"].trigger()
+    assert order() == ["b", "a", "c"]
+    # the cores the runs may take
+    page.machine_card.limit.setValue(1)
+    page.wait()
+    assert page.queue.cores == 1
+    # a program that is not there: said, the runs wait
+    programs = page.queue.programs
+    page.queue.programs = type(programs)()
+    page.pause_button.click()
+    page.wait()
+    assert "REEF3D" in page.notice.text() and not page.notice.isHidden()
+    page.queue.programs = programs
+    assert _wait(qtbot, page, lambda: len(page.queue.in_column("Done")) == 3)
+    assert page.notice.isHidden()
+    # running again writes over the results: asked first
+    asked = []
+    page.ask = lambda text, button: asked.append(text) or False
+    page.select(jobs[0].id)
+    page.retry_button.click()
+    assert asked and jobs[0].state == "done"
+    page.clear_button.click()
+    page.wait()
+    assert page.queue.jobs == [] and not page._cards
+
+
+def test_the_output_keeps_its_place(window, qtbot, tmp_path, monkeypatch):
+    monkeypatch.setenv("STEPS", "2000")
+    monkeypatch.setenv("PAUSE", "0.01")
+    window.set_mode("run")
+    page = window.run_page
+    job = page.add(WaveFlume().write(tmp_path / "long"))
+    bar = page.log.verticalScrollBar()
+    assert _wait(qtbot, page, lambda: bar.maximum() > 20)
+    assert bar.value() == bar.maximum()
+    bar.setValue(3)
+    before = page.log.toPlainText()
+    qtbot.wait(300)
+    page.refresh()
+    assert bar.value() == 3 and page.log.toPlainText() == before
+    bar.setValue(bar.maximum())
+    page.refresh()
+    assert page.log.toPlainText() != before
+    page._act("stop")
+    assert _wait(qtbot, page, lambda: job.state == "stopped")
+
+
+def test_no_tabs_of_hidden_panels(window, qtbot):
+    """The tabs of the hidden bottom panels do not lie across the Run mode's page, and
+    are back with the panels."""
+
+    def tabs():
+        qtbot.wait(50)
+        bars = window.findChildren(QTabBar, options=Qt.FindDirectChildrenOnly)
+        return [b.tabText(i) for b in bars if b.isVisible() for i in range(b.count())]
+
+    window.set_mode("run")
+    assert tabs() == []
+    window.set_mode("results")
+    assert "Plots" not in tabs()
+    window.docks["plots"].show()
+    window.docks["profiles"].show()
+    assert {"Plots", "Free surface lines"} <= set(tabs())
+    window.set_mode("run")
+    assert tabs() == []
+    window.set_mode("results")
+    assert {"Plots", "Free surface lines"} <= set(tabs())

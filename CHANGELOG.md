@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### The Run mode, hardened
+
+- *Stop* only ever ends the run's own processes. Before, after a restart of the Mac the
+  run's process number could be another program's, and that one was stopped.
+- Two LAGOON windows share the queue: a run is started once, and neither window loses
+  the other's changes. A damaged queue file is kept aside and the last good one read.
+- A run starts with M 10, solver and grid as the files are then. One with more
+  processes than the Mac has cores says so instead of failing in mpirun.
+- Why a run failed, in words: diverged (velocities above N 61, NaN, the pressure
+  solver), disk full, crashed, a missing library, interrupted by a restart.
+- *Run again* no longer shows the numbers of the run before; a run that ended while
+  LAGOON was closed has its own end time.
+- Runs side by side no longer share the same cores (Open MPI ties each run to the first
+  ones: on Linux two runs together took 40 s instead of 15 s).
+- With a program missing, or a REEF3D started elsewhere in the folder, a run waits and
+  says so. *Stop* does not wait in the window, and kills what does not end in 10 s.
+- The queue is followed in a thread: the window no longer waits for a big case's check.
+- New: the order by dragging or by right click, *Cores for runs* (at first the
+  performance cores), *Clear* for the finished runs, the wave gauge of the selected
+  run, a question before results are written over or a long run is stopped, output
+  that stays where it was scrolled to, the Dock icon when a run ends.
+- The tabs of hidden bottom panels no longer lie across the page.
+
 ### The Sea look: natural water in the 3D view, without Blender
 
 - *View → Viewport look → Sea* draws the water of the REEF3D::CORAL films on the

@@ -185,29 +185,42 @@ two 3D views with linked cameras and time ([The 3D view](viewport.md#compare)).
 ++ctrl+shift+n++) fills the window with the runs of this Mac:
 
 - **Machines**: this Mac, its cores as blocks (filled while busy), its memory and
-  GPU.
+  GPU. *Cores for runs* says how many the runs may take together: at first the fast
+  ones (Apple silicon: the performance cores), as a run waits for its slowest process.
 - **The queue** in four columns: *Waiting*, *Running*, *Done*, *Needs a look*. A card
   per run with its solver, processes (M 10) and cells; while it runs a progress bar,
-  the simulation time and the time left; when it went wrong, why in words (REEF3D
-  stopped with a code, NaN, the input check, a program not found).
-- **The selected run**: how far it is, its time step over the last iterations, the
-  Run monitor's warnings, the end of its output; *Stop*, *Retry* (*Run again*),
-  *Remove* (out of the queue; its folder stays), *Show folder* and *Open in Results*.
+  the simulation time and the time left; when it went wrong, why in words (the run
+  diverged: velocities above N 61 or NaN; the disk is full; the input check; stopped by
+  a restart of the Mac, …). Drag a waiting card up or down to change the order; a right
+  click on a card has its actions (*Run next*, *Move up*, *Stop*, …). *Clear* takes the
+  finished runs out of the queue.
+- **The selected run**: how far it is, the free surface at the middle wave gauge (P 51)
+  and the time step so far, the Run monitor's warnings, the end of its output (it stays
+  where you scrolled to); *Stop*, *Retry* (*Run again*), *Remove* (out of the queue; its
+  folder stays), *Show folder* and *Open in Results*.
 
 *Add case…* takes a case folder, *Add the open cases* the cases open in LAGOON, and
 in the set-up *Ready to run?* › *Run REEF3D* adds its case (saved first) and shows
-the Run mode. The waiting runs start in their order as long as their processes fit
-on the Mac's free cores (a run bigger than the Mac when nothing else runs), one run
-per case folder at a time; *Pause queue* starts no more. Where the grid is missing
-or older than control.txt, DIVEMesh makes it first; a case the input check stops
-(M 10 differing between the files, say) does not start and says why.
+the Run mode. LAGOON asks before a run writes over results that are there. The waiting
+runs start in their order as long as their processes fit on the free cores (one that
+does not fit lets smaller ones past), one run per case folder; *Pause queue* starts no
+more. A run starts with the files as they are then, not as they were when it was
+added. Before it starts:
+
+- where the grid is missing or older than control.txt, DIVEMesh makes it;
+- a case the input check stops (M 10 differing between the files, say), or with more
+  processes than the Mac has cores, does not start and says why;
+- it waits, and says so, while a program is not found, or while a REEF3D started
+  elsewhere (in a terminal) works in its folder.
 
 A run is a small script in the case's `LAGOON_Run` folder (`run.sh`, its output
-`run.log`, its exit code `exit`), started on its own: it goes on when LAGOON closes,
-and the queue (kept in LAGOON's application data, `runs.json`) finds it again when
-LAGOON opens. The Mac stays awake while it runs (`caffeinate`). *Programs…* says
-where REEF3D, DIVEMesh and mpirun are: found on the PATH, in `~/Codelite`
-(`REEF3D/bin`, `DIVEMesh/bin`) or Homebrew's `/opt/homebrew/bin`, or chosen once.
+`run.log`, that of the run before `run-before.log`, its exit code `exit`), started on
+its own: it goes on when LAGOON closes, and the queue (kept in LAGOON's application
+data, `runs.json`) finds it again when LAGOON opens. Two LAGOON windows show the same
+queue. *Stop* tells REEF3D to end and kills it when it has not after 10 s. The Mac stays
+awake while a run goes on (`caffeinate`). *Programs…* says where REEF3D, DIVEMesh and
+mpirun are: found on the PATH, in `~/Codelite` (`REEF3D/bin`, `DIVEMesh/bin`) or
+Homebrew's `/opt/homebrew/bin`, or chosen once.
 
 Campaigns (many runs from one case and a table of parameters), other Macs and a
 table of the results come in the next versions.

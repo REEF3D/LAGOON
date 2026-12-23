@@ -6,27 +6,34 @@ On the left the machines (this Mac: its cores as blocks, filled while busy; its
 memory and GPU). In the middle the queue in four columns, *Waiting*, *Running*,
 *Done*, *Needs a look*: a card per run with its solver and cores, a progress bar
 and the time left while it runs, the reason in words when it went wrong. On the
-right the selected run: how far it is, its time step over the last iterations, the
-run monitor's warnings, the end of its output; *Stop*, *Retry*, *Remove*, *Show
-folder* and *Open in Results*. Above: *Add case…*, *Add the open cases*, *Pause
-queue* and *Programs…* (REEF3D, DIVEMesh and mpirun, found or chosen once).
+right the selected run: how far it is, a wave gauge and its time step over the last
+iterations, the run monitor's warnings, the end of its output; *Stop*, *Retry*,
+*Remove*, *Show folder* and *Open in Results*. Above: *Add case…*, *Add the open
+cases*, *Pause queue* and *Programs…* (REEF3D, DIVEMesh and mpirun, found or chosen
+once). Waiting cards are dragged up and down to change the order; a right click on a
+card has its actions.
 
-The queue (``lagoonviz.core.runs.RunQueue``) starts the waiting runs up to the
-Mac's cores, DIVEMesh first where the grid is missing or old; the runs go on when
-LAGOON closes and are found again when it opens. A timer follows them every two
-seconds, whichever mode the window is in.
+The queue (``lagoonviz.core.runs.RunQueue``) starts the waiting runs up to the cores
+allowed, DIVEMesh first where the grid is missing or old; the runs go on when LAGOON
+closes and are found again when it opens. Every two seconds a thread follows them
+(:class:`_Follower`, no Qt in it), whichever mode the window is in, so that a big
+case's input check never holds the window.
 """
 
 from __future__ import annotations
 
 import html
+import logging
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSettings, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtCore import QMimeData, QPoint, QRectF, QSettings, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QDrag, QFont, QPainter
 from PySide6.QtWidgets import (
+    QApplication,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -35,24 +42,33 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSpinBox,
     QSplitter,
     QVBoxLayout,
     QWidget,
 )
 
 from lagoonviz.core.run_monitor import duration
-from lagoonviz.core.runs import COLUMNS, Job, RunQueue, find_programs
+from lagoonviz.core.runs import COLUMNS, Job, RunQueue, find_programs, has_results
 from lagoonviz.gui.panels.run_monitor import Sparkline
 from lagoonviz.gui.theme import COLORS
 
-#: how often the queue is followed [ms]
-STEP_MS = 2000
+log = logging.getLogger(__name__)
+
+#: how often the queue is followed, and how often its thread is asked whether it is
+#: through [ms]
+STEP_MS, POLL_MS = 2000, 60
+#: a run going on for longer than this is not stopped without asking [s]
+ASK_AFTER = 120.0
+#: a dragged card
+CARD_MIME = "application/x-lagoon-run"
 SETTINGS = {"reef3d": "run/reef3d", "divemesh": "divemesh/program", "mpirun": "run/mpirun"}
 STATE_COLOURS = {
     "waiting": "#6a7684",
@@ -61,6 +77,55 @@ STATE_COLOURS = {
     "failed": "#c0392b",
     "stopped": "#b8860b",
 }
+
+
+class _Follower:
+    """One step of the queue at a time in a thread of its own. The thread touches no Qt
+    object: the page asks for what came out (:meth:`take`)."""
+
+    def __init__(self, queue: RunQueue) -> None:
+        self.queue = queue
+        self._thread: threading.Thread | None = None
+        self._again = False
+        self._changed: list[Job] = []
+        self._problem = ""
+
+    @property
+    def busy(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self) -> None:
+        if self.busy:
+            self._again = True  # what was just changed is seen by one more step
+            return
+        self._thread = threading.Thread(target=self._work, name="lagoon-runs", daemon=True)
+        self._thread.start()
+
+    def _work(self) -> None:
+        while True:
+            self._again = False
+            try:
+                self._changed += self.queue.step()
+                self._problem = ""
+            except Exception as error:  # noqa: BLE001 - said on the page; the next step tries again
+                log.exception("the queue of runs")
+                self._problem = str(error) or type(error).__name__
+            if not self._again:
+                return
+
+    @property
+    def asked_again(self) -> bool:
+        return self._again
+
+    def wait(self, timeout: float = 30.0) -> bool:
+        if self._thread is not None:
+            self._thread.join(timeout)
+        return not self.busy
+
+    def take(self) -> tuple[list[Job], str]:
+        """(jobs whose state changed since last asked, what went wrong)."""
+        changed, self._changed = self._changed, []
+        return changed, self._problem
 
 
 def programs_from(settings: QSettings):
@@ -102,7 +167,10 @@ class CoresBar(QWidget):
 
 
 class MachineCard(QFrame):
-    """A machine: its name, model, cores, memory, GPU, and how busy it is."""
+    """A machine: its name, model, cores, memory, GPU, how busy it is, and how many of
+    its cores the runs may take."""
+
+    coresChanged = Signal(int)
 
     def __init__(self, machine, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -125,6 +193,31 @@ class MachineCard(QFrame):
         layout.setSpacing(3)
         for widget in (name, model, facts, self.bar, self.load):
             layout.addWidget(widget)
+        self.limit = QSpinBox()
+        self.limit.setObjectName("coresLimit")
+        self.limit.setRange(1, machine.cores)
+        self.limit.setKeyboardTracking(False)
+        self.limit.setToolTip(
+            "How many cores the runs may take together"
+            + (
+                f". Usual: the {machine.fast_cores} fast ones; a run waits for its slowest "
+                "process, and the efficiency cores are slow"
+                if machine.fast_cores
+                else ""
+            )
+        )
+        self.limit.valueChanged.connect(self.coresChanged)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Cores for runs"))
+        row.addStretch(1)
+        row.addWidget(self.limit)
+        layout.addLayout(row)
+
+    def set_limit(self, cores: int) -> None:
+        if self.limit.value() != cores and not self.limit.hasFocus():
+            self.limit.blockSignals(True)
+            self.limit.setValue(cores)
+            self.limit.blockSignals(False)
 
     def update_load(self, runs: int, busy: int) -> None:
         self.bar.set_busy(busy)
@@ -142,6 +235,7 @@ class RunCard(QFrame):
     runs; why, when it went wrong."""
 
     clicked = Signal(str)
+    menuRequested = Signal(str, QPoint)
 
     def __init__(self, job: Job, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -152,6 +246,7 @@ class RunCard(QFrame):
         self.title = QLabel()
         self.title.setWordWrap(True)
         self.tags = QLabel()
+        self.tags.setWordWrap(True)
         self.tags.setStyleSheet(f"color: {COLORS['dim']};")
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
@@ -165,11 +260,34 @@ class RunCard(QFrame):
         layout.setSpacing(2)
         for widget in (self.title, self.tags, self.bar, self.note):
             layout.addWidget(widget)
-        self.selected = False
+        self.waiting = False
+        self._pressed: QPoint | None = None
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        self._pressed = event.position().toPoint() if event.button() == Qt.LeftButton else None
         self.clicked.emit(self.job_id)
         super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        """A waiting card is dragged to its place in the order."""
+        moved = event.position().toPoint()
+        if (
+            not self.waiting
+            or self._pressed is None
+            or (moved - self._pressed).manhattanLength() < QApplication.startDragDistance()
+        ):
+            return
+        drag = QDrag(self)
+        data = QMimeData()
+        data.setData(CARD_MIME, self.job_id.encode())
+        drag.setMimeData(data)
+        drag.setPixmap(self.grab())
+        drag.setHotSpot(self._pressed)
+        self._pressed = None
+        drag.exec(Qt.MoveAction)
+
+    def contextMenuEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        self.menuRequested.emit(self.job_id, event.globalPos())
 
     def show_job(self, job: Job, progress, selected: bool) -> None:
         self.title.setText(f"<b>{html.escape(job.name)}</b>")
@@ -177,6 +295,7 @@ class RunCard(QFrame):
         if job.cells:
             parts.append(f"{job.cells:,} cells")
         self.tags.setText(" · ".join(parts))
+        self.waiting = job.state == "waiting"
         running = job.state == "running"
         self.bar.setVisible(running)
         fraction = progress.fraction if progress is not None else None
@@ -189,7 +308,10 @@ class RunCard(QFrame):
             if progress is not None and progress.eta is not None:
                 note.append(f"{duration(progress.eta)} left")
             elif not note:
-                note.append("starting (DIVEMesh, then REEF3D)")
+                stage = progress.stage if progress is not None else ""
+                note.append("DIVEMesh makes the grid" if stage == "divemesh" else "starting")
+            if job.stopping:
+                note = ["stopping…"]
             self.note.setText(" · ".join(note))
         elif job.state == "done":
             took = job.ended - job.started if job.started and job.ended else 0.0
@@ -197,7 +319,7 @@ class RunCard(QFrame):
         elif job.state in ("failed", "stopped"):
             self.note.setText(job.message or job.state)
         else:
-            self.note.setText("waiting")
+            self.note.setText(job.message or "waiting")
         colour = STATE_COLOURS.get(job.state, COLORS["dim"])
         border = (
             COLORS["accent"]
@@ -218,14 +340,20 @@ class RunCard(QFrame):
 
 
 class Lane(QFrame):
-    """A column of the queue: its title with the count, the cards below."""
+    """A column of the queue: its title with the count, the cards below. ``takes``:
+    waiting cards can be dropped at another place in it (``dropped``: run, place)."""
 
-    def __init__(self, title: str, parent: QWidget | None = None) -> None:
+    dropped = Signal(str, int)
+
+    def __init__(self, title: str, takes: bool = False, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setAcceptDrops(takes)
         self.setObjectName("runLane")
         self.title = title
         self.heading = QLabel()
         self.heading.setObjectName("laneHeading")
+        # as high as a button, so that all lanes start level (Done has Clear)
+        self.heading.setMinimumHeight(QPushButton("Clear").sizeHint().height())
         self.holder = QWidget()
         self.cards = QVBoxLayout(self.holder)
         self.cards.setContentsMargins(0, 0, 0, 0)
@@ -234,10 +362,13 @@ class Lane(QFrame):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # the cards wrap
         scroll.setWidget(self.holder)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
-        layout.addWidget(self.heading)
+        self.top = QHBoxLayout()
+        self.top.addWidget(self.heading, 1)
+        layout.addLayout(self.top)
         layout.addWidget(scroll, 1)
         self.setStyleSheet(
             f"QFrame#runLane {{ background: {COLORS['panel']}; border-radius: 8px; }}"
@@ -249,6 +380,25 @@ class Lane(QFrame):
 
     def place(self, card: RunCard, index: int) -> None:
         self.cards.insertWidget(index, card)
+
+    def place_at(self, y: int) -> int:
+        """The place in the order at a height of the lane (between which cards)."""
+        place = 0
+        for index in range(self.cards.count()):
+            card = self.cards.itemAt(index).widget()
+            if card is not None:
+                middle = card.mapTo(self, QPoint(0, card.height() // 2)).y()
+                place += y > middle
+        return place
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        if event.mimeData().hasFormat(CARD_MIME):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        job_id = bytes(event.mimeData().data(CARD_MIME)).decode()
+        self.dropped.emit(job_id, self.place_at(event.position().toPoint().y()))
+        event.acceptProposedAction()
 
 
 # ======================================================================== the page
@@ -267,8 +417,13 @@ class RunPage(QWidget):
         self.setMinimumSize(320, 240)
         self.settings = settings
         self.queue = queue if queue is not None else RunQueue.load(programs=programs_from(settings))
+        self.follower = _Follower(self.queue)
+        #: asks before something that cannot be undone: (text, the button's words)
+        self.ask = self._ask
         self.selected = ""
         self._cards: dict[str, RunCard] = {}
+        self._problem = ""
+        self._log_of = ""  # the run whose output is shown
         self.open_cases = lambda: []  # the window gives the case folders it has open
 
         # ---- above
@@ -303,6 +458,10 @@ class RunPage(QWidget):
 
         # ---- the machines
         self.machine_card = MachineCard(self.queue.machine)
+        self.machine_card.set_limit(self.queue.cores)
+        self.machine_card.coresChanged.connect(
+            lambda n: self._change(lambda: self.queue.limit_cores(n))
+        )
         machines = QFrame()
         machines.setObjectName("runMachines")
         left = QVBoxLayout(machines)
@@ -317,7 +476,13 @@ class RunPage(QWidget):
         machines.setMaximumWidth(280)
 
         # ---- the queue
-        self.lanes = {column: Lane(column) for column in COLUMNS}
+        self.lanes = {column: Lane(column, takes=column == "Waiting") for column in COLUMNS}
+        self.lanes["Waiting"].dropped.connect(self._dropped)
+        self.clear_button = QPushButton("Clear")
+        self.clear_button.setFlat(True)
+        self.clear_button.setToolTip("The finished runs out of the queue; their folders stay")
+        self.clear_button.clicked.connect(lambda: self._change(self.queue.clear_done))
+        self.lanes["Done"].top.addWidget(self.clear_button)
         lanes = QWidget()
         lanes_layout = QHBoxLayout(lanes)
         lanes_layout.setContentsMargins(0, 0, 0, 0)
@@ -334,6 +499,12 @@ class RunPage(QWidget):
         middle_layout = QVBoxLayout(middle)
         middle_layout.setContentsMargins(0, 0, 0, 0)
         middle_layout.addWidget(QLabel("<b>QUEUE</b>"))
+        self.notice = QLabel()
+        self.notice.setObjectName("runNotice")
+        self.notice.setWordWrap(True)
+        self.notice.setStyleSheet("color: #c0392b;")
+        self.notice.setVisible(False)
+        middle_layout.addWidget(self.notice)
         middle_layout.addWidget(self.empty)
         middle_layout.addWidget(lanes, 1)
 
@@ -354,6 +525,7 @@ class RunPage(QWidget):
         self.detail_warnings = QLabel()
         self.detail_warnings.setWordWrap(True)
         self.detail_warnings.setStyleSheet("color: #b8860b;")
+        self.gauge_plot = Sparkline("wave gauge", "m")
         self.dt_plot = Sparkline("time step", "s")
         self.log = QPlainTextEdit()
         self.log.setObjectName("runLog")
@@ -390,6 +562,7 @@ class RunPage(QWidget):
         right.addWidget(self.detail_bar)
         right.addWidget(self.detail_progress)
         right.addWidget(self.detail_warnings)
+        right.addWidget(self.gauge_plot)
         right.addWidget(self.dt_plot)
         right.addWidget(self.log, 1)
         right.addLayout(buttons)
@@ -412,22 +585,34 @@ class RunPage(QWidget):
 
         self.timer = QTimer(self)
         self.timer.setInterval(STEP_MS)
-        self.timer.timeout.connect(self.step)
+        self.timer.timeout.connect(self._tick)
         self.timer.start()
+        self.poll = QTimer(self)
+        self.poll.setInterval(POLL_MS)
+        self.poll.timeout.connect(self._stepped)
         self.pause_button.blockSignals(True)
         self.pause_button.setChecked(self.queue.paused)
         self.pause_button.blockSignals(False)
         self.refresh()
 
     # --------------------------------------------------------------- the queue
-    def add(self, folder: str | Path) -> Job | None:
-        """A case folder into the queue (not twice while it waits or runs)."""
-        resolved = str(Path(folder).expanduser().resolve())
-        for job in self.queue.jobs:
-            if job.case == resolved and job.state in ("waiting", "running"):
-                self.select(job.id)
-                self.message.emit(f"{job.name} is in the queue already")
-                return job
+    def add(self, folder: str | Path, ask: bool = True) -> Job | None:
+        """A case folder into the queue (not twice while it waits or runs); one with
+        results is asked about first, as the new run writes over them."""
+        resolved = Path(folder).expanduser().resolve()
+        known = self.queue.of_case(resolved)
+        if known is not None and known.state in ("waiting", "running"):
+            self.select(known.id)
+            self.message.emit(f"{known.name} is in the queue already")
+            return known
+        if (
+            ask
+            and has_results(resolved)
+            and not self.ask(
+                f"{resolved.name} has results. Running it again writes over them.", "Run again"
+            )
+        ):
+            return None
         try:
             job = self.queue.add(resolved)
         except (OSError, ValueError) as error:
@@ -438,12 +623,16 @@ class RunPage(QWidget):
         return job
 
     def add_open(self) -> list[Job]:
-        added = []
-        for folder in self.open_cases():
-            if (Path(folder) / "ctrl.txt").is_file():
-                job = self.add(folder)
-                if job is not None:
-                    added.append(job)
+        folders = [Path(f) for f in self.open_cases() if (Path(f) / "ctrl.txt").is_file()]
+        busy = {j.case for j in self.queue.jobs if j.state in ("waiting", "running")}
+        folders = [f for f in folders if str(f.expanduser().resolve()) not in busy]
+        again = [f.name for f in folders if has_results(f)]
+        if again and not self.ask(
+            f"{', '.join(again)}: results are there. Running again writes over them.",
+            "Run again",
+        ):
+            folders = [f for f in folders if f.name not in again]
+        added = [job for f in folders if (job := self.add(f, ask=False)) is not None]
         if not added:
             self.message.emit("No open case with a ctrl.txt to add")
         return added
@@ -453,21 +642,76 @@ class RunPage(QWidget):
         if folder:
             self.add(folder)
 
-    def _pause(self, on: bool) -> None:
-        self.queue.paused = on
-        self.queue.save()
-        self.pause_button.setText("Resume queue" if on else "Pause queue")
+    def _ask(self, text: str, button: str) -> bool:
+        box = QMessageBox(QMessageBox.Question, "Run", text, parent=self)
+        yes = box.addButton(button, QMessageBox.AcceptRole)
+        box.setDefaultButton(box.addButton(QMessageBox.Cancel))
+        box.exec()
+        return box.clickedButton() is yes
+
+    def _change(self, change) -> bool:
+        """A change of the queue, then the next step at once; a queue that cannot be
+        written says so."""
+        try:
+            change()
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Run", str(error))
+            self.refresh()
+            return False
         self.step()
+        return True
+
+    def _pause(self, on: bool) -> None:
+        self._change(lambda: self.queue.pause(on))
+
+    def _dropped(self, job_id: str, place: int) -> None:
+        waiting = self.queue.in_column("Waiting")
+        job = self.queue.get(job_id)
+        if job not in waiting:  # it has started meanwhile
+            return
+        place -= place > waiting.index(job)  # (it is taken out before it is put in)
+        self._change(lambda: self.queue.move(job, place))
+
+    def _tick(self) -> None:
+        if not self.queue.idle:
+            self.step()
 
     def step(self) -> None:
-        """Follow the queue: start what fits, see what ended (the timer)."""
-        changed = self.queue.step()
+        """Follow the queue, in its thread: start what fits, see what ended."""
+        self.follower.start()
+        self.poll.start()
+        if self.isVisible():
+            self.refresh()
+
+    def wait(self, timeout: float = 30.0) -> bool:
+        """Until the step going on is through, and shown (closing the window; tests)."""
+        start = time.monotonic()
+        while self.follower.wait(max(0.0, timeout - (time.monotonic() - start))):
+            self._stepped()
+            if not self.follower.busy:
+                return True
+        return False
+
+    def _stepped(self) -> None:
+        if self.follower.busy:
+            return
+        self.poll.stop()
+        if self.follower.asked_again:  # asked for just as the thread was ending
+            self.step()
+            return
+        changed, problem = self.follower.take()
+        ended = False
         for job in changed:
             if job.state == "done":
                 self.message.emit(f"Run finished: {job.name}")
             elif job.state == "failed":
                 self.message.emit(f"Run needs a look: {job.name}: {job.message}")
-        self.refresh()
+            ended |= job.state in ("done", "failed")
+        if ended:  # (the Dock icon jumps when LAGOON is not in front)
+            QApplication.alert(self.window())
+        self._problem = problem
+        if self.isVisible() or changed:
+            self.refresh()
 
     # --------------------------------------------------------------- the view
     def refresh(self) -> None:
@@ -489,6 +733,7 @@ class RunPage(QWidget):
                 if card is None:
                     card = RunCard(job)
                     card.clicked.connect(self.select)
+                    card.menuRequested.connect(self._menu)
                     self._cards[job.id] = card
                 progress = self.queue.progress(job) if job.state == "running" else None
                 card.show_job(job, progress, job.id == self.selected)
@@ -496,6 +741,15 @@ class RunPage(QWidget):
                     lane.place(card, index)
         running = [j for j in jobs if j.state == "running"]
         self.machine_card.update_load(len(running), self.queue.busy_cores())
+        self.machine_card.set_limit(self.queue.cores)
+        self.clear_button.setVisible(bool(self.queue.in_column("Done")))
+        self.pause_button.blockSignals(True)  # (another window may have paused it)
+        self.pause_button.setChecked(self.queue.paused)
+        self.pause_button.blockSignals(False)
+        self.pause_button.setText("Resume queue" if self.queue.paused else "Pause queue")
+        notice = self._problem or (self.queue.blocked if self.queue.in_column("Waiting") else "")
+        self.notice.setText(notice)
+        self.notice.setVisible(bool(notice))
         counts = {c: len(self.queue.in_column(c)) for c in COLUMNS}
         self.summary.setText(
             "  ·  ".join(f"{n} {c.lower()}" for c, n in counts.items() if n)
@@ -516,7 +770,10 @@ class RunPage(QWidget):
             for widget in (self.detail_bar, self.detail_progress, self.detail_warnings):
                 widget.setVisible(False)
             self.dt_plot.set_data(None, None)
+            self.gauge_plot.setVisible(False)
             self.log.setPlainText("")
+            for button in (self.stop_button, self.retry_button, self.remove_button):
+                button.setEnabled(False)
             return
         self.detail_title.setText(f"<b>{html.escape(job.name)}</b> · {html.escape(job.machine)}")
         info = [
@@ -532,8 +789,8 @@ class RunPage(QWidget):
         self.detail_bar.setVisible(fraction is not None)
         self.detail_bar.setValue(int(1000 * (fraction or 0.0)))
         text = {
-            "waiting": "Waiting for free cores",
-            "running": "Running",
+            "waiting": "Waiting: " + (job.message or "for free cores"),
+            "running": "Stopping…" if job.stopping else "Running",
             "done": "Finished",
             "failed": "Needs a look: " + (job.message or "failed"),
             "stopped": "Stopped",
@@ -557,26 +814,89 @@ class RunPage(QWidget):
         history = status.history if status is not None else {}
         self.dt_plot.set_data(history.get("iteration"), history.get("dt"))
         self.dt_plot.setVisible(bool(history))
-        tail = self.queue.log_tail(job, 60)
-        if tail != self.log.toPlainText():
-            self.log.setPlainText(tail)
-            self.log.verticalScrollBar().setValue(self.log.verticalScrollBar().maximum())
-        self.stop_button.setEnabled(job.state == "running")
+        gauge = self.queue.gauge(job) if job.started else None
+        self.gauge_plot.setVisible(gauge is not None)
+        if gauge is not None:
+            self.gauge_plot.title = gauge[0]
+            self.gauge_plot.set_data(gauge[1], gauge[2])
+        self._show_log(job)
+        self.stop_button.setEnabled(job.state == "running" and not job.stopping)
+        self.remove_button.setEnabled(job.state != "running")
         self.retry_button.setEnabled(job.state in ("failed", "stopped", "done"))
         self.retry_button.setText("Run again" if job.state == "done" else "Retry")
         self.open_button.setEnabled(job.state != "waiting")
+
+    def _show_log(self, job: Job) -> None:
+        """The end of the output: followed, unless the reader has scrolled up in it."""
+        tail = self.queue.log_tail(job, 200)
+        if tail == self.log.toPlainText():
+            return
+        bar = self.log.verticalScrollBar()
+        reading = job.id == self._log_of and bar.value() < bar.maximum() - 2
+        if reading or self.log.textCursor().hasSelection() and job.id == self._log_of:
+            return
+        self._log_of = job.id
+        self.log.setPlainText(tail)
+        bar.setValue(bar.maximum())
+
+    def _menu(self, job_id: str, where: QPoint) -> None:
+        self.select(job_id)
+        menu = self.card_menu(job_id)
+        menu.exec(where)
+        menu.deleteLater()
+
+    def card_menu(self, job_id: str) -> QMenu:
+        """A card's right-click menu."""
+        job = self.queue.get(job_id)
+        menu = QMenu(self)
+        if job is None:
+            return menu
+        if job.state == "waiting":
+            waiting = self.queue.in_column("Waiting")
+            place = waiting.index(job)
+            for text, to, there in (
+                ("Run next", 0, place > 0),
+                ("Move up", place - 1, place > 0),
+                ("Move down", place + 1, place < len(waiting) - 1),
+            ):
+                action = menu.addAction(text)
+                action.setEnabled(there)
+                action.triggered.connect(
+                    lambda _c=False, to=to: self._change(lambda: self.queue.move(job, to))
+                )
+            menu.addSeparator()
+        for button, what in (
+            (self.stop_button, "stop"),
+            (self.retry_button, "retry"),
+            (self.remove_button, "remove"),
+            (self.folder_button, "folder"),
+            (self.open_button, "open"),
+        ):
+            action = menu.addAction(button.text())
+            action.setEnabled(button.isEnabled())
+            action.triggered.connect(lambda _c=False, what=what: self._act(what))
+        return menu
 
     def _act(self, what: str) -> None:
         job = self.queue.get(self.selected)
         if job is None:
             return
         if what == "stop":
-            self.queue.stop(job)
+            going = time.time() - job.started
+            if going < ASK_AFTER or self.ask(
+                f"{job.name} has run for {duration(going)}. Stop it? What it has written "
+                "stays; running it again starts from the beginning.",
+                "Stop the run",
+            ):
+                self._change(lambda: self.queue.stop(job))
         elif what == "retry":
-            self.queue.retry(job)
-            self.step()
+            if job.state != "done" or self.ask(
+                f"{job.name} has finished. Running it again writes over its results.",
+                "Run again",
+            ):
+                self._change(lambda: self.queue.retry(job))
         elif what == "remove":
-            self.queue.remove(job)
+            self._change(lambda: self.queue.remove(job))
         elif what == "folder":
             _show_folder(job.folder)
         elif what == "open":
@@ -589,7 +909,7 @@ class RunPage(QWidget):
         if dialog.exec() != QDialog.Accepted:
             return False
         self.queue.programs = programs_from(self.settings)
-        self.refresh()
+        self.step()
         return True
 
 

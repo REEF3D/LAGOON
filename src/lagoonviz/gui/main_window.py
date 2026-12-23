@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSplitter,
     QStackedWidget,
+    QTabBar,
     QToolButton,
     QWidget,
 )
@@ -209,6 +210,10 @@ class MainWindow(QMainWindow):
         self.setup_panel.map_tab.newCase.connect(self.new_case_from_map_dialog)
 
         self.docks: dict[str, QDockWidget] = {}
+        self._tabs_timer = QTimer(self)  # once after panels were shown or hidden
+        self._tabs_timer.setSingleShot(True)
+        self._tabs_timer.setInterval(0)
+        self._tabs_timer.timeout.connect(self._tidy_tabs)
         self._dock("scene", "Scene", self.scene_tree, Qt.LeftDockWidgetArea)
         self._dock("properties", "Properties", self.properties, Qt.RightDockWidgetArea)
         # the set-up's input files beside the properties, as a tab next to them
@@ -264,6 +269,21 @@ class MainWindow(QMainWindow):
             dock.setWidget(widget)
         self.addDockWidget(area, dock)
         self.docks[key] = dock
+        dock.visibilityChanged.connect(lambda _on: self._tabs_timer.start())
+
+    def _tidy_tabs(self) -> None:
+        """Qt leaves the tabs of panels that are all hidden where they were (across the
+        Run mode's page, say): hidden with them, and back with two of them."""
+        by_title = {dock.windowTitle(): dock for dock in self.docks.values()}
+        for bar in self.findChildren(QTabBar, options=Qt.FindDirectChildrenOnly):
+            docks = [by_title.get(bar.tabText(i)) for i in range(bar.count())]
+            if not docks or None in docks:
+                continue
+            shown = sum(not dock.isHidden() for dock in docks)
+            if shown == 0 and not bar.isHidden():
+                bar.hide()
+            elif shown > 1 and bar.isHidden():
+                bar.show()
 
     def _action(self, text: str, slot, shortcut=None, tip: str = "") -> QAction:
         action = QAction(text, self)
@@ -1525,6 +1545,8 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self._keep_plot()
+        self.run_page.timer.stop()
+        self.run_page.wait(5.0)  # (a run being started is written down first)
         if self.full_screen:
             # closed in the full screen viewer: keep the window as it was before it,
             # panels and toolbar included, for the next start
