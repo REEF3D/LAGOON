@@ -551,9 +551,9 @@ inner chunk shapes from each array's `zarr.json`. Writers keep rows and write th
 in large pieces; `time` is extended last.
 
 REEF3D writes particle sets itself with `P 18` (rank 0, `lagoon_particles`):
-NHFLOW's particles (`nhflow_particles`), DEM elements (`dem_dem`), FNPF's ice
-floes (`fnpf_ice`), the nets of CFD and NHFLOW (`cfd_net`, `nhflow_net`), the
-mooring lines (`cfd_mooring`, `nhflow_mooring`, `fnpf_mooring`) and CORAL's
+NHFLOW's particles (`nhflow_particles`), DEM elements (`dem_dem`), the ice
+floes (`fnpf_ice`, `nhflow_ice`, `sflow_ice`, `cfd_ice`, `seastate_ice`),
+the nets of CFD and NHFLOW (`cfd_net`, `nhflow_net`), the mooring lines (`cfd_mooring`, `nhflow_mooring`, `fnpf_mooring`) and CORAL's
 mooring lines (`coral_mooring`). It writes every output at once, the inner chunk
 being filled again with each output, so a store can be read during a run. The ice
 floes use inner chunks sized to the set (1,024 to 65,536 rows, about 16 outputs

@@ -1685,17 +1685,13 @@
   "ctrl.txt:A 380": {
    "node": "modules.ice",
    "level": "Standard",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": []
   },
   "ctrl.txt:A 381": {
    "node": "modules.ice",
    "level": "Standard",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": [
     "A 403"
    ]
@@ -1703,81 +1699,61 @@
   "ctrl.txt:A 382": {
    "node": "modules.ice",
    "level": "Standard",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": []
   },
   "ctrl.txt:A 383": {
    "node": "modules.ice",
    "level": "Expert",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": []
   },
   "ctrl.txt:A 384": {
    "node": "modules.ice",
    "level": "Standard",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": []
   },
   "ctrl.txt:A 385": {
    "node": "modules.ice",
    "level": "Standard",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": []
   },
   "ctrl.txt:A 386": {
    "node": "modules.ice",
    "level": "Expert",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": []
   },
   "ctrl.txt:A 387": {
    "node": "modules.ice",
    "level": "Standard",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": []
   },
   "ctrl.txt:A 388": {
    "node": "modules.ice",
    "level": "Expert",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": []
   },
   "ctrl.txt:A 389": {
    "node": "modules.ice",
    "level": "Standard",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": []
   },
   "ctrl.txt:A 390": {
    "node": "modules.ice",
    "level": "Standard",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": []
   },
   "ctrl.txt:A 391": {
    "node": "modules.ice",
    "level": "Standard",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": [
     "A 390 1"
    ]
@@ -1785,9 +1761,7 @@
   "ctrl.txt:A 392": {
    "node": "modules.ice",
    "level": "Expert",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": [
     "A 390 2"
    ]
@@ -1795,33 +1769,25 @@
   "ctrl.txt:A 393": {
    "node": "modules.ice",
    "level": "Standard",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": []
   },
   "ctrl.txt:A 394": {
    "node": "modules.ice",
    "level": "Standard",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": []
   },
   "ctrl.txt:A 395": {
    "node": "modules.ice",
    "level": "Standard",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": []
   },
   "ctrl.txt:A 396": {
    "node": "modules.ice",
    "level": "Standard",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": [
     "A 390 2"
    ]
@@ -1829,17 +1795,13 @@
   "ctrl.txt:A 397": {
    "node": "modules.ice",
    "level": "Standard",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": []
   },
   "ctrl.txt:A 398": {
    "node": "modules.ice",
    "level": "Standard",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": [
     "A 390 4"
    ]
@@ -1847,25 +1809,19 @@
   "ctrl.txt:A 399": {
    "node": "modules.ice",
    "level": "Standard",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": []
   },
   "ctrl.txt:A 400": {
    "node": "modules.ice",
    "level": "Standard",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": []
   },
   "ctrl.txt:A 401": {
    "node": "modules.ice",
    "level": "Standard",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": [
     "A 390 2"
    ]
@@ -1873,9 +1829,7 @@
   "ctrl.txt:A 402": {
    "node": "modules.ice",
    "level": "Expert",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": [
     "A 393"
    ]
@@ -1883,9 +1837,7 @@
   "ctrl.txt:A 403": {
    "node": "modules.ice",
    "level": "Expert",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": [
     "A 381"
    ]
@@ -1962,9 +1914,7 @@
   "ctrl.txt:A 413": {
    "node": "modules.ice",
    "level": "Expert",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": [
     "A 371"
    ]
@@ -1973,7 +1923,9 @@
    "node": "modules.ice",
    "level": "Standard",
    "solvers": [
-    "F"
+    "S",
+    "F",
+    "N"
    ],
    "conditions": []
   },
@@ -1981,7 +1933,9 @@
    "node": "modules.ice",
    "level": "Expert",
    "solvers": [
-    "F"
+    "S",
+    "F",
+    "N"
    ],
    "conditions": [
     "A 414 1"
@@ -1990,17 +1944,13 @@
   "ctrl.txt:A 416": {
    "node": "modules.ice",
    "level": "Expert",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": []
   },
   "ctrl.txt:A 417": {
    "node": "modules.ice",
    "level": "Standard",
-   "solvers": [
-    "F"
-   ],
+   "solvers": [],
    "conditions": []
   },
   "ctrl.txt:A 430": {

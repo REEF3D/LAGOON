@@ -2167,8 +2167,8 @@
    "values": 1,
    "options": {},
    "default": [],
-   "text": "Turns on the ice floes and reads them from the file ice_floes.dat. The file has one entry per line; # starts a comment, lengths are in m and angles in deg:",
-   "modules": "F"
+   "text": "Turns on the ice floes (FNPF, NHFLOW, SFLOW, CFD, and SEASTATE, where they damp the waves) and reads them from the file ice_floes.dat. The file has one entry per line; # starts a comment, lengths are in m and angles in deg:",
+   "modules": "SFNC"
   },
   "A 381": {
    "title": "Lid stiffness α",
@@ -2184,8 +2184,8 @@
    "default": [
     "20.0"
    ],
-   "text": "Stiffness of the compliant lid, k = αρ_w g. The floe follows the rigid-body kinematics up to O(1/α). Larger values stiffen the free surface under the floes and reduce the time step (A 403).",
-   "modules": "F"
+   "text": "Stiffness of the compliant lid, k = αρ_w g. The floe follows the rigid-body kinematics up to O(1/α). Larger values stiffen the free surface under the floes and reduce the time step (A 403). With 0, the floes ride on the water surface at their equilibrium draft (planar floes, the pressure on the water is their weight): no lid and no time step limit from it, for long runs and floes of a few cells. SEASTATE always uses planar floes.",
+   "modules": "SFNC"
   },
   "A 382": {
    "title": "Lid damping ratio ζ",
@@ -2202,7 +2202,7 @@
     "0.2"
    ],
    "text": "Damping of the lid as a fraction of the critical damping of each floe on the lid spring, c = 2ζ√(kρ_i h).",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 383": {
    "title": "Ice-water drag coefficient C_d",
@@ -2219,7 +2219,7 @@
     "0.0055"
    ],
    "text": "Skin drag between the floe bottom and the surface flow relative to the floe. Dimensionless. Use 0 to turn it off.",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 384": {
    "title": "Contact friction and restitution",
@@ -2241,7 +2241,7 @@
     "0.0"
    ],
    "text": "Coulomb friction coefficient μ and restitution coefficient e of the contacts between floes, obstacles and walls.",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 385": {
    "title": "Domain boundaries act as walls for the floes",
@@ -2261,7 +2261,7 @@
     "1"
    ],
    "text": "With option 1, the floes are kept inside the domain by contacts with the domain boundaries.",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 386": {
    "title": "Footprint supersampling",
@@ -2278,7 +2278,7 @@
     "4"
    ],
    "text": "Number of sub-samples per cell direction used to compute the floe coverage φ of each cell.",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 387": {
    "title": "Floe print interval",
@@ -2294,7 +2294,7 @@
    "default": [],
    "text": "Time interval (s) for the floe output. For values <0, the floes are printed with the free-surface print settings (P 180 – P 182).",
    "default_text": "-1.0 (as the free-surface output)",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 388": {
    "title": "Contact solver iterations",
@@ -2311,7 +2311,7 @@
     "30"
    ],
    "text": "Number of projected Gauss-Seidel iterations of the non-smooth contact solver.",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 389": {
    "title": "Footprint edge taper half width",
@@ -2328,7 +2328,7 @@
     "2.0"
    ],
    "text": "Half width δ of the smooth, area-preserving taper of the floe coverage across the floe edge, in multiples of the mean horizontal cell size. A sharp edge (0) gives a step of the size of the draft in the free surface, which the sigma grid does not tolerate once the floe moves.",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 390": {
    "title": "Ice breaking",
@@ -2350,7 +2350,7 @@
     "0"
    ],
    "text": "Bit flags for the breaking mechanisms; add the values to combine them (e.g.\\ 7 for all). Contact splitting is only active in 3D. Spalling requires crushing (A 398 >0). The check interval is set with A 394, the minimum piece size with A 393.",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 391": {
    "title": "Flexural strength σ_f",
@@ -2366,7 +2366,7 @@
    "default": [],
    "text": "Flexural strength (Pa) for flexural failure (A 390 1). With A 399, it is the mean of the Weibull distribution for a floe of the reference area.",
    "default_text": "0.5·10^6",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 392": {
    "title": "Contact splitting parameters",
@@ -2386,7 +2386,7 @@
    "default": [],
    "text": "Fracture toughness K_IC (Pa m^0.5) and calibration coefficient C of the splitting load F_s = C K_IC h√(D) (A 390 2).",
    "default_text": "1.0·10^5 ; 1.0",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 393": {
    "title": "Minimum floe size after breaking D_min",
@@ -2402,7 +2402,7 @@
    "default": [],
    "text": "Pieces narrower than D_min (m) are not created. For values ≤ 0, four mean horizontal cell sizes are used.",
    "default_text": "-1.0 (four mean cell sizes)",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 394": {
    "title": "Breaking check interval",
@@ -2419,7 +2419,7 @@
     "1"
    ],
    "text": "The breaking criteria are checked every A 394 time steps.",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 395": {
    "title": "Flexural cut lines",
@@ -2441,7 +2441,7 @@
     "64"
    ],
    "text": "Number of cut directions and number of candidate cut positions (beam bins) per direction for flexural failure. In 2D, one direction is used.",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 396": {
    "title": "Contact force averaging time t_c",
@@ -2458,7 +2458,7 @@
     "0.05"
    ],
    "text": "Averaging time (s) of the pair contact force that is compared with the splitting load (A 390 2).",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 397": {
    "title": "Elastic ice properties",
@@ -2478,7 +2478,7 @@
    "default": [],
    "text": "Young's modulus E (Pa) and Poisson ratio ν for the flexural stress. For E>0, the bending moment follows from a free-free beam on an elastic foundation with the plate stiffness E h^3/(12(1-ν^2)). For E ≤ 0, rigid-floe statics are used.",
    "default_text": "5.0·10^9 ; 0.3",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 398": {
    "title": "Ice crushing strength σ_c",
@@ -2494,7 +2494,7 @@
    "default": [],
    "text": "Caps the contact force at σ_c h w (Pa, with the contact width w). The crushing contacts are logged. Required for spalling (A 390 4). Use 0 to turn crushing off.",
    "default_text": "0.0 (OFF)",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 399": {
    "title": "Weibull flexural strength",
@@ -2521,7 +2521,7 @@
     "1"
    ],
    "text": "Gives each floe a random flexural strength σ_f (A_ref/A_f)^1/m (- u)^1/m/Γ(1+1/m), with the Weibull modulus m, the reference area A_ref (m^2), the floe area A_f, u uniform in (0,1] and σ_f from A 391. For m ≤ 0, all floes have the strength σ_f, without scatter and size effect.",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 400": {
    "title": "Maximum flexural cracks per floe and check",
@@ -2538,7 +2538,7 @@
     "1"
    ],
    "text": "With values >1, several local stress maxima above the strength can break a floe in one check.",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 401": {
    "title": "Radial cracks per contact splitting event",
@@ -2555,7 +2555,7 @@
     "1"
    ],
    "text": "Number of cracks, fanned around the contact normal, when a floe splits in contact (A 390 2).",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 402": {
    "title": "Spalling parameters",
@@ -2582,7 +2582,7 @@
     "1.0"
    ],
    "text": "Used with A 390 4 and A 398 >0. When the crushed depth reaches the spall length L_sp (m, ≤ 0: floe thickness), the tip of the floe breaks off. Only local chips are created: the chord of the cut must not exceed C_loc times the chip depth. Chips narrower than D_min (A 393) are removed as rubble, whose lid pressure fades out over the time T (s).",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 403": {
    "title": "Lid time step factor",
@@ -2599,7 +2599,7 @@
     "1.0"
    ],
    "text": "The lid stiffens the free surface under the floes. The time step is limited to Δ t ≤ A 403/ω_lid, with the frequency ω_lid of the fastest lid-stiffened surface mode on the grid (including the lid damping). A 403 1 is about 60 % of the RK3 stability limit. For values ≤ 0, the previous limit is used: the FNPF time step times 1/√(1+α) (A 381). In addition, the floes do not move more than half a cell per time step.",
-   "modules": "F"
+   "modules": "SFNC"
   },
   "A 404": {
    "title": "Breaking A350 5 (FNPF)",
