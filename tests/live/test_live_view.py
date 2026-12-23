@@ -313,3 +313,21 @@ def test_white_water_in_the_window(live, tmp_path, monkeypatch):
     live.window.look_actions["studio"].trigger()
     live.wait_for_data()
     assert live.view.wants_foam() is None
+
+
+# ======================================================================== the legend
+def test_the_view_bars_follow_the_items(live, qtbot):
+    """The colour bars by the 3D view: an item's title and ticks, View → Legend."""
+    session, strip = live.window.session, live.viewport.colorbars
+    session.set_property("free_surface-1", "variable", "eta")
+    qtbot.waitUntil(lambda: len(strip.entries) >= 1, timeout=10000)
+    session.set_properties("free_surface-1", legend_title=r"$\eta$ [m]", legend_ticks=3)
+    qtbot.waitUntil(lambda: any(e.label == "η [m]" for e in strip.entries), timeout=10000)
+    entry = next(e for e in strip.entries if e.label == "η [m]")
+    assert len(entry.ticks) == 3 and strip.height() > 30
+    strip.grab()  # paints without errors
+    session.set_legend(view="off")
+    qtbot.waitUntil(lambda: not strip.entries, timeout=10000)
+    session.set_legend(view="below the view")
+    session.set_properties("free_surface-1", legend=False)
+    qtbot.waitUntil(lambda: all(e.label != "η [m]" for e in strip.entries), timeout=10000)

@@ -41,24 +41,6 @@ def test_the_legend_dialog(window, qtbot):
     assert dialog.time.currentData() == "off"
 
 
-def test_the_view_bars_follow_the_items(window, run, qtbot):
-    window.open_case(run)
-    show_plots(window.session)  # (they open switched off)
-    session = window.session
-    item = next(i for i in session.scene if i.properties.get("variable", "none") != "none")
-    strip = window.viewport.colorbars
-    qtbot.waitUntil(lambda: len(strip.entries) >= 1, timeout=10000)
-    session.set_properties(item.id, legend_title=r"$\eta$ [m]", legend_ticks=3)
-    qtbot.waitUntil(lambda: strip.entries and strip.entries[0].label == "η [m]", timeout=10000)
-    assert len(strip.entries[0].ticks) == 3 and strip.height() > 30
-    strip.grab()  # paints without errors
-    session.set_legend(view="off")
-    qtbot.waitUntil(lambda: not strip.entries, timeout=10000)
-    session.set_legend(view="below the view")
-    session.set_properties(item.id, legend=False)
-    qtbot.waitUntil(lambda: all(e.label != "η [m]" for e in strip.entries), timeout=10000)
-
-
 def test_the_plots_legends(window, run):
     window.open_case(run)
     show_plots(window.session)  # (they open switched off)
