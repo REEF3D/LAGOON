@@ -46,7 +46,11 @@
 - **Trees** with trunk, limbs, twigs and leaves: spruces, birches, broadleaf trees, pines,
   junipers and willows (`lagoonviz.core.trees`), the sun through their leaves; **woods of
   single trees** out to some kilometres instead of a texture. The camera decides which are
-  drawn and how finely (`lagoonviz.render.groves`).
+  drawn and how finely (`lagoonviz.render.groves`); the finer trees fade in leaf by leaf.
+- **Wind in the trees:** they sway and their leaves move with the run's time, in films and while
+  it plays (`set_sea_look(wind=False)` for none).
+- The land drawn beyond the domain joins the run's bed without a seam, and long shadows fade out
+  where the shadow map ends.
 - **Houses** with boards, windows in frames, doors and chimneys, turned any way; on the skerries
   cabins, wind-bent pines, junipers and boulders; foam where the sea beyond the domain meets
   rock.

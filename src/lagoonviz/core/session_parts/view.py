@@ -319,6 +319,7 @@ class ViewPart:
         spray_strength: float | None = None,
         land: bool | None = None,
         trees: bool | None = None,
+        wind: bool | None = None,
         film: bool | None = None,
         results: float | None = None,
         lines: bool | None = None,
@@ -341,6 +342,7 @@ class ViewPart:
         and houses unless these are switched off), ``grass`` on land above the beach,
         ``trees``, ``houses``, and the ``film`` tones (the last five by themselves in the Harbour
         look only; with ``look``, "sea" or "harbour", they are set for that look alone);
+        ``wind`` moves the trees with the run's time;
         how strong the ``ripples`` are, the short waves drawn on the water (0: none, 1: as
         by default, at most 2), and how high the spray is thrown, its ``spray_strength``
         (the same, at most 5). ``results`` (0 to 1) tints the realistic water by the free
@@ -367,6 +369,7 @@ class ViewPart:
             "spray_strength": spray_strength,
             "land": land,
             "trees": trees,
+            "wind": wind,
             "houses": houses,
             "film": film,
             "results": results,

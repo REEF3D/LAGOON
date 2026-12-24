@@ -273,6 +273,7 @@ class WaterPart:
                 open_sky.put(material)
                 material.set(
                     has_sea=1.0,
+                    shore_box=box,  # (the ground's pattern goes on from the domain's)
                     sea_level=level,
                     wave_reach=0.25 * wave_height,
                     haze=haze,

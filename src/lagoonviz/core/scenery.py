@@ -942,14 +942,15 @@ def survey(
 UNDER_WATER = -8.5
 
 
-def land_beyond(land: Land, level: float, step: int = 2, under: float = 0.25):
+def land_beyond(land: Land, level: float, step: int = 2, under: float = 0.05):
     """(points, triangles, normals) of the land outside the domain, going on ``under`` it."""
     h, inside = land.height[::step, ::step], land.inside[::step, ::step]
     ny, nx = h.shape
     cell = land.cell * step
     x, y = land.low[0] + cell * np.arange(nx), land.low[1] + cell * np.arange(ny)
     gx, gy = np.meshgrid(x, y)
-    # under the domain's own edge, so there is no gap and none shows
+    # under the domain's own edge, so there is no gap and none shows; by a little only: the
+    # domain's bed throws its shadow on it
     z = level + np.where(inside, h - under, h)
     top = np.maximum.reduce([h[:-1, :-1], h[1:, :-1], h[:-1, 1:], h[1:, 1:]])
     whole = inside[:-1, :-1] & inside[1:, :-1] & inside[:-1, 1:] & inside[1:, 1:]

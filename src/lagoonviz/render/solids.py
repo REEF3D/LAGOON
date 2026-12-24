@@ -201,6 +201,40 @@ fn solid_detail(kind: i32, base: vec3<f32>, at: vec3<f32>, n: vec3<f32>, pixel: 
     }
     return vec4<f32>(c, 0.0);
 }
+// two numbers of 0 to 1 for a tree that are its own (lagoonviz.render.groves.chances)
+fn tree_chances(foot: vec3<f32>) -> vec2<f32> {
+    let cell = bitcast<vec2<u32>>(vec2<i32>(floor(foot.xy * 4.0)));
+    var h = (cell.x * 374761393u) ^ (cell.y * 668265263u);
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h = h ^ (h >> 16u);
+    return vec2<f32>(f32(h & 0xffffu), f32(h >> 16u)) / 65536.0;
+}
+// how much of this version of a tree is there: they fade into each other
+fn tree_there(foot: vec3<f32>) -> f32 {
+    let own = tree_chances(foot);
+    let away = distance(u_material.grove_eye.xyz, foot);
+    let seen = away * (1.0 + u_material.grove_all.y * (2.0 * own.y - 1.0));
+    let reach = u_material.grove_reach;
+    let share = pow(u_material.grove_all.x / max(away, u_material.grove_all.x), 1.2);
+    return clamp((seen - reach.x) / (reach.y - reach.x), 0.0, 1.0)
+        * clamp((reach.w - seen) / (reach.w - reach.z), 0.0, 1.0)
+        * clamp((share - own.x) / (0.12 * share), 0.0, 1.0);
+}
+// where the wind moves a part of a tree to [m]: ``at`` its place in a tree 1 high
+fn tree_sway(at: vec3<f32>, foot: vec3<f32>, place: vec3<f32>, high: f32, leaf: f32) -> vec3<f32> {
+    let beat = u_material.wind_beats;
+    let to = u_material.wind.xy;
+    let own = 6.2832 * tree_chances(foot).x;
+    let gust = u_material.wind.z * (0.62 + 0.38 * sin(beat.x - 0.07 * dot(foot.xy, to)));
+    let up = max(at.z, 0.0);
+    let trunk = 0.012 * high * up * up * (0.8 + 0.6 * sin(beat.y + own));
+    let limb = 0.030 * high * length(at.xy)
+        * sin(beat.z + own + 9.0 * at.x + 7.0 * at.y + 5.0 * at.z);
+    let flutter = leaf * 0.014 * sin(vec3<f32>(beat.w) + own
+        + vec3<f32>(dot(place, vec3<f32>(5.1, 4.3, 6.7)), dot(place, vec3<f32>(-4.7, 6.1, 5.3)),
+            dot(place, vec3<f32>(6.3, -5.9, 4.1))));
+    return gust * (vec3<f32>(to * (trunk + 0.4 * limb), 0.9 * limb) + flutter);
+}
 // how far a place on a face is from the nearest leaf's middle, in leaves (1: between them)
 fn solid_leaf(p: vec2<f32>, size: f32) -> f32 {
     let q = p / size;
@@ -283,6 +317,39 @@ fn solid_on(kind: i32, p: vec3<f32>, n: vec3<f32>, wide: f32, pixel: f32) -> vec
 
 #: (a line of pygfx's shader, what it becomes)
 _CHANGES = (
+    # trees sway, and fade from one version into the other
+    (
+        "let world_pos = world_transform * vec4<f32>(raw_pos, 1.0);",
+        """
+    var world_pos = world_transform * vec4<f32>(raw_pos, 1.0);
+    let solid_rest = world_pos.xyz / world_pos.w;
+    var solid_there = 1.0;
+    $$ if instanced
+        if (u_material.grove_eye.w > 0.0) {
+            let foot = instance_info.transform[3].xyz;
+            solid_there = tree_there(foot);
+            if (solid_there <= 0.0) {  // nothing to draw
+                var nothing: Varyings;
+                nothing.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+                return nothing;
+            }
+            if (u_material.wind.z > 0.0 && raw_pos.z > 0.0
+                && distance(u_material.grove_eye.xyz, foot) < 600.0) {
+                world_pos += vec4<f32>(tree_sway(raw_pos, foot, solid_rest,
+                    length(instance_info.transform[2].xyz),
+                    select(0.0, 1.0, i32(u_material.detail + 0.5) == 20)), 0.0);
+            }
+        }
+    $$ endif
+""",
+    ),
+    (
+        "varyings.world_pos = vec3<f32>(world_pos.xyz / world_pos.w);",
+        """varyings.world_pos = vec3<f32>(world_pos.xyz / world_pos.w);
+    varyings.solid_rest = vec3<f32>(solid_rest);
+    varyings.solid_there = f32(solid_there);
+""",
+    ),
     (
         "let physical_albedo = diffuse_color.rgb;",
         """
@@ -417,11 +484,20 @@ _CHANGES = (
     }
     var solid_light = vec3<f32>(0.0);
     if (u_material.detail > -0.5) {
-        let own = u_wobject.world_transform_inv * vec4<f32>(varyings.world_pos, 1.0);
+        let own = u_wobject.world_transform_inv * vec4<f32>(varyings.solid_rest, 1.0);
+        if (varyings.solid_there < 1.0) {
+            // leaf by leaf, or evenly all over
+            let e = varyings.elementIndex;
+            let even = fract(52.9829189
+                * fract(dot(varyings.position.xy, vec2<f32>(0.06711056, 0.00583715))));
+            let leaf = solid_hash(vec2<f32>(f32(e % 97u), f32(e / 97u)));
+            let by_leaf = u_material.grove_eye.w > 1.5 && i32(u_material.detail + 0.5) == 20;
+            if (select(even, leaf, by_leaf) >= varyings.solid_there) { discard; }
+        }
         let facing = transpose(u_wobject.world_transform) * vec4<f32>(surface_normal, 0.0);
         if (i32(u_material.detail + 0.5) == 20 && solid_pixel < 2.0) {
             // a spray of leaves is cut out of each face
-            let level_ = normalize(cross(dpdx(varyings.world_pos), dpdy(varyings.world_pos)));
+            let level_ = normalize(cross(dpdx(varyings.solid_rest), dpdy(varyings.solid_rest)));
             let w = abs(level_);
             var on = own.xy;
             if (w.x > w.y && w.x > w.z) { on = own.yz; } else if (w.y > w.z) { on = own.xz; }
@@ -711,6 +787,11 @@ def solid_classes():
             glow_box="4xf4",  # the map of the ground that lamps light: x, y, width, height
             glow_top="f4",  # how high over the water they hang
             lamps="f4",  # how strongly they are lit
+            grove_eye="4xf4",  # trees: the camera's place; 0: none, 2: fades leaf by leaf
+            grove_reach="4xf4",  # this version comes in from, to, goes from, to [m]
+            grove_all="2xf4",  # all stand to so far [m]; how differently far they seem
+            wind="4xf4",  # where to (x, y), how strong
+            wind_beats="4xf4",  # lagoonviz.render.groves.gusts
             **open_sky.UNIFORMS,
         )
 
@@ -776,6 +857,7 @@ def solid_classes():
             code = super().get_code()
             for line, instead in _CHANGES:
                 code = code.replace(line, instead, 1)
+            code = code.replace(_SHADOWS, _soft_edged_shadows(), 1)
             return code.replace("@fragment", open_sky.WGSL + _FUNCTIONS + "\n@fragment", 1)
 
     class CornersPass(EffectPass):
@@ -801,6 +883,24 @@ def solid_classes():
             self._uniform_data["parallel"] = float(projection[3, 2] == 0.0)
 
     return SolidMaterial, CornersPass
+
+
+_SHADOWS = "{$ include 'pygfx.light_shadow.wgsl' $}"
+
+
+@lru_cache(maxsize=1)
+def _soft_edged_shadows() -> str:
+    """pygfx's shadows, but fading out towards the edge of the map: it covers what is near
+    only, and a tree's long shadow would end there in a line."""
+    from pygfx.renderers.wgpu import load_wgsl
+
+    return load_wgsl("light_shadow.wgsl").replace(
+        "return shadow;",
+        """let to_edge = min(min(light_local.x, 1.0 - light_local.x),
+        min(light_local.y, 1.0 - light_local.y));
+    return mix(1.0, shadow, smoothstep(0.0, 0.10, to_edge));""",
+        1,
+    )
 
 
 @lru_cache(maxsize=1)

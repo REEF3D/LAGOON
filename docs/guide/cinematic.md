@@ -165,7 +165,9 @@ water, spray, sun and sky work as in the Sea look. It also draws surroundings:
 - **Trees** and **houses**, each switched by itself, on that land and on the land in the domain,
   away from structures, bodies and quays. The trees are single ones with trunk, limbs and leaves:
   broadleaf trees and birches at a flat coast, spruces, birches and pines with mountains. Those
-  near the camera are drawn in full, those farther off simpler, and only where the camera looks.
+  near the camera are drawn in full, those farther off simpler, and only where the camera looks;
+  coming nearer, one fades into the other. *Wind in the trees* lets them sway with the run's time,
+  in films and while it plays: a light breeze that is drawn, not the run's wind.
   They are made up, not surveyed. If a computer turns the view slowly, switch *Trees* off first.
 - **Ships:** *Bodies drawn as* in the window below (or in a body's Properties) gives every long
   hull among the bodies paint, a deck, a deckhouse and cargo: *container ship*, *tanker* or

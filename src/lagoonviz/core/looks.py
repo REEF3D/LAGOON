@@ -66,6 +66,12 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "structures. Drawn, not surveyed",
         False,
     ),
+    "wind": (
+        "Wind in the trees",
+        "Trees sway and their leaves move with the run's time, in films and while it plays. "
+        "A light breeze that is drawn, not the run's wind",
+        True,
+    ),
     "houses": (
         "Houses",
         "Villages and sheds on the land and a town behind it, away from quays and structures. "
@@ -173,7 +179,17 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
 SEA_GROUPS: dict[str, tuple[str, ...]] = {
     "Water": ("ocean", "spray", "rapids", "wake", "ripples", "spray_strength"),
     "Results": ("results", "lines", "loads", "forces"),
-    "Surroundings": ("land", "grass", "trees", "houses", "rubble", "skerries", "real", "mountains"),
+    "Surroundings": (
+        "land",
+        "grass",
+        "trees",
+        "wind",
+        "houses",
+        "rubble",
+        "skerries",
+        "real",
+        "mountains",
+    ),
     "Picture": ("camera", "film", "cloud_shadows", "clouds"),
 }
 SEA_MOST: dict[str, float] = {

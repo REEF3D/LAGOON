@@ -214,7 +214,7 @@ class LightPart:
     def _update_scenery(self) -> None:
         """What stands round the results in the Sea and Harbour looks, as the options, the
         items and the quays of the session want it."""
-        from lagoonviz.render import solids
+        from lagoonviz.render import groves, solids
 
         wanted = self.sea and not self.plan and not self.two_d and solids.available()
         bodies = [
@@ -241,6 +241,8 @@ class LightPart:
         preset = self.preset
         view.light = preset.env_intensity
         view.time = self._water_time[0]
+        view.wind = float(self.sea_options["wind"])
+        view.wind_time = groves.wind_time(*self._water_time)
         view.set_surroundings(self._surroundings())
 
         def extent(s) -> float:  # of several cases the largest one counts

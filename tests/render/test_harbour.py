@@ -59,6 +59,19 @@ def test_the_surroundings_go_with_the_options_and_the_look(harbour):
 
 
 @gpu
+def test_the_ground_goes_on_from_the_domain_without_a_seam(harbour):
+    view = _view(harbour, "harbour")
+    view.render(0.0)
+    bed = next(s.mesh.material for s in view.scene._shown.values() if s.kind == "bathymetry")
+    land = view.scene.scenery.shown("land").children[0].material
+    for name in ("shore_box", "grass_from", "alpine", "trees"):  # (the pattern, where it lies)
+        np.testing.assert_array_equal(
+            land.uniform_buffer.data[name], bed.uniform_buffer.data[name], err_msg=name
+        )
+    assert land.roughness == pytest.approx(bed.roughness)
+
+
+@gpu
 def test_trees_and_houses_each_by_themselves(harbour):
     view = _view(harbour, "harbour")
     for trees, houses in ((True, True), (True, False), (False, True)):

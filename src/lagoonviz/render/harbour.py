@@ -12,7 +12,7 @@ for that (:attr:`Scenery.waits` False) and shows when it is there.
 from __future__ import annotations
 
 import logging
-from functools import lru_cache, partial
+from functools import lru_cache
 
 import numpy as np
 
@@ -47,6 +47,7 @@ _ROUGH = {
     "metal": 0.34,
     "foliage": 0.85,
     "bark": 0.95,
+    "ground": 0.95,  # as the domain's own bed has it: no seam between them
     "birch": 0.8,
 }
 #: how much of a metal they are
@@ -83,6 +84,8 @@ class Scenery:
         #: the land as heights (lagoonviz.core.scenery.Land), what its shadows are made from
         self.ground = None
         self.time = 0.0  # of the picture [s]: rotors turn
+        #: the wind in the trees (0: none), and the time they move by
+        self.wind, self.wind_time = 1.0, 0.0
         self._fleets: dict = {}  # name -> where its boats are
         self._groves: dict = {}  # name -> its trees (lagoonviz.render.groves)
         self._sight = (None, None, 1.0)  # where from, which way and how wide the camera looks
@@ -417,6 +420,7 @@ class Scenery:
             self._sight = (eye, np.asarray(way, float), half)
             for grove in self._groves.values():
                 grove.look(*self._sight)
+                grove.blow(self.wind_time, self.wind)
         if self._eye is not None and np.linalg.norm(eye - self._eye) < 2.0:
             return
         self._eye = eye
@@ -695,8 +699,9 @@ class Scenery:
         return [] if planted is None or not len(planted[0]) else self._grove("trees", *planted)
 
     def _grove(self, name: str, planted, what) -> list:
-        grove = self._groves[name] = Grove(planted, what, partial(self._meshes, materials={}))
+        grove = self._groves[name] = Grove(planted, what, self._meshes)
         grove.look(*self._sight)
+        grove.blow(self.wind_time, self.wind)
         return [grove.group]
 
     def ship_tops(self) -> list:
