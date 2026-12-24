@@ -899,6 +899,51 @@ def test_captions_in_their_window(window, tmp_path):
     dialog.close()
 
 
+def test_the_shots_window(window, reef3d_run):
+    """View > Shots: made from the view and the time shown, changed, played, filmed."""
+    from lagoonviz.gui.export_movie import ExportAnimationDialog
+
+    session = window.session
+    window.open_case(reef3d_run)
+    first, last = (float(t) for t in session.data.timeline()[0][[0, -1]])
+    dialog = window.show_shots_dialog()
+    b = dialog.buttons
+    assert b["add"].isEnabled() and not b["play"].isEnabled()
+    session.set_time(first)
+    b["add"].click()
+    b["add"].click()
+    assert dialog.table.rowCount() == 2 and dialog.row == 1
+    one = session.scene.shots[1]
+    assert one["start"] == first and one["end"] <= last and one["to"] is None
+    b["ends"].click()
+    assert session.scene.shots[1]["to"] is not None and b["still"].isEnabled()
+    b["still"].click()
+    assert session.scene.shots[1]["to"] is None
+    dialog.table.cellWidget(1, 0).setText("Overview")
+    dialog.table.cellWidget(1, 0).editingFinished.emit()
+    dialog.table.cellWidget(1, 4).setValue(0.5)
+    b["up"].click()
+    assert [s["name"] for s in session.scene.shots] == ["Overview", ""] and dialog.row == 0
+    dialog.table.cellWidget(0, 1).setValue(last + 5)  # ends before it starts: refused
+    assert session.scene.shots[0]["start"] == first and "ends after" in dialog.summary.text()
+    session.set_play_range(first, last)
+    b["play"].click()
+    assert session.previewed_shot == 0 and window.timeline.play_button.isChecked()
+    dialog.close()
+    assert session.previewed_shot is None and not window.timeline.play_button.isChecked()
+    assert session.scene.play_range == (first, last)  # as it was
+    export = ExportAnimationDialog(window, session, "/tmp", (640, 360))
+    assert export.settings()["shots"] and "2 shots" in export.summary.text()
+    export.shots.setChecked(False)
+    assert not export.settings()["shots"] and export.start.isEnabled()
+    window.show_shots_dialog()
+    b["remove"].click()
+    b["remove"].click()
+    assert session.scene.shots == [] and not b["remove"].isEnabled()
+    assert not ExportAnimationDialog(window, session, "/tmp", (640, 360)).settings()["shots"]
+    dialog.close()
+
+
 def test_each_look_has_its_own_sky(window):
     dialog = window.show_sun_dialog()
     dialog.look = lambda: "harbour"  # (no 3D view here to have a look)

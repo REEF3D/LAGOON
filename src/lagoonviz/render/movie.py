@@ -172,6 +172,7 @@ class OffscreenView:
         #: the background maps' credits in the corner of the image (figures put
         #: them in their axes instead)
         self.credit = True
+        self.camera: dict | None = None  # a film's shot: its camera, whatever the session's
         self._loads = None  # the bodies whose force is in the results, found when wanted
         #: the Sea look's white water (lagoonviz.render.foam_layer), made when wanted
         self._foam = None
@@ -274,7 +275,7 @@ class OffscreenView:
             self.scene.set_sun_direction(session.sun_direction())  # the session's sun
         self.scene.set_sky(session.scene.sky)
         # the camera path through the keyframes, when it is on: the camera of this time
-        state = session.camera_at()
+        state = session.camera_at() if self.camera is None else self.camera
         if state is not None:
             self.scene.set_camera_state(state)
 
@@ -299,6 +300,14 @@ class OffscreenView:
         if self.credit:
             image = credit(image, self.session.data.backgrounds.attributions())
         return image
+
+
+def _dimmed(image: np.ndarray, light: float) -> np.ndarray:
+    """A frame on its way from or to black."""
+    table = np.round(np.arange(256) * (light * light * (3 - 2 * light))).astype(np.uint8)
+    out = np.array(image)
+    out[..., :3] = table[out[..., :3]]
+    return out
 
 
 def credit(image: np.ndarray, credits: list[str]) -> np.ndarray:
@@ -337,20 +346,29 @@ def write_movie(
     progress: Progress | None = None,
     legend: bool = False,
     smooth: bool = False,
+    shots: bool = False,
 ) -> Path:
     """Film the session. Returns what was written: the movie file, or the folder of
     PNGs. Stops early (keeping what was written) when ``progress`` returns False.
     ``legend``: the time and the colour bars on the frames, where the session's
     legend layout puts them (:meth:`Session.set_legend`); the session's captions
-    (:meth:`Session.set_captions`) are always on them. ``smooth``: at times between
-    outputs (:func:`smooth_times`) the water and what moves are drawn between them
-    (:mod:`lagoonviz.core.data.between`), not as at the output before."""
+    (:meth:`Session.set_captions`) are always on them. ``shots``: the session's shots
+    (:meth:`Session.add_shot`), one after the other, in place of ``times``.
+    ``smooth``: at
+    times between outputs (:func:`smooth_times`) the water and what moves are drawn
+    between them (:mod:`lagoonviz.core.data.between`), not as at the output before."""
     path = Path(path).expanduser()
     if legend and overlay is None:
         from lagoonviz.render.legend_overlay import LegendOverlay
 
         overlay = LegendOverlay(session, style)
     times = frame_times(session) if times is None else list(times)
+    pictures = None
+    if shots:
+        from lagoonviz.core.shots import plan
+
+        pictures = plan(session.scene.shots, fps)
+        times, smooth = [p.time for p in pictures], session.data.time_in_seconds()
     if not times:
         raise ValueError("nothing to film: no frames in the session")
     size = (int(size[0]) // 2 * 2, int(size[1]) // 2 * 2)  # H.264 needs even sizes
@@ -420,6 +438,8 @@ def write_movie(
                 ahead[following] = readers.submit(preload, times[following])
             spent["waiting for data"] += time_module.perf_counter() - clock
             clock = time_module.perf_counter()
+            if pictures is not None:
+                view_.camera = pictures[number].camera
             image = view_.render(time)
             spent["drawing"] += time_module.perf_counter() - clock
             if overlay is not None:
@@ -428,6 +448,8 @@ def write_movie(
                 spent["overlay"] += time_module.perf_counter() - clock
             else:
                 image = np.array(image, copy=True)  # the next drawing may reuse the buffer
+            if pictures is not None and pictures[number].light < 1:
+                image = _dimmed(image, pictures[number].light)
             if captions is not None:
                 clock = time_module.perf_counter()
                 image = captions(image, time)

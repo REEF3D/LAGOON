@@ -43,6 +43,7 @@ VIEW_EVENTS = (
     "highlight",
     "legend",
     "captions",
+    "shots",
     "georef_tried",
 )
 
@@ -160,6 +161,8 @@ class Scene:
         self.legend: dict[str, Any] = {}
         #: the captions of films and saved images (lagoonviz.core.captions); {}: none
         self.captions: dict[str, Any] = {}
+        #: the shots of a film (lagoonviz.core.shots), in their order
+        self.shots: list[dict[str, Any]] = []
         #: "results" or "setup" (see MODES); changed by the SetMode command
         self.mode: str = "results"
         #: whether each set-up item is shown in the other mode (it keeps its own
@@ -349,6 +352,13 @@ class Scene:
         self.captions = full if any_captions(full) else {}
         self._notify("captions", None)
 
+    def set_shots(self, shots: list[dict[str, Any]]) -> None:
+        """The shots of a film (lagoonviz.core.shots); observers get "shots"."""
+        from lagoonviz.core.shots import shot
+
+        self.shots = [shot(s) for s in shots]
+        self._notify("shots", None)
+
     def inputs_changed(self, case_id: str) -> None:
         """A case's input files (ctrl.txt, control.txt) were edited: observers get
         "inputs" (the set-up is drawn again)."""
@@ -393,6 +403,7 @@ class Scene:
             "play_range": list(self.play_range) if self.play_range is not None else None,
             "legend": dict(self.legend),
             "captions": copy.deepcopy(self.captions),
+            "shots": copy.deepcopy(self.shots),
             "mode": self.mode,
             "other_visibility": dict(self.other_visibility),
             "counters": dict(self._counters),
@@ -445,6 +456,14 @@ class Scene:
         self.play_range = (
             (float(played[0]), float(played[1])) if isinstance(played, list | tuple) else None
         )
+        self.shots = []
+        for given in data.get("shots") or []:
+            from lagoonviz.core.shots import shot
+
+            try:
+                self.shots.append(shot(given))
+            except (KeyError, TypeError, ValueError):  # another version's
+                continue
         self.captions = {}
         if isinstance(data.get("captions"), dict):
             from lagoonviz.core.captions import any_captions, captions

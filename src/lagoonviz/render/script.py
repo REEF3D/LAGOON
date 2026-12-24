@@ -234,10 +234,27 @@ def film_code(
     samples: int = 64,
     foam: bool | str | float = True,
     smooth: float | None = None,
+    shots: bool = False,
 ) -> str:
     """File → Export animation (``engine`` "cycles": path traced by Blender, with
     white water as ``foam`` says: the default amount, "none", "light", "heavy" …;
-    ``smooth``: drawn between the outputs too, at this many times the real speed)."""
+    ``smooth``: drawn between the outputs too, at this many times the real speed;
+    ``shots``: the session's shots, one after the other)."""
+    if shots:
+        call = [
+            "session",
+            repr(_path(path)),
+            f"size={tuple(int(v) for v in size)!r}",
+            f"fps={float(fps)!r}",
+            f"style={style!r}",
+            *(["legend=True"] if overlay else []),
+            "shots=True",
+        ]
+        return _block(
+            "File > Export animation (the shots)",
+            ["from lagoonviz.render.movie import write_movie"],
+            [_raw_call("write_movie", call)],
+        )
     imports = ["from lagoonviz.render.movie import frame_times, write_movie"]
     body = [line for line in _view(0.0, camera, plan) if not line.startswith("session.set_time")]
     body.append(f"times = frame_times(session, {start!r}, {end!r}, {int(every)!r})")

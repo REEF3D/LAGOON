@@ -74,6 +74,8 @@ class Session(
 ):
     def __init__(self) -> None:
         self.scene = Scene()
+        #: a shot of a film looked at in the window (its number): the camera follows it
+        self.previewed_shot: int | None = None
         self.stack = CommandStack(self.scene)
         #: opens the cases of the scene and loads frames (runtime state, not saved)
         self.data = DataManager(self.scene)

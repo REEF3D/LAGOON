@@ -344,6 +344,12 @@ class BuildingPart:
             tip="A title and numbers of the run on films and saved images",
         )
         self.captions_dialog = None
+        self.act_shots = self._action(
+            "S&hots for films...",
+            self.show_shots_dialog,
+            tip="The shots of a film: each its own camera, part of the run and speed",
+        )
+        self.shots_dialog = None
         self.act_reset_layout = self._action("&Reset layout", self.reset_layout)
         self.act_about = self._action("&About LAGOON", self.about)
         self.act_profile = self._action(
@@ -458,6 +464,7 @@ class BuildingPart:
         view_menu.addAction(self.act_sea)
         view_menu.addAction(self.act_legend)
         view_menu.addAction(self.act_captions)
+        view_menu.addAction(self.act_shots)
         view_menu.addSeparator()
         view_menu.addAction(self.act_compare)
         view_menu.addAction(self.act_full_screen)

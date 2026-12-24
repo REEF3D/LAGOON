@@ -282,7 +282,8 @@ class MainWindow(
     # ------------------------------------------------------------- files
     def confirm_discard(self) -> bool:
         """Ask before throwing away unsaved changes. Returns True to go ahead."""
-        changed = self.session.stack.can_undo or self.session.scene.camera_keys
+        scene = self.session.scene
+        changed = self.session.stack.can_undo or scene.camera_keys or scene.shots
         if not self.ask_before_discard or not self.dirty or not changed:
             return True
         answer = QMessageBox.question(

@@ -205,6 +205,11 @@ def main(argv: list[str] | None = None) -> int:
         help="draw between the outputs too, at SPEED times the real speed (0.5: slow "
         "motion; without a number: 1, or what suits outputs far apart); LAGOON's own renderer",
     )
+    movie.add_argument(
+        "--shots",
+        action="store_true",
+        help="film the session's shots one after the other (View > Shots)",
+    )
     args = parser.parse_args(argv)
     width, _, height = args.size.lower().partition("x")
     size = (int(width), int(height))
@@ -213,7 +218,13 @@ def main(argv: list[str] | None = None) -> int:
         return _path_trace(session, args, size)
     if Path(args.output).suffix.lower() in MOVIE_SUFFIXES:
         smooth = args.smooth is not None
-        if smooth:
+        if args.shots:
+            if not session.scene.shots:
+                parser.error("the session has no shots (View > Shots, or session.add_shot)")
+            from lagoonviz.core.shots import plan
+
+            times = [p.time for p in plan(session.scene.shots, args.fps)]
+        elif smooth:
             try:
                 times = smooth_times(session, args.start, args.end, args.fps, args.smooth or None)
             except ValueError as error:
@@ -236,6 +247,7 @@ def main(argv: list[str] | None = None) -> int:
             None,
             report,
             smooth=smooth,
+            shots=args.shots,
         )
         if smooth and session.data.between_note():
             print(f"\n{session.data.between_note()}")

@@ -143,6 +143,9 @@ class ViewsPart:
         return self.session.remove_camera_key(when)
 
     def _on_camera_keys(self, event: str, _item: str) -> None:
+        if event == "shots":  # work worth saving, as keyframes
+            self.dirty = True
+            self._update_title()
         if event not in ("camera_keys", "reset"):
             return
         keys = bool(self.session.scene.camera_keys)
@@ -180,6 +183,34 @@ class ViewsPart:
         self.legend_dialog.show()
         self.legend_dialog.raise_()
         return self.legend_dialog
+
+    def show_shots_dialog(self):
+        """View → Shots for films: a list of views with their part of the run."""
+        from lagoonviz.gui.shots_dialog import ShotsDialog
+
+        if self.shots_dialog is None:
+
+            def view_state():
+                view = getattr(self.viewport, "view", None)
+                state = view.camera_state() if view is not None else self.session.scene.camera
+                return state or {"position": [0.0, 0.0, 1.0]}
+
+            def set_view(state):
+                view = getattr(self.viewport, "view", None)
+                self.session.set_camera(state)
+                if view is not None:
+                    view.set_camera_state(state)
+                    self.viewport.controller.sync()
+                    self.viewport.redraw()
+
+            self.shots_dialog = ShotsDialog(
+                self, self.session, view_state, self.timeline.play_button.setChecked, set_view
+            )
+            self.bridge.sceneChanged.connect(self.shots_dialog.on_scene)
+        self.shots_dialog.show_shots()
+        self.shots_dialog.show()
+        self.shots_dialog.raise_()
+        return self.shots_dialog
 
     def show_captions_dialog(self):
         """View → Captions: a title and numbers of the run on films and saved images."""

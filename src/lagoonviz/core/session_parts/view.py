@@ -107,13 +107,59 @@ class ViewPart:
 
     def camera_at(self, time: float | None = None) -> dict[str, Any] | None:
         """The camera on the path at a time (default: now); None when the camera path
-        is off or there are no keys."""
+        is off or there are no keys. While a shot of a film is looked at: that shot's."""
+        if self.previewed_shot is not None and self.previewed_shot < len(self.scene.shots):
+            from lagoonviz.core.shots import camera_of
+
+            one = self.scene.shots[self.previewed_shot]
+            return camera_of(one, self.scene.time if time is None else float(time))
         if not self.scene.camera_path or not self.scene.camera_keys:
             return None
         from lagoonviz.core.camera_path import CameraKey, camera_at
 
         keys = [CameraKey.from_dict(k) for k in self.scene.camera_keys]
         return camera_at(keys, self.scene.time if time is None else float(time))
+
+    def add_shot(
+        self,
+        start: float,
+        end: float,
+        speed: float = 1.0,
+        name: str = "",
+        view: dict[str, Any] | None = None,
+        to: dict[str, Any] | None = None,
+        fade: float = 0.0,
+    ) -> int:
+        """A shot of a film (lagoonviz.core.shots): the part of the run from ``start`` to
+        ``end`` (times), at ``speed`` times the real speed, seen from the camera state
+        ``view`` (default: the saved view), on its way to the state ``to`` (None: standing
+        still); ``fade``: seconds from and to black. ``write_movie(session, path,
+        shots=True)`` films them one after the other. Returns its number. View state: not an
+        undo step."""
+        view = view if view is not None else self.scene.camera
+        new = {"name": name, "start": start, "end": end, "speed": speed, "view": view, "to": to}
+        self.scene.set_shots([*self.scene.shots, new | {"fade": fade}])
+        return len(self.scene.shots) - 1
+
+    def change_shot(self, number: int, **values) -> dict:
+        """Change some values of a shot; returns it."""
+        shots = [dict(s) for s in self.scene.shots]
+        shots[number] |= values
+        self.scene.set_shots(shots)
+        return self.scene.shots[number]
+
+    def move_shot(self, number: int, by: int) -> int:
+        """Put a shot ``by`` places later (earlier: below 0); returns its new number."""
+        shots = list(self.scene.shots)
+        place = min(max(number + by, 0), len(shots) - 1)
+        shots.insert(place, shots.pop(number))
+        self.scene.set_shots(shots)
+        return place
+
+    def remove_shot(self, number: int = -1) -> None:
+        shots = list(self.scene.shots)
+        del shots[number]
+        self.scene.set_shots(shots)
 
     def set_sun(self, azimuth: float | None = None, elevation: float | None = None) -> None:
         """Put the sun at ``azimuth`` degrees (from +x towards +y: 0 shines from +x,
