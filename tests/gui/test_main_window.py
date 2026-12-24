@@ -789,7 +789,7 @@ def test_the_sea_looks_settings(window):
     window.set_viewport_look("studio")
     dialog, scene = window.show_sea_dialog(), window.session.scene
     assert not dialog.settings.isEnabled() and not dialog.other.isHidden()
-    dialog.choose.click()
+    dialog.choose["sea"].click()
     assert window.settings.value("view/look") == "sea"
     assert dialog.settings.isEnabled() and dialog.other.isHidden()
     boxes = dialog.boxes
@@ -799,7 +799,11 @@ def test_the_sea_looks_settings(window):
     boxes["ocean"].click()
     boxes["grass"].click()
     dialog.amounts["ripples"].setValue(40)
-    assert scene.sea_look == {"ocean": False, "grass": True, "ripples": 0.4}
+    assert scene.sea_look == {
+        "ocean": False,
+        "ripples": 0.4,
+        "looks": {"sea": {"grass": True}},
+    }
     strength = dialog.amounts["spray_strength"]
     assert strength.maximum() == 500 and dialog.amounts["ripples"].maximum() == 200
     strength.setValue(150)
@@ -811,6 +815,214 @@ def test_the_sea_looks_settings(window):
     dialog.own.click()
     assert scene.sea_look == {} and dialog.amounts["ripples"].value() == 100
     dialog.close()
+
+
+def test_the_harbour_looks_settings(window, tmp_path):
+    """The same window: what that look has by itself, its ships and quays."""
+    from harbour_case import make
+
+    session = window.session
+    window.set_viewport_look("studio")
+    dialog = window.show_sea_dialog()
+    dialog.choose["harbour"].click()
+    assert window.settings.value("view/look") == "harbour" and dialog.settings.isEnabled()
+    boxes = dialog.boxes
+    everything = ("ocean", "spray", "grass", "land", "trees", "houses", "film")
+    assert all(boxes[k].isChecked() for k in everything)
+    boxes["trees"].click()
+    assert session.scene.sea_look == {"looks": {"harbour": {"trees": False}}}
+    assert not boxes["trees"].isChecked() and boxes["houses"].isChecked()
+    window.set_viewport_look("sea")  # each look its own
+    assert not boxes["land"].isChecked() and boxes["ocean"].isChecked()
+    boxes["land"].click()  # a coast there too: grass and trees come with it
+    assert all(boxes[k].isChecked() for k in ("grass", "trees", "houses"))
+    boxes["land"].click()
+    assert not boxes["grass"].isChecked()
+    window.set_viewport_look("harbour")
+    assert boxes["land"].isChecked() and not boxes["trees"].isChecked()
+    dialog.own.click()
+    assert session.scene.sea_look == {} and boxes["trees"].isChecked()
+    assert not dialog.ships.isEnabled()  # no bodies yet
+    session.open_case(make(tmp_path / "harbour"))
+    assert dialog.ships.isEnabled()
+    dialog.ships.setCurrentIndex(dialog.ships.findData("tanker"))
+    assert session.scene.get("body-1").properties["ship"] == "tanker"
+    session.undo()
+    assert dialog.ships.currentData() == "as computed"
+    # a quay clicked point by point: one for each stretch
+    dialog.deep.setValue(80)
+    window.viewport.lineDrawn.emit("river", [(0, 0), (1, 1)])  # not ours
+    window.viewport.lineDrawn.emit("quay", None)  # Esc
+    assert not session.scene.quays and not dialog.remove.isEnabled()
+    window.viewport.lineDrawn.emit("quay", [(150, 150), (0, 150), (-150, 150)])
+    assert [q["deep"] for q in session.scene.quays] == [80, 80] == [80] * dialog.quays.count()
+    assert session.scene.quays[0]["start"] == (0, 150)  # the water on the right-hand side
+    dialog.quays.setCurrentRow(0)
+    dialog.remove.click()
+    assert [q["start"] for q in session.scene.quays] == [(-150, 150)]
+    dialog.close()
+
+
+def test_captions_in_their_window(window, tmp_path):
+    """View > Captions: words, and a number read from the run."""
+    from harbour_case import make
+
+    folder = make(tmp_path / "harbour")
+    (folder / "REEF3D_CORAL").mkdir()
+    (folder / "REEF3D_CORAL" / "berth.dat").write_text("# t x a_T b_T\n0 1 10 20\n1 3 40 30\n")
+    session = window.session
+    session.open_case(folder)
+    session.set_time(1.0)
+    dialog = window.show_captions_dialog()
+    assert not dialog.none.isEnabled() and not dialog.remove.isEnabled()
+    dialog.fields["title"].setText("Berth")
+    dialog.fields["title"].editingFinished.emit()
+    dialog.add.click()
+    source, column = dialog.table.cellWidget(0, 1), dialog.table.cellWidget(0, 2)
+    source.setCurrentIndex(source.findData("coral_berth"))
+    assert [column.itemText(k) for k in range(column.count())] == ["x", "a_T", "b_T"]
+    column.setCurrentText("*_T")
+    column.lineEdit().editingFinished.emit()
+    number = session.scene.captions["numbers"][0]
+    assert (number["source"], number["columns"], number["value"]) == ("coral_berth", "*_T", None)
+    assert dialog.table.cellWidget(0, 8).text() == "40.0"
+    source.setCurrentIndex(0)  # a fixed number
+    column.setCurrentText("8")
+    column.lineEdit().editingFinished.emit()
+    assert session.scene.captions["numbers"][0]["value"] == 8.0
+    session.set_captions(title="By a script")  # the window follows
+    assert dialog.fields["title"].text() == "By a script" and dialog.table.rowCount() == 1
+    dialog.remove.click()
+    assert session.scene.captions["numbers"] == []
+    dialog.none.click()
+    assert session.scene.captions == {} and dialog.fields["title"].text() == ""
+    dialog.close()
+
+
+def test_the_camera_goes_with_a_body(window, reef3d_run, tmp_path):
+    """View > Go with a body, and Goes with in the shots' window."""
+    session = window.session
+    window.open_case(reef3d_run)
+    first, last = (float(t) for t in session.data.timeline()[0][[0, -1]])
+    window._fill_follow_menu()
+    texts = [a.text() for a in window.follow_menu.actions()]
+    assert texts == ["With none", "", "No floating body in the results"]
+    path = tmp_path / "m.csv"
+    path.write_text(f"t,x,y,z\n{first},0,0,1\n{last},4,0,1\n")
+    item = session.add_moving_body(path, name="Kayak")
+    session.set_camera({"position": [0.0, -9.0, 4.0], "rotation": [0.5, 0.0, 0.0, 0.8660254]})
+    window._fill_follow_menu()
+    sub = window.follow_menu.actions()[-1].menu()
+    assert sub.title() == "Kayak" and len(sub.actions()) == 4
+    assert window.follow_body(item, "side") and session.scene.follow["mount"] == "side"
+    window._fill_follow_menu()
+    marked = [a.text() for a in window.follow_menu.actions()[-1].menu().actions() if a.isChecked()]
+    assert marked == ["Beside it"]
+    session.set_time(last)  # (the view follows)
+    assert window.follow_body(None) and session.scene.follow is None
+    assert not window.follow_body("free_surface-1")
+    dialog = window.show_shots_dialog()
+    dialog.buttons["add"].click()
+    dialog._fill_follow_menu()
+    kayak = dialog.follow_menu.actions()[1].menu()
+    kayak.actions()[1].trigger()
+    assert session.scene.shots[0]["follow"] == {"item": item, "mount": "chase", "part": 0}
+    assert dialog.table.item(0, 5).text() == "behind Kayak"
+    dialog.buttons["look_end"].click()
+    dialog.follow_menu.actions()[0].trigger()
+    assert session.scene.shots[0]["follow"] is None
+    dialog.close()
+
+
+def test_the_shots_window(window, reef3d_run):
+    """View > Shots: made from the view and the time shown, changed, played, filmed."""
+    from lagoonviz.gui.export_movie import ExportAnimationDialog
+
+    session = window.session
+    window.open_case(reef3d_run)
+    first, last = (float(t) for t in session.data.timeline()[0][[0, -1]])
+    dialog = window.show_shots_dialog()
+    b = dialog.buttons
+    assert b["add"].isEnabled() and not b["play"].isEnabled()
+    session.set_time(first)
+    b["add"].click()
+    b["add"].click()
+    assert dialog.table.rowCount() == 2 and dialog.row == 1
+    one = session.scene.shots[1]
+    assert one["start"] == first and one["end"] <= last and one["to"] is None
+    b["ends"].click()
+    assert session.scene.shots[1]["to"] is not None and b["still"].isEnabled()
+    b["still"].click()
+    assert session.scene.shots[1]["to"] is None
+    dialog.table.cellWidget(1, 0).setText("Overview")
+    dialog.table.cellWidget(1, 0).editingFinished.emit()
+    dialog.table.cellWidget(1, 4).setValue(0.5)
+    b["up"].click()
+    assert [s["name"] for s in session.scene.shots] == ["Overview", ""] and dialog.row == 0
+    dialog.table.cellWidget(0, 1).setValue(last + 5)  # ends before it starts: refused
+    assert session.scene.shots[0]["start"] == first and "ends after" in dialog.summary.text()
+    session.set_play_range(first, last)
+    b["play"].click()
+    assert session.previewed_shot == 0 and window.timeline.play_button.isChecked()
+    dialog.close()
+    assert session.previewed_shot is None and not window.timeline.play_button.isChecked()
+    assert session.scene.play_range == (first, last)  # as it was
+    export = ExportAnimationDialog(window, session, "/tmp", (640, 360))
+    assert export.settings()["shots"] and "2 shots" in export.summary.text()
+    export.shots.setChecked(False)
+    assert not export.settings()["shots"] and export.start.isEnabled()
+    window.show_shots_dialog()
+    b["remove"].click()
+    b["remove"].click()
+    assert session.scene.shots == [] and not b["remove"].isEnabled()
+    assert not ExportAnimationDialog(window, session, "/tmp", (640, 360)).settings()["shots"]
+    dialog.close()
+
+
+def test_the_window_has_every_setting_of_the_looks(window):
+    from lagoonviz.core.looks import SEA_GROUPS, SEA_OPTIONS
+
+    assert sorted(sum(SEA_GROUPS.values(), ())) == sorted(SEA_OPTIONS)
+    window.set_viewport_look("harbour")
+    dialog = window.show_sea_dialog()
+    assert set(dialog.boxes) | set(dialog.amounts) == set(SEA_OPTIONS)
+    assert dialog.boxes["wake"].isChecked() and not dialog.boxes["real"].isChecked()
+    # what came of asking for maps, while they are wanted
+    window.viewport.mapReport.emit("OpenStreetMap not reached")
+    assert dialog.report.isHidden()
+    dialog.boxes["real"].click()
+    assert not dialog.report.isHidden() and "not reached" in dialog.report.text()
+    assert not dialog.sliders["mountains"].isEnabled()  # the map has the real ones
+    assert not dialog.boxes["skerries"].isEnabled()
+    dialog.boxes["real"].click()
+    skerries = dialog.boxes["skerries"]
+    assert skerries.isEnabled() and not skerries.isChecked()
+    dialog.boxes["ocean"].click()
+    assert not skerries.isEnabled()  # no islands without the sea they are in
+    dialog.boxes["ocean"].click()
+    assert skerries.isEnabled()
+    assert dialog.report.isHidden()
+    # mountains are set in metres
+    spin = dialog.amounts["mountains"]
+    assert spin.suffix() == " m" and spin.maximum() == 1500
+    dialog.sliders["mountains"].setValue(900)
+    assert window.session.set_sea_look(look="harbour")["mountains"] == 900
+    assert spin.value() == 900
+    spin.setValue(0)
+    assert window.session.set_sea_look(look="harbour")["mountains"] == 0
+    window.set_viewport_look("studio")
+    dialog.close()
+
+
+def test_each_look_has_its_own_sky(window):
+    dialog = window.show_sun_dialog()
+    dialog.look = lambda: "harbour"  # (no 3D view here to have a look)
+    dialog.show_sun()
+    assert dialog.sky.currentData() == "hazy" and window.session.scene.sky is None
+    dialog.sky.setCurrentIndex(dialog.sky.findData("fair"))
+    assert window.session.scene.sky == "fair"
+    dialog.sky.setCurrentIndex(dialog.sky.findData("hazy"))
+    assert window.session.scene.sky is None
 
 
 def test_sun_dialog_moves_the_light(window):

@@ -34,7 +34,10 @@ def test_the_sea_around_has_the_waves_of_the_theory():
     out = np.hypot(*(p[:, :2] - 100.0).T)
     near, far = out < 400, out > water.WAVES_OUT * 200 + 200
     there = Sea(waves, p[near, :2]).at(7.0)[0]
-    print(np.abs(p[near, 2] - 5.0 - there).max(), out[near][np.argmax(np.abs(p[near, 2] - 5.0 - there))])
+    print(
+        np.abs(p[near, 2] - 5.0 - there).max(),
+        out[near][np.argmax(np.abs(p[near, 2] - 5.0 - there))],
+    )
     assert np.abs(p[near, 2] - 5.0 - there).max() < 0.02  # they go on without a seam
     assert np.abs(p[far, 2] - 5.0).max() < 0.02  # and end before the horizon
     # without them the edge dies out as before

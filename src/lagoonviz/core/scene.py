@@ -42,6 +42,9 @@ VIEW_EVENTS = (
     "play_range",
     "highlight",
     "legend",
+    "captions",
+    "shots",
+    "follow",
     "georef_tried",
 )
 
@@ -89,6 +92,35 @@ class SceneItem:
         )
 
 
+def _chosen(options: dict) -> dict:
+    """The Sea and Harbour looks' options that were chosen: those that are not as by default,
+    or that the looks have differently by themselves; under "looks" those of one look."""
+    from lagoonviz.core.looks import LOOKS_OWN, SKY_LOOKS, sea_options
+
+    flat = {k: v for k, v in options.items() if k != "looks"}
+    whole, own = sea_options(flat), sea_options()
+    out: dict = {k: whole[k] for k in whole if k in flat and (whole[k] != own[k] or k in LOOKS_OWN)}
+    looks = {}
+    for look, given in (options.get("looks") or {}).items():
+        if look not in SKY_LOOKS:
+            raise ValueError(f"unknown look {look!r}: {', '.join(SKY_LOOKS)}")
+        given = {k: v for k, v in given.items() if k in LOOKS_OWN}
+        kept = {k: v for k, v in sea_options(given).items() if k in given}
+        if kept:
+            looks[look] = kept
+    return out | ({"looks": looks} if looks else {})
+
+
+def _quay(q: dict) -> dict:
+    """A quay's description, checked."""
+    start, end = (tuple(float(v) for v in q[k][:2]) for k in ("start", "end"))
+    if start == end:
+        raise ValueError("a quay needs two different ends")
+    deep = min(max(float(q.get("deep", 150.0)), 10.0), 1500.0)
+    top = None if q.get("top") is None else float(q["top"])
+    return {"start": start, "end": end, "top": top, "deep": deep}
+
+
 class Scene:
     """Ordered collection of scene items plus the current time.
 
@@ -112,6 +144,9 @@ class Scene:
         self.camera_keys: list[dict[str, Any]] = []
         #: the views and films follow the camera path through the keys
         self.camera_path: bool = False
+        #: the body the camera goes with (lagoonviz.core.follow): {"item", "mount", "part"},
+        #: and the camera "view" as it was at "time"; None: with none
+        self.follow: dict[str, Any] | None = None
         #: where the sun is: (azimuth, elevation) in degrees, azimuth from +x towards
         #: +y, elevation above the horizon; None: where the look puts it
         self.sun: tuple[float, float] | None = None
@@ -119,12 +154,20 @@ class Scene:
         self.sky: str | None = None
         #: what the Sea look draws besides the results (lagoonviz.core.looks.SEA_OPTIONS):
         #: only the options changed from their defaults
-        self.sea_look: dict[str, bool | float] = {}
+        self.sea_look: dict[str, Any] = {}
+        #: quays with a terminal drawn on them (lagoonviz.core.scenery): dicts of "start"
+        #: and "end" (x, y; the water on the right-hand side), "deep" [m], "top" (None: as
+        #: high as the land behind the edge)
+        self.quays: list[dict] = []
         #: the part of the timeline that plays (start, end times); None: all of it
         self.play_range: tuple[float, float] | None = None
         #: the legend layout of films and saved images (lagoonviz.core.legend.LAYOUT):
         #: only the settings changed from it
         self.legend: dict[str, Any] = {}
+        #: the captions of films and saved images (lagoonviz.core.captions); {}: none
+        self.captions: dict[str, Any] = {}
+        #: the shots of a film (lagoonviz.core.shots), in their order
+        self.shots: list[dict[str, Any]] = []
         #: "results" or "setup" (see MODES); changed by the SetMode command
         self.mode: str = "results"
         #: whether each set-up item is shown in the other mode (it keeps its own
@@ -255,7 +298,22 @@ class Scene:
         self.camera_keys = [k.to_dict() for k in ordered]
         if path is not None:
             self.camera_path = bool(path)
+        if self.camera_path:  # one or the other
+            self.follow = None
         self._notify("camera_keys", None)
+
+    def set_follow(
+        self, follow: dict | None, view: dict[str, Any] | None = None, time: float = 0.0
+    ) -> None:
+        """The body the camera goes with, and the camera as it is at ``time``; None: with
+        none. Observers get "follow"."""
+        from lagoonviz.core.follow import checked
+
+        found = checked(follow)
+        if found is not None:
+            found |= {"view": copy.deepcopy(dict(view or {})), "time": float(time)}
+        self.follow = found
+        self._notify("follow", None)
 
     def set_sun(self, sun: tuple[float, float] | None) -> None:
         """Where the sun is (azimuth, elevation in degrees), or None for the look's
@@ -276,13 +334,15 @@ class Scene:
         self.sky = sky
         self._notify("sky", None)
 
-    def set_sea_look(self, options: dict[str, bool | float]) -> None:
+    def set_sea_look(self, options: dict[str, Any]) -> None:
         """What the Sea look draws besides the results (lagoonviz.core.looks.SEA_OPTIONS);
         observers get "sea_look"."""
-        from lagoonviz.core.looks import sea_options
+        self.sea_look = _chosen(options)
+        self._notify("sea_look", None)
 
-        own = sea_options()
-        self.sea_look = {k: v for k, v in sea_options(options).items() if v != own[k]}
+    def set_quays(self, quays: list[dict]) -> None:
+        """The quays drawn in the Harbour and Sea looks; observers get "sea_look"."""
+        self.quays = [_quay(q) for q in quays]
         self._notify("sea_look", None)
 
     def set_play_range(self, play_range: tuple[float, float] | None) -> None:
@@ -302,6 +362,22 @@ class Scene:
         full = layout(settings)
         self.legend = {k: v for k, v in full.items() if v != LAYOUT[k]}
         self._notify("legend", None)
+
+    def set_captions(self, settings: dict[str, Any]) -> None:
+        """The captions of films and saved images (lagoonviz.core.captions), {}: none;
+        observers get "captions"."""
+        from lagoonviz.core.captions import any_captions, captions
+
+        full = captions(settings)
+        self.captions = full if any_captions(full) else {}
+        self._notify("captions", None)
+
+    def set_shots(self, shots: list[dict[str, Any]]) -> None:
+        """The shots of a film (lagoonviz.core.shots); observers get "shots"."""
+        from lagoonviz.core.shots import shot
+
+        self.shots = [shot(s) for s in shots]
+        self._notify("shots", None)
 
     def inputs_changed(self, case_id: str) -> None:
         """A case's input files (ctrl.txt, control.txt) were edited: observers get
@@ -340,11 +416,15 @@ class Scene:
             "plan_side": self.plan_side,
             "camera_keys": copy.deepcopy(self.camera_keys),
             "camera_path": self.camera_path,
+            "follow": copy.deepcopy(self.follow),
             "sun": list(self.sun) if self.sun is not None else None,
             "sky": self.sky,
-            "sea_look": dict(self.sea_look),
+            "sea_look": copy.deepcopy(self.sea_look),
+            "quays": copy.deepcopy(self.quays),
             "play_range": list(self.play_range) if self.play_range is not None else None,
             "legend": dict(self.legend),
+            "captions": copy.deepcopy(self.captions),
+            "shots": copy.deepcopy(self.shots),
             "mode": self.mode,
             "other_visibility": dict(self.other_visibility),
             "counters": dict(self._counters),
@@ -377,25 +457,56 @@ class Scene:
             if isinstance(k, dict) and "time" in k and isinstance(k.get("state"), dict)
         ]
         self.camera_path = bool(data.get("camera_path", False)) and bool(self.camera_keys)
+        self.follow = None
+        if isinstance(data.get("follow"), dict):
+            from lagoonviz.core.follow import checked
+
+            given = data["follow"]
+            try:
+                self.follow = checked(given)
+            except (TypeError, ValueError):  # another version's
+                self.follow = None
+            if self.follow is not None and isinstance(given.get("view"), dict):
+                self.follow |= {"view": dict(given["view"]), "time": float(given.get("time", 0.0))}
+            else:
+                self.follow = None
         sun = data.get("sun")
         self.sun = (float(sun[0]), float(sun[1])) if isinstance(sun, list | tuple) else None
-        from lagoonviz.core.looks import SEA_OPTIONS, SKIES, sea_options
+        from lagoonviz.core.looks import SEA_OPTIONS, SKIES
 
         sky = data.get("sky")
         self.sky = sky if sky in SKIES else None
         look = data.get("sea_look") or {}
-        look = {k: v for k, v in look.items() if k in SEA_OPTIONS}
+        look = {k: v for k, v in look.items() if k in SEA_OPTIONS or k == "looks"}
         for item in items:  # (two were settings of each free surface once)
             if item.properties.pop("sea_around", True) is False:
                 look["ocean"] = False
             ripples = item.properties.pop("ripples", "medium")
             if ripples in OLD_RIPPLES:
                 look["ripples"] = OLD_RIPPLES[ripples]
-        self.sea_look = {k: v for k, v in sea_options(look).items() if v != SEA_OPTIONS[k][2]}
+        self.sea_look = _chosen(look)
+        self.quays = [_quay(q) for q in data.get("quays") or []]
         played = data.get("play_range")
         self.play_range = (
             (float(played[0]), float(played[1])) if isinstance(played, list | tuple) else None
         )
+        self.shots = []
+        for given in data.get("shots") or []:
+            from lagoonviz.core.shots import shot
+
+            try:
+                self.shots.append(shot(given))
+            except (KeyError, TypeError, ValueError):  # another version's
+                continue
+        self.captions = {}
+        if isinstance(data.get("captions"), dict):
+            from lagoonviz.core.captions import any_captions, captions
+
+            try:
+                full = captions(data["captions"])
+                self.captions = full if any_captions(full) else {}
+            except (TypeError, ValueError):  # another version's
+                pass
         self.legend = {}
         legend = data.get("legend")
         if isinstance(legend, dict):

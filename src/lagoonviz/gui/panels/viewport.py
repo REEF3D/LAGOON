@@ -122,6 +122,8 @@ class ViewportPlaceholder(QWidget):
     lineDrawn = Signal(str, object)
     #: the model turned on the map (degrees, about the model point); never sent here
     modelTurned = Signal(float, object)
+    #: what came of asking for the surroundings from maps; never sent here
+    mapReport = Signal(str)
 
     #: a river corridor's point dragged: (case, side, index, x, y); never sent here
     corridorPointMoved = Signal(str, str, int, float, float)
@@ -327,6 +329,10 @@ class Viewport3D(QWidget):
     #: (item, texture or None, error) of a flow texture made in its thread
     _lic_made = Signal(object, object, object)
     _foam_made = Signal(object, object, object)
+    #: what came of asking for the surroundings from maps
+    mapReport = Signal(str)
+    #: what is drawn round the results is made (from its thread)
+    _scenery_made = Signal()
     #: the same for the frame a probe reads (every array)
     _probed = Signal(object, object, object)
     #: a background map item's map was made in a worker thread
@@ -559,6 +565,8 @@ class Viewport3D(QWidget):
         self.attribution.setWordWrap(True)
         self.attribution.setContentsMargins(6, 0, 6, 0)
         self.attribution.hide()
+        self._map_credits: list[str] = []
+        self._map_report = ""
         self.apply_theme_colors()
         layout.addWidget(self.attribution)
         layout.addWidget(self.colorbars)
@@ -585,6 +593,7 @@ class Viewport3D(QWidget):
         # the Sea look's white water, made in a thread of its own: (its layer, the time
         # it is wanted for, whether one is being made)
         self._foam_made.connect(self._on_foam_made)
+        self._follow_at: float | None = None  # the time the followed camera was put for
         self._foam_layer = None
         self._foam_wanted: float | None = None
         self._foam_busy = False
@@ -603,7 +612,20 @@ class Viewport3D(QWidget):
             self.view.set_sun_direction(self.session.sun_direction())
         self.view.set_sky(self.session.scene.sky)
         self.view.set_sea_look(self.session.scene.sea_look)
+        self.view.quays = self.session.scene.quays
+        self._ships = None  # the ships under way, whose waves are drawn
+        self._loads = None  # the bodies whose force is in the results, found when wanted
+        self._scenery_made.connect(self.redraw)
+        self.view.scenery_ready = self._tell_scenery
+        self.view.place = self.session.data.georef
         self.refresh()
+
+    def _tell_scenery(self) -> None:
+        """The land, trees or ships drawn round the results are made (in a thread)."""
+        try:
+            self._scenery_made.emit()
+        except RuntimeError:  # the view was closed meanwhile
+            pass
 
     # ------------------------------------------------------------- state
     @property
@@ -624,6 +646,16 @@ class Viewport3D(QWidget):
         self._follow_camera()
         with PERF.track("render"):
             self.view.render(self.renderer)
+        report = self.view.map_report()
+        if report != self._map_report:  # the surroundings from maps came, or did not
+            self._map_report = report
+            QTimer.singleShot(0, self._map_told)
+
+    def _map_told(self) -> None:
+        self._show_credits()
+        if self._map_report:
+            self.statusMessage.emit(f"Surroundings: {self._map_report}")
+        self.mapReport.emit(self._map_report)
 
     def _follow_camera(self) -> None:
         """Compare mode: when this camera moved, move the partner's the same way."""
@@ -799,7 +831,12 @@ class Viewport3D(QWidget):
                     self._background_told[item_id] = error
             elif not error:
                 self._background_told.pop(item_id, None)
-        text = " · ".join(dict.fromkeys(credits))
+        self._map_credits = credits
+        self._show_credits()
+
+    def _show_credits(self) -> None:
+        """Whom the background maps and the surroundings drawn from maps are from."""
+        text = " · ".join(dict.fromkeys([*self._map_credits, *self.view.map_credits()]))
         self.attribution.setText(text)
         self.attribution.setVisible(bool(text))
 
@@ -1131,7 +1168,16 @@ class Viewport3D(QWidget):
         self.refresh(time_only=True)
 
     def follow_path(self) -> bool:
-        """With the camera path on, put the camera where the path is at this time."""
+        """With the camera path on, put the camera where the path is at this time; or
+        where it goes with a body."""
+        follow = self.session.scene.follow
+        if follow is not None and self.session.previewed_shot is None:
+            # what was turned and zoomed since stays: it goes along from there
+            if follow["mount"] == "as set" and self._follow_at is not None:
+                follow["view"], follow["time"] = self.view.camera_state(), self._follow_at
+            self._follow_at = float(self.session.scene.time)
+        else:
+            self._follow_at = None
         state = self.session.camera_at()
         if state is None:
             return False
@@ -1149,7 +1195,9 @@ class Viewport3D(QWidget):
             self._update_setup()
             self.redraw()
             return
-        if event == "camera_keys":
+        if event == "follow":  # (from the view as it is)
+            self._follow_at = None
+        if event in ("camera_keys", "follow"):
             self.follow_path()
             return
         if event == "sun":
@@ -1166,7 +1214,12 @@ class Viewport3D(QWidget):
         if event == "sea_look":
             before = self.view.sea_options
             self.view.set_sea_look(self.session.scene.sea_look)
-            if any(self.view.sea_options[k] != before[k] for k in ("spray", "spray_strength")):
+            self.view.quays = self.session.scene.quays
+            self._time_the_water()
+            self._update_overlays()  # what the look colours now has a bar
+            if any(
+                self.view.sea_options[k] != before[k] for k in ("spray", "spray_strength", "rapids")
+            ):
                 self._update_foam()
             if self.view.sea_options["rotor_wash"] != before["rotor_wash"]:
                 self._update_rotors()
@@ -1180,6 +1233,9 @@ class Viewport3D(QWidget):
             self._apply_north()
             self.redraw()
             return
+        if event in ("added", "removed", "reset"):
+            self._ships = None
+            self._loads = None  # the bodies whose force is in the results: found again
         if event in VIEW_EVENTS:
             return  # e.g. the play range: nothing to draw again
         if self.comparing:
@@ -1203,6 +1259,7 @@ class Viewport3D(QWidget):
             self.view.set_sun_direction(self.session.sun_direction())  # a loaded session's
             self.view.set_sky(self.session.scene.sky)
             self.view.set_sea_look(self.session.scene.sea_look)
+            self.view.quays = self.session.scene.quays
             self.refresh()
         elif event == "view":  # 2D or 3D, or the 2D side: everything is drawn again
             self.refresh()
@@ -1293,6 +1350,29 @@ class Viewport3D(QWidget):
             data = self.session.data
             self.view.set_water_time(self.session.scene.time, data.picture_interval())
             self.view.set_sea_waves(data.sea_waves())
+            self._show_forces()
+            self._show_ship_waves()
+
+    def _show_forces(self) -> None:
+        """The arrows of the forces on floating bodies at the time shown."""
+        if not self.view.wants_forces():
+            return
+        from lagoonviz.core.force_arrows import arrows, loads
+
+        if self._loads is None:
+            self._loads = loads(self.session)
+        self.view.set_forces(arrows(self._loads, self.session.scene.time))
+
+    def _show_ship_waves(self) -> None:
+        """The ships under way at the time shown, whose waves the look draws."""
+        level = self.view.wants_ship_waves()
+        if level is None:
+            return
+        from lagoonviz.core.ship_waves import Ships
+
+        if self._ships is None or self._ships.signature() != Ships(self.session).signature():
+            self._ships = Ships(self.session)
+        self.view.set_ship_waves(self._ships.at(self.session.scene.time, level))
 
     def reframe(self) -> None:
         """Frame everything again once the next meshes arrive (after opening a case)."""
@@ -1513,9 +1593,9 @@ class Viewport3D(QWidget):
         if points:
             self._trace_sketch()
         else:
+            order = ", upstream first" if purpose == "river" else ""
             self.statusMessage.emit(
-                f"Click the {purpose} point by point in the 2D view, upstream first · "
-                + self.TRACE_HELP
+                f"Click the {purpose} point by point in the 2D view{order} · " + self.TRACE_HELP
             )
 
     def stop_line_drawing(self, quiet: bool = False) -> None:
@@ -1605,7 +1685,7 @@ class Viewport3D(QWidget):
             if button != 1:
                 return
             if on is not None:
-                tracing["grab"] = {"index": on, "moved": False}
+                tracing["grab"] = {"index": on, "moved": False, "at": (x, y)}
                 self._trace_pan(False)  # the drag moves the point, not the view
                 self.canvas.setCursor(Qt.ClosedHandCursor)
                 return
@@ -1639,6 +1719,10 @@ class Viewport3D(QWidget):
         grab = tracing["grab"]
         if grab is not None:
             if grab["index"] is not None and point is not None:
+                x, y = getattr(event, "x", 0.0), getattr(event, "y", 0.0)
+                x0, y0 = grab.get("at", (x, y))
+                if not grab["moved"] and abs(x - x0) + abs(y - y0) <= 4:
+                    return  # a click's own tremble
                 trace.move(grab["index"], point)
                 grab["moved"] = True
                 self._trace_sketch()

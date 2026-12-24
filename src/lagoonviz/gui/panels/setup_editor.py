@@ -61,6 +61,7 @@ from lagoonviz.gui.panels.coral_setup import CoralTab
 from lagoonviz.gui.panels.corridor_setup import CorridorTab
 from lagoonviz.gui.panels.map_setup import MapTab
 from lagoonviz.gui.panels.multiblock_setup import MultiblockTab
+from lagoonviz.gui.panels.refinement_setup import RefinementTab
 from lagoonviz.gui.panels.sea_setup import SeaTab
 from lagoonviz.gui.panels.setup_guided import TOOLS, GuidedSetup
 from lagoonviz.gui.panels.setup_ready import ReadyPage
@@ -711,6 +712,7 @@ class SetupPanel(QWidget):
         # the tools: shown in the Guided tab's nodes (TOOLS)
         self.porous_tab = StructuresTab(self, "porous")
         self.solids_tab = StructuresTab(self, "solid")
+        self.refinement_tab = RefinementTab(self)
         self.river_tab = CorridorTab(self)
         self.blocks_tab = MultiblockTab(self)
         self.map_tab = MapTab(self)
@@ -789,6 +791,7 @@ class SetupPanel(QWidget):
         if hasattr(self, "solids_tab"):
             self.porous_tab.refresh()
             self.solids_tab.refresh()
+            self.refinement_tab.refresh()
         if hasattr(self, "river_tab"):
             self.river_tab.refresh()
         if hasattr(self, "blocks_tab"):
@@ -875,10 +878,11 @@ class SetupPanel(QWidget):
             self.session.data.set_highlight(self.case_id, file, code, occurrence)
 
     def tools(self) -> list[QWidget]:
-        """The set-up's tools (Porous, Solids, River, Blocks, Map, Sea, CORAL)."""
+        """The set-up's tools (Porous, Solids, Refinement, River, Blocks, Map, Sea, CORAL)."""
         return [
             self.porous_tab,
             self.solids_tab,
+            self.refinement_tab,
             self.river_tab,
             self.blocks_tab,
             self.map_tab,
@@ -896,7 +900,7 @@ class SetupPanel(QWidget):
 
     def tool_shown(self, tool: QWidget) -> None:
         """A tool came into sight in the Guided tab."""
-        if tool in (self.porous_tab, self.solids_tab, self.coral_tab):
+        if tool in (self.porous_tab, self.solids_tab, self.refinement_tab, self.coral_tab):
             tool.highlight()  # its selected structure, the CORAL structure
         elif self.case_id:
             self.session.data.set_highlight(self.case_id, "", "")

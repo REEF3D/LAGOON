@@ -5,6 +5,8 @@ for how to use it. Changes to the scene are commands (undo, redo, the script);
 view state (time, camera, camera path, 2D view) is not.
 
 ::: lagoonviz.core.session.Session
+    options:
+      inherited_members: true
 
 ## Rendering
 

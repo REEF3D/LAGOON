@@ -834,10 +834,10 @@ class NumberDialog(QDialog):
             self.source.addItem(name, name)
         gauges = self.sources.get("Wave gauges")
         if gauges is not None and len(gauges.columns) > 1:
-            self.source.addItem("Reflection (from the wave gauges)", "reflection")
+            self.source.addItem("Reflection and spurious waves (wave gauges)", "reflection")
         self.source.addItem("The run itself", "run")
         self.gauges = QLineEdit()
-        self.gauges.setPlaceholderText("all along the waves, or e.g. P1 P2 P3")
+        self.gauges.setPlaceholderText("those in front of a structure, or e.g. P1 P2 P3")
         self.form = form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
         form.addRow("From", self.source)
@@ -886,8 +886,9 @@ class NumberDialog(QDialog):
                 self.statistic.addItem(f"{label} [{unit}]" if unit else label, key)
             if name == "reflection":
                 note = (
-                    "The incident and the reflected wave that fit the gauges best. With a "
-                    "structure in the domain name the gauges in front of it."
+                    "The incident and the reflected wave that fit the gauges best, and the free "
+                    "waves the wave generation made. Named or not: gauges that see the same "
+                    "waves, in front of a body, structure or slope."
                 )
         self.note.setText(note)
 

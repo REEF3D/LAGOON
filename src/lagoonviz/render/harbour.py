@@ -1,0 +1,735 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Architect: Hans Bihs
+"""The surroundings of the Harbour and Sea looks in the 3D view (:mod:`lagoonviz.core.scenery`
+makes them): ships' decks and cargo, quays, the land beyond the domain, trees and houses;
+and the film tones over the finished picture.
+
+:class:`Scenery` keeps what is drawn beside the results in one group. What takes a moment
+to make (the land, the ships found among the bodies) is made in a thread when the view asks
+for that (:attr:`Scenery.waits` False) and shows when it is there.
+"""
+
+from __future__ import annotations
+
+import logging
+from functools import lru_cache
+
+import numpy as np
+
+from lagoonviz.core import craft, rubble, skerries, surroundings
+from lagoonviz.core import scenery as made
+from lagoonviz.core.mountains import lines
+
+log = logging.getLogger("lagoon.scenery")
+
+#: roughness of the surfaces by their detail
+_ROUGH = {
+    "paint": 0.55,
+    "container": 0.55,
+    "hull": 0.42,
+    "concrete": 0.9,
+    "paving": 0.92,
+    "leaves": 1.0,
+    "windows": 0.7,
+    "glass": 0.08,
+    "shed": 0.7,
+    "lamp": 0.5,
+    "plain": 0.38,
+    "stone": 0.93,
+}
+
+
+class Scenery:
+    """What is drawn beside the results; :meth:`update` before a draw."""
+
+    def __init__(self) -> None:
+        import pygfx as gfx
+
+        self.group = gfx.Group()
+        #: make everything at once (films, pictures), or in a thread (the window), which
+        #: then calls ``ready`` (from that thread) for another draw
+        self.waits = True
+        self.ready = lambda: None
+        self._pool = None
+        self._coming: dict = {}
+        self._have: dict = {}  # name -> (what it was made from, what was made)
+        self._drawn: dict = {}  # name -> (what it was made from, its group)
+        self._materials: list = []
+        self._surroundings = None
+        self.light = 1.0  # how strongly the surfaces mirror the surroundings
+        #: whom the map data on the picture is from, and what came of asking for it
+        self.credits: list[str] = []
+        self.report = ""
+        self._lit = 0.0
+        #: the tree line and the snow line over the water [m], where the land has mountains
+        self.alpine = (0.0, 0.0)
+        self.time = 0.0  # of the picture [s]: rotors turn
+        self._glow = (None, None)  # which lamps are drawn, and the light on the ground
+        #: items whose own mesh stays hidden while ships are drawn for them
+        self.hides: set[str] = set()
+        self._rest: dict = {}
+        self._seen: dict = {}  # name -> (the array last given, the one it was as, a number)
+
+    # ------------------------------------------------------------- making
+    def made(self, name: str, key, work):
+        """What ``work()`` makes, made once for a ``key``; None while it is on its way."""
+        have = self._have.get(name)
+        if have is not None and _same(have[0], key):
+            return have[1]
+        if self.waits:
+            result = self._tried(name, work)
+            self._have[name] = (key, result)
+            return result
+        coming = self._coming.get(name)
+        if coming is not None and coming[1].done():
+            self._have[name] = (coming[0], coming[1].result())
+            del self._coming[name]
+            if _same(self._have[name][0], key):
+                return self._have[name][1]
+            coming = None
+        if coming is None:
+            if self._pool is None:
+                from concurrent.futures import ThreadPoolExecutor
+
+                self._pool = ThreadPoolExecutor(1, thread_name_prefix="lagoon-scenery")
+            future = self._pool.submit(self._tried, name, work)
+            self._coming[name] = (key, future)
+            future.add_done_callback(lambda _: self.ready())
+        return None
+
+    @staticmethod
+    def _tried(name: str, work):
+        try:
+            return work()
+        except Exception:  # noqa: BLE001 (the results are there without it)
+            log.warning("no %s drawn", name, exc_info=True)
+            return None
+
+    def _as_before(self, name: str, given, same) -> int:
+        """A number that stays while ``same(before, given)``: each output is read anew, so
+        an array is another one every time though it says the same."""
+        seen = self._seen.get(name)
+        if seen is not None and seen[0] is given:
+            return seen[2]
+        if seen is not None and same(seen[1], given):
+            self._seen[name] = (given, seen[1], seen[2])
+            return seen[2]
+        number = seen[2] + 1 if seen is not None else 0
+        self._seen[name] = (given, given, number)
+        return number
+
+    def _show(self, name: str, key, build) -> None:
+        """Put ``build()``'s objects in the picture, once for a ``key``."""
+        drawn = self._drawn.get(name)
+        if drawn is not None and _same(drawn[0], key):
+            return
+        self.drop(name)
+        import pygfx as gfx
+
+        group = gfx.Group()
+        for thing in build():
+            group.add(thing)
+        self.group.add(group)
+        self._drawn[name] = (key, group)
+
+    def drop(self, name: str) -> None:
+        drawn = self._drawn.pop(name, None)
+        if drawn is not None:
+            self.group.remove(drawn[1])
+            gone = {id(m) for m in _materials_of(drawn[1])}
+            self._materials = [m for m in self._materials if id(m) not in gone]
+
+    def clear(self) -> None:
+        for name in list(self._drawn):
+            self.drop(name)
+        self.hides.clear()
+        self._rest.clear()
+
+    def shown(self, name: str):
+        drawn = self._drawn.get(name)
+        return None if drawn is None else drawn[1]
+
+    @property
+    def materials(self) -> list:
+        return self._materials
+
+    def set_surroundings(self, texture) -> None:
+        """The cube map the surfaces mirror."""
+        if texture is not self._surroundings:
+            self._surroundings = texture
+            for material in self._materials:
+                material.env_map = texture
+
+    # ------------------------------------------------------------- objects
+    def _material(self, detail: str, colour: str | None = None, env: float = 1.0):
+        from lagoonviz.render.solids import solid_classes
+
+        material = solid_classes()[0](
+            wet=0.0,
+            side="both",
+            roughness=_ROUGH.get(detail, 0.8),
+            metalness=0.0,
+            color_mode="uniform" if colour else "vertex",
+            color=colour or "#ffffff",
+        )
+        material.env_map = self._surroundings
+        material.env_map_intensity = env * self.light
+        material.set(detail=float(made.DETAILS.get(detail, -1)))
+        self._materials.append(material)
+        return material
+
+    def _meshes(self, solids: dict, count: int | None = None) -> list:
+        import pygfx as gfx
+
+        out = []
+        for detail, solid in solids.items():
+            n = len(solid.points)
+            geometry = gfx.Geometry(
+                positions=solid.points.reshape(-1, 3),
+                indices=np.arange(3 * n, dtype=np.uint32).reshape(-1, 3),
+                normals=solid.normals.reshape(-1, 3),
+                colors=np.repeat(solid.colors, 3, 0),  # (linear light, as vertex colours are)
+            )
+            material = self._material(detail)
+            if count is None:
+                mesh = gfx.Mesh(geometry, material)
+            else:
+                mesh = gfx.InstancedMesh(geometry, material, count)
+            mesh.cast_shadow = mesh.receive_shadow = True
+            out.append(mesh)
+        return out
+
+    def _dressed(self, solids):
+        """A group of a thing's meshes and the shine of its lamps, in its own frame."""
+        return _group([*self._meshes(solids), *self._lamps(solids.lamps)], solids.lamps)
+
+    # ------------------------------------------------------------- lamps
+    def _lamps(self, lamps: np.ndarray) -> list:
+        """The shine of lamps (n, 8: lagoonviz.core.scenery.Solids), as points of light."""
+        if not len(lamps):
+            return []
+        import pygfx as gfx
+
+        # a bright middle in a wide faint shine, as a lens makes it
+        n = len(lamps)
+        size = np.concatenate([lamps[:, 6] * 0.9, lamps[:, 6] * 4.2]).astype(np.float32)
+        color = np.ones((2 * n, 4), np.float32)
+        color[:, :3] = np.tile(lamps[:, 3:6], (2, 1))
+        color[:n, :3] = 0.35 + 0.65 * color[:n, :3]
+        color[n:, 3] = 0.10
+        geometry = gfx.Geometry(
+            positions=np.tile(lamps[:, :3], (2, 1)).astype(np.float32), sizes=size, colors=color
+        )
+        points = gfx.Points(
+            geometry,
+            gfx.PointsGaussianBlobMaterial(
+                size_space="world",
+                size_mode="vertex",
+                color_mode="vertex",
+                alpha_mode="add",
+                depth_write=False,
+                opacity=max(self._lit, 1e-3),
+            ),
+        )
+        points.is_lamp = True
+        points.visible = self._lit > 0
+        points.cast_shadow = points.receive_shadow = False
+        return [points]
+
+    def set_lamps(self, lit: float) -> None:
+        """How strongly the lamps are lit (0: day)."""
+        if lit == self._lit:
+            return
+        self._lit = float(lit)
+        for thing in _things(self.group):
+            if getattr(thing, "is_lamp", False):
+                thing.visible = lit > 0
+                thing.material.opacity = max(self._lit, 1e-3)
+
+    @property
+    def lit(self) -> float:
+        return self._lit
+
+    def glow(self, level: float):
+        """(box, texture, height) of the light that the lamps of what stands on land throw
+        on it (:func:`lagoonviz.render.solids.glow_map`), or None."""
+        if not self._lit:
+            return None
+        import pygfx as gfx
+
+        from lagoonviz.render.solids import glow_map
+
+        group = self.shown("quays")
+        if self._glow[0] is not group:
+            lamps = [
+                _placed(part.lamps, part.local.matrix)
+                for part in (group.children if group is not None else ())
+                if len(getattr(part, "lamps", ()))
+            ]
+            made = glow_map(np.concatenate(lamps), level) if lamps else None
+            if made is not None:
+                texture = gfx.Texture(made[1], dim=2, colorspace="physical")
+                made = (made[0], texture, max(made[2], 1.0))
+            self._glow = (group, made)
+        return self._glow[1]
+
+    # ------------------------------------------------------------- the parts
+    def update_ships(self, item_id: str, mesh, display, level: float, kind: str) -> None:
+        """Ships among a bodies item, drawn as ``kind``, moving as the results say (or yachts,
+        wind turbines, fish cages, a kayak: :mod:`lagoonviz.core.craft`); none with "" or where none
+        are found."""
+        name = f"ships {item_id}"
+        if not kind:
+            self._as_computed(item_id)
+            return
+        # found once for a mesh of these triangles; the points then carry them along
+        key = (self._as_before(name, display.triangles, np.array_equal), kind)
+        points, triangles, normals = display.positions, display.triangles, display.normals
+
+        def work():
+            if kind == "sailing yachts":
+                hulls, which = craft.find_yachts(points, triangles, level)
+                drawn = {int(k): craft.yacht(int(k)) for k in np.unique(which)}
+                return hulls, (which, [craft.scaled(hull) for hull in hulls], drawn)
+            if kind == "wind turbines":
+                found = craft.find_towers(points, triangles, level)
+                return found, [craft.turbine(craft.rotor_of(thing)) for thing in found]
+            if kind == "fish cages":
+                found = craft.find_cages(points, triangles, level)
+                return found, [craft.cage(float(thing.size[:2].max())) for thing in found]
+            if kind == "kayak":
+                rest, own = craft.kayak_shape()
+                # (its size by the mesh's: the distance of two of its points)
+                far = [0, int(np.argmax(np.linalg.norm(rest - rest[0], axis=1)))]
+                now, then = np.ptp(np.asarray(points, float)[far], 0), np.ptp(rest[far], 0)
+                if len(points) != len(rest) or not np.linalg.norm(now) > 0:
+                    return [], []  # another shape than LAGOON's kayak
+                scale = float(np.linalg.norm(now) / np.linalg.norm(then))
+                return craft.whole(scale * rest, own), [_scaled(craft.kayak(), scale)]
+            ships = made.find_ships(points, triangles, level)
+            return ships, [
+                made.dress_ship(ship, points, triangles, normals, kind, k)
+                for k, ship in enumerate(ships)
+            ]
+
+        found = self.made(name, key, work)
+        if not found or not found[0]:
+            self._as_computed(item_id)
+            return
+        things, dresses = found
+        now = np.asarray(display.positions, float)
+        frames = [thing.moved(now) for thing in things]
+        if kind == "sailing yachts":
+            self._yachts(name, key, frames, dresses)
+        elif kind == "wind turbines":
+            self._show(name, key, lambda: [self._turbine(d) for d in dresses])
+            for k, (thing, group) in enumerate(zip(things, self.shown(name).children, strict=True)):
+                group.local.matrix = _upright(frames[k])
+                angle = craft.turned(craft.rotor_of(thing), self.time, 0.9 * k)
+                group.children[-1].local.rotation = (np.sin(angle / 2), 0, 0, np.cos(angle / 2))
+        else:
+            self._show(name, key, lambda: [self._dressed(d) for d in dresses])
+            for frame, group in zip(frames, self.shown(name).children, strict=True):
+                group.local.matrix = frame
+        if not any(len(thing.triangles) for thing in things):  # nothing drawn in its place
+            self.hides.discard(item_id)
+            return
+        self._leftovers(item_id, mesh, things)
+        self.hides.add(item_id)
+
+    def _yachts(self, name: str, key, frames, dresses) -> None:
+        """Many boats from a few drawn ones, each as long and wide as her hull."""
+        which, scales, drawn = dresses
+
+        def build():
+            groups = []
+            for k in sorted(drawn):
+                group = _group(self._meshes(drawn[k], int((which == k).sum())))
+                group.boats = np.flatnonzero(which == k)
+                groups.append(group)
+            return groups
+
+        self._show(name, key, build)
+        placed = np.array([f @ s for f, s in zip(frames, scales, strict=True)], np.float32)
+        for group in self.shown(name).children:
+            own = placed[group.boats].transpose(0, 2, 1)
+            for mesh in group.children:
+                if not np.array_equal(mesh.instance_buffer.data["matrix"], own):
+                    mesh.instance_buffer.data["matrix"] = own
+                    mesh.instance_buffer.update_full()
+
+    def _turbine(self, dress):
+        tower, rotor, hub = dress
+        group = self._dressed(tower)
+        blades = _group(self._meshes(rotor))
+        blades.local.position = tuple(map(float, hub))
+        group.add(blades)
+        return group
+
+    def _as_computed(self, item_id: str) -> None:
+        for name in (f"ships {item_id}", f"others {item_id}"):
+            self.drop(name)
+        self.hides.discard(item_id)
+        self._rest.pop(item_id, None)
+
+    def _leftovers(self, item_id: str, mesh, ships) -> None:
+        """The other bodies of the item, whose mesh is hidden: drawn from the same points."""
+        import pygfx as gfx
+
+        kept = self._rest.get(item_id)
+        if kept is not None and kept[0] is mesh.geometry.positions:
+            if kept[1] is not None:
+                kept[1].material = mesh.material
+            return
+        rest = np.ones(len(mesh.geometry.indices.data), bool)
+        for ship in ships:
+            rest[ship.triangles] = rest[ship.cargo] = False
+        other = None
+        name = f"others {item_id}"
+        self.drop(name)
+        if rest.any():
+            geometry = gfx.Geometry(
+                positions=mesh.geometry.positions,
+                indices=np.array(mesh.geometry.indices.data[rest]),
+                normals=mesh.geometry.normals,
+                texcoords=mesh.geometry.texcoords,
+            )
+            other = gfx.Mesh(geometry, mesh.material)
+            other.cast_shadow = other.receive_shadow = True
+            self._show(name, id(mesh.geometry.positions), lambda: [other])
+        self._rest[item_id] = (mesh.geometry.positions, other)
+
+    def update_quays(self, quays, level: float, bed=None) -> None:
+        """Quays with their terminals (``lagoonviz.core.scene.Scene.quays``); as high as
+        the ``bed`` (its points) behind the edge where they do not say."""
+        key = (repr(quays), round(level, 1), self._as_before("bed", bed, _same_bed))
+        if not quays:
+            self.drop("quays")
+            return
+        dressed = self.made(
+            "quays",
+            key,
+            lambda: [
+                (
+                    made.dress_quay(
+                        q["start"], q["end"], made.quay_top(q, bed, level), level, q["deep"], 3 + k
+                    ),
+                    made.quay_frame(q["start"], q["end"], level),
+                )
+                for k, q in enumerate(quays)
+            ],
+        )
+        if dressed is None:
+            return
+
+        def build():
+            groups = []
+            for solids, frame in dressed:
+                group = self._dressed(solids)
+                group.local.matrix = frame
+                groups.append(group)
+            return groups
+
+        self._show("quays", key, build)
+
+    def update_land(
+        self,
+        bed,
+        level: float,
+        beyond: bool,
+        trees: bool,
+        houses: bool,
+        keep_off,
+        colour,
+        quays=(),
+        georef=None,
+        mountains: float = 0.0,
+        islands: bool = False,
+    ) -> None:
+        """The land beyond the domain, and trees or houses on all of it. ``bed``: its
+        points; ``keep_off``: gives the points nothing is planted near; ``georef``: where the
+        case lies, for the land as maps have it (:mod:`lagoonviz.core.surroundings`);
+        ``mountains``: how high they are behind the coast where no map says [m];
+        ``islands``: skerries in front of it (:mod:`lagoonviz.core.skerries`)."""
+        self.credits = self.credits if georef is not None else []
+        self.report = self.report if georef is not None else ""
+        if bed is None or not (beyond or trees or houses):
+            for name in ("land", "trees", "houses", "skerries"):
+                self.drop(name)
+            self.alpine = (0.0, 0.0)
+            return
+        ground = self._as_before("bed", bed, _same_bed)
+        key = (
+            ground,
+            round(level, 1),
+            beyond,
+            trees,
+            houses,
+            keep_off[0],
+            repr(georef),
+            mountains,
+            islands,
+        )
+
+        def work():
+            off = keep_off[1]()
+            found = None
+            if georef is not None:
+                low, high = np.nanmin(bed, axis=0), np.nanmax(bed, axis=0)
+                found = surroundings.load(georef, (low[0], high[0], low[1], high[1]))
+            land = made.survey(bed, level, beyond, quays, 0.0 if found else mountains)
+            if land is None:
+                return None
+            if found:
+                land = surroundings.on_land(found, land, level, quays)
+            planted = built = None
+            if trees and found and (found.woods or len(found.trees)):
+                planted = surroundings.planted(found, land, level, off)
+            elif trees:
+                planted = made.trees(land, level, off)
+            if houses and found and (found.buildings or found.roads):
+                built = surroundings.built(found, land, level, off)
+            elif houses:
+                built = made.houses(land, level, off)
+            grounds = [made.land_beyond(land, level)] if beyond else []
+            if beyond and land.far is not None:
+                grounds.append(made.land_beyond(land.far, level, 1, 12.0))
+            rocks = skerries.rocks(land) if islands and beyond and not found else None
+            off_shore = None
+            if rocks is not None:
+                off_shore = (
+                    skerries.surface(rocks, level),
+                    skerries.pines(rocks, level) if trees else None,
+                    skerries.built(rocks, land, level) if houses else None,
+                )
+            return (
+                (grounds, lines(land.tops)),
+                None
+                if planted is None
+                else (planted, made.near_ones(planted, land), bool(land.tops)),
+                built,
+                (found.credits, found.report) if found is not None else ([], ""),
+                off_shore,
+            )
+
+        parts = self.made("land", key, work)
+        if parts is None:
+            if self.waits or "land" not in self._coming:
+                for name in ("land", "trees", "houses", "skerries"):
+                    self.drop(name)
+            return
+        (grounds, self.alpine), planted, built, (self.credits, self.report), off_shore = parts
+        self._show("land", key, lambda: self._ground(grounds, colour))
+        self._show("trees", key, lambda: self._trees(planted))
+        self._show("houses", key, lambda: [self._dressed(built)] if built else [])
+        self._show("skerries", key, lambda: self._skerries(off_shore, colour))
+
+    def _skerries(self, made_of, colour) -> list:
+        if made_of is None:
+            return []
+        ground, planted, cabins = made_of
+        rock = self._ground([ground], colour)
+        rock[0].material.is_skerry = True
+        if planted is not None and len(planted):
+            rock += self._trees((planted, np.zeros(len(planted), bool), True))
+        return rock + ([self._dressed(cabins)] if cabins else [])
+
+    def update_rubble(self, bed, triangles, lowest_water: float, keep_off) -> None:
+        """Loose stones on steep banks of the bed (:mod:`lagoonviz.core.rubble`); None: none.
+        They stay as they were laid while the bed is as good as the same."""
+        if bed is None:
+            self.drop("rubble")
+            return
+        key = (self._as_before("rubble bed", bed, _same_bed), keep_off[0])
+        found = self.made(
+            "rubble", key, lambda: rubble.stones(bed, triangles, lowest_water, keep_off[1]())
+        )
+        if found is None:
+            if self.waits or "rubble" not in self._coming:
+                self.drop("rubble")
+            return
+        self._show("rubble", key, lambda: self._stones(*found))
+
+    def _stones(self, which, frames) -> list:
+        out = []
+        for kind in np.unique(which):
+            own = frames[which == kind].transpose(0, 2, 1).astype(np.float32)
+            for mesh in self._meshes(rubble.stone(int(kind)), len(own)):
+                mesh.instance_buffer.data["matrix"] = own
+                mesh.instance_buffer.update_full()
+                out.append(mesh)
+        return out
+
+    def _ground(self, grounds, colour) -> list:
+        import pygfx as gfx
+
+        out = []
+        for points, triangles, normals in (ground for ground in grounds if ground is not None):
+            material = self._material("ground", colour)
+            material.is_land = True
+            mesh = gfx.Mesh(
+                gfx.Geometry(positions=points, indices=triangles, normals=normals), material
+            )
+            mesh.receive_shadow, mesh.cast_shadow = True, False
+            out.append(mesh)
+        return out
+
+    def _trees(self, planted) -> list:
+        if planted is None:
+            return []
+        planted, near, north = planted
+        out = []
+        for kind in range(8):
+            own = planted[near if kind < 4 else ~near][kind % 4 :: 4]
+            if not len(own):
+                continue
+            if north and kind % 4 == 0:  # birches: fewer, not as high as the spruces
+                own = own[::2] * (1, 1, 1, 0.62, 1)
+            m = np.zeros((len(own), 4, 4), np.float32)
+            c, s = np.cos(own[:, 4]) * own[:, 3], np.sin(own[:, 4]) * own[:, 3]
+            wide = 0.8 + 0.7 * np.modf(own[:, 4] * 7.7)[0]
+            m[:, 0, 0], m[:, 0, 1], m[:, 1, 0], m[:, 1, 1] = c * wide, -s * wide, s * wide, c * wide
+            m[:, 2, 2], m[:, 3, 3] = own[:, 3], 1.0
+            m[:, :3, 3] = own[:, :3]
+            # in the mountains most are spruces
+            tree = made.spruce if north and kind % 4 else made.crown
+            for mesh in self._meshes(tree(kind % 4, kind < 4), len(own)):
+                mesh.instance_buffer.data["matrix"] = m.transpose(0, 2, 1)
+                mesh.instance_buffer.update_full()
+                out.append(mesh)
+        return out
+
+    def ship_tops(self) -> list:
+        """(place, height) of each ship drawn: that of her cargo, without masts."""
+        out = []
+        for name in [n for n in self._drawn if n.startswith("ships")]:
+            for ship in self.shown(name).children:
+                if hasattr(ship, "boats"):
+                    continue
+                meshes = [m for m in _things(ship) if _solid(m)]
+                z = [m.geometry.positions.data[::7, 2] for m in meshes]
+                matrix = ship.local.matrix
+                out.append(
+                    (matrix[:3, 3], float(np.quantile(np.concatenate(z), 0.97) + matrix[2, 3]))
+                )
+        return out
+
+    @staticmethod
+    def _top_of(mesh) -> float:
+        m = mesh.instance_buffer.data["matrix"]  # (stored by columns)
+        return float((m[:, 3, 2] + mesh.geometry.positions.data[:, 2].max() * m[:, 2, 2]).max())
+
+    def measure(self) -> float:
+        """How high the highest thing drawn stands [m], -inf for none."""
+        top = -np.inf
+        for name in ("quays", *(n for n in self._drawn if n.startswith("ships"))):
+            group = self.shown(name)
+            for part in group.children if group is not None else ():
+                if hasattr(part, "boats"):
+                    top = max(top, *(self._top_of(mesh) for mesh in part.children))
+                    continue
+                for mesh in filter(_solid, _things(part)):
+                    z = float(mesh.geometry.positions.data[:, 2].max())
+                    top = max(top, z + float(mesh.world.matrix[2, 3]))
+        return top
+
+
+def _scaled(solids, scale: float):
+    for solid in solids.values():
+        solid.points = solid.points * np.float32(scale)
+    return solids
+
+
+def _group(meshes, lamps=()):
+    import pygfx as gfx
+
+    group = gfx.Group()
+    for mesh in meshes:
+        group.add(mesh)
+    group.lamps = lamps
+    return group
+
+
+def _solid(thing) -> bool:
+    return getattr(thing, "geometry", None) is not None and not getattr(thing, "is_lamp", False)
+
+
+def _upright(frame: np.ndarray) -> np.ndarray:
+    """A frame as it is: it leans as its floater does, but keeps its heading to the wind."""
+    up = frame[:3, 2] / np.linalg.norm(frame[:3, 2])
+    ahead = np.array([1.0, 0.0, 0.0]) - up * up[0]
+    ahead /= max(np.linalg.norm(ahead), 1e-9)
+    out = np.array(frame)
+    out[:3, 0], out[:3, 1], out[:3, 2] = ahead, np.cross(up, ahead), up
+    return out
+
+
+def _placed(lamps: np.ndarray, frame: np.ndarray) -> np.ndarray:
+    out = np.array(lamps)
+    out[:, :3] = lamps[:, :3] @ frame[:3, :3].T + frame[:3, 3]
+    return out
+
+
+def _things(group) -> list:
+    out = []
+    for child in group.children:
+        out += [child, *_things(child)]
+    return out
+
+
+def _same(a, b) -> bool:
+    return a == b
+
+
+def _same_bed(before, bed) -> bool:
+    """As good as the same ground: a bed that REEF3D moves carries the same land about."""
+    if before is None or bed is None or before.shape != bed.shape:
+        return before is bed
+    some = slice(None, None, max(len(bed) // 20000, 1))
+    return bool(np.nanmax(np.abs(before[some] - bed[some]), initial=0.0) < 1.0)
+
+
+def _materials_of(thing) -> list:
+    found = [thing.material] if getattr(thing, "material", None) is not None else []
+    for child in thing.children:
+        found += _materials_of(child)
+    return found
+
+
+# ======================================================================== film tones
+_FILM = """
+    fn film_hash(p: vec2<f32>) -> f32 {
+        let q = fract(p * vec2<f32>(0.1031, 0.1030));
+        let r = q + dot(q, q.yx + 33.33);
+        return fract((r.x + r.y) * r.x);
+    }
+    @fragment
+    fn fs_main(varyings: Varyings) -> @location(0) vec4<f32> {
+        let at = vec2<i32>(varyings.position.xy);
+        let color = textureLoad(colorTex, at, 0);
+        let size = vec2<f32>(textureDimensions(colorTex));
+        var c = max(color.rgb, vec3<f32>(0.0));
+        let grey = dot(c, vec3<f32>(0.30, 0.55, 0.15));
+        c = mix(vec3<f32>(grey), c, 0.95) * vec3<f32>(0.80, 0.81, 0.83);
+        // shadows deeper, lights rolled off softly
+        c = select(c, c * (0.80 + 0.80 * c), c < vec3<f32>(0.25));
+        c = c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14);
+        c = mix(c, c * c * (3.0 - 2.0 * c), 0.30);
+        let off = (varyings.position.xy - 0.5 * size) / size.x;
+        c *= 1.0 - 0.42 * dot(off, off) * 2.0;
+        let grain = (film_hash(varyings.position.xy) - 0.5) * 0.012;
+        c += grain * sqrt(max(c, vec3<f32>(0.0)));
+        return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), color.a);
+    }
+"""
+
+
+@lru_cache(maxsize=1)
+def film_class():
+    """The pass over the finished picture, made on the first use."""
+    from pygfx.renderers.wgpu import EffectPass
+
+    class FilmPass(EffectPass):
+        wgsl = _FILM
+
+    return FilmPass

@@ -16,6 +16,11 @@ parameters (``gui.campaign_dialog``); on the left each campaign with how far it 
 click shows its runs only, and *Results* what came out of them
 (``gui.campaign_results``).
 
+*Post-processing…* says what is made of a run when it is done: wave spectra,
+reflection, spurious waves, pictures at given times (``lagoonviz.core.nwt``); *Post-
+process* does it for the selected run, *Add results…* takes cases that ran elsewhere.
+*Wave tanks* shows a row of its numbers per run (``gui.post_results``).
+
 The queue (``lagoonviz.core.runs.RunQueue``) starts the waiting runs up to the cores
 allowed, DIVEMesh first where the grid is missing or old; the runs go on when LAGOON
 closes and are found again when it opens. Every two seconds a thread follows them
@@ -59,10 +64,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from lagoonviz.core.nwt import POST_FOLDER
 from lagoonviz.core.run_monitor import duration
 from lagoonviz.core.runs import COLUMNS, Job, RunQueue, find_programs, has_results
 from lagoonviz.gui.campaign_results import ResultsView
 from lagoonviz.gui.panels.run_monitor import Sparkline
+from lagoonviz.gui.post_results import PostResults
 from lagoonviz.gui.theme import COLORS
 
 log = logging.getLogger(__name__)
@@ -95,6 +102,7 @@ class _Follower:
         self._thread: threading.Thread | None = None
         self._again = False
         self._changed: list[Job] = []
+        self._posted: list[Job] = []
         self._problem = ""
 
     @property
@@ -113,6 +121,7 @@ class _Follower:
             self._again = False
             try:
                 self._changed += self.queue.step()
+                self._posted += self.queue.posted
                 self._problem = ""
             except Exception as error:  # noqa: BLE001 - said on the page; the next step tries again
                 log.exception("the queue of runs")
@@ -129,10 +138,12 @@ class _Follower:
             self._thread.join(timeout)
         return not self.busy
 
-    def take(self) -> tuple[list[Job], str]:
-        """(jobs whose state changed since last asked, what went wrong)."""
+    def take(self) -> tuple[list[Job], list[Job], str]:
+        """(jobs whose state changed since last asked, those whose post-processing ended,
+        what went wrong)."""
         changed, self._changed = self._changed, []
-        return changed, self._problem
+        posted, self._posted = self._posted, []
+        return changed, posted, self._problem
 
 
 def programs_from(settings: QSettings):
@@ -557,6 +568,18 @@ class RunPage(QWidget):
         self.pause_button.setCheckable(True)
         self.pause_button.setToolTip("Start no more runs (the running ones go on); again to go on")
         self.pause_button.toggled.connect(self._pause)
+        self.add_results_button = QPushButton("Add results…")
+        self.add_results_button.setToolTip(
+            "Cases that have run already, here or on another computer: a case folder or a "
+            "folder of them, to post-process and compare (they are not run)"
+        )
+        self.add_results_button.clicked.connect(self._add_results_dialog)
+        self.post_settings_button = QPushButton("Post-processing…")
+        self.post_settings_button.setToolTip(
+            "What is made of a run when it is done: wave spectra, reflection, spurious waves, "
+            "pictures at given times"
+        )
+        self.post_settings_button.clicked.connect(self.post_dialog)
         self.programs_button = QPushButton("Programs…")
         self.programs_button.setToolTip("Where REEF3D, DIVEMesh and mpirun are")
         self.programs_button.clicked.connect(self.programs_dialog)
@@ -571,8 +594,10 @@ class RunPage(QWidget):
         for button in (
             self.add_button,
             self.add_open_button,
+            self.add_results_button,
             self.campaign_button,
             self.pause_button,
+            self.post_settings_button,
             self.programs_button,
         ):
             top.addWidget(button)
@@ -662,6 +687,14 @@ class RunPage(QWidget):
             button.setCheckable(True)
             button.clicked.connect(lambda _c=False, on=results: self.show_results(on))
             heading.addWidget(button)
+        self.tanks_button = QPushButton("Wave tanks")
+        self.tanks_button.setObjectName("waveTanks")
+        self.tanks_button.setToolTip(
+            "A row per post-processed run: incident height, reflection, spurious waves"
+        )
+        self.tanks_button.setCheckable(True)
+        self.tanks_button.clicked.connect(lambda _c=False: self.show_tanks())
+        heading.addWidget(self.tanks_button)
         middle_layout.addLayout(heading)
         self.notice = QLabel()
         self.notice.setObjectName("runNotice")
@@ -676,6 +709,11 @@ class RunPage(QWidget):
         self.middle = QStackedWidget()
         self.middle.addWidget(lanes)
         self.middle.addWidget(self.results_view)
+        self.tanks = PostResults()
+        self.tanks.chosen.connect(self.select)
+        self.tanks.opened.connect(self._open_job)
+        self.middle.addWidget(self.tanks)
+        self._tanks_of: list | None = None  # the runs in the table, and when they were made
         middle_layout.addWidget(self.middle, 1)
 
         # ---- the selected run
@@ -692,6 +730,9 @@ class RunPage(QWidget):
         self.detail_warnings = QLabel()
         self.detail_warnings.setWordWrap(True)
         self.detail_warnings.setStyleSheet("color: #b8860b;")
+        self.detail_post = QLabel()
+        self.detail_post.setObjectName("runPost")
+        self.detail_post.setWordWrap(True)
         self.gauge_plot = Sparkline("wave gauge", "m")
         self.dt_plot = Sparkline("time step", "s")
         self.log = QPlainTextEdit()
@@ -717,6 +758,16 @@ class RunPage(QWidget):
         for button in (self.stop_button, self.retry_button, self.remove_button):
             buttons.addWidget(button)
         buttons.addStretch(1)
+        self.post_button = QPushButton("Post-process")
+        self.post_button.setToolTip("Wave spectra, reflection, spurious waves and pictures, now")
+        self.post_button.clicked.connect(lambda: self._act("post"))
+        self.show_post_button = QPushButton("Show figures")
+        self.show_post_button.setToolTip("The folder of the figures, pictures and numbers")
+        self.show_post_button.clicked.connect(lambda: self._act("show post"))
+        post_buttons = QHBoxLayout()
+        post_buttons.addWidget(self.post_button)
+        post_buttons.addWidget(self.show_post_button)
+        post_buttons.addStretch(1)
         buttons2 = QHBoxLayout()
         buttons2.addWidget(self.folder_button)
         buttons2.addStretch(1)
@@ -729,10 +780,12 @@ class RunPage(QWidget):
         right.addWidget(self.detail_bar)
         right.addWidget(self.detail_progress)
         right.addWidget(self.detail_warnings)
+        right.addWidget(self.detail_post)
         right.addWidget(self.gauge_plot)
         right.addWidget(self.dt_plot)
         right.addWidget(self.log, 1)
         right.addLayout(buttons)
+        right.addLayout(post_buttons)
         right.addLayout(buttons2)
         detail.setMinimumWidth(310)
         self.detail = detail
@@ -803,6 +856,40 @@ class RunPage(QWidget):
         if not added:
             self.message.emit("No open case with a ctrl.txt to add")
         return added
+
+    def add_results(self, folder: str | Path) -> list[Job]:
+        """A case that has run already, or every such case in a folder, into the queue as
+        done and in line for the post-processing."""
+        from lagoonviz.render.post import case_folders
+
+        added: list[Job] = []
+        left: list[str] = []
+
+        def change() -> None:
+            with self.queue.together():
+                for case in case_folders([folder]):
+                    try:
+                        added.append(self.queue.add_finished(case))
+                    except (OSError, ValueError) as error:
+                        left.append(str(error))
+                self.queue.post_process(*(j for j in added if j.post != "done"))
+
+        if not self._change(change):
+            return []
+        if added:
+            self.select(added[0].id)
+            text = f"{len(added)} run{'s' if len(added) > 1 else ''} with results"
+            self.message.emit(text + (f"; left out: {'; '.join(left[:3])}" if left else ""))
+        else:
+            self.message.emit(left[0] if left else f"No case (a ctrl.txt) in {folder}")
+        return added
+
+    def _add_results_dialog(self) -> None:
+        folder = QFileDialog.getExistingDirectory(
+            self, "A case that has run, or a folder of them", str(Path.home())
+        )
+        if folder:
+            self.add_results(folder)
 
     # --------------------------------------------------------------- campaigns
     def new_campaign(self, case: str | Path | None = None):
@@ -909,6 +996,21 @@ class RunPage(QWidget):
             self.results_view.select_run(Path(job.case).name if job is not None else "")
         self.refresh()
 
+    @property
+    def tanks_shown(self) -> bool:
+        return self.middle.currentWidget() is self.tanks
+
+    def show_tanks(self) -> None:
+        """The numbers of the post-processed runs (of the campaign shown, or all)."""
+        self.middle.setCurrentWidget(self.tanks)
+        self.refresh()
+        self.tanks.select_run(self.selected)
+
+    def _open_job(self, job_id: str) -> None:
+        job = self.queue.get(job_id)
+        if job is not None:
+            self.openRequested.emit(job.case)
+
     def _result_chosen(self, case: str) -> None:
         job = self.queue.of_case(case)
         if job is not None:
@@ -928,10 +1030,16 @@ class RunPage(QWidget):
         look = [j for j in jobs if j.state in ("failed", "stopped")]
         waiting = [j for j in jobs if j.state == "waiting"]
         running = [j for j in jobs if j.state == "running"]
+        done = [j for j in jobs if j.state == "done" and j.post not in ("waiting", "running")]
         menu = QMenu(self)
         for text, there, act in (
             ("Results", True, lambda: self._campaign_results(folder)),
             ("Add runs…", True, lambda: self.add_runs(folder)),
+            (
+                "Post-process its finished runs",
+                done,
+                lambda: self._change(lambda: self.queue.post_process(*done)),
+            ),
             ("Run its next runs first", waiting, lambda: self._each(self._first, waiting[::-1])),
             ("Run again what needs a look", look, lambda: self._again(folder, look)),
             ("Stop the campaign", running, lambda: self._stop_all(folder, running)),
@@ -1047,9 +1155,14 @@ class RunPage(QWidget):
         if self.follower.asked_again:  # asked for just as the thread was ending
             self.step()
             return
-        changed, problem = self.follower.take()
+        changed, posted, problem = self.follower.take()
         ended = False
         campaigns = self.queue.campaigns()
+        for job in posted:
+            if job.post == "done":
+                self.message.emit(f"Post-processed: {job.name}")
+            elif job.post == "failed":
+                self.message.emit(f"Not post-processed: {job.name}: {job.post_message}")
         for job in changed:
             if job.state == "done":
                 self.message.emit(f"Run finished: {job.name}")
@@ -1072,7 +1185,7 @@ class RunPage(QWidget):
         if ended:  # (the Dock icon jumps when LAGOON is not in front; once a campaign)
             QApplication.alert(self.window())
         self._problem = problem
-        if self.isVisible() or changed:
+        if self.isVisible() or changed or posted:
             self.refresh()
 
     # --------------------------------------------------------------- the view
@@ -1159,16 +1272,34 @@ class RunPage(QWidget):
             held = self.queue.held.get(folder, "")
             card.show_runs(jobs, self.queue.cores, folder == self.campaign, held)
         self.all_button.setVisible(bool(self.campaign))
-        if not self.campaign and self.results_shown:
+        self._refresh_tanks()
+        if not self.campaign and self.results_shown or not self.tanks.results and self.tanks_shown:
             self.middle.setCurrentIndex(0)
-        for button, on in (
-            (self.runs_button, not self.results_shown),
-            (self.results_button, self.results_shown),
+        other = self.results_shown or self.tanks_shown
+        for button, on, there in (
+            (self.runs_button, not other, bool(self.campaign or self.tanks.results)),
+            (self.results_button, self.results_shown, bool(self.campaign)),
+            (self.tanks_button, self.tanks_shown, bool(self.tanks.results)),
         ):
-            button.setVisible(bool(self.campaign))
+            button.setVisible(there)
             button.setChecked(on)
         name = html.escape(Path(self.campaign).name)
         self.queue_title.setText(f"<b>QUEUE</b> · {name}" if self.campaign else "<b>QUEUE</b>")
+
+    def _refresh_tanks(self) -> None:
+        """The table of the post-processed runs, read again when one more is there."""
+        done = [
+            j
+            for j in self.queue.jobs
+            if j.post == "done" and (not self.campaign or j.campaign == self.campaign)
+        ]
+        shown = [(j.id, j.post_started) for j in done]
+        if shown == self._tanks_of:
+            return
+        self._tanks_of = shown
+        found = [(j.id, self.queue.result(j)) for j in done]
+        self.tanks.show_results([(i, one) for i, one in found if one is not None])
+        self.tanks.select_run(self.selected)
 
     def select(self, job_id: str) -> None:
         job = self.queue.get(job_id)
@@ -1176,6 +1307,7 @@ class RunPage(QWidget):
             self.campaign = ""
         self.selected = job_id
         self.refresh()
+        self.tanks.select_run(job_id)
 
     def _show_detail(self) -> None:
         job = self.queue.get(self.selected) if self.selected else None
@@ -1183,12 +1315,23 @@ class RunPage(QWidget):
         if job is None:
             self.detail_title.setText("<b>No run selected</b>")
             self.detail_info.setText("Click a run in the queue.")
-            for widget in (self.detail_bar, self.detail_progress, self.detail_warnings):
+            for widget in (
+                self.detail_bar,
+                self.detail_progress,
+                self.detail_warnings,
+                self.detail_post,
+            ):
                 widget.setVisible(False)
             self.dt_plot.set_data(None, None)
             self.gauge_plot.setVisible(False)
             self.log.setPlainText("")
-            for button in (self.stop_button, self.retry_button, self.remove_button):
+            for button in (
+                self.stop_button,
+                self.retry_button,
+                self.remove_button,
+                self.post_button,
+                self.show_post_button,
+            ):
                 button.setEnabled(False)
             return
         self.detail_title.setText(f"<b>{html.escape(job.name)}</b> · {html.escape(job.machine)}")
@@ -1212,7 +1355,7 @@ class RunPage(QWidget):
                 else job.message or "for free cores"
             ),
             "running": "Stopping…" if job.stopping else "Running",
-            "done": "Finished",
+            "done": "Finished" + (f" ({job.message})" if job.message else ""),
             "failed": "Needs a look: " + (job.message or "failed"),
             "stopped": "Stopped",
         }[job.state]
@@ -1246,6 +1389,29 @@ class RunPage(QWidget):
         self.retry_button.setEnabled(job.state in ("failed", "stopped", "done"))
         self.retry_button.setText("Run again" if job.state == "done" else "Retry")
         self.open_button.setEnabled(job.state != "waiting")
+        self._show_post(job)
+
+    def _show_post(self, job: Job) -> None:
+        """The selected run's post-processing: how it goes, or its numbers in a line."""
+        text = {
+            "waiting": "Post-processing: waiting",
+            "running": "Post-processing…",
+            "failed": f"Not post-processed: {job.post_message}",
+        }.get(job.post, "")
+        if job.post == "done":
+            result = next((r for i, r in self.tanks.results if i == job.id), None)
+            if result is not None:
+                from lagoonviz.render.post import summary
+
+                text = summary(result)
+                self.detail_post.setToolTip("\n".join(result.notes))
+        self.detail_post.setText(text)
+        self.detail_post.setVisible(bool(text))
+        colour = STATE_COLOURS["failed"] if job.post == "failed" else COLORS["text"]
+        self.detail_post.setStyleSheet(f"color: {colour};")
+        ended = job.state in ("done", "failed", "stopped")
+        self.post_button.setEnabled(ended and job.post not in ("waiting", "running"))
+        self.show_post_button.setEnabled(job.post == "done")
 
     def _show_log(self, job: Job) -> None:
         """The end of the output: followed, unless the reader has scrolled up in it."""
@@ -1290,6 +1456,8 @@ class RunPage(QWidget):
             (self.stop_button, "stop"),
             (self.retry_button, "retry"),
             (self.remove_button, "remove"),
+            (self.post_button, "post"),
+            (self.show_post_button, "show post"),
             (self.folder_button, "folder"),
             (self.open_button, "open"),
         ):
@@ -1320,9 +1488,26 @@ class RunPage(QWidget):
             self._change(lambda: self.queue.remove(job))
         elif what == "folder":
             _show_folder(job.folder)
+        elif what == "post":
+            self._change(lambda: self.queue.post_process(job))
+        elif what == "show post":
+            _show_folder(job.folder / POST_FOLDER)
         elif what == "open":
             self.openRequested.emit(job.case)
         self.refresh()
+
+    # --------------------------------------------------------------- post-processing
+    def post_dialog(self) -> bool:
+        from lagoonviz.gui.post_dialog import PostDialog
+
+        dialog = PostDialog(self.queue.recipe, self.queue.post_after, self)
+        kept = dialog.exec() == QDialog.Accepted
+        if kept:
+            kept = self._change(
+                lambda: self.queue.set_post(dialog.recipe(), dialog.after.isChecked())
+            )
+        dialog.deleteLater()
+        return kept
 
     # --------------------------------------------------------------- programs
     def programs_dialog(self) -> bool:

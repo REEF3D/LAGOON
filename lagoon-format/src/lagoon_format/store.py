@@ -36,7 +36,7 @@ from typing import Any
 import numpy as np
 
 from lagoon_format.amr import AmrSet, AmrWriter
-from lagoon_format.bodies import BodySet, BodyWriter
+from lagoon_format.bodies import BodySet, BodyWriter, rotation_matrix
 from lagoon_format.geo import KEY as GEOREF_KEY
 from lagoon_format.geo import Georef, from_attributes
 from lagoon_format.particles import ParticleSet, ParticleWriter
@@ -44,7 +44,7 @@ from lagoon_format.series import ProfileSet, ProfileWriter, Table, write_table
 from lagoon_format.zarr3 import Array, Group, ZarrError, codecs_for, node_type
 
 FORMAT = "lagoon"
-VERSION = "0.5"
+VERSION = "0.6"
 GRIDS = ("sigma", "cartesian", "surface")
 #: per-output arrays of the grid itself, not variables
 GRID_ARRAYS = {"sigma": ("z_bed", "z_surface", "z_offset"), "cartesian": (), "surface": ("z",)}
@@ -157,6 +157,13 @@ class Output:
         elif info.get("horizontal", "rectilinear") != "rectilinear":
             kind = info["horizontal"]
             raise StoreError(f"{group.path}: horizontal grid {kind!r} is not supported")
+        #: a moving grid (SPEC 2.4: a tank that is shaken or tilted): the arrays hold it at
+        #: rest, :meth:`motion` says where an output's points are
+        motion = info.get("motion", "none")
+        if motion not in ("none", "rigid"):
+            raise StoreError(f"{group.path}: motion {motion!r} is not supported")
+        self.moving = motion == "rigid"
+        self._motion: tuple[np.ndarray, np.ndarray] | None = None
         self.sigma = group.array("sigma")[:] if self.grid == "sigma" else None
         #: heights of the levels of a Cartesian grid
         self.z = group.array("z")[:] if self.grid == "cartesian" else None
@@ -199,6 +206,7 @@ class Output:
         self.times = time[:n].astype(np.float64)
         self.steps = step[:n].astype(np.int64)
         self._has = {key: True for key, found in getattr(self, "_has", {}).items() if found}
+        self._motion = None
         for array in self._arrays.values():
             array.reload()
         return n
@@ -249,6 +257,17 @@ class Output:
     @property
     def curvilinear(self) -> bool:
         return self.xc is not None
+
+    def motion(self, t: int) -> tuple[np.ndarray, np.ndarray]:
+        """How a moving grid lies at output ``t``: the rotation matrix R (3, 3) and the
+        translation c (3,) that put its points at rest x0 at R x0 + c (the identity and
+        zero for a grid that does not move)."""
+        if not self.moving:
+            return np.eye(3), np.zeros(3)
+        if self._motion is None or t >= len(self._motion[0]):  # (outputs appended since)
+            self._motion = (self.group.array("translation")[:], self.group.array("rotation")[:])
+        translation, rotation = self._motion
+        return rotation_matrix(rotation[t]), np.asarray(translation[t], np.float64)
 
     def nearest(self, x: float, y: float) -> tuple[int, int]:
         """Grid indices (i, j) of the point nearest to (x, y)."""
@@ -559,6 +578,7 @@ class OutputWriter:
         self.tile = int(tile)
         self.level = int(level)
         self.pending: list[tuple[float, int, list[dict[str, np.ndarray]]]] = []
+        self._motions: list[tuple[np.ndarray, ...]] = []  # of the outputs waiting
         self._pool = ThreadPoolExecutor(min(8, os.cpu_count() or 2))
 
     @property
@@ -566,8 +586,16 @@ class OutputWriter:
         """Outputs written (on disk) plus waiting."""
         return len(self.output.times) + len(self.pending)
 
-    def append(self, time: float, step: int, blocks: list[dict[str, np.ndarray]]) -> None:
+    def append(
+        self,
+        time: float,
+        step: int,
+        blocks: list[dict[str, np.ndarray]],
+        motion: tuple[Sequence[float], Sequence[float]] | None = None,
+    ) -> None:
         """One output: per block a dict of its arrays (grid arrays and variables).
+        ``motion``: a moving grid's translation (3) and rotation (unit quaternion w, x, y,
+        z) at this output.
 
         Volumes need ``z_bed``, ``z_surface`` (ny_b, nx_b), optionally ``z_offset`` and
         the variables (nz, ny_b, nx_b[, 3]); surfaces need ``z`` and the variables.
@@ -575,6 +603,10 @@ class OutputWriter:
         if len(blocks) != len(self.output.blocks):
             have = len(self.output.blocks)
             raise StoreError(f"{len(blocks)} blocks given, the output has {have}")
+        if (motion is not None) != self.output.moving:
+            raise StoreError("a motion belongs to every output of a moving grid, and only to those")
+        if motion is not None:
+            self._motions.append(tuple(np.asarray(m, np.float64) for m in motion))
         self.pending.append((float(time), int(step), blocks))
         start = len(self.output.times)
         if (start + len(self.pending)) % self.shard_time == 0:
@@ -597,6 +629,11 @@ class OutputWriter:
                 )
                 jobs.append((block, name, stack))
         list(self._pool.map(lambda job: self._write(start, stop, *job), jobs))
+        for k, name in enumerate(("translation", "rotation")) if out.moving else ():
+            array = self.group.array(name)
+            array.resize([stop, array.shape[1]])
+            array[start:stop] = np.stack([m[k] for m in self._motions])
+        self._motions = []
         # time and step last: readers count outputs by them (SPEC 2.1)
         times = np.concatenate([out.times, [t for t, _, _ in self.pending]])
         steps = np.concatenate([out.steps, [s for _, s, _ in self.pending]])
@@ -784,11 +821,13 @@ class StoreWriter:
         level: int = 1,
         xc: np.ndarray | None = None,
         yc: np.ndarray | None = None,
+        moving: bool = False,
     ) -> OutputWriter:
         """A new output group; ``blocks`` are ((i0, j0), (nx_b, ny_b)) per block, or
         ((i0, j0, k0), (nx_b, ny_b, nz_b)) for a Cartesian grid split in z too.
         ``xc``, ``yc``: a curvilinear grid's points (ny, nx); ``x``, ``y`` are then
-        its index lines."""
+        its index lines. ``moving``: a grid that moves as a rigid body, its translation
+        and rotation given with every output (:meth:`OutputWriter.append`)."""
         if grid not in GRIDS:
             raise StoreError(f"grid {grid!r} is not supported")
         if grid == "sigma" and sigma is None:
@@ -816,6 +855,8 @@ class StoreWriter:
             if xc.shape != (len(y), len(x)) or yc.shape != xc.shape:
                 raise StoreError(f"xc and yc must be {len(y)} x {len(x)}")
             info["horizontal"] = "curvilinear"
+        if moving:
+            info["motion"] = "rigid"
         info.update(attributes or {})  # e.g. "dataset": what LAGOON called the source
         group = Group.create(self.path / name, {"lagoon": info})
         for array_name, values, dims in (
@@ -837,6 +878,16 @@ class StoreWriter:
                 [4096],
                 dimension_names=["time"],
                 attributes={"units": "s"} if array_name == "time" else {},
+            )
+        for array_name, width in (("translation", 3), ("rotation", 4)) if moving else ():
+            Array.create(
+                group.path / array_name,
+                [0, width],
+                "float64",
+                [4096, width],
+                codecs=codecs_for("gzip", 1, 8),
+                dimension_names=["time", "xyz" if width == 3 else "wxyz"],
+                attributes={"units": "m"} if width == 3 else {},
             )
         Group.create(group.path / "blocks")
         for number, (start, size) in enumerate(blocks):

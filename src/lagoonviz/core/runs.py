@@ -32,6 +32,16 @@ What it keeps to:
 - **Nothing slow under the lock**: the checks before a start and the logs are read
   outside of it (the Run mode steps in a thread).
 
+**Post-processing.** With ``queue.post_after`` a run that is done is analysed at once
+(:mod:`lagoonviz.core.nwt`: wave spectra, reflection, spurious waves; pictures of the
+3D view) as ``queue.recipe`` says, by ``lagoon-post`` in a process of its own: one at a
+time for all windows, at a low priority, and ended when it takes longer than
+:data:`POST_LIMIT`. :meth:`RunQueue.post_process` does it for any run with results::
+
+    queue.set_post(Recipe(times=[20, "end"]), after=True)
+    queue.add_finished("~/runs/from_the_cluster")     # it ran elsewhere: not started
+    queue.result(job).reflection["Kr"]                # when job.post is "done"
+
 The programs are found once (:func:`find_programs`): a setting, the environment
 (``LAGOON_REEF3D``, ``LAGOON_MPIRUN``, ``LAGOON_DIVEMESH``), the PATH, then the usual
 places (a source build in ``~/Codelite``, Homebrew's ``/opt/homebrew/bin``), as a Mac
@@ -58,6 +68,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from lagoonviz.core.divemesh_run import find_divemesh
+from lagoonviz.core.nwt import POST_FOLDER, RESULT_FILE, Recipe, Result, read_result
 
 try:
     import fcntl
@@ -85,6 +96,8 @@ STOP_GRACE = 10.0
 #: a run is not started with less than this free on its disk, and a running one warns
 #: below the second [bytes]
 DISK_NEEDED, DISK_LOW = 200e6, 2e9
+#: a post-processing that takes longer than this is ended [s]
+POST_LIMIT = 3600.0
 #: a campaign is held when this many of its runs in a row failed
 FAILURES = 3
 MPIRUN_PLACES = ("/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin")
@@ -281,6 +294,12 @@ class Job:
     machine: str = "This Mac"
     #: the folder of the campaign it belongs to (core.campaigns; "": none)
     campaign: str = ""
+    #: the post-processing: "" (none), "waiting", "running", "done" or "failed"
+    post: str = ""
+    post_message: str = ""
+    post_pid: int = 0
+    post_token: str = ""
+    post_started: float = 0.0
 
     @property
     def folder(self) -> Path:
@@ -341,7 +360,13 @@ class RunQueue:
         self._released: dict[str, float] = {}  # when one was last let go on
         #: why no waiting run starts, in words ("" when nothing is wrong)
         self.blocked = ""
+        #: post-process every run when it is done, and how
+        self.post_after = False
+        self.recipe = Recipe()
+        #: the jobs whose post-processing ended in the last :meth:`step`
+        self.posted: list[Job] = []
         self._status: dict[str, object] = {}
+        self._posts: dict[str, subprocess.Popen] = {}
         self._process: dict[str, subprocess.Popen] = {}
         self._facts: dict[str, tuple] = {}
         self._seen: tuple | None = None  # the file as last read or written
@@ -447,6 +472,13 @@ class RunQueue:
         campaigns = campaigns if isinstance(campaigns, dict) else {}
         self.held = {f: str(c["held"]) for f, c in campaigns.items() if c.get("held")}
         self._released = {f: float(c.get("released") or 0.0) for f, c in campaigns.items()}
+        post = data.get("post") if isinstance(data.get("post"), dict) else {}
+        self.post_after = bool(post.get("after", False))
+        try:
+            self.recipe = Recipe.from_dict(post.get("recipe") or {}).check()
+        except (ValueError, TypeError):
+            log.warning("the post-processing's settings do not read: the usual ones")
+            self.recipe = Recipe()
         limit = data.get("cores")
         self.core_limit = limit if isinstance(limit, int) and limit > 0 else None
         self._seen = stamp
@@ -471,6 +503,7 @@ class RunQueue:
                 for f in campaigns
                 if f in self.held or f in self._released
             },
+            "post": {"after": self.post_after, "recipe": self.recipe.to_dict()},
             "jobs": [asdict(j) for j in self.jobs],
         }
         text = json.dumps(data, indent=1)
@@ -515,6 +548,32 @@ class RunQueue:
             )
             self.jobs.append(job)
         return job
+
+    def add_finished(self, case: str | Path) -> Job:
+        """A case that has run already, here or on another computer, into the queue as
+        done: it is not started, only there to be post-processed and compared. One that
+        is in the queue stays as it is. ``ValueError`` without results in the folder."""
+        from lagoonviz.core.remote import refuse_to_write
+
+        folder = Path(case).expanduser().resolve()
+        known = self.of_case(folder)
+        if known is not None:
+            return known
+        refuse_to_write(folder / "ctrl.txt")
+        if not (folder / "ctrl.txt").is_file():
+            raise FileNotFoundError(f"{folder} has no ctrl.txt")
+        if not has_results(folder):
+            raise ValueError(f"{folder.name} has no results (REEF3D_… folders)")
+        with self._locked():
+            for job in self.add_many([folder]):
+                try:
+                    last = max(p.stat().st_mtime for p in folder.glob("REEF3D_*"))
+                except (OSError, ValueError):
+                    last = time.time()
+                job.state, job.progress, job.ended = "done", 1.0, last
+                job.message = "run elsewhere"
+                self._post_there(job)
+        return self.of_case(folder)
 
     def add_many(self, cases, campaign: str | Path = "") -> list[Job]:
         """Several new case folders at the end of the queue, in their order (the runs of
@@ -564,6 +623,7 @@ class RunQueue:
                     continue  # not run yet, or interrupted
                 if code == 0:
                     job.state, job.exit_code, job.progress = "done", 0, 1.0
+                    self._post_there(job)
                 else:
                     job.started = job.ended = 0.0
             if not known and any(j.state == "waiting" for j in jobs):
@@ -618,19 +678,24 @@ class RunQueue:
         with self._locked():
             if job.state == "running":
                 raise ValueError(f"{job.name} is running: stop it first")
+            self._drop_post(job)
             self.jobs = [j for j in self.jobs if j.id != job.id]
         self._status.pop(job.id, None)
 
     def clear_done(self, campaign: str = "") -> int:
         """The finished runs out of the queue (their files stay), or only those of a
-        campaign; how many. A campaign that still goes on keeps its finished ones."""
+        campaign; how many. A campaign that still goes on keeps its finished ones, and a
+        run stays until its post-processing has ended."""
         with self._locked():
             going = {j.campaign for j in self.jobs if j.state in ("waiting", "running")} - {""}
             before = len(self.jobs)
             self.jobs = [
                 j
                 for j in self.jobs
-                if j.state != "done" or j.campaign in going or (campaign and j.campaign != campaign)
+                if j.state != "done"
+                or j.post in ("waiting", "running")
+                or j.campaign in going
+                or (campaign and j.campaign != campaign)
             ]
             return before - len(self.jobs)
 
@@ -651,6 +716,7 @@ class RunQueue:
         with self._locked():
             if job.state in ("running", "waiting"):
                 return
+            self._drop_post(job)
             job.state, job.message, job.exit_code = "waiting", "", None
             job.started = job.ended = job.stopping = 0.0
             job.pid, job.token, job.tree = 0, "", []
@@ -672,8 +738,9 @@ class RunQueue:
     def idle(self) -> bool:
         """Nothing to follow or start, and no other window has changed the queue: a
         step would do nothing."""
+        going = ("waiting", "running")
         return self._stamp() == self._seen and not any(
-            j.state in ("waiting", "running") for j in self.jobs
+            j.state in going or j.post in going for j in self.jobs
         )
 
     def in_column(self, column: str) -> list[Job]:
@@ -687,12 +754,14 @@ class RunQueue:
         """Follow the running jobs (ended? how far?) and start the waiting ones that
         fit on the free cores, in their order; a run too large for the free cores waits
         and lets smaller ones past. Returns the jobs whose state changed. Slow things
-        (logs, the checks before a start) are done without holding the queue."""
+        (logs, the checks before a start) are done without holding the queue. The
+        post-processing goes on too (:attr:`posted`: what ended)."""
         with self._locked(write=False):
             running = [j for j in self.jobs if j.state == "running"]
             looked = {j.id: j.pid for j in running}
             pids = set(looked.values()) | {p for j in running for p, _ in j.tree}
-        commands = _commands(pids)
+            posts = {j.post_pid for j in self.jobs if j.post == "running"}
+        commands = _commands(pids | posts)
         for job in running:
             self.status(job, fresh=True)
         changed = []
@@ -704,6 +773,9 @@ class RunQueue:
                     changed.append(job)
                     if job.state == "failed":
                         self._hold_failing(job)
+                    if job.state == "done" and self.post_after:
+                        job.post, job.post_message = "waiting", ""
+            self.posted = self._step_posts(commands, posts)
         changed += self._start_waiting()
         return changed
 
@@ -933,6 +1005,135 @@ class RunQueue:
         job.stopping, job.tree = 0.0, []
         return True
 
+    # --------------------------------------------------------------- post-processing
+    def set_post(self, recipe: Recipe | None = None, after: bool | None = None) -> None:
+        """How runs are post-processed, and whether every run is when it is done.
+        ``ValueError`` for a recipe that cannot be."""
+        if recipe is not None:
+            recipe.check()
+        with self._locked():
+            if recipe is not None:
+                self.recipe = recipe
+            if after is not None:
+                self.post_after = bool(after)
+
+    def post_process(self, *jobs: Job) -> int:
+        """Put runs that have results in line for the post-processing (again, with the
+        recipe there is now); how many. Not one that runs or has not run yet."""
+        count = 0
+        with self._locked():
+            for job in jobs:
+                if job in self.jobs and job.state not in ("waiting", "running"):
+                    if job.post not in ("waiting", "running"):
+                        job.post, job.post_message = "waiting", ""
+                        count += 1
+        return count
+
+    def stop_posts(self) -> int:
+        """End the post-processing that runs and take the others out of line."""
+        with self._locked():
+            going = [j for j in self.jobs if j.post in ("waiting", "running")]
+            for job in going:
+                self._drop_post(job)
+                self._post_there(job)
+        return len(going)
+
+    def result(self, job: Job) -> Result | None:
+        """What the post-processing of a job found, None before it is done."""
+        return read_result(job.folder) if job.post == "done" else None
+
+    def _post_there(self, job: Job) -> None:
+        """A post-processing made before (by lagoon-post, or another queue) counts."""
+        try:
+            made = (job.folder / POST_FOLDER / RESULT_FILE).stat().st_mtime
+        except OSError:
+            return
+        if made >= job.ended - 2.0:
+            job.post, job.post_started = "done", made
+
+    def _step_posts(self, commands: dict[int, str], looked: set[int]) -> list[Job]:
+        """Follow the post-processing that runs and start the next: one at a time, the
+        one of all windows. The jobs whose post-processing ended."""
+        ended = []
+        for job in self.jobs:
+            if job.post != "running" or job.post_pid not in looked:
+                continue  # (started by another window since: the next step looks)
+            if job.post_token not in commands.get(job.post_pid, ""):
+                self._end_post(job)
+                ended.append(job)
+            elif time.time() - job.post_started > POST_LIMIT:
+                _signal(job.post_pid, signal.SIGKILL)
+                self._end_post(job, f"ended after {POST_LIMIT / 60:.0f} minutes without a result")
+                ended.append(job)
+        while not any(job.post == "running" for job in self.jobs):
+            job = next((j for j in self.jobs if j.post == "waiting" and j.state != "running"), None)
+            if job is None:
+                break
+            try:
+                self._start_post(job)
+            except OSError as error:
+                job.post = "failed"
+                job.post_message = f"it did not start: {error.strerror or error}"
+                ended.append(job)
+        return ended
+
+    def _start_post(self, job: Job) -> None:
+        job.run_folder.mkdir(exist_ok=True)
+        recipe = job.run_folder / "post.json"
+        recipe.write_text(json.dumps(self.recipe.to_dict(), indent=1))
+        job.post_token = f"lagoon-post-{uuid.uuid4().hex[:12]}"
+        command = [*post_command(), str(job.folder), "--recipe", str(recipe)]
+        nice = shutil.which("nice")  # (the runs go first)
+        with open(job.run_folder / "post.log", "w") as output:
+            process = subprocess.Popen(
+                [*([nice, "-n", "10"] if nice else []), *command, "--token", job.post_token],
+                cwd=str(job.folder),
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        self._posts[job.id] = process
+        job.post, job.post_message, job.post_pid = "running", "", process.pid
+        job.post_started = time.time()
+
+    def _end_post(self, job: Job, why: str = "") -> None:
+        """A post-processing that has ended: its result is there, or its output says why
+        not."""
+        process = self._posts.pop(job.id, None)
+        if process is not None:
+            try:
+                process.wait(timeout=2)  # collects it
+            except subprocess.TimeoutExpired:
+                pass
+        job.post_pid, job.post_token = 0, ""
+        try:  # (file systems keep times to the second or two)
+            made = (job.folder / POST_FOLDER / RESULT_FILE).stat().st_mtime
+        except OSError:
+            made = 0.0
+        if not why and made > job.post_started - 2.0:
+            job.post, job.post_message = "done", ""
+            return
+        lines = _tail(job.run_folder / "post.log", 16000).strip().splitlines()
+        said = lines[-1].strip() if lines else ""
+        job.post = "failed"
+        job.post_message = (
+            why or said.removeprefix(f"{job.folder.name}: ") or "it was killed (out of memory?)"
+        )
+
+    def _drop_post(self, job: Job) -> None:
+        """Take a job out of the post-processing; one that runs is ended."""
+        if job.post == "running" and job.post_token:
+            if job.post_token in _commands({job.post_pid}).get(job.post_pid, ""):
+                _signal(job.post_pid, signal.SIGKILL)
+            process = self._posts.pop(job.id, None)
+            if process is not None:
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+        job.post, job.post_message, job.post_pid, job.post_token = "", "", 0, ""
+
     # --------------------------------------------------------------- how it goes
     def status(self, job: Job, fresh: bool = False):
         """How a job's case is going (:class:`~lagoonviz.core.run_monitor.RunStatus`),
@@ -1118,6 +1319,14 @@ def _ends(folder: Path) -> tuple[float | None, int | None]:
     end = end if end is not None and 0 < end < 1e8 else None
     iterations = int(iterations) if iterations is not None and 0 < iterations < 1e8 else None
     return end, iterations
+
+
+def post_command() -> list[str]:
+    """The command of the post-processing (``lagoon-post``) of this LAGOON: the Mac app
+    has no Python of its own to call, it takes ``post`` as its first word."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "post"]
+    return [sys.executable, "-m", "lagoonviz.render.post"]
 
 
 # ======================================================================== the script
@@ -1323,4 +1532,5 @@ __all__ = [
     "find_programs",
     "find_reef3d",
     "has_results",
+    "post_command",
 ]

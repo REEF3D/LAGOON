@@ -33,7 +33,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from lagoonviz.core.looks import DEFAULT_SKY, LOOK_SUNS
+from lagoonviz.core.looks import DEFAULT_SKY, LOOK_SUNS, OWN_SKIES
 
 # ======================================================================== presets
 
@@ -84,6 +84,11 @@ class Preset:
     #: or "sea" (ripples, glitter, the view into the water, mirror images and the sea to
     #: the horizon: lagoonviz.render.water)
     water: str = "smooth"
+    #: such water of its own: (deep, light from inside) as linear colours, how much its
+    #: ripples are of the sea's, and how far one sees into it [m]; None: the sea's
+    river: tuple[tuple[float, ...], tuple[float, ...], float, float] | None = None
+    #: the haze over land and water: half thick after so many metres (None: by the domain)
+    haze: float | None = None
     #: the colour of floating bodies in their default colour and material (a painted hull)
     body: str | None = None
     sky_size: int = 256  # texels across a face of the surroundings' cube map
@@ -133,6 +138,25 @@ SEA = Preset(
     water="sea",
     body="#d3d7d5",
     sky_size=1024,
+)
+#: a port on a tidal river, as in the film of the ships at the Athabaskakai: hazy air, a low
+#: warm sun, grey-green water with long mirror images, weathered surfaces, film tones, and
+#: what stands around such a place (lagoonviz.core.scenery)
+HARBOUR = replace(
+    SEA,
+    name="harbour",
+    label="Harbour",
+    ground="#6f7d7c",
+    sun_direction=LOOK_SUNS["harbour"],
+    sun_color="#ffe2b8",
+    sun=5.2,
+    ambient=0.22,
+    headlamp=0.0,
+    env_intensity=0.62,
+    water_color="#5d665a",
+    sky=OWN_SKIES["harbour"],
+    river=((0.110, 0.135, 0.095), (0.125, 0.145, 0.095), 0.52, 1.2),
+    haze=5200.0,
 )
 WAVE_FLUME = Preset(
     "wave_flume",
@@ -208,7 +232,9 @@ DIORAMA_CLASSIC = replace(
     bed=None,
     structure=None,
 )
-PRESETS = {p.name: p for p in (SEA, OPEN_OCEAN, WAVE_FLUME, UNDERWATER, DIORAMA, DIORAMA_CLASSIC)}
+PRESETS = {
+    p.name: p for p in (SEA, HARBOUR, OPEN_OCEAN, WAVE_FLUME, UNDERWATER, DIORAMA, DIORAMA_CLASSIC)
+}
 
 
 # ======================================================================== materials
@@ -249,6 +275,7 @@ KIND_SURFACES = {
     "membrane": "plain",
     "dem": "rock",
     "body": "steel",
+    "moving": "hull",
     "structure": "concrete",
 }
 
@@ -336,10 +363,13 @@ def sky_colours(d: np.ndarray, preset: Preset, light: float = 1.0) -> np.ndarray
     return rgb + light * glow * _rgb(preset.sun_color) * (z >= -0.02)
 
 
-def clouded_colours(d: np.ndarray, preset: Preset, light: float = 1.0) -> np.ndarray:
+def clouded_colours(
+    d: np.ndarray, preset: Preset, light: float = 1.0, drift: tuple[float, float] = (0.0, 0.0)
+) -> np.ndarray:
     """The Sea look's sky (:mod:`lagoonviz.render.sky`): the air's light by the sun's
     height, and the clouds of the preset's ``sky``; below the horizon the far sea in the
-    haze. ``light``: how bright the sun's glow is."""
+    haze. ``light``: how bright the sun's glow is; ``drift``: how far the clouds have moved
+    (x, y; in cloud heights)."""
     from lagoonviz.render.sky import daylight, sky_picture
 
     d = np.asarray(d, np.float32)
@@ -349,7 +379,7 @@ def clouded_colours(d: np.ndarray, preset: Preset, light: float = 1.0) -> np.nda
     out = np.empty(flat.shape, np.float32)
     over = flat[:, 2] >= 0.0
     if over.any():
-        out[over] = sky_picture(flat[over], sun, preset.sky, light)
+        out[over] = sky_picture(flat[over], sun, preset.sky, light, drift)
     under = ~over
     if under.any():
         # the haze over the horizon all around, darker down into the sea's own colour
@@ -361,7 +391,8 @@ def clouded_colours(d: np.ndarray, preset: Preset, light: float = 1.0) -> np.nda
         direct, around = daylight(sun[2], preset.sky)
         bright = min(float(0.5 * direct.mean() + 0.5 * around.mean()), 1.2) ** 0.45
         down = (np.clip(-flat[under, 2], 0.0, 1.0) ** 0.4)[:, None]
-        out[under] = haze * 0.90 + (_rgb(preset.ground) * bright - haze * 0.90) * down
+        rim = haze * (0.90 if preset.haze is None else 1.0)  # (in thick haze: no edge)
+        out[under] = rim + (_rgb(preset.ground) * bright - rim) * down
     return out.reshape(d.shape)
 
 
@@ -437,8 +468,47 @@ def environment_faces(preset: Preset, size: int = 256) -> np.ndarray:
     from concurrent.futures import ThreadPoolExecutor
 
     colours(d[:, :1, :1], preset)  # the clouds' tile, made once for all faces
-    with ThreadPoolExecutor(1 if _heaped(preset.sky) else 6) as pool:
+    with ThreadPoolExecutor(1 if is_heaped(preset.sky) else 6) as pool:
         return np.stack(list(pool.map(lambda face: _to_uint8(colours(face, preset)), d)))
+
+
+class MovingSky:
+    """The surroundings of a look with clouds, drawn anew as these move over: a cube texture
+    whose faces :meth:`at` a time are computed above the horizon only."""
+
+    def __init__(self, preset: Preset) -> None:
+        import pygfx as gfx
+
+        self.preset, n = preset, preset.sky_size
+        self.texture = gfx.Texture(
+            environment_faces(preset, n), dim=2, size=(n, n, 6), generate_mipmaps=True
+        )
+        d = cube_directions(n).astype(np.float32)
+        self._over = [d[k][d[k][..., 2] >= 0] for k in range(6)]
+        self._where = [d[k][..., 2] >= 0 for k in range(6)]
+        self._drift = (0.0, 0.0)
+
+    def at(self, time: float) -> None:
+        """The clouds as they are at a time [s] of the run."""
+        far = CLOUD_SPEED / CLOUD_HEIGHT * float(time)
+        drift = (round(0.94 * far, 5), round(0.34 * far, 5))
+        if drift == self._drift:
+            return
+        self._drift = drift
+        from concurrent.futures import ThreadPoolExecutor
+
+        def face(k: int) -> None:
+            if len(self._over[k]):
+                seen = clouded_colours(self._over[k], self.preset, drift=drift)
+                self.texture.data[k][self._where[k]] = _to_uint8(seen)
+
+        with ThreadPoolExecutor(6) as pool:
+            list(pool.map(face, range(6)))
+        self.texture.update_full()
+
+
+#: how fast the clouds go [m/s], and how high they are [m]
+CLOUD_SPEED, CLOUD_HEIGHT = 10.0, 1100.0
 
 
 def uses_picture(preset: Preset) -> bool:
@@ -648,7 +718,8 @@ def scene_light(preset: Preset) -> tuple[tuple, float, tuple, float]:
     )
 
 
-def _heaped(sky: str) -> bool:
+def is_heaped(sky: str) -> bool:
+    """A sky whose clouds have a body (:mod:`lagoonviz.render.cloudscape`)."""
     from lagoonviz.render.sky import SKIES
 
     return SKIES[sky].heaped
@@ -699,7 +770,7 @@ def environment_texture(
 
     preset = PRESETS[name]
     lit = with_sun(preset, sun, sky)
-    heaped = preset.environment == "clouds" and _heaped(lit.sky)
+    heaped = preset.environment == "clouds" and is_heaped(lit.sky)
     if size is None:  # clouds with a body have detail to show
         size = preset.sky_size * (2 if heaped else 1)
     faces = _kept_faces(lit, size) if heaped else environment_faces(lit, size)
@@ -721,7 +792,7 @@ def grain_texture(grain: str, relief: float = 20.0, size: int = 256):
 def around_intensity(preset: Preset) -> float:
     """How strongly materials take up the surroundings: less under dark heaped clouds, whose
     picture is lighter than they are, so that the sun's shadows show."""
-    heaped = preset.environment == "clouds" and _heaped(preset.sky)
+    heaped = preset.environment == "clouds" and is_heaped(preset.sky)
     return preset.env_intensity * (0.60 if heaped else 1.0)
 
 

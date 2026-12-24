@@ -353,17 +353,17 @@ def test_a_refinement_that_stays_is_planned_once(tmp_path, monkeypatch):
     """Blocks in the same places from output to output (their files are each
     output's own): the outer surface's faces and a slice's cuts are found once,
     not for every frame; blocks that move are planned anew."""
-    from lagoonviz.core.data import mesh, reef3d
+    from lagoonviz.core.data import mesh, reef3d_dataset
 
     root = cfd_amr_case(tmp_path)
     volume = Session().data.open(root).datasets["cfd_volume"]
     assert volume._layout(0) == volume._layout(1) == volume._layout(2)
     built, cut = [], []
-    build, plan_cut = mesh.VolumePlan.build, reef3d.plan_cut
+    build, plan_cut = mesh.VolumePlan.build, reef3d_dataset.plan_cut
     monkeypatch.setattr(
         mesh.VolumePlan, "build", staticmethod(lambda pieces: built.append(1) or build(pieces))
     )
-    monkeypatch.setattr(reef3d, "plan_cut", lambda *a: cut.append(1) or plan_cut(*a))
+    monkeypatch.setattr(reef3d_dataset, "plan_cut", lambda *a: cut.append(1) or plan_cut(*a))
     outside = [volume.read(frame, ["velocity"]) for frame in (0, 1, 2)]
     assert len(built) == 1 and outside[1].triangles is outside[0].triangles
     slices = [volume.read_slice(frame, 1, 2.0, ["level"]) for frame in (0, 1, 2, 0)]

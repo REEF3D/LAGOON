@@ -163,3 +163,19 @@ def test_coral_runs_the_sea_states(tmp_path):
     # written again the same: the runs are kept
     lt.write_cases(model, sc, tmp_path)
     assert all(lt.is_done(c) for c in cases)
+
+
+def test_a_tower_table_gets_the_wall_of_its_stiffness():
+    """An OpenFAST tower (mass and EI per station, no wall): the tube of its diameter
+    with that second moment of area, at the tower base's welds."""
+    from lagoonviz.core.coral.monopile import Station
+
+    D, t, E = 5.6, 0.032, 2.1e11
+    EI = E * math.pi / 64 * (D**4 - (D - 2 * t) ** 4)
+    assert lt.wall(Station(20.0, D, 0.0, 4900.0, EI), E) == pytest.approx(t, rel=1e-9)
+    assert lt.wall(Station(20.0, D, 0.04), E) == 0.04  # its own
+    assert lt.wall(Station(20.0, 0.1, 0.0, 4900.0, EI), E) == 0.0  # no tube fits
+    model = KINDS["monopile"].example()
+    model.tower = [Station(10.0, D, 0.0, 4900.0, EI), Station(80.0, 4.0, 0.0, 3000.0, EI / 3)]
+    found = {label: (d, tt) for label, _p, d, tt, *_ in lt.sections(model, lt.Settings())}
+    assert found["tower base"] == (D, pytest.approx(t, rel=1e-9))

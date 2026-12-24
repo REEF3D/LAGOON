@@ -57,13 +57,17 @@ above the view counts its tiles while they come.
 
 ## Looks
 
-*View → Viewport look* sets how the 3D view is drawn:
+*View → Viewport look* sets how the 3D view is drawn. The menu has three sections:
+LAGOON's plain looks (Studio, Ocean), its natural water (Sea, Harbour), and the looks
+that show what Blender renders.
 
 - **Studio** (light grey, the default) and **Ocean** (dark blue): plain, even
   lighting for reading values.
 - **Sea**: the open sea of the REEF3D::CORAL films, out to the horizon: rippled water
   with the sky and the structures mirrored in it. See
   [The Sea look](cinematic.md#the-sea-look).
+- **Harbour**: a port or coast in hazy, low sun, with land, trees, ships and quays drawn
+  around the results. See [The Harbour look](cinematic.md#the-harbour-look).
 - **Open ocean**, **Wave flume**, **Underwater**, **Diorama** and **Diorama
   classic**: the other cinematic looks, with physically based materials, reflections
   and, under water, fog. Open ocean, Wave flume and Diorama show what Blender
@@ -86,9 +90,11 @@ session.set_sun(azimuth=200, elevation=20)  # degrees
 session.set_sun()                           # the look's own sun again
 ```
 
-In the Sea look the window also has a **Sky**: *clear*, *fair* (its own), *cloudy*,
-*overcast* or *hazy* (`session.set_sky("overcast")`), see [The Sea look](cinematic.md#the-sea-look). *View → Sea look...*
-sets what else that look draws: the background ocean, spray, grass on land and the short waves.
+In the Sea and Harbour looks the window also has a **Sky**: *clear*, *fair* (the Sea look's
+own), *cloudy*, *overcast* or *hazy* (the Harbour look's own; `session.set_sky("overcast")`),
+see [The Sea look](cinematic.md#the-sea-look). *View → Sea and Harbour look...* sets what else
+these looks draw: the background ocean, spray, grass, land, trees, ships, quays and the short
+waves.
 
 The sun casts shadows in the 3D view (in the looks that have them), not in 2D: a
 2D view, from the top, the front or the side, is a drawing straight at the items.

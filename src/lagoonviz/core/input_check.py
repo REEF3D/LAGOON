@@ -172,6 +172,7 @@ def check_case(case_dir: str | Path) -> InputReport:
         try:
             _waves(report, setup)
             _open_channel(report, setup)
+            _refinement(report, setup)
         except (ValueError, ZeroDivisionError, OverflowError):  # numbers that make no sense
             pass
     _cost(report, setup, ranks)
@@ -224,7 +225,10 @@ def _output_and_end(report: InputReport, ctrl) -> None:
     every = ctrl.value("P 20")
     interval = ctrl.value("P 30")
     store = ctrl.int("P 18", 0)
-    if not (every and every > 0) and not (interval and interval > 0):
+    if report.solver == "SFLOW":  # its output is the free surface's
+        if not any((ctrl.value(code) or 0) > 0 for code in ("P 20", "P 181", "P 182")):
+            add(Finding("warning", CTRL, "no output: P 182 writes one every t seconds"))
+    elif not (every and every > 0) and not (interval and interval > 0):
         add(
             Finding(
                 "warning",
@@ -253,6 +257,14 @@ def _output_and_end(report: InputReport, ctrl) -> None:
                 "faster to open)",
             )
         )
+
+
+def _refinement(report: InputReport, setup) -> None:
+    """The mesh refinement: boxes REEF3D does not read or that refine nothing."""
+    from lagoonviz.core.data.refinement import check_refinement
+
+    for where, message in check_refinement(setup):
+        report.problems.append(Finding("warning", where, message))
 
 
 def _depth(setup) -> float | None:
@@ -286,6 +298,15 @@ def _waves(report: InputReport, setup) -> None:
 
     ctrl = setup.ctrl
     theory = ctrl.int("B 92", 0)
+    if setup.waves and theory in (9, 10) and report.solver == "FNPF":
+        report.problems.append(
+            Finding(
+                "warning",
+                "B 92",
+                "REEF3D's solitary waves (B 92 9, 10) have no velocity potential, which FNPF "
+                "needs: the wave comes out a quarter as high. SFLOW, NHFLOW and CFD make it",
+            )
+        )
     if not setup.waves or theory not in REGULAR:  # (solitary waves have no period)
         return
     depth = ctrl.value("B 94") or _depth(setup)
@@ -416,6 +437,8 @@ def _open_channel(report: InputReport, setup) -> None:
     discharge = ctrl.value("W 10")
     if ctrl.int("B 60", 0) < 1 or not discharge or setup.domain is None:
         return
+    if setup.control.int("G 10", 0) > 0:  # a river's bed: no one depth and width
+        return
     xs, xe, ys, ye, zs, _ze = setup.domain
     level = ctrl.value("F 62") or ctrl.value("F 60")
     if level is None or level <= zs or ye <= ys:
@@ -469,6 +492,10 @@ def _open_channel(report: InputReport, setup) -> None:
         )
 
 
+def _levels(count: int) -> str:
+    return f"{count} level{'s' if count != 1 else ''}"
+
+
 def _cost(report: InputReport, setup, ranks: int) -> None:
     """The grid's size, per process, and the time per iteration from the last run
     in the folder (when it had the same grid)."""
@@ -480,7 +507,20 @@ def _cost(report: InputReport, setup, ranks: int) -> None:
         nz = 1
     cells = nx * ny * nz
     facts.append(("Grid", f"{nx} x {ny} x {nz} = {cells:,} cells"))
-    per_rank = cells / max(ranks, 1)
+    refined = 0
+    plan = setup.refinement()
+    if plan is not None and plan.refined:
+        layers = 1 if plan.solver in ("CFD", "SFLOW", "SEASTATE") else nz
+        grows = 2 if layers > 1 and setup.ctrl.int("G 6", 0) == 1 else 1
+        refined = sum(level.cells * layers * grows**level.level for level in plan.levels[1:])
+        facts.append(
+            (
+                "Refined",
+                f"{refined:,} more cells on {_levels(len(plan.levels) - 1)} (G 1), the finest "
+                f"{plan.levels[-1].size:.3g} m",
+            )
+        )
+    per_rank = (cells + refined) / max(ranks, 1)
     facts.append(("Per process", f"{per_rank:,.0f} cells on each of {ranks}"))
     if ranks > 1 and per_rank < FEW_CELLS:
         report.problems.append(

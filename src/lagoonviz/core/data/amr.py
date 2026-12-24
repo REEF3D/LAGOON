@@ -723,6 +723,46 @@ def leaf_mesh(grids: list[AmrGrid], max_level: int | None = None) -> SurfaceMesh
     )
 
 
+def cell_mesh(grids: list[AmrGrid]) -> SurfaceMesh:
+    """The leaf cells of an output, each with four points of its own that carry its
+    value (nothing is averaged between cells: maps of maxima, of classes, with cells
+    without a value), at the height of ``elevation`` averaged to the nodes, so the
+    cells meet."""
+    boxes = Boxes(grids)
+    points, data = [], {}
+    names = [n for n in grids[0].cell_data if n != "covered"] if grids else []
+    for grid in grids:
+        shown = ~covered(grid, grids, boxes)
+        j, i = np.nonzero(shown)
+        nx, ny = grid.nx, grid.ny
+        if grid.curvilinear:
+            x, y = np.asarray(grid.x, np.float64), np.asarray(grid.y, np.float64)
+        else:
+            x, y = np.meshgrid(np.asarray(grid.x, np.float64), np.asarray(grid.y, np.float64))
+        z = np.full((ny + 1, nx + 1), grid.z, np.float32)
+        if "elevation" in grid.cell_data:
+            # (of the cells shown: those another grid has may hold no level of their own)
+            height = np.asarray(grid.cell_data["elevation"], np.float32).reshape(ny, nx)
+            weight = _nodes(shown)
+            z = _nodes(np.where(shown, height, 0.0)) / np.where(weight > 0.0, weight, 1.0)
+        nodes = np.stack([x, y, z], axis=-1)
+        corners = np.stack([nodes[j, i], nodes[j, i + 1], nodes[j + 1, i + 1], nodes[j + 1, i]], 1)
+        points.append(corners.reshape(-1, 3))
+        for name in names:
+            values = np.asarray(grid.cell_data[name], np.float32).reshape(ny, nx)
+            data.setdefault(name, []).append(np.repeat(values[j, i], 4))
+    if not points:
+        return SurfaceMesh(np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint32))
+    everything = np.ascontiguousarray(np.concatenate(points), dtype=np.float32)
+    first = np.arange(0, len(everything), 4, dtype=np.uint32)
+    triangles = np.stack([first, first + 1, first + 2, first, first + 2, first + 3], 1)
+    return SurfaceMesh(
+        everything,
+        np.ascontiguousarray(triangles.reshape(-1, 3)),
+        {name: np.concatenate(parts) for name, parts in data.items()},
+    ).with_normals()
+
+
 def _cell_values(grid: AmrGrid, name: str) -> np.ndarray:
     """A grid's cell values of a variable; ``velocity`` made of u, v, w if need be."""
     if name in grid.cell_data:

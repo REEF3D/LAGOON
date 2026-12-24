@@ -50,7 +50,7 @@ from PySide6.QtWidgets import (
 
 from lagoonviz.core.data.controlfile import CONTROL, CTRL, CommandInfo, catalog_for, format_value
 from lagoonviz.core.data.gui_schema import LEVELS, UNSORTED, Entry, Given, GuiSchema
-from lagoonviz.core.data.plain import plain
+from lagoonviz.core.data.plain import counts, find, plain, value_counts, why_not
 from lagoonviz.gui.theme import COLORS
 
 log = logging.getLogger(__name__)
@@ -67,6 +67,7 @@ EXTRA_NODES = [
 TOOLS = {
     "bed.bathymetry": "map_tab",
     "bed.river": "river_tab",
+    "grid.refinement": "refinement_tab",
     "grid.multiblock": "blocks_tab",
     "structures.porous": "porous_tab",
     "structures.solids": "solids_tab",
@@ -78,6 +79,8 @@ ERROR, WARNING = "#e5484d", "#d9822b"
 #: wider than this the tree is beside the page, narrower above it (the wide set-up,
 #: half a laptop's window, is wider)
 WIDE = 720
+#: how wide a setting's name is beside its values
+LABEL_WIDTH = 230
 
 
 def switch_text(switch: str) -> str:
@@ -176,8 +179,15 @@ class KeyRow(QWidget):
         """The fields from the file (the one being typed in left alone)."""
         values = self.page.values_of(self.entry)
         given = self.page.is_given(self.entry)
+        words = plain(self.entry.file, self.entry.code)
         self.reset.setVisible(given)
         for index, field in enumerate(self.fields):
+            if words is not None and index in words.value_when:  # (a solitary wave's period)
+                used = value_counts(
+                    self.entry.file, self.entry.code, index, self.page.files(), self.page.solver()
+                )
+                holder = field.parentWidget()
+                (field if holder is self else holder).setVisible(used)
             if field.hasFocus() or (isinstance(field, QComboBox) and field.lineEdit().hasFocus()):
                 continue
             value = values[index] if index < len(values) else ""
@@ -258,6 +268,11 @@ class KeyTable(QWidget):
         names = info.names() if info else ["value"]
         self.count = info.count or len(names) if info else 1
         names = (names + [f"value {i + 1}" for i in range(len(names), self.count)])[: self.count]
+        words = plain(entry.file, entry.code)
+        if words is not None:
+            names = [words.name(i, name) for i, name in enumerate(names)]
+            units = [words.unit(i) for i in range(len(names))]
+            names = [f"{n} [{u}]" if u else n for n, u in zip(names, units, strict=True)]
         self.table = QTableWidget(0, self.count)
         self.table.setObjectName(f"table_{entry.code.replace(' ', '')}")
         self.table.setHorizontalHeaderLabels([n or "value" for n in names])
@@ -353,6 +368,8 @@ class GuidedSetup(QWidget):
         self._problems: dict[tuple[str, str], list] = {}
         self._dirty = False
         self._seen = False
+        #: nodes whose settings that do not count are shown all the same
+        self._all_shown: set[str] = set()
 
         # ---- level, solver, search
         self.level_box = QComboBox()
@@ -415,6 +432,11 @@ class GuidedSetup(QWidget):
         self._tool_pages: dict[str, QWidget] = {}
         self.form_area = QScrollArea()
         self.form_area.setWidgetResizable(True)
+        self.unused = QLabel()
+        self.unused.setObjectName("guidedUnused")
+        self.unused.setWordWrap(True)
+        self.unused.setStyleSheet(f"color: {COLORS['dim']}; font-size: small;")
+        self.unused.linkActivated.connect(self._toggle_unused)
         self.writes = QLabel()
         self.writes.setObjectName("guidedWrites")
         self.writes.setWordWrap(True)
@@ -435,6 +457,7 @@ class GuidedSetup(QWidget):
         page_layout.setContentsMargins(4, 0, 0, 0)
         page_layout.addWidget(self.heading)
         page_layout.addWidget(self.page_split, 1)
+        page_layout.addWidget(self.unused)
         page_layout.addWidget(self.writes)
 
         left = QWidget()
@@ -519,6 +542,42 @@ class GuidedSetup(QWidget):
 
     def status(self, text: str, error: bool = False) -> None:
         self.panel.status(text, error)
+
+    def solver(self) -> str:
+        return self.panel.solver() if self._file(CTRL) is not None else ""
+
+    # -------------------------------------------------------------- what counts
+    def _used(self, entries: list[Entry], files: Given, solver: str) -> list[Entry]:
+        """The entries that count with the others as they are, and those in the files."""
+        return [
+            e
+            for e in entries
+            if files.has(e.file, e.code) or counts(e.file, e.code, files.files, solver)
+        ]
+
+    def _toggle_unused(self, _link: str = "") -> None:
+        self._all_shown ^= {self._node}
+        self.refresh()
+
+    def _show_unused(self, node_id: str, left: list[Entry], files: Given, solver: str) -> None:
+        """Below the form: how many settings do not count here, to show or to hide."""
+        self.unused.setVisible(bool(left))
+        if not left:
+            return
+        shown = node_id in self._all_shown
+        count = len(left)
+        waits = [
+            f"{_title(self.catalogs[e.file].get(e.code), e)} ({e.code}): with "
+            + why_not(e.file, e.code, files.files, solver)
+            for e in left
+        ]
+        what = f"{count} setting{'s' if count != 1 else ''}"
+        verb = "does" if count == 1 else "do"
+        self.unused.setText(
+            f"{what} that {verb} not count here "
+            + ("shown · <a href='#'>hide</a>" if shown else "left out · <a href='#'>show</a>")
+        )
+        self.unused.setToolTip("\n".join(waits[:30]))
 
     # -------------------------------------------------------------- the view
     def level(self) -> str:
@@ -738,11 +797,16 @@ class GuidedSetup(QWidget):
         tool = self._tool_pages.get(node_id)
         self.tools.setCurrentWidget(tool if tool is not None else self.tools.widget(0))
         self.tools.setVisible(tool is not None)
+        self._fit_tool(tool)
         path = self.schema.title_path(node_id) if node is not None else title
         if node is None or node.depth == 0:
             entries: list[Entry] = []
         else:
             entries = self.schema.shown(node_id, files, solver, level)
+        used = self._used(entries, files, solver)
+        self._show_unused(node_id, [e for e in entries if e not in used], files, solver)
+        if node_id not in self._all_shown:
+            entries = used
         if node is not None and node.depth == 0:
             # a group: what is in it
             children = [self.schema.node(c) for c in node.children]
@@ -770,6 +834,16 @@ class GuidedSetup(QWidget):
             self._mark_rows(solver)
         self.form_area.setVisible(bool(entries) or tool is None)
         self._show_writes(node_id, files)
+
+    def _fit_tool(self, tool: QWidget | None) -> None:
+        """A tool that says so (``compact``) takes the height it needs, the settings
+        below it the rest; the others share the page with them."""
+        height = 16777215  # Qt's "no limit"
+        if tool is not None and getattr(tool, "compact", False):
+            width = max(self.tools.width(), 1)
+            height = max(tool.sizeHint().height(), tool.layout().heightForWidth(width))
+        if self.tools.maximumHeight() != height:
+            self.tools.setMaximumHeight(height)
 
     def _build_form(self, entries: list[Entry], solver: str) -> None:
         body = QWidget()
@@ -810,6 +884,9 @@ class GuidedSetup(QWidget):
             label = QLabel(_title(info, entry))
             label.setWordWrap(True)
             label.setToolTip(_tip(info, entry))
+            if self.width() >= WIDE:  # beside its values, as high as its lines need
+                label.setFixedWidth(LABEL_WIDTH)
+                label.setMinimumHeight(label.heightForWidth(LABEL_WIDTH))
             if info is not None and info.repeat:
                 row: QWidget = KeyTable(self, entry, info)
                 form.addRow(label)
@@ -836,6 +913,7 @@ class GuidedSetup(QWidget):
         self._mark_rows(solver)
 
     def _mark_rows(self, solver: str) -> None:
+        files = self.files()
         for key, label in getattr(self, "_labels", {}).items():
             entry = self.schema.entry(*key)
             problems = self._problems.get(key, [])
@@ -848,6 +926,13 @@ class GuidedSetup(QWidget):
                 )
             elif entry is not None and not entry.for_solver(solver):
                 label.setStyleSheet(f"color: {WARNING};")
+            elif not counts(*key, files, solver):  # in the file, or shown on demand
+                label.setStyleSheet(f"color: {COLORS['dim']};")
+                info = self.catalogs[key[0]].get(key[1])
+                label.setToolTip(
+                    f"Does not count here: with {why_not(*key, files, solver)}\n\n"
+                    + _tip(info, entry)
+                )
             else:
                 label.setStyleSheet("")
 
@@ -873,7 +958,8 @@ class GuidedSetup(QWidget):
         out = []
         for (file, code), _entry in self.schema.entries.items():
             info = self.catalogs[file].get(code)
-            title = info.title if info and info.title else ""
+            words = plain(file, code)
+            title = words.label if words else info.title if info and info.title else ""
             out.append(
                 f"{title} · {code}" + (" (control.txt)" if file == CONTROL else "")
                 if title
@@ -897,8 +983,11 @@ class GuidedSetup(QWidget):
             )
             if entry is not None:
                 break
-        if entry is None:
+        if entry is None:  # words: LAGOON's own first, then the guide's
             solver = self.panel.solver()
+            found_here = [self.schema.entry(*key) for key in find(text)]
+            entry = next((e for e in found_here if e is not None and e.for_solver(solver)), None)
+        if entry is None:
             for name in (CTRL, CONTROL):
                 found = self.catalogs[name].search(text, solver if name == CTRL else "")
                 if found:
@@ -915,6 +1004,11 @@ class GuidedSetup(QWidget):
             return False
         if entry.level in LEVELS and LEVELS.index(entry.level) > LEVELS.index(self.level()):
             self.set_level(entry.level)
+        given = Given(self.files())
+        if not self._used([entry], given, self.solver()):
+            self._all_shown.add(entry.node)  # it does not count here: shown all the same
+            if self._node == entry.node:
+                self.refresh()
         self.select(entry.node)
         row = self._rows.get(entry.key)
         if row is None:

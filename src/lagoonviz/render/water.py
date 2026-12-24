@@ -39,6 +39,7 @@ import numpy as np
 RIPPLE_TEXELS = 256
 RIPPLE_CELLS = 24.0
 RIPPLE_TILE_MOST = 60.0
+RIVER_TILE_MOST = 26.0
 #: the ripples' slope (root mean square) at sea: a fresh breeze, as in the yacht film
 RIPPLE_SLOPE = 0.15
 #: the colours of the water: light from inside it (crests, shallows); the deep water is
@@ -46,11 +47,15 @@ RIPPLE_SLOPE = 0.15
 DEEP_SHADE = np.array([0.36, 0.29, 0.46])
 #: how much of red, green and blue light is lost over the look's absorption length
 ABSORB = np.array([1.9, 0.85, 0.75])
+#: the same in a river full of silt: the blue goes first
+RIVER_ABSORB = np.array([1.15, 1.0, 1.6])
 #: the absorption length: this share of the water's depth, at most so many metres
 CLEAR_SHARE = 0.35
 CLEAR_MOST = 5.0
 #: the haze over the sea: half thick after this many domain sizes, never nearer [m]
 HAZE_EXTENTS = 25.0
+#: how far one sees at least where the land has mountains: half as clear after 0.7 of it [m]
+MOUNTAIN_HAZE = 15000.0
 #: the sea reaches this many domain sizes out
 REACH = 400.0
 #: how much lighter and darker the slopes of the waves are seen from above: about so much
@@ -627,6 +632,31 @@ fn vs_main(in: VertexInput) -> Varyings {
 """
 
 _FRAGMENT = """
+// the slopes of the waves behind a ship (x, y) and what of them a pixel does not show (z):
+// ``at``: amidships and where she heads, ``box``: of the map in her frame
+fn ship_waves(map: texture_2d<f32>, how: sampler, p: vec2<f32>, at: vec4<f32>, box: vec4<f32>,
+              gone: f32, foot: f32) -> vec3<f32> {
+    let d = p - at.xy;
+    let own = vec2<f32>(dot(d, at.zw), at.z * d.y - at.w * d.x);
+    let uv = (own - box.xy) / box.zw;
+    if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) { return vec3<f32>(0.0); }
+    let texel = box.z / f32(textureDimensions(map).x);
+    let seen = textureSampleLevel(map, how, uv, max(log2(max(foot / texel, 1.0)), 0.0));
+    // since the start they have come half as far as she (their energy goes at half her speed)
+    let there = 1.0 - smoothstep(0.35 * gone, 0.6 * gone, -own.x);
+    let turned = vec2<f32>(at.z * seen.x - at.w * seen.y, at.w * seen.x + at.z * seen.y);
+    return vec3<f32>(turned, max(seen.z - dot(seen.xy, seen.xy), 0.0)) * there;
+}
+// the foam's pattern at two places, the second counting for ``part``: as even as at one of
+// them, or its white would come and go as the two take turns
+fn foam_two(a: vec2<f32>, b: vec2<f32>, level: f32, part: f32) -> vec2<f32> {
+    let one = textureSampleLevel(t_pattern, s_pattern, a, level).rg - 0.5;
+    let two = textureSampleLevel(t_pattern, s_pattern, b, level).rg - 0.5;
+    let same = exp(-150.0 * dot(b - a, b - a));
+    let whole = sqrt(1.0 - 2.0 * (1.0 - same) * part * (1.0 - part));
+    return clamp(0.5 + mix(one, two, part) / whole, vec2<f32>(0.0), vec2<f32>(1.0));
+}
+
 fn hash2(p: vec2<f32>) -> f32 {
     let q = fract(p * vec2<f32>(0.1031, 0.1030));
     let r = q + dot(q, q.yx + 33.33);
@@ -679,11 +709,21 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     let r3 = textureSampleLevel(t_ripples, s_ripples, q3, level3);
     let gust = 0.65 + 0.7 * value_noise(p.xy / m.ripple_tile * vec2<f32>(0.51, 0.37));
     let strength = m.ripple_slope * gust;
-    let slope = strength
+    var slope = strength
         * (r1.xy + 0.42 * (transpose(turn) * r2.xy) + 0.34 * (transpose(turn3) * r3.xy));
-    let lost = strength * strength * (max(r1.z - dot(r1.xy, r1.xy), 0.0)
+    var lost = strength * strength * (max(r1.z - dot(r1.xy, r1.xy), 0.0)
         + 0.176 * max(r2.z - dot(r2.xy, r2.xy), 0.0)
         + 0.116 * max(r3.z - dot(r3.xy, r3.xy), 0.0));
+    // the waves of ships under way that the grid does not have
+    var wake = vec3<f32>(0.0);
+    if (m.wake_gone.x > 0.0) {
+        wake += ship_waves(t_wake0, s_wake0, p.xy, m.wake_at0, m.wake_box0, m.wake_gone.x, foot);
+    }
+    if (m.wake_gone.y > 0.0) {
+        wake += ship_waves(t_wake1, s_wake1, p.xy, m.wake_at1, m.wake_box1, m.wake_gone.y, foot);
+    }
+    slope += wake.xy;
+    lost += wake.z;
     let rough = clamp(sqrt(lost) / 0.2, 0.0, 1.0);
 
     let side = select(-1.0, 1.0, n0.z >= 0.0);
@@ -719,7 +759,8 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     if (m.foam_amount > 0.0 && above) {
         let at = (p.xy - m.foam_box.xy) / m.foam_box.zw;
         let inside = all(at >= vec2<f32>(0.0)) && all(at <= vec2<f32>(1.0));
-        thick = select(0.0, textureSampleLevel(t_foam, s_foam, at, 0.0).r, inside);
+        let lies = textureSampleLevel(t_foam, s_foam, at, 0.0);
+        thick = select(0.0, lies.r, inside);
         if (m.caps_amount > 0.0) {
             // whitecaps: the tile twice, turned a little and shifted, in turn by patches, so
             // that it is not seen to repeat; more of them on the crests of the long waves
@@ -737,13 +778,26 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
             thick = max(thick, caps / max(m.foam_amount, 0.01));
         }
         let size = f32(textureDimensions(t_pattern).x);
-        let q = p.xy / m.foam_tile;
         let fine = clamp(log2(max(foot * size / m.foam_tile, 1.0)), 0.0, log2(size));
         let coarse = clamp(log2(max(foot * 0.23 * size / m.foam_tile, 1.0)), 0.0, log2(size));
-        let broad = textureSampleLevel(t_pattern, s_pattern, turn * q * 0.23, coarse).r;
+        // the pattern drifts with the water: two of it, each carried for a period and then
+        // taken anew while the other one shows, not everywhere at the same time
+        let place = p.xy / m.foam_tile;
+        // (slowly from place to place: where it changes the pattern runs faster or slower)
+        let phase = m.foam_drift.x + 0.16 * (sin(0.42 * place.x + 0.27 * place.y)
+            + sin(0.35 * place.y - 0.23 * place.x + 2.0) + sin(0.19 * place.x + 0.12 * place.y));
+        let ways = fract(vec2<f32>(phase, phase + 0.5));
+        let turns = floor(vec2<f32>(phase, phase + 0.5));
+        let carried = lies.gb * m.foam_drift.y / m.foam_tile;
+        // (each time from a little further on, or a steady stream would show a loop)
+        let from_ = 0.8 * (fract(turns * 0.618) - 0.5);
+        let q0 = place - (ways.x - 0.5 + from_.x) * carried;
+        let q1 = place - (ways.y - 0.5 + from_.y) * carried;
+        let part = abs(2.0 * ways.x - 1.0);
+        let broad = foam_two(turn * q0 * 0.23, turn * q1 * 0.23, coarse, part).r;
         thick = clamp(thick * m.foam_amount * (0.55 + 0.9 * broad), 0.0, 1.0);
         if (thick > 0.01) {
-            let one = textureSampleLevel(t_pattern, s_pattern, q, fine).rg;
+            let one = foam_two(q0, q1, fine, part);
             let fresh = smoothstep(0.30, 0.75, thick);
             // (the threads of old foam need a wide patch to show in)
             let value = mix(one.g, one.r, max(fresh, 0.75 * small_caps));
@@ -752,12 +806,12 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
                 * smoothstep(0.02, 0.12, thick);
             // old foam is a thin film, full of holes from near: the water shows through
             let small = clamp(fine + 2.1, 0.0, log2(size));
-            let holes = textureSampleLevel(t_pattern, s_pattern, q * 4.3, small).r;
+            let holes = foam_two(q0 * 4.3, q1 * 4.3, small, part).r;
             foam *= mix(0.45 + 0.5 * holes, 1.0, fresh * fresh);
             // its relief: bubbles heaped up, lit from the side
             let e = 1.5 / size;
-            let dx = textureSampleLevel(t_pattern, s_pattern, q + vec2<f32>(e, 0.0), fine).r;
-            let dy = textureSampleLevel(t_pattern, s_pattern, q + vec2<f32>(0.0, e), fine).r;
+            let dx = foam_two(q0 + vec2<f32>(e, 0.0), q1 + vec2<f32>(e, 0.0), fine, part).r;
+            let dy = foam_two(q0 + vec2<f32>(0.0, e), q1 + vec2<f32>(0.0, e), fine, part).r;
             let tilt = vec3<f32>(one.r - dx, one.r - dy, 0.0) * 2.2 * (1.0 - soft);
             let turned = dot(normalize(n0 + tilt), sun) / max(sun.z, 0.25);
             foam_light = 0.50 + 0.44 * lit * clamp(turned, 0.0, 1.35);
@@ -769,7 +823,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     if (r.z < 0.02) { r.z = 0.02 + (0.02 - r.z) * 0.3; }
     // ripples finer than those drawn spread the sky in them by some 10 degrees: no clouds
     // with sharp outlines (the picture's level 6), nor the dark below the horizon
-    let small_ones = clamp(m.ripple_slope / 0.04, 0.0, 1.0);
+    let small_ones = clamp(m.ripple_slope / 0.04, 0.0, 1.0) * (1.0 - 0.6 * m.still);
     r = normalize(r + vec3<f32>(0.0, 0.0, 0.10 * max(small_ones, rough)));
     var mirrored = sky(r, max(1.0 + 3.0 * rough, 6.0 * small_ones));
     if (m.has_mirror > 0.5) {
@@ -789,6 +843,20 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         }
         // thrown far, what the picture shows there is another place's: the sky instead
         seen *= 1.0 - smoothstep(0.02, 0.08, length(shift));
+        if (m.lamps > 0.0) {
+            // lamps draw long streaks: a slope towards or away from the eye mirrors what
+            // stands higher or lower, by twice its angle
+            var bright = vec3<f32>(0.0);
+            let slant = clamp(dot(n.xy - n0.xy, ahead) * 2.0 * m.mirror_view, -0.3, 0.3);
+            let across = clamp(dot(n.xy - n0.xy, right) * 0.25 * m.mirror_view, -0.02, 0.02);
+            for (var k = -3; k <= 3; k++) {
+                let a = uv + vec2<f32>(across, slant + f32(k) * (0.006 + 0.03 * rough));
+                let c = textureSampleLevel(t_mirror, s_mirror, a, 0.0).rgb;
+                bright = max(bright, c * (1.0 - 0.2 * abs(f32(k))));
+            }
+            let much = max(bright.r, max(bright.g, bright.b));
+            seen += vec4<f32>(bright * smoothstep(0.12, 0.7, much) * 1.6 * m.lamps, 0.0);
+        }
         mirrored = mirrored * (1.0 - seen.a) + seen.rgb;
     }
 
@@ -800,7 +868,8 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     let light = 0.35 + 0.65 * lit;
     // seen from above there is little sky in the water and the waves show by the light in
     // it: a slope turned to the sun takes in more of it than one turned away
-    let slope_seen = m.relief * n0.xy + 1.3 * (n.xy - n0.xy) * (1.0 - rough);
+    let relief_seen = m.relief * (1.0 - 0.6 * m.still);
+    let slope_seen = relief_seen * n0.xy + 1.3 * (n.xy - n0.xy) * (1.0 - rough);
     let relief = clamp(1.0 + side * dot(slope_seen, flat_s), 0.38, 2.2);
     var body = m.deep.rgb * (0.45 + 0.30 * lit) * mix(1.0, relief, 0.75)
         + m.scatter.rgb * relief
@@ -809,9 +878,11 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     body *= m.daylight.rgb;
 
     // air beaten into it makes it pale and green
-    let pale = m.scatter.rgb * (0.55 + 0.75 * lit) + vec3<f32>(0.02, 0.05, 0.05) * m.daylight.rgb;
+    let air = mix(vec3<f32>(0.02, 0.05, 0.05), vec3<f32>(0.03), m.still);
+    let pale = m.scatter.rgb * (0.55 + 0.75 * lit) + air * m.daylight.rgb;
     body = mix(body, pale, 0.6 * thick);
 
+    var line = 0.0;
     $$ if use_map
     // coloured by a variable: its colours, lit as a matt surface under a thin gloss
     $$ if use_colormap is defined
@@ -820,7 +891,15 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     let shown = u_material.color;
     $$ endif
     let matt = 0.52 + 0.50 * max(dot(n, sun), 0.0) * lit;
-    body = srgb2physical(shown.rgb) * matt;
+    // (after sunset a tint is as dark as the water it is on; at 100 % the colours are given)
+    let hour = select(1.0 - 0.72 * m.lamps, 1.0, m.tint > 0.999);
+    body = mix(body, srgb2physical(shown.rgb) * matt * hour, m.tint);
+    // its contour lines, a pixel or so wide; none where they would run together
+    let along = (varyings.texcoord - m.lines.y) * m.lines.x;
+    let step_ = max(fwidth(along), 1e-6);
+    let off = abs(fract(along - 0.5) - 0.5) / step_;
+    line = select(0.0, 1.0 - smoothstep(0.5, 1.5, off), m.lines.x > 0.0)
+        * (1.0 - smoothstep(0.22, 0.45, step_));
     $$ endif
 
     // what lies under it, seen through it
@@ -842,7 +921,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         let path = down / max(-inside.z, 0.35);
         var clear = exp(-m.absorb.rgb * (path + 0.6 * down));
         $$ if use_map
-        clear = vec3<f32>(0.0);
+        clear *= 1.0 - m.tint;
         $$ endif
         // the item's opacity: how clear the water is (it never becomes a film in the air)
         clear = pow(clear, vec3<f32>(max(u_material.opacity, 0.05)));
@@ -850,7 +929,11 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         body = body * (1.0 - clear) + under.rgb * clear;
     }
 
-    let fresnel = (0.03 + 0.97 * pow(1.0 - nv, 5.0)) * (1.0 - 0.35 * rough);
+    var fresnel = (0.03 + 0.97 * pow(1.0 - nv, 5.0)) * (1.0 - 0.35 * rough);
+    $$ if use_map
+    // softly coloured: the colours show through the mirror images too
+    fresnel *= select(1.0 - 0.5 * m.tint, 1.0, m.tint > 0.999);
+    $$ endif
     var color = vec3<f32>(0.0);
     if (above) {
         color = body * (1.0 - fresnel) + mirrored * fresnel;
@@ -865,18 +948,20 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
             * max(dot(n, sun), 0.0) / max(sun.z, 0.1);
         var shine = lit * min(glint * 1.5, 5.0) * (1.0 - 0.45 * rough);
         $$ if use_map
-        shine *= 0.3;  // its colours stay readable
+        shine *= 1.0 - 0.7 * m.tint;  // its colours stay readable
         $$ endif
         shine *= 1.0 - foam;
         color = mix(color, vec3<f32>(0.93, 0.955, 0.97) * m.daylight.rgb * foam_light, 0.94 * foam);
         color += m.sun_color.rgb * shine;
+        color = mix(color, vec3<f32>(0.92, 0.94, 0.95) * m.daylight.rgb, 0.8 * line);
         // bright light runs into white softly
         let soft = 1.0 - exp(-(color - 0.55) / 0.45) * 0.45;
         color = select(color, soft, color > vec3<f32>(0.55));
         // haze: far off the sea takes the colour of the sky over the horizon
         if (!parallel) {
             let haze = 1.0 - exp(-distance / m.haze);
-            color = mix(color, sky(normalize(vec3<f32>(-v.xy, 0.015)), 3.0) * 0.94, haze);
+            let air = sky(normalize(vec3<f32>(-v.xy, 0.015)), 3.0);
+            color = mix(color, air * mix(0.94, 1.0, m.still), haze);
         }
     } else {
         // from under water: the sky through Snell's window, the deep around it
@@ -949,18 +1034,29 @@ def water_classes():
             ripple_tile="f4",
             ripple_slope="f4",
             haze="f4",
+            mirror_view="f4",  # the mirror picture's height over a radian of the view
+            lamps="f4",  # how strongly lamps are lit: after sunset
+            still="f4",  # 1: a river's water: mirror images long and clear
             mirror_height="f4",
             relief="f4",
             foam_box="4xf4",
             foam_amount="f4",
             foam_tile="f4",
+            foam_drift="2xf4",  # the pattern's phase, and how long it is carried along [s]
             caps_amount="f4",
             caps_tile="f4",
             pixel_angle="f4",
             pixel_size="f4",
             view_pixel="f4",
+            wake_at0="4xf4",  # two ships under way: amidships and where she heads
+            wake_at1="4xf4",
+            wake_box0="4xf4",  # the maps of their waves in their frames
+            wake_box1="4xf4",
+            wake_gone="2xf4",  # how far they have come (0: none)
             has_mirror="f4",
             has_below="f4",
+            tint="f4",  # coloured by a variable: how much of its colour (1: all)
+            lines="2xf4",  # its contour lines: how many over the colour range, the first
         )
 
         def __init__(self, sky, ripples, mirror, below, foam, pattern, caps, **kwargs):
@@ -971,6 +1067,7 @@ def water_classes():
             self._store.below_picture = below
             self._store.foam = foam
             self._store.pattern = pattern
+            self._store.wake0 = self._store.wake1 = foam
             self._store.caps = caps
 
         @property
@@ -991,6 +1088,12 @@ def water_classes():
             if self._store.below_picture is not below:
                 self._store.below_picture = below
 
+        def wakes(self, *textures) -> None:
+            """The maps of the waves of two ships."""
+            for name, texture in zip(("wake0", "wake1"), textures, strict=True):
+                if getattr(self._store, name) is not texture:
+                    setattr(self._store, name, texture)
+
         def set(self, **values) -> None:
             data = self.uniform_buffer.data
             for name, value in values.items():
@@ -1010,6 +1113,8 @@ def water_classes():
                 ("below", store.below_picture, "2d", "clamp-to-edge"),
                 ("foam", store.foam, "2d", "clamp-to-edge"),
                 ("pattern", store.pattern, "2d", "repeat"),
+                ("wake0", store.wake0, "2d", "clamp-to-edge"),
+                ("wake1", store.wake1, "2d", "clamp-to-edge"),
             ):
                 texture = getattr(texture, "texture", texture)  # a TextureMap's own
                 bindings.append(
@@ -1126,6 +1231,7 @@ class WaterView:
         self.pattern = gfx.Texture(
             foam_pattern().astype(np.float16), dim=2, colorspace="physical", generate_mipmaps=True
         )
+        self._wakes: dict = {}  # pattern -> its texture
         self.whitecaps: Whitecaps | None = None  # made when they are wanted
         self.caps = gfx.Texture(
             np.zeros((CAPS_TEXELS, CAPS_TEXELS, 1), np.float16),
@@ -1136,6 +1242,7 @@ class WaterView:
         self._caps_made: float | None = None
         self.foam = self.no_picture  # how much lies where (set_foam)
         self.foam_box = (0.0, 0.0, 1.0, 1.0)
+        self.foam_drift = (0.0, 0.0)
         self.has_foam = False
         self.below: _Picture | None = None
         self.mirror: _Picture | None = None
@@ -1157,12 +1264,38 @@ class WaterView:
         if not self.has_foam:
             return
         self.foam_box = (*picture.low, *picture.size)
-        density = np.ascontiguousarray(picture.density, np.float16)
-        if self.foam is not self.no_picture and self.foam.data.shape[:2] == density.shape:
-            self.foam.data[..., 0] = density
-            self.foam.update_full()
+        self.foam_drift = (math.fmod(picture.phase, 1024.0), picture.period)
+        density, flow = picture.density, picture.flow
+        new = self.foam is self.no_picture or self.foam.data.shape[:2] != density.shape
+        texels = np.zeros((*density.shape, 4), np.float16) if new else self.foam.data
+        texels[..., 0] = density
+        texels[..., 1:3] = 0.0 if flow is None else flow
+        if new:
+            self.foam = gfx.Texture(texels, dim=2, colorspace="physical")
         else:
-            self.foam = gfx.Texture(density[..., None], dim=2, colorspace="physical")
+            self.foam.update_full()
+
+    def wakes(self, ships: list) -> tuple[tuple, dict]:
+        """(textures, uniforms) of the waves of ``ships``: up to two of (what the map was made
+        for, (box, slopes) of :func:`lagoonviz.core.ship_waves.pattern`, the ship)."""
+        import pygfx as gfx
+
+        textures, values = [self.no_picture, self.no_picture], {"wake_gone": (0.0, 0.0)}
+        used, gone = {}, [0.0, 0.0]
+        for k, (key, (box, slopes), ship) in enumerate(ships[:2]):
+            made = self._wakes.get(key)
+            if made is None:
+                texels = np.zeros((*slopes.shape[:2], 4), np.float16)
+                texels[..., :2] = slopes
+                texels[..., 2] = (slopes**2).sum(-1)
+                made = gfx.Texture(texels, dim=2, colorspace="physical", generate_mipmaps=True)
+            used[key] = textures[k] = made
+            gone[k] = max(ship.gone, 1e-3)
+            values[f"wake_at{k}"] = (*ship.at, *ship.ahead)
+            values[f"wake_box{k}"] = box
+        self._wakes = used
+        values["wake_gone"] = tuple(gone)
+        return tuple(textures), values
 
     def set_ripples(self, time: float, tile: float) -> None:
         """The ripples at ``time`` on a tile of ``tile`` metres."""
@@ -1218,6 +1351,7 @@ class WaterView:
             self._mirror_camera.place(world, oblique)
             self.mirror.take(scene, self._mirror_camera)
             values["has_mirror"] = 1.0
+            values["mirror_view"] = 0.5 * abs(projection[1, 1])
             values["mirror"] = (oblique @ np.linalg.inv(world)).T
         return values
 

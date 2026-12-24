@@ -9,7 +9,7 @@
 - The background ocean has the waves of the run's own irregular sea, added up from the
   components in `REEF3D_Log-Wave` (`lagoonviz.core.data.sea_waves`); they used to die out.
 - *Whitecaps*, *Weathered paint* (plates, joints, dirt, rust, wet decks, glass; by the names
-  of an STL's solids) and *Film camera* (contrast, glow, grain) in *View → Sea look...* and
+  of an STL's solids) and *Film camera* (contrast, glow, grain) in *View → Sea and Harbour look...* and
   `session.set_sea_look(whitecaps=1, weathering=True, lens=True)`.
 - The blades of a CORAL rotor flap as computed (`<rotor>_coning`, `_disc_fwd`, `_disc_left`),
   and are light from above, with painted tips.
@@ -19,11 +19,152 @@
 - The rotors of CORAL's helicopters (`heli_rotor`) turn in the 3D view and in films, and in
   the Sea look their jets blow spray off the deck and up from the sea, by the velocities and
   the share on the deck that CORAL computed (`lagoonviz.core.coral.rotors`,
-  `lagoonviz.render.rotorwash`). *Rotor wash* in *View → Sea look...* switches it off.
+  `lagoonviz.render.rotorwash`). *Rotor wash* in *View → Sea and Harbour look...* switches it off.
 - Bodies with a surface from `shape ... stl` in `coral.txt` are drawn in the colours in the
   names of the STL's solids (`solid windows #16222a`), with sharp edges and round round parts;
   the solver's own hull inside is not drawn too (`lagoonviz.core.coral.shapes`).
 - CORAL's time series (`# t ship_x ...`) are read with their names.
+
+### More of a run in the LAGOON store (format 0.6)
+
+What REEF3D wrote as VTK files with `P 18 1` all the same now goes into its store, and
+LAGOON reads it there:
+
+- SFLOW on curvilinear grids with refinement or blocks (`G 50` with `G 1`, `G 50 1`): the
+  AMR surface with each place drawn once, and the bed of all blocks.
+- A tank that is shaken or tilted (`B 180` - `B 183`, `B 192`): the store keeps the grid at
+  rest and a motion per output (SPEC 2.4); the volume, its iso-surfaces, slices and
+  streamlines are drawn where the tank is.
+- SEASTATE's maps and refined patches (`REEF3D_SEASTATE.lagoon`), with the vectors LAGOON
+  makes from them.
+- *Maxima of the run*, new: SFLOW's `P 112` (highest water and its time, depth, speed, how
+  long and when flooded) of all blocks, and *Tidal statistics*: NHFLOW's `P 160`. In the
+  scene, switched off. Drawn cell by cell in the cell's own value.
+
+### White water, rivers and cameras that go along
+
+- **White water in rapids:** standing waves and hydraulic jumps, which REEF3D does not flag as
+  breaking, get foam and a little spray, estimated from the surface flow
+  (`lagoonviz.core.rapids`). On by itself in the Sea and Harbour looks;
+  `set_sea_look(rapids=False)` for the picture as before.
+- **The foam's pattern drifts with the water** instead of staying where it is while the water
+  runs through it.
+- **Breakers that stand stay where they are:** they were drawn along with the water's speed
+  between two outputs, a metre to and fro with outputs every half second. How a crest moves is
+  now read from the two surfaces.
+- **Cameras that go with a body:** behind it, beside it, on board, or as the view is, in shots
+  (*Goes with*), in the 3D view (*View → Go with a body*) and in films
+  (`session.follow_body`, `add_shot(follow=)`).
+- **Bodies moved by a file:** *Add → Moving body from a file*, a table of time, place and angles
+  with LAGOON's kayak or your own STL (`session.add_moving_body`). Not part of the simulation.
+- **Loose stones on steep banks**, drawn, off by itself (`set_sea_look(rubble=True)`).
+
+### Fixed
+
+- Fetching sea data in the *Sea* tab and making `geo.dat` could, rarely, freeze the window for
+  good just as the job ended.
+
+### Simpler set-up pages
+
+- All settings at the levels *Basic* and *Standard* have plain words, with units and names for
+  their values: 471 instead of 45. 825 that hardly any case uses are at *Expert* now.
+- Settings that do not count with the others are left out (*show* brings them back); one in the
+  file that has no effect is dimmed and says why.
+- *Find a setting* searches the plain words first. Tables have their columns in words.
+
+### More scenarios
+
+- *File → New case from a scenario…* has ten more: irregular waves, a solitary wave, waves on
+  a beach, on a pile and on a breakwater, a channel with a pier, a weir or a groyne, a river
+  reach and a dam break, each with the solvers that suit it. All can vary in campaigns.
+- The dialog only asks the values that count with the others.
+- The input check warns of a solitary wave in FNPF, which REEF3D does not make there.
+
+### Mesh refinement in the set-up
+
+- *Domain and grid › Mesh refinement* sets the levels (G 1), adds and draws boxes (G 10; in
+  CFD G 15 with heights) and lists each level's cell size and cells before the run.
+- The 3D view and the sketch show the refined tiles of every level as REEF3D lays them out,
+  for SFLOW, FNPF, NHFLOW, SEASTATE and CFD (also G 11, G 16, stretched and curvilinear
+  grids); before, the sketch had only the boxes, and nothing for CFD.
+- The input check warns of boxes the solver does not read or that refine nothing.
+- In a script: `session.add_refinement_box`.
+
+### Results, real surroundings, night, ship waves and shots in the Sea and Harbour looks
+
+- **Results on the realistic water:** a tint by the free surface's variable, contour lines,
+  mooring lines by tension, and arrows with the water's force on floating bodies, from the
+  run's own records (`set_sea_look(results=, lines=, loads=, forces=)`).
+- **Shots:** *View → Shots for films...*, `session.add_shot`, `lagoon-render --shots`: a film cut
+  from several cameras, each with its part of the run, its speed, a move and fades.
+- **Evening and night** in *Sun and sky...*: afterglow, moon and stars, lamps on terminals,
+  cranes, ships and streets, lit windows, their streaks on the water. *Moving clouds* in films.
+- **Ship waves** that the grid is too coarse for, from linear theory
+  (`lagoonviz.core.ship_waves`). Drawn: heights, plots and forces stay as they are.
+- **Yachts, wind turbines and fish cages** in place of small hulls, on piles and floaters, and
+  for floating rings (`lagoonviz.core.craft`; *Drawn as* in Properties).
+- **Mountains** behind the coast, 0 to 1500 m, as in Norway: rock, spruce, snow and wooden houses,
+  with fjords and ridges out to 15 km (`lagoonviz.core.mountains`, `set_sea_look(mountains=)`).
+- **Skerries** in front of the coast, with a lighthouse, clear of the domain and its waves
+  (`lagoonviz.core.skerries`, `set_sea_look(skerries=True)`). The land beyond the domain now goes
+  on under water, so its shore has no steps when seen from above.
+- **Surroundings from maps** for a case with a georeference: OpenStreetMap's water, woods, roads
+  and buildings, Copernicus' heights (`lagoonviz.core.surroundings`), kept in the cache.
+- *Sea and Harbour look...* shows its settings in groups.
+
+### The large files in parts
+
+- `core/session.py`, `gui/main_window.py`, `render/scene3d.py` and `core/data/reef3d.py` (2,200
+  to 4,200 lines each) are split by subject (docs/architecture.md). Nothing behaves
+  differently, and everything is imported from where it was.
+
+### Sections in the looks' menu
+
+- *View → Viewport look* has a bold header for each section: LAGOON's plain looks, its
+  natural water, and Blender's looks, which now stand apart from *Harbour* by a separator.
+
+### The Harbour look
+
+- A new viewport look, *Harbour*, after the ray-traced film of CORAL validation 70 (Hamburg):
+  low sun in haze, river water with long mirror images, weathered surfaces, film tones. For
+  the 3D view, saved images and films (`--style harbour`), on LAGOON's own renderer.
+- Surroundings around the results (`lagoonviz.core.scenery`): land beyond the domain, trees and
+  houses, ships with deck and cargo in place of long hulls (a body's *Ships drawn as*), quays
+  with a container terminal (`session.add_quay`, or clicked in the 2D view). Drawn, not
+  computed; the ships move as REEF3D has them.
+- *View → Sea and Harbour look...* (was *Sea look...*) has all of it; `set_sea_look` takes `land`,
+  `trees`, `houses` and `film`. Trees and houses are switched each by itself. *Land beyond the domain* makes a coast in the Sea look too; each of the
+  two looks keeps its own.
+
+### Captions
+
+- *View → Captions...* and `session.set_captions`: a title, a line under it, a note and numbers
+  of the run that go with the time, on films and saved images (`lagoonviz.core.captions`).
+- REEF3D::CORAL's output (`REEF3D_CORAL/*.dat`: motions, line tensions, fenders) is read as time
+  series, for plots, statistics and captions.
+- Drawing a line in the 2D view: a click on the last point ends it also when the mouse
+  trembles by a pixel (it moved the point before).
+
+### Post-processing of wave tank runs, in a batch
+
+- After every run of the Run mode (*Post-processing…*), or for any number of cases with
+  the new command `lagoon-post`: wave spectra, reflection, spurious waves, the height lost
+  along the tank, and pictures of the 3D view at given times, into the case's
+  `LAGOON_Post` folder (`lagoonviz.core.nwt`, `lagoonviz.core.tank`).
+- Regular waves: reflection from the first harmonic at all gauges, the free (spurious)
+  second harmonic told from the bound one. Irregular: Mansard and Funke, and the free long
+  waves told from those bound to the wave groups, beside second-order theory.
+- The gauges are chosen from the case: those in front of a floating body, structure or
+  slope, without dead ones. Waves on a current and in a ship's frame are fitted with their
+  own lengths. Kr comes with a spread, and no number is given when the gauges do not show
+  one incident and one reflected wave; the notes say why, and which gauges would do.
+- *Wave tanks* in the Run mode: a row of numbers per run, saved as Excel or CSV. *Add
+  results…* takes cases that ran elsewhere. One post-processing at a time for all windows,
+  at a low priority, ended after an hour.
+- `lagoon-post --new` does only what is new since the last time, `--jobs` several cases at
+  once; one case that fails does not stop the others.
+- Campaign results: the reflection comes from the same analysis; new numbers are Kr's
+  spread, the free second harmonic, the free long waves and the height lost.
 
 ### Smooth films and playing, between the outputs
 
@@ -41,6 +182,8 @@
 - Playing no longer hangs: a picture that got lost is asked for again, white water that
   takes long comes later, an error at a picture is logged and playing goes on. The status
   bar says what playing waits for.
+- White water no longer stops when outputs lie minutes apart (it is carried back from the
+  output after, and was carried by a negative reach), and none of it is cut off in between.
 
 ### The results of a campaign
 
@@ -138,6 +281,25 @@
   (to 500 %) are;
   saved with the session. The free surface's *Sea around* and *Ripples* went there (older sessions keep
   what they had).
+
+### CORAL: a monopile's buoyancy on its wall
+
+- The monopile builder gives CORAL the buoyancy as the water's pressure on the
+  pile's wall (*Buoyancy on the wall*, on by default; `morison ... wall_pressure
+  seabed <z>`, CORAL patches 0231 and 0233): the pile stands in the soil, so the
+  water does not lift it, as in HydroDyn. The water inside the pile moves with it
+  but stands on the soil plug. Before, CORAL's ρgA per metre upwards lifted the
+  pile by its steel's volume (the example: 0.25 MN of 8.9 MN at the mudline), or
+  without the water inside by its whole volume (6.7 MN).
+
+### CORAL: the tower base's fatigue of a turbine from OpenFAST
+
+- A tower given as ElastoDyn's table of mass and stiffness has no wall, so its base
+  was left out of the long-term fatigue. Its wall now follows from its stiffness
+  and diameter (AeroDyn's tower diameter, else the tube of its mass and
+  stiffness): (D⁴ − (D − 2t)⁴) π/64 = EI/E (`longterm.wall`), said with the
+  results. The OC4 jacket's tower base: 32.0 mm at 5.6 m, the tube the table was
+  made from.
 
 ### CORAL: long-term fatigue runs start settled
 

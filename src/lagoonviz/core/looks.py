@@ -11,17 +11,30 @@ start from it and scripts know it without a renderer.
 LOOK_SUNS: dict[str, tuple[float, float, float]] = {
     "open_ocean": (-0.75, -0.35, 0.56),  # low, from the side: long shadows, a glint
     "sea": (-0.88, 0.24, 0.41),  # low (24 degrees), ahead and to the side: glitter
+    "harbour": (-0.844, 0.449, 0.292),  # low (17 degrees): long shadows, warm light
     "wave_flume": (0.0, 0.25, 1.0),  # the ceiling lights, nearly overhead
     "underwater": (-0.2, -0.1, 1.0),  # light from above through the surface
     "diorama": (-0.5, -0.6, 1.0),  # high and to the front: soft, short shadows
     "diorama_classic": (-0.5, -0.6, 1.0),
 }
 
-#: the skies a look with a made sky can have (the Sea look), and its own
-SKIES: tuple[str, ...] = ("clear", "fair", "cloudy", "rough", "overcast", "hazy")
+#: the skies a look with a made sky can have (the Sea look), and its own. In the evening the
+#: sun is just gone where it is set to be, at night the moon stands there: lamps are lit
+SKIES: tuple[str, ...] = (
+    "clear",
+    "fair",
+    "cloudy",
+    "rough",
+    "overcast",
+    "hazy",
+    "evening",
+    "night",
+)
 DEFAULT_SKY = "fair"
 #: the looks whose sky it is
-SKY_LOOKS: tuple[str, ...] = ("sea",)
+SKY_LOOKS: tuple[str, ...] = ("sea", "harbour")
+#: their own sky
+OWN_SKIES: dict[str, str] = {"harbour": "hazy"}
 
 #: what the Sea look draws besides the results: (label, tip, as by default). True or False
 #: is on or off, a number an amount (1: as by default, 0: none, at most as in SEA_MOST). The
@@ -45,22 +58,117 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "up from the sea, by the velocities CORAL computed. Off: the turning rotor alone",
         True,
     ),
-    "grass": (
-        "Grass on land",
-        "Land above the beach drawn as grass, not as sand (the bed in its default colours)",
-        False,
-    ),
     "weathering": (
         "Weathered paint",
         "Plates, joints, dirt and rust on bodies painted in several colours, and glass that "
         "mirrors. Off: even colours",
         True,
     ),
+    "rapids": (
+        "White water in rapids",
+        "Foam on standing waves and hydraulic jumps in fast, shallow flow, which the results do "
+        "not mark as breaking. Estimated from the surface velocity, not computed",
+        True,
+    ),
+    "land": (
+        "Land beyond the domain",
+        "Land at the domain's edge goes on beyond it, with hills, grass, trees and houses (these "
+        "can be switched off below). Drawn, not surveyed",
+        False,
+    ),
+    "grass": (
+        "Grass on land",
+        "Land above the beach drawn as grass, not as sand (the bed in its default colours)",
+        False,
+    ),
+    "trees": (
+        "Trees",
+        "Woods, rows along the shore and single trees on the land, away from quays and "
+        "structures. Drawn, not surveyed",
+        False,
+    ),
+    "houses": (
+        "Houses",
+        "Villages and sheds on the land and a town behind it, away from quays and structures. "
+        "Drawn, not surveyed",
+        False,
+    ),
+    "mountains": (
+        "Mountains",
+        "How high the mountains behind the coast are, as along the Norwegian coast: rock, "
+        "spruce up to the tree line, snow on tops over 700 m, wooden houses at the shore. "
+        "0 m: a flat coast. Only where the domain's edge is land; with surroundings from maps "
+        "the land has its real heights. Drawn, not surveyed",
+        0.0,
+    ),
+    "skerries": (
+        "Skerries",
+        "Low rocky islands in front of the coast, as along the Norwegian one, with a lighthouse. "
+        "They keep clear of the domain and of the water straight out from it. Drawn only: the "
+        "waves do not know of them. With surroundings from maps there are only the real islands",
+        False,
+    ),
+    "rubble": (
+        "Loose stones on steep banks",
+        "Blocks on the steep banks of rivers and shores that the grid shows as smooth slopes, as "
+        "large as the bank's height says; beds with cells up to 6 m. Drawn, not surveyed: the "
+        "water does not feel them",
+        False,
+    ),
+    "real": (
+        "Surroundings from maps",
+        "Water, woods, roads and buildings around the domain from OpenStreetMap, the land's "
+        "heights from Copernicus, for a case with a georeference. Downloaded once, then kept. "
+        "Off, or where nothing is to be had: made up",
+        False,
+    ),
+    "film": (
+        "Film tones",
+        "The picture graded like a film: softer colours, deeper shadows, darker corners. "
+        "Not while something is coloured by values: its colours stay those of the colour bar",
+        False,
+    ),
     "lens": (
         "Film camera",
-        "The picture as a film camera takes it: more contrast, bright light that glows, "
-        "darker corners and a fine grain. Off: the colours as they are",
+        "Stronger than the film tones: more contrast, bright light that glows, darker corners "
+        "and a fine grain. It changes the colours of values too. Off: the colours as they are",
         False,
+    ),
+    "clouds": (
+        "Moving clouds (films)",
+        "In a film the clouds go over the sky with the run's time, at 10 m/s; the picture on "
+        "screen keeps them still. Takes longer to render",
+        False,
+    ),
+    "wake": (
+        "Ship waves",
+        "The short waves that follow a moving ship, where the grid is too coarse to have them "
+        "in the results: from linear theory for her speed and the depth. Drawn, not computed: "
+        "they only tilt the light",
+        False,
+    ),
+    "lines": (
+        "Contour lines of the results",
+        "Lines on the water where the free surface's variable (its elevation, by default) has "
+        "round values over its colour range",
+        False,
+    ),
+    "loads": (
+        "Mooring lines coloured by tension",
+        "Off: drawn as ropes in the Harbour look",
+        False,
+    ),
+    "forces": (
+        "Forces on floating bodies",
+        "The water's horizontal force on each body as an arrow over it, with its size, from the "
+        "run's time series. Each body has its own scale: its largest force the longest arrow",
+        False,
+    ),
+    "results": (
+        "Colours of the results",
+        "The free surface's variable (its elevation, by default) as a tint on the realistic "
+        "water. 0 %: the water alone; 100 %: its colours in full",
+        0.0,
     ),
     "ripples": (
         "Short waves",
@@ -81,16 +189,75 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         1.0,
     ),
 }
-SEA_MOST: dict[str, float] = {"ripples": 2.0, "whitecaps": 2.0, "spray_strength": 5.0}
+#: the same in groups, as the settings' window shows them
+SEA_GROUPS: dict[str, tuple[str, ...]] = {
+    "Water": (
+        "ocean",
+        "spray",
+        "rotor_wash",
+        "rapids",
+        "wake",
+        "ripples",
+        "whitecaps",
+        "spray_strength",
+    ),
+    "Results": ("results", "lines", "loads", "forces"),
+    "Surroundings": ("land", "grass", "trees", "houses", "rubble", "skerries", "real", "mountains"),
+    "Picture": ("weathering", "film", "lens", "clouds"),
+}
+SEA_MOST: dict[str, float] = {
+    "results": 1.0,
+    "ripples": 2.0,
+    "whitecaps": 2.0,
+    "spray_strength": 5.0,
+    "mountains": 1500.0,
+}
+#: options that are not shares: their unit and the step they are set in
+SEA_UNITS: dict[str, tuple[str, float]] = {"mountains": ("m", 50.0)}
+#: a look's own settings where they are others than the Sea look's
+OWN_OPTIONS: dict[str, dict[str, bool | float]] = {
+    "harbour": {
+        "grass": True,
+        "land": True,
+        "trees": True,
+        "houses": True,
+        "film": True,
+        "wake": True,
+    }
+}
 
 
-def sea_options(changed: dict[str, bool | float] | None = None) -> dict[str, bool | float]:
-    """All of :data:`SEA_OPTIONS`, with what was changed of them."""
+#: what each look keeps for itself when it is chosen in one of them; the rest holds for both
+LOOKS_OWN: tuple[str, ...] = (
+    "land",
+    "grass",
+    "trees",
+    "houses",
+    "skerries",
+    "film",
+    "wake",
+    "mountains",
+)
+
+
+def sea_options(changed: dict | None = None, look: str | None = None) -> dict[str, bool | float]:
+    """All of :data:`SEA_OPTIONS`, with what was changed of them (for all looks, and under
+    "looks" for one: ``{"ocean": False, "looks": {"sea": {"land": True}}}``); as ``look`` has
+    them by itself (None: the Sea look). Land switched on brings grass, trees and houses,
+    unless these were switched off."""
     options = {name: own for name, (_, _, own) in SEA_OPTIONS.items()}
-    unknown = set(changed or {}) - set(options)
+    options |= OWN_OPTIONS.get(look or "", {})
+    given = {k: v for k, v in (changed or {}).items() if k != "looks"}
+    given |= (changed or {}).get("looks", {}).get(look or "sea", {})
+    wanted = any(given.get(name) for name in ("real", "mountains", "skerries"))
+    if wanted:  # they want to be seen
+        options |= {"land": True}
+    if given.get("land") or wanted:  # not a desert
+        options |= {"grass": True, "trees": True, "houses": True}
+    unknown = set(given) - set(options)
     if unknown:
         raise ValueError(f"unknown {', '.join(sorted(unknown))}: {', '.join(options)}")
-    for name, value in (changed or {}).items():
+    for name, value in given.items():
         amount = not isinstance(options[name], bool)
         options[name] = min(max(float(value), 0.0), SEA_MOST[name]) if amount else bool(value)
     return options
@@ -102,10 +269,21 @@ DEFAULT_SUN: tuple[float, float, float] = (-0.9, -0.4, 0.6)
 #: looks that show things as they are in nature: item kinds that such a look draws in
 #: natural colours (water, sand) while they have their default colours by a variable.
 #: Any other variable, colour map or solid colour chosen is kept
-NATURAL_KINDS: dict[str, tuple[str, ...]] = {"sea": ("free_surface", "amr", "bathymetry")}
+NATURAL_KINDS: dict[str, tuple[str, ...]] = {
+    "sea": ("free_surface", "amr", "bathymetry"),
+    "harbour": ("free_surface", "amr", "bathymetry", "structure", "mooring"),
+}
 
 
-def drawn_natural(look: str | None, kind: str, default_colours: bool) -> bool:
+def drawn_natural(
+    look: str | None, kind: str, default_colours: bool, options: dict | None = None
+) -> bool:
     """Whether a look draws an item in natural colours, not by its variable (so it has no
-    colour bar either)."""
+    colour bar either). ``options``: the look's (:func:`sea_options`); results shown on the
+    water and tensions on the lines keep their variable."""
+    if options is not None and look in SKY_LOOKS:
+        if kind in ("free_surface", "amr") and (options["results"] > 0 or options["lines"]):
+            return False
+        if kind == "mooring" and options["loads"]:
+            return False
     return default_colours and kind in NATURAL_KINDS.get(look or "", ())

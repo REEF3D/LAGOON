@@ -1,14 +1,20 @@
 # LAGOON data format specification
 
-Version: 0.5 (14 October 2026)
+Version: 0.6 (24 December 2026)
 Status: σ-grid volumes (FNPF, NHFLOW), Cartesian volumes (CFD), structured
 surfaces (free surface, bed), time series (wave gauges, 6DOF, forces), wave
 profiles, floating bodies, particles (CPM, NHFLOW), objects (DEM elements, ice
 floes, rod trees, mooring lines) and adaptive mesh refinement surfaces (FNPF,
 NHFLOW, SFLOW) are specified and implemented: the reference reader and writer
-`lagoon_format` 0.5.0, the converter `lagoon-convert`, and REEF3D's own store
+`lagoon_format` 0.6.0, the converter `lagoon-convert`, and REEF3D's own store
 output (`P 18`) for volumes, surfaces, bodies, NHFLOW particles, DEM elements,
-ice floes and AMR surfaces. How to make and read stores: [GUIDE.md](GUIDE.md).
+ice floes, rod trees, AMR surfaces and maps of a run. How to make and read stores: [GUIDE.md](GUIDE.md).
+
+Changes in 0.6: grids that move as a rigid body (section 2.4, a tank that is shaken
+or tilted): an output's attribute `motion: "rigid"` and its arrays `translation` and
+`rotation`; SEASTATE's maps as the output `seastate` (section 4); AMR sets with the
+roles `maxima` and `tidal` (section 11). A 0.5 reader opens 0.6 stores, but draws a
+moving grid at rest, and takes a set of maps for a free surface.
 
 Changes in 0.5: curvilinear grids (section 2.2, REEF3D's `G 50`): an output's
 attribute `horizontal: "curvilinear"` and its arrays `xc`, `yc`, the x and y of
@@ -96,7 +102,7 @@ Group and array names are case sensitive and use only `[A-Za-z0-9_.-]`.
 {"zarr_format": 3, "node_type": "group",
  "attributes": {
    "lagoon": {
-     "format": "lagoon", "version": "0.5",
+     "format": "lagoon", "version": "0.6",
      "solver": "FNPF",
      "outputs": ["volume", "free_surface", "bed"],
      "created_by": "lagoon-convert 0.2.0 (lagoon-format 0.2.0)",
@@ -242,6 +248,24 @@ All arrays of a block cover the block only (shapes use `nx_b`, `ny_b`) and have
 
 Arrays are stored in C order with x fastest, as REEF3D writes its points.
 
+### 2.4 Moving grids
+
+A tank that is shaken or tilted (REEF3D's `B 181` - `B 183` and `B 192`: sloshing)
+moves with its grid. The output's attributes then have `"motion": "rigid"` (without
+it, or `"none"`, the grid stays where it is), the grid and its heights are those of
+the tank at rest, and two arrays give where it is at each output:
+
+| array         | shape   | dtype   | content |
+|---------------|---------|---------|---------|
+| `translation` | (nt, 3) | float64 | c [m] |
+| `rotation`    | (nt, 4) | float64 | unit quaternion (w, x, y, z), w ≥ 0 |
+
+A grid point lies at `R(q_t) x + c_t`, `x` its place at rest and `R(q)` the rotation
+matrix of the quaternion, as for floating bodies (section 9). Chunks: 4096 outputs.
+Vectors (`velocity`) are as the solver writes them, not turned. REEF3D moves the
+volumes of CFD (all of it) and FNPF (the rotation), as its VTU files; the free
+surface, bed and refined blocks of such a run do not move.
+
 ## 3. σ-grids (`grid: "sigma"`): FNPF and NHFLOW volumes
 
 Each column (x_i, y_j) has `nz` points between the bed and the free surface. The
@@ -306,7 +330,10 @@ all have a value.
 REEF3D writes the store itself with `P 18` (1: instead of the VTU/VTP files of
 what it holds, 2: as well as them). It writes the free surface and bed (FNPF, NHFLOW,
 SFLOW, and CFD's topography as `bed`): each rank's VTP piece becomes its block;
-`P 18 1` leaves out the surface VTP files. On a curvilinear grid (`G 50`, NHFLOW and
+`P 18 1` leaves out the surface VTP files. NHFLOW's time-averaged free surfaces
+(`P 186`) are the output `time_avg_fsf`. SEASTATE's maps of the wave parameters are the
+output `seastate` of its own store `REEF3D_SEASTATE.lagoon`, `z` the still water level,
+also when it runs coupled to a flow solver. On a curvilinear grid (`G 50`, NHFLOW and
 SFLOW) the volume, free surface and bed carry `xc` and `yc` (section 2.2).
 
 ## 5. Chunks, shards and codecs
@@ -501,7 +528,9 @@ codecs as for fields (`elementsize` 4 or 8).
 REEF3D writes body sets itself with `P 18` (rank 0, `lagoon_bodies`): the mesh
 relative to the centre of gravity at the start, the centre of gravity as
 translation and its rotation matrix as quaternion, checked against the vertices
-at every output; `P 18 1` leaves out the 6DOF VTP files.
+at every output. A body once not where its motion puts it (a wave maker's flaps) is
+written again as one that is not rigid, from the first output on, while the run goes
+on; `P 18 1` leaves out the 6DOF VTP files.
 
 ## 10. Particles and objects
 
@@ -554,7 +583,8 @@ REEF3D writes particle sets itself with `P 18` (rank 0, `lagoon_particles`):
 NHFLOW's particles (`nhflow_particles`), DEM elements (`dem_dem`), the ice
 floes (`fnpf_ice`, `nhflow_ice`, `sflow_ice`, `cfd_ice`, `seastate_ice`),
 the nets of CFD and NHFLOW (`cfd_net`, `nhflow_net`), the mooring lines (`cfd_mooring`, `nhflow_mooring`, `fnpf_mooring`) and CORAL's
-mooring lines (`coral_mooring`). It writes every output at once, the inner chunk
+mooring lines (`coral_mooring`), and rod trees (`reef3d_rods`: a line per
+rod with its `radius` and `velocity`). It writes every output at once, the inner chunk
 being filled again with each output, so a store can be read during a run. The ice
 floes use inner chunks sized to the set (1,024 to 65,536 rows, about 16 outputs
 each, from the first output), as re-encoding a padded 65,536-row chunk with every
@@ -631,7 +661,7 @@ cell is the quadrilateral of its four nodes. Since which cells overlap cannot be
 found from boxes there, the set has the int32 cell field `covered`: 1 where a
 finer patch lies over the cell, 2 in the ring of block 0 of a multi-block grid
 (whose cells the blocks 1 … have: never drawn), 0 at the leaf cells.
-REEF3D's NHFLOW writes such a set with `P 18` on a curvilinear grid. A reader
+REEF3D's NHFLOW and SFLOW write such a set with `P 18` on a curvilinear grid. A reader
 before 0.5 reads the node coordinates as grid lines and draws nonsense; the
 version stays 0.5 (it is the version of curvilinear grids).
 
@@ -651,7 +681,21 @@ them in large pieces, `time` last.
 `REEF3D-<SOLVER>-AMR-<output>.vtm` per output and a VTK rectilinear grid per grid)
 as the set `<solver>_amr`, the fields as float32 (integer fields such as SFLOW's `wetdry` as int32). REEF3D writes the set itself
 with `P 18` (rank 0 gathers the patches of all ranks, `lagoon_amr`); `P 18 1`
-leaves out the `.vtm` and `.vtr` files.
+leaves out the `.vtm` and `.vtr` (curvilinear: `.vts`) files. SEASTATE's refined
+patches are the set `seastate_amr` of its store (`Hs`, `Tm01`, `Tp`, `dir`, `spread`,
+`depth`, `wet`, `covered`).
+
+**Maps of a run.** The role says what the cells hold: `amr`, a free surface, or
+
+| role     | set            | content |
+|----------|----------------|---------|
+| `maxima` | `sflow_maxima` | SFLOW's maxima of the run (`P 112`): `max_eta`, `time_max_eta`, `max_depth`, `max_speed`, `time_max_speed`, `flood_duration`, `first_flood_time`, `inundation` (0 never wet, 1 wet at the start, 2 flooded later), with wind and pressure `max_wind10`, `min_air_pressure`. The set holds one output, the newest: it is written again with every output |
+| `tidal`  | `nhflow_tidal` | NHFLOW's long-run statistics (`P 160`), an output per map: means, extremes, `wet_fraction` and per constituent `<name>_eta_amp`, `_eta_pha`, `_major`, `_minor`, `_incl`; NaN while the record is too short for a constituent |
+
+Their grids are level 0 of every rank and the blocks of a multi-block grid;
+`elevation` is the height to draw a cell at (the highest water, the mean level; the bed
+where a cell was never wet), `bed` the bed. A cell without a value has NaN. A reader
+shows each cell in its own value: the mean of two cells is no maximum of either.
 
 ## 12. Solids
 

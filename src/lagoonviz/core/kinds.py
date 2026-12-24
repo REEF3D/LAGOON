@@ -313,6 +313,7 @@ SETUP_GROUPS = {
     "bodies": "Floating bodies",
     "structures": "Structures",
     "regions": "Regions",
+    "refinement": "Mesh refinement",
     "solids": "Solids",
     "bed": "Bed",
     "curvgrid": "Curvilinear grid",
@@ -334,7 +335,9 @@ _SETUP_TIPS = {
     "forces": "Force boxes (P 81) and Morison cylinders (P 85)",
     "bodies": "Floating bodies, centre of gravity, moorings (X 23, X 110 - X 164, X 311 - X 322)",
     "structures": "Direct forcing (A 581 - A 589) and porous (B 210 - B 291) structures",
-    "regions": "Refinement boxes, wind areas and other regions (A 276, A 372, F 72, S 74)",
+    "regions": "Wind areas, water level regions and others (A 276, A 372, F 72, S 74)",
+    "refinement": "Mesh refinement (G 1): the boxes given (G 10, G 11; CFD: G 15, G 16) and "
+    "the tiles REEF3D refines for them, each level in its colour",
     "solids": "Outlines of DIVEMesh's solids (S); the solids themselves are a structure item",
     "bed": "The bed's topo objects (T); geo.dat's points are an item of their own",
     "curvgrid": "The curvilinear grid of curvgrid.dat (G 50 2) or blocks.dat (G 50 1), on the bed",
@@ -739,6 +742,75 @@ KINDS: dict[str, KindSpec] = {
         {
             **_data_source("bodies"),
             "material": PropertySpec("steel", "Material", choices=MATERIALS),
+            "ship": PropertySpec(
+                "as computed",
+                "Drawn as",
+                choices=(
+                    "as computed",
+                    "container ship",
+                    "tanker",
+                    "bulk carrier",
+                    "sailing yachts",
+                    "wind turbines",
+                    "fish cages",
+                ),
+                tip="In the Harbour and Sea looks: long hulls as ships with paint, deck, deckhouse "
+                "and cargo, small ones as yachts; piles and floaters with a wind turbine on them "
+                "(its size follows from theirs); floating rings as fish cages. Drawn only; they "
+                "move as REEF3D computed",
+            ),
+            **_SHADOW,
+            **_colouring("none", "viridis"),
+        },
+    ),
+    "moving": KindSpec(
+        "Moving body from a file",
+        {
+            "case": PropertySpec("", "Case", provider="cases", tip="Case item (empty: first case)"),
+            "motion": PropertySpec(
+                "",
+                "Motion file",
+                file="Tables (*.csv *.txt *.dat *.tsv);;All files (*)",
+                tip="Where the body is over time: a table with the columns t, x, y, z [m], roll, "
+                "pitch, yaw, named in its first line; what is missing is 0. Not part of the "
+                "simulation: the water does not feel the body",
+            ),
+            "angles": PropertySpec(
+                "as the file says",
+                "Angles in",
+                choices=("as the file says", "degrees", "radians"),
+                tip="As the file says: by the units in its header, e.g. pitch [rad]; degrees "
+                "without. A positive pitch puts the bow down",
+            ),
+            "shape": PropertySpec(
+                "kayak", "Shape", choices=("kayak", "STL file"), tip="LAGOON's kayak, or your own"
+            ),
+            "shape_file": PropertySpec(
+                "",
+                "STL file",
+                file="STL (*.stl);;All files (*)",
+                tip="Its origin is the point the motion file gives, x ahead, z up",
+            ),
+            "scale": PropertySpec(1.0, "Size", minimum=1e-6, tip="Times the shape's own size"),
+            "time_shift": PropertySpec(0.0, "Time shift [s]", tip="Added to the file's times"),
+            "move_x": PropertySpec(0.0, "Moved in x [m]", tip="Added to the file's places"),
+            "move_y": PropertySpec(0.0, "Moved in y [m]"),
+            "move_z": PropertySpec(0.0, "Moved in z [m]"),
+            "material": PropertySpec("hull", "Material", choices=MATERIALS),
+            "ship": PropertySpec(
+                "with its paddler",
+                "Drawn as",
+                choices=(
+                    "as computed",
+                    "with its paddler",
+                    "container ship",
+                    "tanker",
+                    "bulk carrier",
+                    "sailing yachts",
+                ),
+                tip="In the Harbour and Sea looks: LAGOON's kayak in its colours; long hulls of an "
+                "STL file as ships, small ones as yachts",
+            ),
             **_SHADOW,
             **_colouring("none", "viridis"),
         },
@@ -780,6 +852,13 @@ KINDS: dict[str, KindSpec] = {
         {
             **_data_source("structures"),
             "material": PropertySpec("concrete", "Material", choices=MATERIALS),
+            "ship": PropertySpec(
+                "as computed",
+                "Drawn as",
+                choices=("as computed", "wind turbines"),
+                tip="In the Harbour and Sea looks: a wind turbine on each pile that stands in the "
+                "water, as large as the pile's diameter says. Drawn only",
+            ),
             **_SHADOW,
             "grid_lines": PropertySpec(
                 "off",

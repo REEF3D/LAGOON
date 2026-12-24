@@ -97,6 +97,7 @@ def _options(main) -> set[str]:
 def test_the_command_line_page_names_every_option():
     from lagoonviz.core.convert import main as convert
     from lagoonviz.render.offscreen import main as render
+    from lagoonviz.render.post import main as post
     from lagoonviz.render.setup_sketch import main as setup
 
     page = (DOCS / "reference" / "cli.md").read_text(encoding="utf-8")
@@ -106,6 +107,7 @@ def test_the_command_line_page_names_every_option():
         ("lagoon-render", render),
         ("lagoon-convert", convert),
         ("lagoon-setup", setup),
+        ("lagoon-post", post),
     ):
         missing = [o for o in sorted(_options(main)) if f"`{o}" not in section[name]]
         assert not missing, (name, missing)

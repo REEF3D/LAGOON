@@ -157,7 +157,8 @@ class ExportAnimationDialog(QDialog):
 
         self.speed = SpeedBox(" × the real speed")
         self.speed.setValue(film_speed(session))
-        self.smooth.setEnabled(unit == "s" and len(times) > 1)
+        self._can_be_smooth = unit == "s" and len(times) > 1
+        self.smooth.setEnabled(self._can_be_smooth)
         timeline = getattr(parent, "timeline", None)  # as it plays in the window
         if timeline is not None and getattr(timeline, "smooth", False):
             self.smooth.setChecked(True)
@@ -171,6 +172,20 @@ class ExportAnimationDialog(QDialog):
         holder = QWidget()
         holder.setLayout(motion)
         form.addRow("Motion", holder)
+
+        self.shots = QCheckBox()
+        self.shots.setToolTip(
+            "The film is made of the shots of View → Shots, one after the other, each with its "
+            "own camera, part of the run and speed"
+        )
+        self.shots.setEnabled(bool(session.scene.shots))
+        self.shots.setChecked(bool(session.scene.shots))
+        count = len(session.scene.shots)
+        self.shots.setText(
+            f"The {count} shots of View → Shots" if count > 1 else "The shots of View → Shots"
+        )
+        self.shots.toggled.connect(lambda _: self._on_engine())
+        form.addRow("Cameras", self.shots)
 
         self.fps = QDoubleSpinBox()
         self.fps.setRange(1, 120)
@@ -258,7 +273,12 @@ class ExportAnimationDialog(QDialog):
         self.smooth.setVisible(not cycles)  # (Cycles films: one picture per output)
         self.speed.setVisible(not cycles)
         self.speed.setEnabled(self.is_smooth)
-        self.every.setEnabled(not self.is_smooth)
+        self.every.setEnabled(not self.is_smooth and not self.of_shots)
+        self.shots.setVisible(not cycles)
+        for widget in (self.start, self.end, self.smooth):
+            widget.setEnabled(not self.of_shots)
+        if not self.of_shots:
+            self.smooth.setEnabled(self._can_be_smooth)
         self._update_summary()
 
     def _allow_export(self) -> None:
@@ -299,8 +319,20 @@ class ExportAnimationDialog(QDialog):
         cycles = self.engine.currentData() == "cycles"
         return self.smooth.isChecked() and self.smooth.isEnabled() and not cycles
 
+    @property
+    def of_shots(self) -> bool:
+        return self.shots.isChecked() and self.engine.currentData() != "cycles"
+
     def _update_summary(self) -> None:
         self._allow_export()
+        if self.of_shots:
+            from lagoonviz.core.shots import seconds
+
+            shots = self.session.scene.shots
+            long = sum(seconds(s) for s in shots)
+            pictures = round(long * max(self.fps.value(), 1))
+            self.summary.setText(f"{len(shots)} shots, {pictures} pictures, {long:.1f} s of video")
+            return
         if self.is_smooth:
             from lagoonviz.core.playback import span
             from lagoonviz.render.movie import film_speed
@@ -325,6 +357,7 @@ class ExportAnimationDialog(QDialog):
             "every": self.every.value(),
             "fps": self.fps.value(),
             "smooth": self.speed.value() if self.is_smooth else None,
+            "shots": self.of_shots,
             "overlay": self.overlay.isChecked() and self.overlay.isEnabled(),
             "engine": self.engine.currentData(),
             "samples": self.samples.value(),
@@ -395,7 +428,11 @@ def export_animation(window) -> str | None:
     style = getattr(getattr(viewport, "view", None), "style_name", "studio")
     window.timeline.play_button.setChecked(False)
     start, end, speed = settings["start"], settings["end"], settings.get("smooth")
-    if speed:
+    if settings.get("shots"):
+        from lagoonviz.core.shots import plan
+
+        times = [p.time for p in plan(session.scene.shots, settings["fps"])]
+    elif speed:
         times = smooth_times(session, start, end, settings["fps"], speed)
     else:
         times = frame_times(session, start, end, settings["every"])
@@ -432,6 +469,7 @@ def export_animation(window) -> str | None:
             overlay=make_overlay(session, style) if settings["overlay"] else None,
             progress=report,
             smooth=bool(speed),
+            shots=bool(settings.get("shots")),
         )
     except Exception as error:  # noqa: BLE001 (report, keep the window)
         log.error("export failed:\n%s", traceback.format_exc())
@@ -474,6 +512,7 @@ def _record_film(session: Session, path: Path, settings: dict, style: str) -> No
                 engine=settings.get("engine", "pygfx"),
                 samples=settings.get("samples", 64),
                 foam=settings.get("foam", True),
+                shots=bool(settings.get("shots")),
             )
         )
     except Exception:  # noqa: BLE001 (the film is written; only the script misses it)

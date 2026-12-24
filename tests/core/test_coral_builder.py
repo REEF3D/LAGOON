@@ -61,6 +61,22 @@ def test_the_example_writes_a_coral_txt_and_reads_it_back():
     assert "fluid_coupling" not in standalone and lines(standalone, "morison")
 
 
+def test_the_pile_takes_the_buoyancy_on_its_wall():
+    """The pile stands in the soil: the water's pressure on its wall, not rho g A
+    upwards; CORAL gets the seabed on the line (REEF3D's waves and still water have
+    no depth in coral.txt)."""
+    model = Monopile.example()
+    for standalone in (False, True):
+        morison = lines(model.text(f1=0.28, standalone=standalone), "morison")
+        assert morison and all(
+            f"wall_pressure seabed {model.seabed:g}" in m.split(" model ")[0] for m in morison
+        )
+    model.loads.wall_pressure = False
+    text = model.text(f1=0.28)
+    assert "wall_pressure" not in " ".join(lines(text, "morison"))
+    assert Monopile.from_text(text).loads.wall_pressure is False
+
+
 def test_the_checks_say_what_is_wrong():
     model = Monopile.example()
     model.tower[0].z = 12.0

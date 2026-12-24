@@ -283,6 +283,56 @@ def test_the_sea_looks_settings_in_the_window(live):
     live.wait_for_data()
 
 
+def test_the_harbour_look_in_the_window(live, qtbot, tmp_path):
+    """The Harbour look: its surroundings come from a thread while the window goes on, a
+    quay is clicked in the 2D view, and off again without a trace."""
+    from harbour_case import make
+
+    live.window.open_case(make(tmp_path / "harbour"))
+    live.wait_for_data()
+    live.window.look_actions["harbour"].trigger()
+    live.wait_for_data()
+    dialog = live.window.show_sea_dialog()
+    dialog.ships.setCurrentIndex(dialog.ships.findData("container ship"))
+    qtbot.waitUntil(
+        lambda: (
+            {"land", "trees"} <= set(live.view.scenery._drawn) and bool(live.view.scenery.hides)
+        ),
+        timeout=60000,
+    )
+    assert not live.view.scenery.waits
+    # the ship is under way: her waves come from the thread too, and lamps after sunset
+    session = live.window.session
+    session.set_time(1.0)
+    live.wait_for_data()
+    assert len(live.view._under_way) == 1
+    qtbot.waitUntil(lambda: bool(live.view._water._wakes), timeout=60000)
+    session.set_sky("night")
+    qtbot.waitUntil(lambda: live.view.scenery.lit == 1.0, timeout=60000)
+    session.set_sky(None)
+    session.set_sea_look(real=True)  # no georeference here: the window says so
+    qtbot.waitUntil(lambda: "georeference" in dialog.report.text(), timeout=60000)
+    session.set_sea_look(real=False)
+    dialog.boxes["trees"].click()  # (their thousands take long without a graphics card)
+    dialog.sliders["mountains"].setValue(800)  # made in the thread, too, then drawn
+    qtbot.waitUntil(lambda: live.view.scenery.alpine[0] > 0, timeout=60000)
+    qtbot.waitUntil(lambda: len(live.view.scenery.shown("land").children) == 2, timeout=60000)
+    dialog.sliders["mountains"].setValue(0)
+    qtbot.waitUntil(lambda: live.view.scenery.alpine[0] == 0, timeout=60000)
+    qtbot.waitUntil(lambda: len(live.view.scenery.shown("land").children) == 1, timeout=60000)
+    dialog.draw.click()
+    assert live.viewport.two_d
+    live.settle()
+    for at in ((0.4, 0.4), (0.6, 0.4), (0.6, 0.4)):  # the last point again: the end
+        live.click(live.at(*at))
+    assert len(live.window.session.scene.quays) == 1 and not live.viewport.two_d
+    qtbot.waitUntil(lambda: "quays" in live.view.scenery._drawn, timeout=60000)
+    dialog.close()
+    live.window.look_actions["studio"].trigger()
+    live.wait_for_data()
+    assert not live.view.scenery.group.visible and not live.view.scenery.hides
+
+
 def test_playing_waits_for_the_white_water(live):
     """The spray shown is that of the waves shown: the view is busy until it is made."""
     live.window.look_actions["sea"].trigger()
@@ -324,10 +374,10 @@ def test_smooth_playing_in_the_window(live, tmp_path, look, interval):
     timeline.play_button.click()
     between, times = set(), set()
     until = time.monotonic() + 30.0
-    while time.monotonic() < until and len(between) < 6:
+    while time.monotonic() < until and min(len(between), len(times)) < 6:
         live.settle()
         times.add(session.scene.time)
-        between |= {k.share for k in port._shown_keys.values() if k.share}
+        between |= {(k.index, k.share) for k in port._shown_keys.values() if k.share}
     assert len(between) >= 6 and len(times) >= 6
     timeline.play_button.click()
     live.wait_for_data()

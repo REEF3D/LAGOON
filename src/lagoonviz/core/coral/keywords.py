@@ -817,6 +817,8 @@ _LIST = [
                 choices=("morison", "lagrangian", "extended", "rainey", "kf"),
             ),
             Opt("no_buoyancy", "No buoyancy", "flag"),
+            Opt("wall_pressure", "Buoyancy on the wall and the end faces", "flag"),
+            Opt("seabed", "Seabed: no load below", unit="m"),
             Opt("flooded", "Flooded: inner diameter", unit="m"),
             Opt("step", "Gradient stencil", unit="m"),
             Opt("plane", "2D fluid", "flag"),

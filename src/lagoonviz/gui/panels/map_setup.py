@@ -65,6 +65,7 @@ from lagoonviz.core.geo.crs import (
 )
 from lagoonviz.core.geo.places import Place, search
 from lagoonviz.core.kinds import BASEMAP_SOURCES
+from lagoonviz.gui.jobs import hold
 from lagoonviz.gui.panels.setup_actions import EXPECTED, run_action
 from lagoonviz.gui.theme import COLORS
 
@@ -1259,7 +1260,7 @@ class MapTab(QWidget):
             lambda value, text: (dialog.setValue(value), dialog.setLabelText(text))
         )
         runner.done.connect(lambda error: self._geo_dat_done(job, error, dialog, chosen, then))
-        dialog.canceled.connect(stop.set)
+        dialog.canceled.connect(lambda: stop.set())
 
         def progress(fraction: float, text: str) -> None:
             if stop.is_set():
@@ -1275,7 +1276,9 @@ class MapTab(QWidget):
             runner.done.emit(None)
 
         self._geo_runner = runner  # kept until done
-        threading.Thread(target=work, name="lagoon-geo.dat", daemon=True).start()
+        thread = threading.Thread(target=work, name="lagoon-geo.dat", daemon=True)
+        hold(thread, dialog, runner, progress, work)
+        thread.start()
 
     def _geo_dat_done(self, job, error, dialog, chosen: Path, then=None) -> None:
         """Back in the window's thread: G 10 1 and the message, or why not."""

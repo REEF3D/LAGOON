@@ -331,6 +331,16 @@ class CoralTab(QWidget):
         self.flooded_box = QCheckBox("Water inside the pile moves with it")
         self.flooded_box.toggled.connect(lambda on: self._commit_value("loads.flooded", bool(on)))
         self.forms["loads"].addRow(self.flooded_box)
+        self.wall_box = QCheckBox("Buoyancy on the wall (none in the soil)")
+        self.wall_box.setToolTip(
+            "The water's pressure on the pile's wall, as HydroDyn (CORAL patches 0231 and "
+            "0233): the pile stands in the soil, so the water does not lift it, and the water "
+            "inside stands on the soil plug. Off: rho g A per metre upwards"
+        )
+        self.wall_box.toggled.connect(
+            lambda on: self._commit_value("loads.wall_pressure", bool(on))
+        )
+        self.forms["loads"].addRow(self.wall_box)
         self.slam_box = QComboBox()
         for key, text in mp.SLAM_MODELS.items():
             self.slam_box.addItem(text, key)
@@ -532,6 +542,7 @@ class CoralTab(QWidget):
             ):
                 box.setCurrentIndex(max(0, box.findData(_get(model, path))))
             self.flooded_box.setChecked(model.loads.flooded)
+            self.wall_box.setChecked(model.loads.wall_pressure)
             self._fill_table(self.pile_table, model.pile)
             self._fill_table(self.tower_table, model.tower)
             self._fill_soil(model)

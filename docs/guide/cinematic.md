@@ -4,7 +4,7 @@ For showcase pictures rather than for reading values.
 
 ## Cinematic looks
 
-*View → Viewport look* has six cinematic looks besides Studio and Ocean:
+*View → Viewport look* has seven cinematic looks besides Studio and Ocean:
 
 === "Sea"
 
@@ -13,6 +13,14 @@ For showcase pictures rather than for reading values.
     [The Sea look](#the-sea-look).
 
     ![Sea](../images/look-sea.png)
+
+=== "Harbour"
+
+    A port or a coast in hazy, low sun: river water, land with trees beyond the
+    domain, and, where you ask for them, ships with their cargo and quays with cranes. See
+    [The Harbour look](#the-harbour-look).
+
+    ![Harbour](../images/look-harbour.png)
 
 === "Open ocean"
 
@@ -86,9 +94,16 @@ gloss. Bodies in their default colour are painted hulls.
 - **White water** where the results have it: at the crests REEF3D flags as breaking (in
   CFD, where the surface is steep, fast and churned), along the waterline of bodies, structures and
   stones that move past the water or are washed by it, and in the wake of a moving hull.
-  It is carried along by the surface's velocity and fades in some seconds. *White water*
-  (none, light, medium, heavy) of the free surface sets how much; no breaking in the
-  results, no whitecaps in the picture.
+  It is carried along by the surface's velocity and fades in some seconds, and its pattern
+  drifts with the water. Between two outputs a breaking crest is followed on its way; one
+  that stands in a stream stays where it is. *White water* (none, light, medium, heavy) of the
+  free surface sets how much; no breaking in the results, no whitecaps in the picture.
+- **White water in rapids:** REEF3D flags waves that break on their way, not the standing waves
+  and hydraulic jumps of a fast river. There it is estimated from the surface flow: where water
+  runs together, shears, runs uphill or is supercritical, near water about as fast as its own
+  waves. Seas, tides and quiet rivers have none by it. An estimate for the eye, made with NHFLOW
+  and compared with photographs of the canoe course at Hohenlimburg: do not read air content or
+  dissipation from it. CFD has its own criterion (above).
 - **Light on bodies, structures, stones and land:** wet and darker up to where the waves
   reach (sand and stone more than paint; a height from the waves' own, not a run-up from the
   results), light from the water on what faces down, darker corners, the haze of the air. The
@@ -96,10 +111,13 @@ gloss. Bodies in their default colour are painted hulls.
   kilometre long.
 - **Sky:** computed from the light the air scatters, so a low sun turns it and the light on
   the scene warm. *View → Sun and sky...* sets the weather (clear, fair, cloudy, rough, overcast,
-  hazy): the clouds, how strong the sun and its shadows are, and what the water mirrors. The
-  weather is a picture and changes nothing in the results; clouds stand still in a film.
+  hazy, or the hours after sunset, see [Evening and night](#evening-and-night)): the clouds,
+  how strong the sun and its shadows are, and what the water mirrors. The weather is a picture
+  and changes nothing in the results. Clouds stand still, unless *Moving clouds (films)* is on:
+  then they go over the sky at 10 m/s with the run's time (about a second more per picture).
   The *rough* sky has clouds with a body, marched through on the GPU: heaps lit by the sun
-  over a dark base. They take some seconds to make and are kept for the next time.
+  over a dark base. They take some seconds to make, are kept for the next time
+  and stand still in films.
 - **Background ocean:** the sea goes on from the domain to the horizon, the waves at the
   domain's edge dying out in it. For a run with an irregular sea (B 92 31) it has waves of
   its own: the components REEF3D wrote to `REEF3D_Log-Wave`, added up at the time shown, out
@@ -111,22 +129,31 @@ gloss. Bodies in their default colour are painted hulls.
   the name of its solid in the STL file (`window`, `deck`, `tyre`, `line`, ...).
 - **Film camera:** off by itself. More contrast, bright light that glows, darker corners and
   a fine grain. For films; it changes colours, so not for reading values.
+- **Land beyond the domain:** off by itself. On, a coast goes on beyond the domain with grass,
+  trees and houses instead of open sea, see [The Harbour look](#the-harbour-look).
 - **Grass on land:** off by itself. On, land above the beach is grass and not sand, while
   the bed has its default colours. The beach is as high over the still water as 5 % of the
   water's largest depth. The grass is drawn, not data: it says nothing of what grows there.
 
-*View → Sea look...* turns the background ocean, the spray, the rotor wash, the grass, the weathered paint and
-the film camera on or off, and sets how many whitecaps there are (0 to 200 %), how strong the **short waves** on the water are (0 to 200 %) and how high the **spray**
+- **Loose stones on steep banks:** off by itself. On, blocks lie on the steep banks of rivers
+  and shores that the grid shows as smooth slopes (steeper than about 20°, cells up to 6 m), as
+  large as the height of the bank says, away from structures and quays. Drawn, not surveyed: the
+  water does not feel them, and the bed is where the run has it.
+
+*View → Sea and Harbour look...* turns the background ocean, the spray, the rotor wash, the weathered paint, the
+film camera, the surroundings and what else is described below on or off, and sets how many whitecaps there are (0 to
+200 %), how strong the **short waves** on the water are (0 to 200 %) and how high the **spray**
 is thrown (0 to 500 %); the view follows at once. The spray's 100 % is what follows from the
 results.
 The settings are saved with the session and films use them too. In a script:
 
 ```python
 session.set_sea_look(ocean=False, grass=True, ripples=0.5, whitecaps=1.0, lens=True)
+session.set_sea_look(rapids=False, rubble=True)   # no estimated white water; stones on banks
 ```
 
 What is REEF3D's and what is drawn: the surface's shape and its waves inside the domain
-are the results. The *short waves* (*View → Sea look...*) are small waves below what
+are the results. The *short waves* (*View → Sea and Harbour look...*) are small waves below what
 the grid resolves; they only tilt the light and leave the heights as they are. The sea
 around the domain is drawn too. Both follow the time of the data, so a film comes out
 the same every time. With outputs far apart the ripples run slower than they would in
@@ -166,7 +193,155 @@ and what is drawn:
   jet's speed) and how high it rises. Do not read a spray height or visibility from it.
 
 Rotors are not drawn with a vertical exaggeration or in 2D. *Rotor wash* in *View → Sea
-look...* turns the spray off and leaves the rotor.
+and Harbour look...* turns the spray off and leaves the rotor.
+
+## The Harbour look
+
+*View → Viewport look → Harbour* is the Sea look in the light of the Hamburg film
+(REEF3D::CORAL validation 70, the passing container ship): a low sun in haze, grey-green
+water full of silt with long, broken mirror images, and the soft tones of a film. White
+water, spray, sun and sky work as in the Sea look. It also draws surroundings:
+
+- **Land beyond the domain:** where the bed is land at the domain's edge, it goes on, with a
+  winding shore and low hills. Not around domains smaller than 250 m, such as flumes.
+- **Trees** and **houses**, each switched by itself, on that land and on the land in the domain,
+  away from structures, bodies and quays.
+- **Ships:** *Bodies drawn as* in the window below (or in a body's Properties) gives every long
+  hull among the bodies paint, a deck, a deckhouse and cargo: *container ship*, *tanker* or
+  *bulk carrier*. Found are hulls of 45 m and more that float; buoys, caissons and small boats
+  stay as they are. She moves exactly as REEF3D computed. *As computed*, the default, shows the
+  body itself. See also [Yachts, wind turbines and fish cages](#yachts-wind-turbines-and-fish-cages).
+- **Quays:** *Draw a quay...*, then click its edge in the 2D view and the last point again to
+  end. A container terminal with cranes and stacks stands on the land behind it, as high as
+  the bed there and as deep as set beside the button.
+- **Film tones:** softer colours, deeper shadows, a little grain. They stay off while anything
+  is coloured by values, so those colours are those of the colour bar. Mooring lines and
+  structures in their default colours are drawn as ropes and in their material here.
+
+*View → Sea and Harbour look...* switches each on or off, in the Sea look too: there a tick at
+*Land beyond the domain* is enough for a coast: grass, trees and houses come with it. Each of the
+two looks keeps its own land, grass, trees, houses, mountains, skerries, film tones and ship waves; the rest holds for
+both. The first time, land and ships appear a moment after the picture. In a script:
+
+```python
+session.set_property("body-1", "ship", "container ship")
+session.add_quay((-518, 0), (518, 0), deep=320)   # its edge; the water side is found
+session.set_sea_look(houses=False, look="harbour")   # trees stay; without look: in both
+write_movie(session, "harbour.mp4", times, style="harbour", smooth=True)
+```
+
+!!! warning "Drawn, not computed"
+
+    The land beyond the domain with its mountains and skerries, trees, houses, cargo, deckhouses, cranes and terminals are
+    drawings, and so are ship waves, lamps, yachts' rigs, wind turbines and fish cages. REEF3D
+    does not know of them: no wind shelter, no loads, no mass. Say so where you show such a
+    picture.
+
+Both looks can also show the results, more of the surroundings and other hours of the day:
+
+### Results on the realistic water
+
+In *View → Sea and Harbour look...*, group *Results*:
+
+- **Colours of the results** (0 to 100 %): the free surface's variable, its elevation by
+  default, as a tint on the water, which keeps its mirror images and waves. At 30 to 50 % a
+  drawdown or a surge shows and the picture stays a picture; 100 % is the colour map in full.
+  Range and colour map are those of the item, and its colour bar appears.
+- **Contour lines of the results:** thin lines at round values of that variable, with or
+  without the tint. They follow the pixels, so they stay sharp from near.
+- **Mooring lines coloured by tension** instead of drawn as ropes.
+- **Forces on floating bodies:** an arrow over each body with the water's horizontal force on
+  it and its size. It is read from the run: `REEF3D_6DOF_forces_*.dat`, or CORAL's `flow_*`
+  columns. Each body has its own scale, its largest force of the run being the longest arrow,
+  so compare the numbers and not the lengths of two bodies.
+
+```python
+session.set_sea_look(results=0.45, lines=True, loads=True, forces=True)
+```
+
+### Evening and night
+
+Two more skies in *View → Sun and sky...*: in the *evening* the sun has just set where the
+slider has it, its glow over the horizon; at *night* the moon stands in the sun's place. Lamps
+are lit then: on the terminals' masts and cranes, in streets, on ships (with their side lights,
+red to port and green to starboard) and in windows, with long streaks of light on the water.
+Lamps on a terminal light the ground, stacks and hulls near them; the others only shine.
+In a script: `session.set_sky("evening")`.
+
+### Ship waves
+
+A coarse grid has the long waves round a ship, the drawdown and the surge, but not the short
+ones that follow her: at 8 knots they are 11 m long. *Ship waves* (on by itself in the Harbour
+look) draws those from linear theory: from her lines, her draught, her speed in the results
+and the depth, for the two longest ships under way. Waves longer than about 14 cells are the
+results' and are left out, so with a fine grid nothing is added. They only tilt the light: the
+surface keeps its heights, and no plot or force changes. A straight course is assumed, quays
+do not throw them back, and for slow ships they are made smaller than theory has them, as
+real ones are.
+
+### Yachts, wind turbines and fish cages
+
+*Bodies drawn as* (or *Drawn as* in a body's Properties) also has:
+
+- **Sailing yachts:** every small hull (4 to 45 m) becomes a yacht as long and wide as she is;
+  with a mast if the run's geometry has one on her, else a motor boat.
+- **Wind turbines:** one stands on every pile or floater that comes out of the water, on the
+  middle column of several. The rotor follows from the size of the pile or floater (240 m for
+  a pile of 10 m), its tips go at 80 m/s and it faces -x. The body itself stays visible.
+  Structures have this choice too, for monopiles.
+- **Fish cages:** every floating ring becomes a collar of two pipes with its rail, bird net and
+  buoys. Nets and mooring lines are drawn as the run has them.
+
+### Mountains
+
+The coast that is made up beyond the domain is a flat one, as in the Netherlands or northern
+Germany. *Mountains* in the group *Surroundings* gives it a height, 0 to 1500 m, and it becomes
+one as in Norway: ridges and valleys behind a narrow strip at the shore, bays and fjords, rock
+where it is steep, spruce up to the tree line, heather above it and snow on tops over about
+700 m, with wooden houses near the water. They go on for 15 km, each ridge paler than the one
+before. 300 to 500 m look like the south coast, 1000 m and more like the fjords and the north.
+
+They stand where the domain's edge is land; an open sea stays open. The run's own bed and the
+ground of a terminal are not changed. Each of the two looks keeps its own height. With
+*Surroundings from maps* the land has its real heights instead, and gets rock, spruce and
+snow where these are over 300 m.
+
+```python
+session.set_sea_look(mountains=1000)
+```
+
+### Skerries
+
+*Skerries* puts low rocky islands in front of the coast, the skjærgård: bare rock with heath and a
+few pines, some cabins, and a lighthouse that is lit in the evening. They go with mountains and
+with a flat coast. They keep clear of the domain and leave a wide lane open straight out to sea,
+so the run's waves stay in view. They are drawn only: no wave breaks on them or is sheltered by
+them. They need land at the domain's edge and the background ocean, and with *Surroundings from
+maps* there are only the real islands.
+
+```python
+session.set_sea_look(mountains=900, skerries=True)
+```
+
+### Surroundings from maps
+
+*Surroundings from maps* replaces the made-up land by the real one, for a case with a
+[georeference](maps.md): water, woods, roads and buildings from OpenStreetMap (buildings and
+roads up to 2.5 km from the domain), the ground's heights from the Copernicus model GLO-30.
+Buildings are blocks as high as the map says, or as is usual for their kind. The domain keeps
+the run's own bed.
+
+The data are downloaded once, which takes some seconds to a minute, and then kept in LAGOON's
+cache; films use what is there. The window says what came. Where a service cannot be reached,
+what it lacks is made up as before. Both ask to be named: LAGOON writes the names under the
+view and into the corner of films and saved images.
+
+```python
+session.set_georef("EPSG:25832", origin=(558223, 5932221), rotation_deg=0.35)
+session.set_sea_look(real=True)
+```
+
+Path traced, the Harbour look is the Sea look's coast, without the surroundings.
 
 ## Path tracing with Blender
 

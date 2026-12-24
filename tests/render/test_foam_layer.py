@@ -3,6 +3,7 @@
 """The Sea look's white water (lagoonviz.render.foam_layer): where it comes from, how it
 is carried along and fades, and that a time has one picture."""
 
+import math
 from collections import OrderedDict
 
 import numpy as np
@@ -63,6 +64,13 @@ def test_dabs_are_the_most_of_what_is_there_and_what_comes(layer):
     assert area == pytest.approx(np.pi * 9, rel=0.3)
 
 
+def test_an_output_without_water_has_no_white_water(layer, monkeypatch):
+    """One of a run copied in part: its surface is there, without a point on it."""
+    layer._flows = OrderedDict()
+    monkeypatch.setattr(layer, "raw", lambda _time: (object(), np.full((9, 3), np.nan)))
+    assert layer._output(1.0) is None
+
+
 def test_foam_goes_with_the_water_and_fades(layer):
     canvas = layer.canvas
     field = canvas.empty()
@@ -72,6 +80,19 @@ def test_foam_goes_with_the_water_and_fades(layer):
     centre = [canvas.cell * ((later * a).sum() / later.sum() + 0.5) for a in (x, y)]
     assert centre == pytest.approx([40.0, 25.0], abs=0.2)
     assert later.sum() == pytest.approx(field.sum() * np.exp(-5 / 4), rel=0.02)
+
+
+def test_foam_is_carried_back_from_the_output_after():
+    """Smooth playing: from the next output back, and far when outputs are far apart."""
+    canvas = Canvas((0.0, 0.0), (100.0, 50.0), 0.5)
+    field = canvas.empty()
+    field[40:44, 100:104] = 1.0
+    flow = _sea(canvas, u=2.0, v=0.0)
+    back = canvas.carried(field, flow, -5.0, math.inf)
+    assert back.sum() == pytest.approx(field.sum(), rel=0.05)  # none cut off
+    rows, columns = np.nonzero(back > 0.3)
+    assert columns.mean() == pytest.approx(101.5 - 10.0 / canvas.cell, abs=0.6)
+    assert not canvas.carried(field, flow, -600.0, math.inf).any()  # out of the domain
 
 
 def test_small_water_has_short_lived_foam():
@@ -154,6 +175,38 @@ def test_breaking_crests_are_followed_between_outputs(layer):
     assert field[row, column].min() > 0.6
 
 
+def test_a_standing_breaker_stays_where_it_is(layer):
+    """A jump in a stream of 4 m/s, outputs 2 s apart: not smeared along with the water."""
+    x, y = np.meshgrid(np.arange(0, 101.0), np.arange(0, 61.0))
+    z = np.exp(-(((x - 50.0) / 4) ** 2))
+    points = np.stack([x, y, z], -1).reshape(-1, 3)
+    velocity = np.tile([4.0, 0.0, 0.0], (len(points), 1))
+    plan = _Plan(layer.canvas, points, 1.0)
+    along = np.arange(20.0, 41.0)
+    crest = (np.stack([np.full_like(along, 50.0), along], 1), np.tile([4.8, 0.0], (21, 1)))
+    start, end = ((Flow(layer.canvas, points, velocity, plan), crest) for _ in range(2))
+    field = layer.canvas.empty()
+    layer._paint_breaking(field, start, end, 2.0)
+    row, column, _ = layer.canvas.cells(np.array([[50.0, 30.0], [54.0, 30.0], [46.0, 30.0]]))
+    assert field[row, column][0] > 0.9 and field[row, column][1:].max() < 0.02
+    # nor does the spray of it run away
+    layer.strength = 1.0
+    thrown = layer._crest_sources(end, start, 2.0)
+    assert np.abs(thrown.moves).max() < 0.1
+    assert np.abs(layer._crest_sources(end).moves[:, 0] - 4.8).max() < 1e-9
+
+
+def test_white_water_of_rapids_is_painted_in_place(layer):
+    sea = _sea(layer.canvas, u=3.0)
+    nothing = (np.zeros((0, 2)), np.zeros((0, 2)))
+    y = np.arange(20.0, 41.0)
+    white = (np.stack([np.full_like(y, 40.0), y], 1), np.full(21, 0.6))
+    field = layer.canvas.empty()
+    layer._paint_breaking(field, (sea, nothing, white), (sea, nothing, white), 1.0)
+    row, column, _ = layer.canvas.cells(np.array([[40.0, 30.0], [43.0, 30.0]]))
+    assert field[row, column] == pytest.approx([0.6, 0.0], abs=0.1)
+
+
 def test_foam_from_a_run(tmp_path):
     """A run of LAGOON's test case with REEF3D's breaking flag set in a strip: foam there
     only, and the same picture however the time is reached."""
@@ -187,6 +240,13 @@ def test_foam_from_a_run(tmp_path):
     assert played.max() > 0.8
     columns = np.flatnonzero(played.max(axis=0) > 0.5) / played.shape[1]
     assert 0.2 < columns.min() and columns.max() < 0.75
+    # with it goes the water's velocity, for the pattern to drift with
+    picture = foam.picture(3.5)
+    assert picture.flow.shape == (*picture.density.shape, 2) and np.isfinite(picture.flow).all()
+    assert picture.phase * picture.period == pytest.approx(3.5)
+    before = foam.signature()
+    session.set_sea_look(rapids=False)
+    assert foam.signature() != before  # another picture: made anew
 
 
 def test_foam_between_outputs(tmp_path):
@@ -208,6 +268,8 @@ def test_foam_between_outputs(tmp_path):
         if mesh is not None:
             at = 1.0 + 1.5 * time
             mesh.point_data["breaking"] = (np.abs(points[:, 0] - at) < 0.6).astype(np.float32)
+            points = points.copy()
+            points[:, 2] = 0.5 + 0.3 * np.exp(-(((points[:, 0] - at) / 0.6) ** 2))
         return mesh, points
 
     foam.raw = raw

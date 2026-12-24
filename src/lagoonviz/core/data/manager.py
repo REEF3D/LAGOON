@@ -39,7 +39,7 @@ from lagoonviz.core.data.divemesh_grid import (
 )
 from lagoonviz.core.data.mesh import SurfaceMesh, exaggerate_normals, variable_names
 from lagoonviz.core.data.profiles import Profile, ProfileLine, ProfileSet
-from lagoonviz.core.data.reef3d import CASE_ROLES, ROLES, Case, Dataset, open_case
+from lagoonviz.core.data.reef3d import CASE_ROLES, ROLES, RUN_MAPS, Case, Dataset, open_case
 from lagoonviz.core.data.series import SeriesFile, TimeSeries, parse_columns
 from lagoonviz.core.data.setup import (
     ITEM_GROUPS,
@@ -59,8 +59,9 @@ log = logging.getLogger(__name__)
 DATA_KINDS = {
     kind: role
     for role, kind in ROLES.items()
-    # (solids, beds, porous structures, rocks, boats, marina: by their key)
+    # (solids, beds, porous structures, rocks, boats, marina, maps of the run: by their key)
     if role not in ("solid", "topo", "forcing", "porous", "cpm_bed", "rocks", "boats", "marina")
+    and role not in RUN_MAPS
 } | {
     "slice": "volume",
     "iso_surface": "volume",
@@ -78,6 +79,7 @@ PLAN_LAYERS = {
     "streamlines": 2.5,
     "structure": 1.0,
     "body": 1.5,
+    "moving": 1.5,
     "dem": 1.5,
     "ice": 1.5,
     "rods": 1.5,
@@ -142,7 +144,7 @@ WIDTH_2D = ("as the 3D cases", "own", "given")
 CLOCKS = ("automatic", "own", "shifted")
 #: datasets a 2D case does not stretch across y: its own geometry, with its own extent
 UNWIDENED_ROLES = frozenset(
-    {"solid", "topo", "forcing", "porous", "geodat", "rocks", "boats", "marina"}
+    {"solid", "topo", "forcing", "porous", "geodat", "rocks", "boats", "marina", "moving"}
 )
 #: variables that are heights (a hinged colour map meets at the still water level)
 HEIGHT_VARIABLES = frozenset({"elevation", "z", "bed", "topo", "bedlevel", "zb"})
@@ -215,6 +217,10 @@ class DisplaySurface:
     #: water: how much white water the Sea look draws where it breaks and at hulls
     #: ("none", "light", "medium", "heavy")
     foam: str = "medium"
+    #: what a floating body's ships are drawn as in the Sea and Harbour looks ("": as they are)
+    ship: str = ""
+    #: water: SFLOW's, whose surface under a ship lies as deep as her draft
+    pressed: bool = False
     #: (n, 3) the points' own colours, 0..1 as in "#rrggbb" (painted bodies)
     paint: np.ndarray | None = None
     #: (n, 4) the points of painted bodies at rest, and what they are made of
@@ -807,6 +813,26 @@ class DataManager:
         case.datasets[key] = found
         return found
 
+    def _moving_dataset(self, case, properties: dict):
+        """The body of a "Moving body from a file" item; None without its files."""
+        from lagoonviz.core.data.moving import MovingDataset, recipe_of
+
+        path = Path(case.path)
+        recipe = recipe_of(properties, path.parent if path.is_file() else path)
+        if recipe is None:
+            return None
+        told = self.__dict__.setdefault("_moving_told", set())
+        try:
+            key = recipe.key()
+            if key not in case.datasets:
+                case.datasets[key] = MovingDataset(key, recipe)
+        except (OSError, ValueError) as error:
+            if str(error) not in told:  # (once, not with every picture)
+                told.add(str(error))
+                log.warning("moving body: %s", error)
+            return None
+        return case.datasets[key]
+
     def dataset_times(self, dataset) -> np.ndarray:
         """The simulation time of every frame of a dataset (its own, else the output
         number times the output interval, else the output number)."""
@@ -892,6 +918,8 @@ class DataManager:
         self._set_clock(case_item, case)
         if kind == "statistics":
             return self._statistics_dataset(case_item, case, properties)
+        if kind == "moving":
+            return self._moving_dataset(case, properties)
         on_surface = kind == "streamlines" and properties.get("lines_in") == "free surface"
         key = properties.get("dataset", "")
         if key and key in case.datasets:
@@ -933,7 +961,7 @@ class DataManager:
             return [k for k, d in case.datasets.items() if d.role in SOURCE_ROLES]
         if kind in ("slice", "streamlines", "volume", "iso_surface", "iso_volume"):
             return [k for k, d in case.datasets.items() if shows(kind, d)]
-        return list(case.datasets)
+        return [k for k, d in case.datasets.items() if d.role != "moving"]
 
     def addable(self, kind: str) -> list[tuple[str, str, str]]:
         """The data a new item of this kind can show, in every open case: (case item,
@@ -1131,11 +1159,15 @@ class DataManager:
         if dataset.role == "statistics":
             return 0  # a map over a window: the same at any time
         time = self.scene.time if time is None else time
+        if dataset.role == "moving":  # (before it starts where it will)
+            return dataset.index_at_time(time) or 0
         index = self._index_at(dataset, time)
         if index is None and dataset.time_offset:
             # a run started later on the session's clock (a coupled run's CFD, I 241):
             # before it starts, its first output, the water it starts from
             return 0
+        if index is None and dataset.role in RUN_MAPS:
+            return 0  # a map of all the run so far (its maxima): shown at any time
         return index
 
     def drawn_key(self, item_id: str, time: float | None = None) -> FrameKey | None:
@@ -1162,7 +1194,7 @@ class DataManager:
         dataset = self.dataset(item_id)
         if (
             len(dataset.frames) < 2
-            or dataset.role == "statistics"
+            or dataset.role in ("statistics", *RUN_MAPS)
             or (key.extra and key.extra[0] in CUT_ANEW)
         ):
             return key
@@ -2776,9 +2808,15 @@ class DataManager:
             water=is_water(item),
             level=self.still_water_level(item_id, mesh) if item.kind in WATER_KINDS else None,
             foam=str(props.get("foam", "medium")),
+            pressed=item.kind == "free_surface" and self._solver_of(item_id) == "SFLOW",
+            ship=_drawn_as(props),
             paint=self._paint(item, mesh) if values is None else None,
             rest=mesh.rest if values is None else None,
         )
+
+    def _solver_of(self, item_id: str) -> str:
+        dataset = self.dataset(item_id)
+        return str(getattr(dataset, "solver", "") or "").upper()
 
     @staticmethod
     def _paint(item: SceneItem, mesh: SurfaceMesh) -> np.ndarray | None:
@@ -3788,6 +3826,14 @@ def _results_span(case: Case, axis: int) -> tuple[float, float] | None:
                 highs.append(float(high[axis]))
                 break
     return (min(lows), max(highs)) if lows else None
+
+
+def _drawn_as(properties: dict) -> str:
+    """What bodies are drawn as in the Harbour and Sea looks, empty: as they are."""
+    kind = str(properties.get("ship", "as computed"))
+    if kind == "with its paddler":  # LAGOON's kayak, not another shape
+        return "kayak" if properties.get("shape", "kayak") == "kayak" else ""
+    return "" if kind == "as computed" else kind
 
 
 def shows(kind: str, dataset) -> bool:

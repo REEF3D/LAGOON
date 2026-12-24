@@ -105,3 +105,68 @@ def response_figure(result, spec: FigureSpec | None = None, unit: str = "", cohe
         if spec.title:
             figure.suptitle(spec.title)
     return figure
+
+
+def harmonic_figure(found, n: int, spec: FigureSpec | None = None, scale: float = 0.0):
+    """The amplitude of the ``n``-th harmonic along the tank: at the gauges (points),
+    and as the sum of the waves fitted (line). ``found``: ``Result.data["harmonics"]``
+    of :func:`lagoonviz.core.nwt.analyse`. For the second and third harmonic the bound
+    and the free (spurious) wave as levels. ``scale``: the amplitude of the incident
+    wave, to give the harmonics in % of it (0: in m)."""
+    spec = spec or FigureSpec()
+    x, values = found["x"], np.abs(found["amplitudes"][:, n])
+    factor, unit = (100.0 / scale, f"$a_{n}$ [% of $a_1$]") if scale > 0 else (1.0, f"$a_{n}$ [m]")
+    with _context(spec):
+        figure, (ax,) = _figure(spec, 55.0)
+        ax.plot(
+            x, factor * values, "o", color=spec.palette[0], markersize=3.5, label="gauges", zorder=3
+        )
+        parts = found["fits"].get(n)
+        if parts:
+            fine = np.linspace(x.min(), x.max(), 600)
+            total = sum(a * np.exp(1j * k * (fine - x.min())) for a, k in parts)
+            ax.plot(fine, factor * np.abs(total), color=spec.palette[0], label="waves fitted")
+            names = ("incident", "reflected") if n == 1 else ("bound", "free (spurious)")
+            for index, name in enumerate(names[: len(parts)]):
+                level = factor * abs(parts[index][0])
+                color = spec.palette[(index + 1) % len(spec.palette)]
+                ax.axhline(level, color=color, linestyle="--", label=name)
+        ax.set_ylim(bottom=0)
+        ax.set_ylim(top=1.12 * ax.get_ylim()[1])
+        ax.set_xlabel("x [m]")
+        ax.set_ylabel(unit)
+        handles, labels = ax.get_legend_handles_labels()
+        ax.legend(
+            handles, labels, frameon=False, ncols=len(labels), loc="lower center",
+            bbox_to_anchor=(0.5, 1.0), columnspacing=1.2, handlelength=1.6,
+        )  # fmt: skip
+        if spec.title:
+            figure.suptitle(spec.title)
+    return figure
+
+
+def long_wave_figure(found, spec: FigureSpec | None = None):
+    """The long waves of an irregular sea: bound to the wave groups, free with the
+    waves (spurious) and free against them, and the bound ones by second-order theory.
+    ``found``: ``Result.data["long_waves"]`` of :func:`lagoonviz.core.nwt.analyse`."""
+    spec = spec or FigureSpec()
+    f = found["frequency"]
+    with _context(spec):
+        figure, (ax,) = _figure(spec, 55.0)
+        for index, (key, label) in enumerate(
+            (("bound", "bound"), ("free", "free (spurious)"), ("free_reflected", "free, reflected"))
+        ):
+            values = np.where(found["separated"], found[key], np.nan)
+            ax.plot(f, values, color=spec.palette[index % len(spec.palette)], label=label)
+        ax.plot(
+            found["theory_frequency"], found["theory"], color="0.2", linestyle="--",
+            label="bound, 2nd-order theory",
+        )  # fmt: skip
+        ax.set_xlim(0, float(found["theory_frequency"][-1]) if len(f) else None)
+        ax.set_ylim(bottom=0)
+        ax.set_xlabel("f [Hz]")
+        ax.set_ylabel("S [m²/Hz]")
+        ax.legend(frameon=False)
+        if spec.title:
+            figure.suptitle(spec.title)
+    return figure

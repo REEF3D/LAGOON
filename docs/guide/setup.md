@@ -14,9 +14,28 @@ empty files:
   height and period, the length of the test section (in wavelengths), the width
   (0: a 2D slice), and the solver: FNPF (fast, waves that do not break), NHFLOW
   (waves and currents with structures) or CFD (breaking, impacts, detail).
+- **Irregular waves**: a sea state, JONSWAP or Pierson-Moskowitz, with its Hs, Tp and
+  number of waves; FNPF, NHFLOW or CFD.
+- **Solitary wave**: one long wave along a level bed and up a slope (run-up), or along
+  a level flume; SFLOW, NHFLOW or CFD.
+- **Waves on a beach**: regular waves that shoal, break and run up a plane slope; the
+  kind of breaker and the run-up expected; FNPF, NHFLOW or CFD.
+- **Waves on a pile**: a vertical cylinder in regular waves, the force on it beside
+  Morison's; NHFLOW, or CFD with a refined box around it.
+- **Waves on a breakwater**: a porous rubble mound, with gauges for its reflection and
+  transmission; NHFLOW or CFD.
 - **Open channel**: a straight channel with a level bed. It asks the discharge, the
   width, the depth at the outflow, the length, the bed roughness ks, and a 2D slice
   or the whole width with its side walls; NHFLOW or CFD.
+- **Channel with a pier**, **with a weir**, **with a groyne**: the same channel with a
+  round pier (its force, its wake), a broad-crested weir (the level it holds, free or
+  drowned) or a groyne from one bank (the contraction, the recirculation); SFLOW,
+  NHFLOW or CFD.
+- **River reach**: a meandering river in its valley, given as points (`geo.dat`): the
+  discharge, the bed's width, the banks, the fall and the bends; it starts at normal
+  depth. SFLOW or NHFLOW. For a real river use *Map* and *River corridor*.
+- **Dam break**: a column of water let go in a tank, with a block in its way if wanted:
+  the quickest first run; SFLOW, NHFLOW or CFD.
 
 As the values are typed, *What you get* shows what LAGOON works out: the
 wavelength (dispersion relation), the wave theory (linear, Stokes or cnoidal, by
@@ -32,7 +51,12 @@ the case in the set-up at *Ready to run?*. In a script:
 ```python
 session.new_case_from_scenario("wave_flume", "~/runs/flume", solver="NHFLOW",
                                depth=1.0, height=0.1, period=2.0)
+session.new_case_from_scenario("channel_weir", "~/runs/weir", discharge=0.2, height=0.3)
 ```
+
+A value that does not count with the others (the layers in CFD, the peak enhancement of
+a Pierson-Moskowitz spectrum) is not asked. Any of the values can vary in a campaign
+(*Campaign…*, [Runs](runs.md)): a river's bed, a breakwater's crest, the seed of a sea.
 
 ## Ready to run?
 
@@ -131,7 +155,8 @@ set-up* adds another one. Each group can be switched off in its properties:
 | Forces | force boxes and Morison cylinders | P 81, P 85 |
 | Floating bodies | bodies, centre of gravity, moorings, nets | X 23, X 110 – X 164, X 311 – X 322 |
 | Structures | direct forcing and porous structures | A 581 – A 589, B 210 – B 291 |
-| Regions | refinement boxes, wind areas, prescribed water levels | A 276, A 277, A 372, F 72, S 74 |
+| Regions | wind areas, prescribed water levels and others | A 276, A 277, A 372, F 72, S 74 |
+| Mesh refinement | the boxes given and the tiles REEF3D refines for them, each level in its colour | G 1, G 10, G 11; CFD: G 15, G 16 |
 | Solids | outlines of DIVEMesh's solids (off: they are a structure item) | S |
 | Bed | DIVEMesh's topo objects | T |
 | Labels | the numbers of gauges and probes, the kinds of the sides | |
@@ -179,11 +204,17 @@ foot of the page lists the lines the node writes.
 - **Level**: *Basic* shows what a first run needs (the solver, the end time, the
   domain and cell size, the waves, the gauges, ...), *Standard* the physics and
   the options most cases change, *Expert* everything, the numerical details too.
-  The level is remembered.
+  The level is remembered. *Basic* and *Standard* are in plain words throughout, with
+  the units and what each value is; *Expert* adds the user guide's own titles.
+- **What does not count is left out**: the peak enhancement of a spectrum that has
+  none, the directions of a sea without spreading, the settings of the refinement
+  without levels (G 1), the period of a solitary wave. The page's foot says how many
+  (*4 settings that do not count here left out · show*), their tooltip what each waits
+  for. One that is in the file all the same is dimmed, with the reason in its tooltip.
 - **The solver** of the case (A 10, in *Model › Solver*) leaves out what it does
   not use: a NHFLOW case shows no CFD turbulence model.
 - **Modules that are off** show their switch only: *Wave generation* shows
-  *Enable ioWave* (B 90) until it is on, *Floating bodies* X 10, *Sediment
+  *Waves* (B 90) until it is on, *Floating bodies* X 10, *Sediment
   transport* S 10, ...; then their settings follow.
 - **Find a setting** searches by words (`wave height`) or by key (`P 51`) and goes
   to its node, the level raised if it is above the one shown.
@@ -200,8 +231,9 @@ Multi-block and curvilinear grids*, *Porous* and *Solids* in *Structures*, *Sea*
 in *Waves › Sea from hindcasts*, *CORAL* in *Modules › CORAL structure*. Where
 each key goes is LAGOON's
 `catalog/gui_schema.json`, made with `tools/gui_schema.py` (a workbook to review
-every key's node, level and solvers); `ctrl.txt` and `control.txt` stay what
-REEF3D and DIVEMesh read.
+every key's node, level and solvers); its words and when a setting counts are
+`tools/plain_words.txt`, a line for each, made into `catalog/plain.json` by
+`tools/plain_words.py`. `ctrl.txt` and `control.txt` stay what REEF3D and DIVEMesh read.
 
 ## Editing the input files line by line
 
@@ -287,6 +319,35 @@ domain ends at the still water, up to half the water depth above it). DIVEMesh's
 solids are meshed by *Run DIVEMesh*; NHFLOW takes them as A 580 says (0: they raise
 the bed, 1: immersed). In a script: `session.add_structure("S 33", [12.0, 2.5, 0.4])`.
 
+## Mesh refinement
+
+*Domain and grid › Mesh refinement* refines the grid where it is needed, for SFLOW,
+FNPF, NHFLOW, SEASTATE and CFD alike:
+
+- **Levels** (G 1): how many times the cells are halved.
+- **Add box** puts a box in the middle of the domain, **Draw box** drags its plan in the
+  2D top view of the 3D view (Esc stops). The box is refined to the finest level: G 10
+  over the whole depth; in CFD G 15 with its heights, with waves a band around the
+  still water. Its values are in the rows below. G 11 keeps a box coarse (not in CFD);
+  G 16 refines a box up to a level of its own (CFD).
+- **The table** lists the levels as REEF3D will lay them out: their cell size, how many
+  columns (cells in CFD) each has, and how many a grid as fine everywhere would take.
+
+REEF3D refines whole tiles of G 4 cells, keeps some cells of every level around the next
+finer one, and refines nothing next to an in- or outflow side and, but for CFD, in a
+relaxation zone. LAGOON does the same before the run, so the 3D view, the sketch and the
+table show the refined region itself, not only the boxes (dashed). What the run flags by
+itself (a floating body G 12, the free surface G 20 – G 24, solids G 25, ...) is named, not
+counted; on several processes REEF3D may add a few tiles where the edge of a level would
+lie on the edge between two of them. A stretched grid (B 101 – B 103) is laid out exactly
+once DIVEMesh has run; a grid of several blocks is not.
+
+*Check* and *Ready to run?* warn of boxes the solver does not read (G 10 in CFD, G 15 in
+the others), boxes that refine nothing (outside the domain, in a relaxation zone, too
+close to an open side) and settings with which CFD runs without refinement (N 40, F 40,
+...). In a script: `session.add_refinement_box([10, 14, 0, 2])`, in CFD with zs and ze and,
+for a level of its own, `level=1`.
+
 ## Structures for REEF3D::CORAL
 
 The *CORAL* tool (Guided tab, *Modules › CORAL structure (coral.txt)*) makes the
@@ -335,7 +396,8 @@ lines for a reference turbine).
   or clay along the embedded pile); the RNA (mass, centre of mass from the tower's
   top, inertia; or its parts and the rotor); the steel and the outfitting factor; the wave
   loads (Morison, Rainey or Kristiansen-Faltinsen, Cd, Ca, the water inside the
-  pile, slamming of breaking waves); the waves (from the REEF3D case or CORAL's
+  pile, slamming of breaking waves; the buoyancy on the pile's wall, so none on a
+  pile standing in the soil, as HydroDyn, or Archimedes' upwards); the waves (from the REEF3D case or CORAL's
   own regular or JONSWAP waves), the damping in the first mode, the time step.
 - **Estimate** (always shown): the masses and the first fore-aft frequencies from
   a beam model of the same structure, with the water that moves with the pile and
@@ -367,7 +429,9 @@ cut-in and cut-out and idling outside, when it is modelled) in the case's
 `CORAL_longterm` folder, several at once in the background; *Stop* ends them and
 a later run goes on where it stopped. *Write the runs only* writes the folders
 and `run_all.sh` for a cluster, *Evaluate* reads what there is. The hot spots:
-the tower base and a monopile at the mudline as girth welds (the nominal stress
+the tower base and a monopile at the mudline as girth welds (a tower imported
+from OpenFAST, a table of mass and stiffness, gets the wall of the tube of its
+diameter whose second moment of area is EI/E, said with the results; the nominal stress
 N/A + M/W at 16 points around the tube times the weld's SCF; the D curve in air
 and in seawater with cathodic protection, with the thickness correction) and a
 jacket's joints (below). Each sea state's damage per second, weighted by its
@@ -987,18 +1051,18 @@ heights B 10 gives (0 – 1 m, or a box higher than the water).
   its scale and the coastline at the still water level; the sides (inflow with its
   discharge W 10, outflow written beside them), relaxation zones hatched, gauges
   and probes numbered, DIVEMesh's solids filled; for a refined grid (G 1) the
-  refinement boxes (G 10) and faint lines of the level-0 grid;
+  refined tiles of each level, the boxes given (dashed) and faint lines of the level-0
+  grid;
 - the **side view**: a section through the middle of the domain, the bed filled
   with sand and the water above it, the zones it crosses hatched; a long, flat
   domain gets a vertical scale, given in the title (only the side view for a 2D
-  case);
+  case); the refined levels in it too, in CFD with their heights;
 - a **table of the main facts**: module, domain, cells, still water, waves,
   generation and absorption, inflow, simulated time, output interval, refinement,
   processes;
-- for a refined grid, **the levels**: their cell size and about how many columns
-  each has (level 0 the whole domain, the finest the boxes, those between with a
-  nesting buffer of G 3 cells), against a uniform grid as fine as the finest
-  level; cells the run flags (G 12, G 20 - G 23) come on top;
+- for a refined grid, **the levels**: their cell size and how many columns (cells in
+  CFD) each has, against a uniform grid as fine as the finest level; cells the run
+  flags by itself (G 12, G 20 – G 27) come on top;
 - the legend.
 
 For FNPF, NHFLOW and SFLOW, whose σ-grids reach from the bed to the free surface,

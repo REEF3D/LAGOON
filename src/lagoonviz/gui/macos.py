@@ -52,6 +52,18 @@ def bring_forward() -> None:
         log.info("could not make LAGOON a foreground application: %s", error)
 
 
+def bold_menu_items(menu: str, titles: list[str]) -> int:
+    """In the menu bar, the entries ``titles`` of the menu ``menu`` (its title) in bold
+    and in the text colour, though they cannot be chosen; returns how many."""
+    if sys.platform != "darwin":
+        return 0
+    try:
+        return _bold_menu_items(menu, set(titles))
+    except Exception as error:  # noqa: BLE001 (cosmetic only)
+        log.info("could not make the menu's headers bold: %s", error)
+        return 0
+
+
 class _Runtime:
     """objc_msgSend with the exact prototypes (arm64 needs them)."""
 
@@ -74,6 +86,9 @@ class _Runtime:
         self.send_long = ctypes.CFUNCTYPE(ctypes.c_bool, vp, vp, ctypes.c_long)(address)
         self.get_long = ctypes.CFUNCTYPE(ctypes.c_long, vp, vp)(address)
         self.send_bool = ctypes.CFUNCTYPE(None, vp, vp, ctypes.c_bool)(address)
+        self.send_double = ctypes.CFUNCTYPE(vp, vp, vp, ctypes.c_double)(address)
+        self.get_str = ctypes.CFUNCTYPE(ctypes.c_char_p, vp, vp)(address)
+        self.item_at = ctypes.CFUNCTYPE(vp, vp, vp, ctypes.c_long)(address)
         self.send_u64_id = ctypes.CFUNCTYPE(vp, vp, vp, ctypes.c_uint64, vp)(address)
 
     def cls(self, text: str) -> int:
@@ -108,6 +123,58 @@ def _bring_forward() -> None:
         )
         if activity:
             _activity = rt.send0(activity, sel("retain"))
+
+
+def _menu_items(rt: _Runtime, menu: int):
+    """(item, title) of an NSMenu's items."""
+    for index in range(rt.get_long(menu, rt.sel("numberOfItems"))):
+        item = rt.item_at(menu, rt.sel("itemAtIndex:"), index)
+        title = rt.send0(item, rt.sel("title")) if item else None
+        text = rt.get_str(title, rt.sel("UTF8String")) if title else None
+        yield item, (text or b"").decode()
+
+
+def _find_menu(rt: _Runtime, menu: int, title: str) -> int | None:
+    """The submenu of the item ``title`` in an NSMenu or the menus below it."""
+    for item, text in _menu_items(rt, menu):
+        below = rt.send0(item, rt.sel("submenu")) if item else None
+        if not below:
+            continue
+        found = below if text == title else _find_menu(rt, below, title)
+        if found:
+            return found
+    return None
+
+
+def _bold_menu_items(title: str, wanted: set[str]) -> int:
+    rt = _Runtime()
+    sel = rt.sel
+    app = rt.send0(rt.cls("NSApplication"), sel("sharedApplication"))
+    bar = rt.send0(app, sel("mainMenu")) if app else None
+    menu = _find_menu(rt, bar, title) if bar else None
+    return _bold_items(rt, menu, wanted) if menu else 0
+
+
+def _bold_items(rt: _Runtime, menu: int, wanted: set[str]) -> int:
+    """The items ``wanted`` (titles) of an NSMenu in bold."""
+    sel = rt.sel
+    # (0: the system's size; the attributes' names are AppKit's NSFontAttributeName and
+    # NSForegroundColorAttributeName)
+    font = rt.send_double(rt.cls("NSFont"), sel("boldSystemFontOfSize:"), 0.0)
+    colour = rt.send0(rt.cls("NSColor"), sel("labelColor"))
+    look = rt.send0(rt.cls("NSMutableDictionary"), sel("dictionary"))
+    rt.send2(look, sel("setObject:forKey:"), font, rt.ns("NSFont"))
+    rt.send2(look, sel("setObject:forKey:"), colour, rt.ns("NSColor"))
+    done = 0
+    for item, text in _menu_items(rt, menu):
+        if text not in wanted:
+            continue
+        new = rt.send0(rt.cls("NSAttributedString"), sel("alloc"))
+        new = rt.send2(new, sel("initWithString:attributes:"), rt.ns(text), look)
+        rt.send1(item, sel("setAttributedTitle:"), new)  # (a copy)
+        rt.send0(new, sel("release"))
+        done += 1
+    return done
 
 
 def _set_app_name(name: str) -> None:

@@ -39,6 +39,64 @@ session.set_legend(bars="lower right", time="upper left", length=0.35, box=True)
 write_movie(session, "wave.mp4", legend=True)
 ```
 
+## Captions
+
+*View → Captions...* puts words and numbers on films and saved images: a title and a line
+under it (upper left), a note (lower right, such as *8 times real time*) and numbers along
+the lower edge that go with the time. A number is a column of a time series of the run:
+wave gauges, forces, motions, or REEF3D::CORAL's output (`REEF3D_CORAL/*.dat`). Several columns,
+by commas or with `*`, give the highest of them. *Now* shows each at the time of the view. The
+time and the colour bars move to the upper right where a caption stands in their corner.
+In a script:
+
+```python
+session.set_captions(
+    title="REEF3D::SFLOW + CORAL",
+    subtitle="a 368 m ship passes the Athabaskakai, Hamburg",
+    note="8 times real time",
+    numbers=[
+        {"label": "Passing ship", "value": 8, "unit": "knots", "decimals": 0},
+        {"label": "Ship at the quay", "source": "coral_berth", "columns": "kcs_x",
+         "unit": "m", "from_start": True, "signs": ["forward", "aft"]},
+        {"label": "Highest load in its lines", "source": "coral_berth",
+         "columns": "peg_*_tension", "factor": 0.001, "unit": "kN", "decimals": 0},
+    ],
+)
+```
+
+## Shots
+
+*View → Shots for films...* cuts a film from several cameras. A shot is a camera with the part
+of the run it shows. Set the 3D view and the time where a shot begins, and press *Add this
+view*; the table has its start, its end, its **speed** (times the real speed, so one shot can
+be slow motion and the next one fast) and its **fade** in seconds, from and to black. For a
+camera that travels, set the view and the time where the shot ends, and press *Ends here*.
+*Play* shows a shot in the 3D view, with its camera.
+
+*Goes with* lets the camera go with a floating body of the run, or one
+[moved by a file](scene.md#a-body-moved-by-a-file): *Behind it* and above, *Beside it* (on the
+side the view was on), *On board*, or *As the view is now*, going along without turning. It
+follows softly, as if held by hand: over half a second for a kayak, some seconds for a ship.
+*View → Go with a body* does the same in the 3D view, without shots; films, too, then follow
+unless they are made of shots.
+
+Shots follow each other in the order of the table and need not be in the order of time. *File →
+Export animation* films them with *Cameras: the shots of View → Shots*; always smoothly, so
+also between the outputs, where the output times are in seconds. In a script and without a screen:
+
+```python
+session.add_shot(420, 520, speed=8, name="Bow", view=bow)      # without view: the camera now
+session.add_shot(520, 700, speed=16, view=above, to=quay, fade=0.5)
+session.add_shot(27, 40, view=low, follow={"item": "moving-1", "mount": "chase"})
+write_movie(session, "film.mp4", style="harbour", smooth=True, shots=True)
+
+session.follow_body("body-1", "side")     # without shots; None: with none any more
+```
+
+```bash
+lagoon-render passage.lagoon-session film.mp4 --style harbour --shots
+```
+
 ## Without a screen
 
 ```bash

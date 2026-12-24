@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Architect: Hans Bihs
-"""File › New case from a scenario: a wave flume or an open channel in a few values.
+"""File › New case from a scenario: a wave flume, a pier in a channel, a river reach, a dam
+break, ... in a few values.
 
-On the left the scenarios; in the middle what each asks, in words and units (the
+On the left the scenarios, waves and flow; in the middle what each asks, in words and units (the
 water depth, the wave or the discharge, the length, how fine), with the solver and
 what it is for; on the right what LAGOON works out from them as they are typed: the
 wavelength or the Froude number, the grid, the time steps, the output and a rough
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QTextBrowser,
     QVBoxLayout,
@@ -38,18 +40,10 @@ from PySide6.QtWidgets import (
 )
 
 from lagoonviz.core.scenario_fields import FIELDS, Field
-from lagoonviz.core.scenarios import SCENARIOS, SOLVER_USE
+from lagoonviz.core.scenarios import GROUPS, SCENARIOS, SOLVER_USE
 from lagoonviz.gui.theme import COLORS
 
 COLOURS = {"error": "#c0392b", "warning": "#b8860b", "note": "#2b6fb6"}
-
-
-DESCRIPTIONS = {
-    "wave_flume": "Regular waves along a flume: a generation zone, the test section, a "
-    "numerical beach. Wave gauges along it.",
-    "open_channel": "A straight channel with a level bed: a discharge comes in, a water "
-    "level holds it at the outflow.",
-}
 
 
 class ScenarioDialog(QDialog):
@@ -59,7 +53,7 @@ class ScenarioDialog(QDialog):
         super().__init__(parent)
         self.setObjectName("scenarioDialog")
         self.setWindowTitle("New case from a scenario")
-        self.resize(980, 560)
+        self.resize(1000, 660)
         self.base = Path(folder).expanduser() if folder else Path.home()
         self.widgets: dict[str, QWidget] = {}
         self._name_edited = False
@@ -67,15 +61,34 @@ class ScenarioDialog(QDialog):
         self.list = QListWidget()
         self.list.setObjectName("scenarioList")
         self.list.setMaximumWidth(230)
-        self.list.setWordWrap(True)
-        for name, kind in SCENARIOS.items():
-            item = QListWidgetItem(f"{kind.title}\n{DESCRIPTIONS.get(name, '')}")
-            item.setData(Qt.UserRole, name)
-            self.list.addItem(item)
+        bold = self.list.font()
+        bold.setBold(True)
+        for group, names in GROUPS.items():
+            head = QListWidgetItem(group)
+            head.setFlags(Qt.NoItemFlags)
+            head.setFont(bold)
+            head.setForeground(self.palette().text())
+            self.list.addItem(head)
+            for name in names:
+                item = QListWidgetItem(f"   {SCENARIOS[name].title}")
+                item.setData(Qt.UserRole, name)
+                item.setToolTip(SCENARIOS[name].description)
+                self.list.addItem(item)
 
         self.form_holder = QWidget()
         self.form_layout = QVBoxLayout(self.form_holder)
-        self.form_layout.setContentsMargins(0, 0, 0, 0)
+        self.form_layout.setContentsMargins(0, 0, 6, 0)
+        self.form_area = QScrollArea()
+        self.form_area.setFrameShape(QScrollArea.NoFrame)
+        self.form_area.setWidgetResizable(True)
+        self.form_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.form_area.setWidget(self.form_holder)
+        self.about = QLabel()
+        self.about.setObjectName("scenarioAbout")
+        self.about.setWordWrap(True)
+        centre = QVBoxLayout()
+        centre.addWidget(self.about)
+        centre.addWidget(self.form_area, 1)
 
         self.view = QTextBrowser()
         self.view.setObjectName("scenarioFacts")
@@ -98,7 +111,7 @@ class ScenarioDialog(QDialog):
 
         middle = QHBoxLayout()
         middle.addWidget(self.list)
-        middle.addWidget(self.form_holder, 1)
+        middle.addLayout(centre, 1)
         middle.addWidget(self.view, 1)
         layout = QVBoxLayout(self)
         layout.addLayout(middle, 1)
@@ -106,13 +119,19 @@ class ScenarioDialog(QDialog):
         layout.addWidget(self.buttons)
 
         self.list.currentRowChanged.connect(self._chosen)
-        self.list.setCurrentRow(0)
+        self.choose("wave_flume")
+
+    def choose(self, name: str) -> None:
+        """Select a scenario by its name."""
+        for row in range(self.list.count()):
+            if self.list.item(row).data(Qt.UserRole) == name:
+                self.list.setCurrentRow(row)
 
     # ------------------------------------------------------------- the form
     @property
     def name(self) -> str:
         item = self.list.currentItem()
-        return str(item.data(Qt.UserRole)) if item is not None else "wave_flume"
+        return str(item.data(Qt.UserRole) or "wave_flume") if item is not None else "wave_flume"
 
     def _chosen(self, _row: int) -> None:
         old = self.form_holder.layout().takeAt(0)
@@ -129,6 +148,7 @@ class ScenarioDialog(QDialog):
         form = QFormLayout(form_widget)
         form.setContentsMargins(0, 0, 0, 0)
         self.widgets = {}
+        self.labels: dict[str, QLabel] = {}
         solver = QComboBox()
         solver.setObjectName("scenarioSolver")
         for name in kind.solvers:
@@ -150,6 +170,8 @@ class ScenarioDialog(QDialog):
             label = QLabel(spec.label)
             label.setToolTip(spec.help)
             form.addRow(label, widget)
+            self.labels[spec.name] = label
+        self.about.setText(f"<b>{html.escape(kind.title)}</b><br>{html.escape(kind.description)}")
         self.form_layout.addWidget(form_widget)
         self.form_layout.addStretch(1)
         if not self._name_edited:
@@ -162,6 +184,13 @@ class ScenarioDialog(QDialog):
             box.setChecked(bool(value))
             box.toggled.connect(self.update_view)
             return box
+        if spec.kind == "choice":
+            choice = QComboBox()
+            for name, words in spec.options:
+                choice.addItem(words, name)
+            choice.setCurrentIndex(max(choice.findData(value), 0))
+            choice.currentIndexChanged.connect(self.update_view)
+            return choice
         if spec.kind == "int":
             spin = QSpinBox()
             spin.setRange(int(spec.low), int(min(spec.high, 2**31 - 1)))
@@ -198,8 +227,10 @@ class ScenarioDialog(QDialog):
     def update_view(self, *_args) -> None:
         scenario = self.scenario()
         self.solver_use.setText(SOLVER_USE.get(scenario.solver, ""))
-        if "layers" in self.widgets:
-            self.widgets["layers"].setEnabled(scenario.solver != "CFD")
+        for name, label in self.labels.items():  # what does not count here is not asked
+            used = scenario.uses(name)
+            label.setVisible(used)
+            self.widgets[name].setVisible(used)
         try:
             facts = scenario.facts()
             findings = scenario.findings()

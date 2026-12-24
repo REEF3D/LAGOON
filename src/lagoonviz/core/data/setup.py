@@ -34,6 +34,13 @@ from lagoonviz.core.data.controlfile import (
     ControlFile,
     read_commands,
 )
+from lagoonviz.core.data.divemesh_grid import PREVIEW
+from lagoonviz.core.data.refinement import (
+    Refinement,
+    level_color,
+    outline,
+    plan_refinement,
+)
 from lagoonviz.core.kinds import SETUP_GROUPS
 
 log = logging.getLogger(__name__)
@@ -45,7 +52,6 @@ __all__ = [
     "GROUPS",
     "CaseSetup",
     "Commands",
-    "Level",
     "Mark",
     "Refinement",
     "has_inputs",
@@ -383,6 +389,7 @@ class CaseSetup:
     files_revision: int = 0
     _bed: tuple | None = None
     _marks: list[Mark] | None = None
+    _refinement: tuple | None = None
     _meshes: dict = field(default_factory=dict)
     _revisions: tuple[int, int, int] | None = (-1, -1, -1)
 
@@ -442,6 +449,7 @@ class CaseSetup:
         self.sides = _sides(self)
         self.water_level = _water_level(self)
         self._marks = None
+        self._refinement = None
         self._meshes.clear()
         self._revisions = revisions
         return True
@@ -465,6 +473,7 @@ class CaseSetup:
         """geo.dat was written again: read it when next asked."""
         self._bed = None
         self._marks = None
+        self._refinement = None
         self._meshes.clear()
         self._revisions = None  # the domain of a σ-grid follows the bed
 
@@ -485,14 +494,20 @@ class CaseSetup:
         self.cells = _cells(self)
         self.sides = _sides(self)
         self._marks = None
+        self._refinement = None
         self._meshes.clear()
 
     # ------------------------------------------------------------- the sketch
     def refinement(self) -> Refinement | None:
-        """The mesh refinement of SFLOW, FNPF and NHFLOW (G 1 levels, G 10 boxes),
-        with the columns each level has about; None without refinement."""
+        """The mesh refinement (G 1 levels; boxes G 10 or, in CFD, G 15 and G 16) as
+        REEF3D lays it out, see :mod:`.refinement`; None without refinement."""
         self.refresh()
-        return _refinement(self)
+        # (a stretched grid is DIVEMesh's: laid out again when it has run)
+        made = self.path / PREVIEW
+        stamp = made.stat().st_mtime if self.stretched and made.is_file() else 0.0
+        if self._refinement is None or self._refinement[1] != stamp:
+            self._refinement = (plan_refinement(self), stamp)
+        return self._refinement[0]
 
     def facts(self) -> list[tuple[str, str]]:
         """The main facts of the input as (label, value) rows, for the sketch's table."""
@@ -623,90 +638,6 @@ class CaseSetup:
         return "\n".join(lines)
 
 
-@dataclass
-class Level:
-    """One level of a refined grid, for the sketch's table."""
-
-    level: int
-    size: float  # cell size [m]
-    columns: int  # about how many columns (cells in plan) it has
-    where: str  # "whole domain", "inside the boxes", ...
-
-
-@dataclass
-class Refinement:
-    """The mesh refinement of a case (ctrl.txt G 1, G 3, G 10, G 11)."""
-
-    levels: list[Level]
-    boxes: list[tuple[float, float, float, float]]  # G 10: xs, xe, ys, ye
-    #: the run refines more where it flags cells (G 12 body, G 20 - G 23 surface)
-    flagged: list[str]
-    #: columns of a uniform grid as fine as the finest level
-    uniform: int
-    uniform_cells: tuple[int, int]
-
-
-def _union_area(boxes: list[tuple[float, float, float, float]]) -> float:
-    """The area the boxes cover together (overlaps once)."""
-    boxes = [b for b in boxes if b[1] > b[0] and b[3] > b[2]]
-    if not boxes:
-        return 0.0
-    xs = np.unique([v for b in boxes for v in b[:2]])
-    ys = np.unique([v for b in boxes for v in b[2:]])
-    covered = np.zeros((len(ys) - 1, len(xs) - 1), bool)
-    for x0, x1, y0, y1 in boxes:
-        i0, i1 = np.searchsorted(xs, [x0, x1])
-        j0, j1 = np.searchsorted(ys, [y0, y1])
-        covered[j0:j1, i0:i1] = True
-    areas = np.outer(np.diff(ys), np.diff(xs))
-    return float(areas[covered].sum())
-
-
-def _refinement(setup: CaseSetup) -> Refinement | None:
-    ctrl = setup.ctrl
-    levels = ctrl.int("G 1", 0)
-    if levels <= 0 or setup.solver not in ("SFLOW", "FNPF", "NHFLOW"):
-        return None
-    if setup.domain is None or setup.cells is None:
-        return None
-    xs, xe, ys, ye, _, _ = setup.domain
-    nx, ny, _ = setup.cells
-    dx = (xe - xs) / max(nx, 1)
-    buffer = ctrl.int("G 3", 2)
-    boxes = []
-    for values in ctrl.all("G 10"):
-        if len(values) >= 4:
-            x0, x1, y0, y1 = (float(v) for v in values[:4])
-            boxes.append((max(x0, xs), min(x1, xe), max(y0, ys), min(y1, ye)))
-    rows = [Level(0, dx, nx * ny, "whole domain")]
-    for level in range(1, levels + 1):
-        size = dx / 2**level
-        # the finest level fills the boxes; a coarser one holds the next finer with a
-        # buffer of G 3 of its cells around it
-        margin = 0.0 if level == levels else (levels - level) * buffer * size
-        grown = [
-            (max(a - margin, xs), min(b + margin, xe), max(c - margin, ys), min(d + margin, ye))
-            for a, b, c, d in boxes
-        ]
-        area = _union_area(grown)
-        where = "inside the boxes" if level == levels else "the boxes and a buffer"
-        rows.append(Level(level, size, round(area / size**2), where))
-    flagged = []
-    if ctrl.int("G 12", 0) > 0:
-        flagged.append("around the floating body (G 12)")
-    for code, what in (
-        ("G 20", "surface jumps"),
-        ("G 21", "surface curvature"),
-        ("G 22", "the shoreline"),
-        ("G 23", "breaking"),
-    ):
-        if (ctrl.value(code) or 0) > 0:
-            flagged.append(f"{what} ({code})")
-    finest = dx / 2**levels
-    ux, uy = round((xe - xs) / finest), round((ye - ys) / finest)
-    return Refinement(rows, boxes, flagged, ux * uy, (ux, uy))
-
-
 def _option(code: str, value: int) -> str:
     from lagoonviz.core.data.controlfile import catalog_for
 
@@ -776,13 +707,14 @@ def _facts(setup: CaseSetup) -> list[tuple[str, str]]:
         rows.append(("Output every", f"{every:g} s (P 30)"))
     elif (ctrl.value("P 20") or 0) > 0:
         rows.append(("Output every", f"{ctrl.int('P 20', 0)} iterations (P 20)"))
-    refinement = _refinement(setup)
+    refinement = setup.refinement()
     if refinement is not None:
-        text = (
-            f"{len(refinement.levels) - 1} levels (G 1), finest {refinement.levels[-1].size:.3g} m"
-        )
-        if refinement.boxes:
-            text += f", {len(refinement.boxes)} boxes (G 10)"
+        count = len(refinement.levels) - 1
+        text = f"{count} level{'s' if count > 1 else ''} (G 1), finest "
+        text += f"{refinement.levels[-1].size:.3g} m"
+        for code in dict.fromkeys(box[0] for box in refinement.boxes):
+            boxes = sum(box[0] == code for box in refinement.boxes)
+            text += f", {boxes} box{'es' if boxes > 1 else ''} ({code})"
         rows.append(("Refinement", text))
     processes = ctrl.int("M 10", 0) or control.int("M 10", 0)
     if processes:
@@ -1038,7 +970,8 @@ def _is_number(text: str) -> bool:
 #:   "plane_x" x: a section across the domain;  "window_x" x, zs, ze
 #:   "point" x, y, z;  "point_xy" x, y: at the water
 #:   "segment" xs, xe, ys, ye, zs, ze;  "segment_xy" xs, xe, ys, ye: at the water
-#:   "box" xs, xe, ys, ye, zs, ze;  "box_after2": two values, then a box
+#:   "box" xs, xe, ys, ye, zs, ze;  "box_after1", "box_after2": one or
+#:   two values, then a box
 #:   "box7", "box8": a box with hinge heights (flap wavemakers)
 #:   "rect" xs, xe, ys, ye: at the water;  "rect_h": at the level given after them
 #:   "zone" xs, xe, ys, ye, d: a line and its band of +- d
@@ -1139,9 +1072,11 @@ MARKS = {
     "F 72": ("regions", "rect_h", "prescribed water level region", COLORS["water"]),
     "S 74": ("regions", "rect", "non-erodible zone", COLORS["bed"]),
     "P 43": ("regions", "rect", "state file area", COLORS["regions"]),
-    # mesh refinement of SFLOW, FNPF and NHFLOW (G 1 levels)
-    "G 10": ("regions", "rect", "refinement box", COLORS["refinement"]),
-    "G 11": ("regions", "rect", "box without refinement", COLORS["domain"]),
+    # mesh refinement (G 1 levels) of SFLOW, FNPF, NHFLOW and SEASTATE, and of CFD
+    "G 10": ("refinement", "rect", "refinement box", COLORS["refinement"]),
+    "G 11": ("refinement", "rect", "box without refinement", COLORS["domain"]),
+    "G 15": ("refinement", "box", "refinement box", COLORS["refinement"]),
+    "G 16": ("refinement", "box_after1", "refinement box of a level", COLORS["refinement"]),
 }
 
 #: control.txt topo objects (T) drawn as outlines of the bed: the S builders
@@ -1372,6 +1307,7 @@ def _marks(setup: CaseSetup) -> list[Mark]:
                     faces=faces,
                 )
             )
+    marks.extend(_level_marks(setup, water_z))
     # ---- NHFLOW's solid.stl: direct forcing (A 590) and porous (B 230), its creases
     if setup.solver == "NHFLOW":
         marks.extend(_stl_marks(setup, skipped))
@@ -1411,6 +1347,32 @@ def _marks(setup: CaseSetup) -> list[Mark]:
     # geo.dat's points are an item of their own ("geo.dat points", GeoDatDataset)
     if skipped:
         setup.notes.append("not drawn: " + ", ".join(sorted(set(skipped))))
+    return marks
+
+
+def _level_marks(setup: CaseSetup, water_z: float) -> list[Mark]:
+    """The outline of each refined level, as REEF3D lays out its tiles: at the still
+    water for the modules in columns, the blocks' edges in CFD."""
+    plan = setup.refinement()
+    if plan is None:
+        return []
+    marks = []
+    for level in plan.levels[1:]:
+        segments = outline(plan, level.level, "3d" if plan.solver == "CFD" else "plan")
+        if not len(segments):
+            continue
+        if plan.solver != "CFD":
+            segments[:, :, 2] = water_z
+        size = f"{level.size:.3g} m"
+        marks.append(
+            Mark(
+                "refinement",
+                f"refined to level {level.level} ({size})",
+                level_color(level.level),
+                segments=segments,
+                code="G 1",
+            )
+        )
     return marks
 
 
@@ -1801,6 +1763,8 @@ def _shaped(shape: str, v: list[float], span_x, span_y, span_z, water: float):
         return _segments([(a, b)]), none, a
     if shape == "box":
         return _box_edges(*v[:6]), none, (v[0], v[2], v[5])
+    if shape == "box_after1":
+        return _box_edges(*v[1:7]), none, (v[1], v[3], v[6])
     if shape == "box_after2":
         return _box_edges(*v[2:8]), none, (v[2], v[4], v[7])
     if shape == "box7":  # xs, xe, ys, ye, zs, z_hinge, ze

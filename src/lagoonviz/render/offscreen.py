@@ -34,12 +34,16 @@ def render_session(
     style: str = "studio",
     scale: float = 1.0,
 ) -> np.ndarray:
-    """Draw the session's visible items and return an (h, w, 4) uint8 RGBA image.
+    """Draw the session's visible items, with its captions if it has any, and return an
+    (h, w, 4) uint8 RGBA image.
     ``scale``: image pixels to a pixel of the view drawn (2: the view of half the
     size, twice as sharp)."""
+    from lagoonviz.render.captions import caption_overlay
     from lagoonviz.render.movie import OffscreenView
 
-    return OffscreenView(session, size, style, view, scale).render(time)
+    image = OffscreenView(session, size, style, view, scale).render(time)
+    captions = caption_overlay(session)
+    return image if captions is None else captions(image, session.scene.time)
 
 
 #: the image formats of :func:`write_image`, by suffix
@@ -74,6 +78,11 @@ def render_image(
         from lagoonviz.render.legend_overlay import LegendOverlay
 
         image = LegendOverlay(session, style)(image, session.scene.time)
+    from lagoonviz.render.captions import caption_overlay
+
+    captions = caption_overlay(session)
+    if captions is not None:
+        image = captions(image, session.scene.time)
     write_image(path, image, dpi)
     return path
 
@@ -196,6 +205,11 @@ def main(argv: list[str] | None = None) -> int:
         help="draw between the outputs too, at SPEED times the real speed (0.5: slow "
         "motion; without a number: 1, or what suits outputs far apart); LAGOON's own renderer",
     )
+    movie.add_argument(
+        "--shots",
+        action="store_true",
+        help="film the session's shots one after the other (View > Shots)",
+    )
     args = parser.parse_args(argv)
     width, _, height = args.size.lower().partition("x")
     size = (int(width), int(height))
@@ -204,7 +218,13 @@ def main(argv: list[str] | None = None) -> int:
         return _path_trace(session, args, size)
     if Path(args.output).suffix.lower() in MOVIE_SUFFIXES:
         smooth = args.smooth is not None
-        if smooth:
+        if args.shots:
+            if not session.scene.shots:
+                parser.error("the session has no shots (View > Shots, or session.add_shot)")
+            from lagoonviz.core.shots import plan
+
+            times = [p.time for p in plan(session.scene.shots, args.fps)]
+        elif smooth:
             try:
                 times = smooth_times(session, args.start, args.end, args.fps, args.smooth or None)
             except ValueError as error:
@@ -227,6 +247,7 @@ def main(argv: list[str] | None = None) -> int:
             None,
             report,
             smooth=smooth,
+            shots=args.shots,
         )
         if smooth and session.data.between_note():
             print(f"\n{session.data.between_note()}")

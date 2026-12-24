@@ -15,9 +15,13 @@ from functools import lru_cache
 import numpy as np
 
 from lagoonviz.core import Session
+from lagoonviz.core.captions import make_room
 from lagoonviz.core.legend import colour_bars, place, plain
+from lagoonviz.core.looks import SKY_LOOKS
 
 INK = (30, 40, 51, 255)
+#: on the dark water of the Sea and Harbour looks: white letters with a dark edge
+LIGHT, EDGE = (255, 255, 255, 255), (0, 13, 26, 150)
 BOX = (255, 255, 255, 170)
 #: the lines on a colour bar at the levels of an item's contour lines
 MARK = (28, 35, 48, 230)
@@ -50,7 +54,7 @@ class LegendOverlay:
         from PIL import Image, ImageDraw
 
         session = self.session
-        settings = session.legend_layout()
+        settings = make_room(session.legend_layout(), session.scene.captions)
         bars = colour_bars(session, look=self.look)
         height, width = image.shape[:2]
         seconds = session.data.time_in_seconds()
@@ -68,6 +72,15 @@ class LegendOverlay:
         picture = Image.fromarray(np.ascontiguousarray(image[..., :4], dtype=np.uint8), "RGBA")
         layer = Image.new("RGBA", picture.size, (0, 0, 0, 0))
         draw = ImageDraw.Draw(layer)
+        light = self.look in SKY_LOOKS and not settings["box"]
+        ink = LIGHT if light else INK
+        edge = {"stroke_width": max(round(1.5 * spots.unit), 1), "stroke_fill": EDGE}
+
+        def write(at, text, font, anchor="la"):
+            if light:
+                draw.text(at, text, font=font, fill=ink, anchor=anchor, **edge)
+            draw.text(at, text, font=font, fill=ink, anchor=anchor)
+
         for frame in (spots.frame, spots.time_frame):
             if frame is not None:
                 radius = int(4 * spots.unit)
@@ -79,14 +92,12 @@ class LegendOverlay:
             box = spots.time
             right = "right" in settings["time"]
             anchor = "ra" if right else "la"
-            draw.text(
-                (box.right if right else box.x, box.y), label, font=font, fill=INK, anchor=anchor
-            )
+            write((box.right if right else box.x, box.y), label, font, anchor)
         font = _font(max(int(round(spots.font)), 6))
         for bar, title, strip, labels in zip(
             bars, spots.titles, spots.bars, spots.labels, strict=True
         ):
-            draw.text((title.x, title.y), plain(bar.label), font=font, fill=INK)
+            write((title.x, title.y), plain(bar.label), font)
             table = (np.asarray(bar.table(1024))[:, :3] * 255).round().astype(np.uint8)
             columns = max(int(round(strip.w)), 1)
             rows = max(int(round(strip.h)), 1)
@@ -125,9 +136,9 @@ class LegendOverlay:
                 if 0 < k < len(bar.ticks) - 1:
                     draw.line(
                         (x, strip.bottom, x, strip.bottom + 3 * spots.unit),
-                        fill=INK,
+                        fill=ink,
                         width=max(int(spots.unit), 1),
                     )
-                draw.text((x, labels.y), text, font=font, fill=INK, anchor=anchor)
+                write((x, labels.y), text, font, anchor)
         out = Image.alpha_composite(picture, layer)
         return np.asarray(out, dtype=np.uint8).copy()
