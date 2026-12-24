@@ -41,9 +41,10 @@ from pathlib import Path
 import numpy as np
 
 from lagoonviz.core.analysis import spectrum, wave_parameters
-from lagoonviz.core.campaigns import CTRL, campaign_table, case_scenario
+from lagoonviz.core.campaigns import CTRL, GRID, campaign_table, case_scenario
 from lagoonviz.core.data.controlfile import ControlFile
 from lagoonviz.core.data.series import SeriesFile, TimeSeries, find_series
+from lagoonviz.core.grid_study import Convergence, convergence
 from lagoonviz.core.scenario_fields import FIELDS
 from lagoonviz.core.scenarios import SCENARIOS
 from lagoonviz.core.tables import evaluate
@@ -201,6 +202,8 @@ class Group:
     y: list[float]
     rows: list[int]  # of the runs
     line: bool  # joined
+    #: over the cell size, on three grids or more: what they say of the grid's error
+    fit: Convergence | None = None
 
 
 def name_of(text: str) -> str:
@@ -710,6 +713,40 @@ class Results:
             by = next((s for s in varies if s != x), "")
         return x, y, "" if by == x else by
 
+    def grid_symbol(self, columns: list[Column] | None = None) -> str:
+        """The column of the cell size, where the campaign has at least three ("": none)."""
+        columns = self.columns() if columns is None else columns
+        for one, column in zip(self.parameters, columns, strict=False):
+            if one["key"] == GRID and column.numeric and len(set(column.values)) > 2:
+                return column.symbol
+        return ""
+
+    def grid_convergence(
+        self, y: str, columns: list[Column] | None = None
+    ) -> list[tuple[dict, Convergence | str]]:
+        """Of a number, the order and the uncertainty on the grids there are: for each set
+        of the other parameters' values ({symbol: value}, those that vary) the analysis,
+        or why there is none. Empty for a campaign that does not vary the grid."""
+        columns = self.columns() if columns is None else columns
+        grid = self.grid_symbol(columns)
+        table = {c.symbol: c for c in columns}
+        if not grid or y not in table or table[y].kind == "parameter" or not table[y].numeric:
+            return []
+        others = self.others(grid, "", columns)
+        sets: dict[tuple, list[int]] = {}
+        for row in range(len(self.runs)):
+            sets.setdefault(tuple(c.values[row] for c in others), []).append(row)
+        out = []
+        for key, rows in sets.items():
+            here = [k for k in rows if not _missing(table[y].values[k])]
+            sizes = [table[grid].values[k] for k in here]
+            try:
+                found = convergence(sizes, [table[y].values[k] for k in here])
+            except ValueError as error:
+                found = str(error)
+            out.append(({c.symbol: v for c, v in zip(others, key, strict=True)}, found))
+        return out
+
     def others(self, x: str, by: str, columns: list[Column] | None = None) -> list[Column]:
         """The parameters that vary besides those of the plot."""
         columns = self.columns() if columns is None else columns
@@ -739,6 +776,7 @@ class Results:
         except TypeError:
             order = list(dict.fromkeys(keys))
         others = self.others(x, by, list(table.values()))
+        grid = self.grid_symbol(list(table.values()))
         runs = range(len(self.runs))
         if only is not None and only[0] in table:
             runs = [k for k in runs if table[only[0]].values[k] == only[1]]
@@ -759,7 +797,14 @@ class Results:
             xs, ys, rows = (list(v) for v in zip(*points, strict=True))
             # joined only where nothing but x changes from point to point
             alone = all(len({c.values[k] for k in rows}) == 1 for c in others)
-            out.append(Group(label, xs, ys, rows, alone and len(set(xs)) == len(xs) > 1))
+            line = alone and len(set(xs)) == len(xs) > 1
+            fit = None
+            if line and x == grid:
+                try:
+                    fit = convergence(xs, ys)
+                except ValueError:  # fewer than three grids have finished
+                    pass
+            out.append(Group(label, xs, ys, rows, line, fit))
         return out
 
     # --------------------------------------------------------------- out of LAGOON

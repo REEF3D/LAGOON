@@ -899,8 +899,9 @@ class RunPage(QWidget):
             self.add_results(folder)
 
     # --------------------------------------------------------------- campaigns
-    def new_campaign(self, case: str | Path | None = None):
-        """The dialog of a new campaign, then its runs made and queued."""
+    def new_campaign(self, case: str | Path | None = None, grids: bool = False):
+        """The dialog of a new campaign, then its runs made and queued; ``grids``: with
+        the table of a grid study."""
         from lagoonviz.gui.campaign_dialog import CampaignDialog
 
         unsaved = self.save_open()
@@ -925,7 +926,10 @@ class RunPage(QWidget):
             for c in dict.fromkeys(cases)
             if (Path(c) / "ctrl.txt").is_file() and str(run_folder_of(c)) == c
         ]
-        self._campaign_dialog(CampaignDialog(cases, self.queue.cores, self, self._most()))
+        dialog = CampaignDialog(cases, self.queue.cores, self, self._most())
+        if grids:
+            dialog.grid_study()
+        self._campaign_dialog(dialog)
 
     def _most(self) -> int:
         return self.queue.machine.cores

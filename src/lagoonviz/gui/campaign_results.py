@@ -178,8 +178,9 @@ class RunsPlot(QWidget):
             painter.drawText(self.rect(), Qt.AlignCenter | Qt.TextWordWrap, self.empty)
             return
         frame = self._frame()
-        xs = np.concatenate([g.x for g in self.groups])
-        ys = np.concatenate([g.y for g in self.groups])
+        curves = [g.fit.curve() if g.fit is not None else ([], []) for g in self.groups]
+        xs = np.concatenate([*(g.x for g in self.groups), *(c[0] for c in curves)])
+        ys = np.concatenate([*(g.y for g in self.groups), *(c[1] for c in curves)])
         x_ticks, x_low, x_high = _axis(float(xs.min()), float(xs.max()))
         y_ticks, y_low, y_high = _axis(float(ys.min()), float(ys.max()))
 
@@ -220,7 +221,14 @@ class RunsPlot(QWidget):
         for k, group in enumerate(self.groups):
             colour = QColor(colours[k % len(colours)])
             points = [place(x, y) for x, y in zip(group.x, group.y, strict=True)]
-            if group.line:
+            if curves[k][0]:  # over the cell size: the fit, down to no grid error
+                curve = [place(x, y) for x, y in zip(*curves[k], strict=True)]
+                painter.setPen(QPen(colour, 1.5, Qt.DashLine))
+                painter.drawPolyline(QPolygonF(curve))
+                painter.setPen(QPen(colour, 2))
+                painter.setBrush(QColor(COLORS["base"]))
+                painter.drawEllipse(curve[0], 4.5, 4.5)
+            elif group.line:
                 painter.setPen(QPen(colour, 2))
                 painter.drawPolyline(QPolygonF(points))
         for k, group in enumerate(self.groups):  # over all lines
@@ -426,6 +434,12 @@ class ResultsView(QWidget):
         lower.setContentsMargins(0, 4, 0, 0)
         lower.addLayout(axes)
         lower.addWidget(self.plot, 1)
+        self.study = QLabel()
+        self.study.setObjectName("gridStudy")
+        self.study.setWordWrap(True)
+        self.study.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.study.hide()
+        lower.addWidget(self.study)
 
         self.said = QLabel()
         self.said.setObjectName("resultsSaid")
@@ -610,7 +624,23 @@ class ResultsView(QWidget):
         labels = [by_symbol[s].title if s in by_symbol else "" for s in (x, y)]
         names = [run.name for run in self.results.runs] if self.results else []
         self.plot.show_groups(groups, *labels, names, empty)
+        self._say_grids(groups, by_symbol[y].unit if y in by_symbol else "")
         self.figure_button.setEnabled(bool(groups))
+
+    def _say_grids(self, groups, unit: str) -> None:
+        """Below a plot over the cell size: what the grids say (core.grid_study)."""
+        lines = []
+        for group in groups:
+            if group.fit is not None:
+                name = f"<b>{html.escape(group.label)}</b>: " if len(groups) > 1 else ""
+                lines.append(name + html.escape(group.fit.text(unit)))
+        self.study.setText("<br>".join(lines))
+        self.study.setToolTip(
+            "Eça and Hoekstra (2014), with three grids the grid convergence index: 1.25 times "
+            "the estimated error of the finest grid, 3 times where the order is not safe. "
+            "Dashed: the fit, to its value without grid error"
+        )
+        self.study.setVisible(bool(lines))
 
     def _say(self) -> None:
         if self.results is None:

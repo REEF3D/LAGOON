@@ -307,6 +307,31 @@ Finished runs come in by themselves while the others go on.
 
 What is chosen stays in the campaign's folder (`results.json`).
 
+### Grid studies
+
+*Grid study…* (in *Ready to run?* and in the campaign dialog) runs the case on three grids
+or more and says how large the grid's error is:
+
+1. Choose how many grids, how far apart (1.5 times from one to the next) and which is the
+   finest: the case's own, or finer ones. LAGOON says how much work that is together.
+2. All directions change alike, the layers in z too. A 2D case stays one cell wide, its
+   gauges in the middle of the cell. The time step follows through `N 47`.
+3. In the results, plot a number over `dx`. Below the plot stand the observed order of
+   convergence, the value without grid error and the uncertainty of the finest grid; the
+   dashed line is the fit, its open point the value for dx → 0.
+
+The grid can vary together with other parameters: *a line per* wave height gives an order for
+each. The method is that of Eça and Hoekstra (2014); with three grids it is the grid
+convergence index (Celik et al. 2008). Where the values do not converge one way, LAGOON says so
+and gives three times their range. Grids of several blocks, of a river corridor or with the
+extent from `geo.dat` cannot be scaled.
+
+```python
+campaign = Campaign("~/runs/flume")
+campaign.grid_study(grids=3, ratio=1.5)
+campaign.create()
+```
+
 **Reflection and spurious waves** are those of the [wave tank
 analysis](plots.md#wave-tanks-in-a-batch): $K_r$ and its spread, the incident height, the
 free second harmonic or the free long waves, and the height lost per wave length. Left

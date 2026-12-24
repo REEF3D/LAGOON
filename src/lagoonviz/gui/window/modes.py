@@ -120,6 +120,11 @@ class ModesPart:
         self.set_mode("run")
         self.run_page.new_campaign(folder)
 
+    def new_grid_study(self, folder) -> None:
+        """A case on three grids (Ready to run? › Grid study...), in the Run mode."""
+        self.set_mode("run")
+        self.run_page.new_campaign(folder, grids=True)
+
     def run_case(self, folder) -> None:
         """A case into the Run mode's queue, and the Run mode shown (Ready to run? ›
         Run REEF3D)."""

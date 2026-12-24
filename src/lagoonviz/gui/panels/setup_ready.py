@@ -65,6 +65,13 @@ class ReadyPage(QWidget):
             "Many runs from this case: a table of the values that vary (Run mode)"
         )
         self.campaign_button.clicked.connect(self._campaign)
+        self.grids_button = QPushButton("Grid study…")
+        self.grids_button.setObjectName("readyGrids")
+        self.grids_button.setToolTip(
+            "The same case on three grids: the order of convergence and the error of the grid "
+            "(Run mode)"
+        )
+        self.grids_button.clicked.connect(lambda: self._in_run_mode("new_grid_study"))
         self.copy_button = QPushButton("Copy the REEF3D command")
         self.copy_button.setToolTip(
             "The command that starts REEF3D in the case folder, for a terminal"
@@ -79,6 +86,7 @@ class ReadyPage(QWidget):
         for button in (self.save_button, self.divemesh_button, self.check_button):
             buttons.addWidget(button)
         buttons.addStretch(1)
+        buttons.addWidget(self.grids_button)
         buttons.addWidget(self.campaign_button)
         buttons.addWidget(self.run_button)
         layout = QVBoxLayout(self)
@@ -109,6 +117,7 @@ class ReadyPage(QWidget):
             self.copy_button,
             self.run_button,
             self.campaign_button,
+            self.grids_button,
         ):
             button.setEnabled(has_case)
         unsaved = self.session.inputs_modified(case) if has_case else []

@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QCompleter,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
@@ -41,6 +42,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -56,6 +58,8 @@ from lagoonviz.core.campaigns import (
     parse_values,
     read_table_file,
 )
+from lagoonviz.core.data.controlfile import ControlFile
+from lagoonviz.core.grid_study import cell_size, cell_sizes, grid_of
 from lagoonviz.core.run_monitor import duration
 from lagoonviz.gui.theme import COLORS
 
@@ -224,6 +228,12 @@ class CampaignDialog(QDialog):
         self.combine_button = QPushButton("All combinations…")
         self.combine_button.setToolTip("The values of each parameter; a run for every combination")
         self.combine_button.clicked.connect(self.combine_dialog)
+        self.grid_button = QPushButton("Grid study…")
+        self.grid_button.setObjectName("campaignGrids")
+        self.grid_button.setToolTip(
+            "Every run on three grids or more: the order of convergence and the error of the grid"
+        )
+        self.grid_button.clicked.connect(self.grid_dialog)
         self.row_button = QPushButton("Add run")
         self.row_button.clicked.connect(self.add_row)
         self.delete_button = QPushButton("Delete runs")
@@ -240,6 +250,7 @@ class CampaignDialog(QDialog):
         tools = QHBoxLayout()
         for button in (
             self.combine_button,
+            self.grid_button,
             self.row_button,
             self.delete_button,
             self.paste_button,
@@ -515,6 +526,29 @@ class CampaignDialog(QDialog):
             self._message = str(error)
         self.fill()
 
+    def grid_dialog(self) -> None:
+        """Every run on several grids (:meth:`Campaign.grid_study`)."""
+        if self.campaign is None:
+            return
+        dialog = GridDialog(self.campaign, self)
+        if dialog.exec() == QDialog.Accepted:
+            self.grid_study(*dialog.values())
+
+    def grid_study(self, grids: int = 3, ratio: float = 1.5, finer: int = 0) -> None:
+        if self.campaign is None:
+            return
+        try:
+            self.campaign.grid_study(grids, ratio, finer)
+            self._message = ""
+        except ValueError as error:
+            self._message = str(error)
+        else:
+            if not self._name_typed and not self.adding:
+                name = f"{self.campaign.case.name}_grids"
+                self.name.setText(_free(self.campaign.parent, name))
+                self._name_changed()
+        self.fill()
+
     # --------------------------------------------------------------- the table shown
     def fill(self) -> None:
         columns = self.campaign.columns if self.campaign is not None else []
@@ -781,6 +815,67 @@ class CombineDialog(QDialog):
         self.buttons.button(QDialogButtonBox.Ok).setEnabled(not wrong)
 
 
+class GridDialog(QDialog):
+    """How many grids a grid study has, and how far apart."""
+
+    def __init__(self, campaign: Campaign, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("gridDialog")
+        self.setWindowTitle("Grid study")
+        self.setMinimumWidth(460)
+        self.control = ControlFile.read(campaign.case / "control.txt")
+        self.grids = QSpinBox()
+        self.grids.setRange(3, 8)
+        self.grids.setToolTip("Three give an order and an uncertainty; four or more a safer one")
+        self.ratio = QDoubleSpinBox()
+        self.ratio.setRange(1.15, 3.0)
+        self.ratio.setSingleStep(0.1)
+        self.ratio.setValue(1.5)
+        self.ratio.setToolTip("1.3 or more, so that the grid's error stands out")
+        self.finest = QComboBox()
+        for finer, text in ((0, "the case's own"), (1, "one step finer"), (2, "two steps finer")):
+            self.finest.addItem(text, finer)
+        form = QFormLayout()
+        form.addRow("Grids", self.grids)
+        form.addRow("Cell size from one to the next, times", self.ratio)
+        form.addRow("The finest is", self.finest)
+        self.said = QLabel()
+        self.said.setObjectName("gridSaid")
+        self.said.setWordWrap(True)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout = QVBoxLayout(self)
+        layout.addLayout(form)
+        layout.addWidget(self.said)
+        layout.addWidget(self.buttons)
+        for box in (self.grids, self.ratio):
+            box.valueChanged.connect(self._say)
+        self.finest.currentIndexChanged.connect(self._say)
+        self._say()
+
+    def values(self) -> tuple[int, float, int]:
+        return self.grids.value(), self.ratio.value(), int(self.finest.currentData())
+
+    def _say(self, *_args) -> None:
+        ok = self.buttons.button(QDialogButtonBox.Ok)
+        try:
+            sizes = cell_sizes(self.control, *self.values())
+        except ValueError as error:
+            self.said.setText(f"<span style='color:{RED}'>{html.escape(str(error))}</span>")
+            ok.setEnabled(False)
+            return
+        counts = grid_of(self.control)[1]
+        own = cell_size(self.control)
+        power = sum(n > 1 for n in counts) + 1  # the cells, and the time step
+        work = [(own / size) ** power for size in sizes]
+        self.said.setText(
+            f"Cells of {', '.join(f'{size:.3g}' for size in sizes)} m, all directions alike. "
+            f"Together about {sum(work):.2g} times the work of the case itself."
+        )
+        ok.setEnabled(True)
+
+
 def _size(n: float) -> str:
     for unit in ("B", "kB", "MB", "GB"):
         if n < 1000:
@@ -824,4 +919,4 @@ def _free(parent: Path, name: str) -> str:
     return f"{name}_{number}"
 
 
-__all__ = ["CampaignDialog", "CombineDialog"]
+__all__ = ["CampaignDialog", "CombineDialog", "GridDialog"]

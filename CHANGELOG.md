@@ -44,6 +44,13 @@ LAGOON reads it there:
   one `mpirun`. Its progress and gauge are those of the CFD.
 - Opening the folder of a coupled run opens all its models.
 
+### Grid studies
+
+- *Grid study…* runs a case on three grids or more. Its results give the observed order of
+  convergence, the value without grid error and the uncertainty of the finest grid.
+- The cell size of the whole grid (`dx`) can vary in any campaign, also of cases without a
+  scenario.
+
 ### Fixed
 
 - Fetching sea data in the *Sea* tab and making `geo.dat` could, rarely, freeze the window for
