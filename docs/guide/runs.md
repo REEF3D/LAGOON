@@ -224,10 +224,29 @@ A run is a small script in the case's `LAGOON_Run` folder (`run.sh`, its output
 `run.log`, that of the run before `run-before.log`, its exit code `exit`), started on
 its own: it goes on when LAGOON closes, and the queue (kept in LAGOON's application
 data, `runs.json`) finds it again when LAGOON opens. Two LAGOON windows show the same
-queue. *Stop* tells REEF3D to end and kills it when it has not after 10 s. The Mac stays
-awake while a run goes on (`caffeinate`). *Programs…* says where REEF3D, DIVEMesh and
+queue. *Stop* tells REEF3D to end; one that writes checkpoints saves where it is first (at
+most 90 s; *Stop now* does not wait), another is killed when it has not ended after 10 s. The
+Mac stays awake while a run goes on (`caffeinate`). *Programs…* says where REEF3D, DIVEMesh and
 mpirun are: found on the PATH, in `~/Codelite` (`REEF3D/bin`, `DIVEMesh/bin`) or
 Homebrew's `/opt/homebrew/bin`, or chosen once.
+
+### Start later, stop early, go on
+
+- **At a set time or by night.** *Schedule…* starts the queue's runs at a day and time, only
+  between two times of the day (20:00 and 07:00, say), or both. A right click on a waiting
+  card, *Not before…*, does it for one run. Runs that have started go on. LAGOON has to stay
+  open; it keeps the Mac awake while runs wait for their time.
+- **Ended once settled.** *End it once it has settled* (right click on a card; for a campaign
+  *End its runs once they have settled* on its card) ends a run when its gauges, forces and
+  body motions change by less than 2 %: with regular waves the last five periods against the
+  five before, once the waves have passed the last gauge; in a flow the last fifth of the
+  time against the fifth before, once the water has passed through. It counts as finished.
+  Irregular waves, a single wave and a decay test do not settle and run to their end.
+- **Further than planned.** *Go on…* takes a run that has ended, or was stopped, from where it
+  is to a later time; the gauges and outputs are continued. For this LAGOON adds a line to
+  the `ctrl.txt` of single runs (`P 48 0 1e9`) with which REEF3D saves its whole state at the
+  end, in `REEF3D_Checkpoint`. *Schedule…* switches that off; runs of campaigns do not keep
+  it, and a coupled run cannot go on. *Run again* starts from the beginning.
 
 ### Campaigns: many runs from one case
 

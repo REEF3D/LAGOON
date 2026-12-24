@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMenu,
@@ -78,6 +79,7 @@ from lagoonviz.core.validation import is_suite, make_suite
 from lagoonviz.gui.campaign_results import ResultsView
 from lagoonviz.gui.panels.run_monitor import Sparkline
 from lagoonviz.gui.post_results import PostResults
+from lagoonviz.gui.schedule_dialog import ScheduleDialog, WhenDialog, when_words
 from lagoonviz.gui.theme import COLORS
 from lagoonviz.gui.validation import ValidationDialog, ValidationView
 
@@ -337,6 +339,7 @@ class RunCard(QFrame):
         shown = (
             *(job.name, job.solver, job.processes, job.cells, job.state, job.message),
             *(job.started, job.ended, job.stopping, selected, campaign, held),
+            *(job.not_before, job.not_before > time.time()),
             *((progress.fraction, progress.time, progress.stage) if progress else ()),
         )
         if shown == self._shown:  # (drawing hundreds of cards again takes time)
@@ -365,15 +368,24 @@ class RunCard(QFrame):
                 stage = progress.stage if progress is not None else ""
                 note.append("DIVEMesh makes the grid" if stage == "divemesh" else "starting")
             if job.stopping:
-                note = ["stopping…"]
+                note = [job.message or "stopping…"]
             self.note.setText(" · ".join(note))
         elif job.state == "done":
             took = job.ended - job.started if job.started and job.ended else 0.0
-            self.note.setText(f"finished in {duration(took)}" if took else "finished")
+            self.note.setText(
+                ("settled after " if job.settled else "finished in ") + duration(took)
+                if took
+                else "finished"
+            )
         elif job.state in ("failed", "stopped"):
             self.note.setText(job.message or job.state)
         else:
-            self.note.setText("its campaign is paused" if held else job.message or "waiting")
+            later = (
+                f"not before {when_words(job.not_before)}" if job.not_before > time.time() else ""
+            )
+            self.note.setText(
+                "its campaign is paused" if held else later or job.message or "waiting"
+            )
         colour = STATE_COLOURS.get(job.state, COLORS["dim"])
         border = (
             COLORS["accent"]
@@ -576,6 +588,9 @@ class RunPage(QWidget):
         self.campaign_button = QPushButton("New campaign…")
         self.campaign_button.setToolTip("Many runs from one case and a table of parameters")
         self.campaign_button.clicked.connect(lambda: self.new_campaign())
+        self.schedule_button = QPushButton("Schedule…")
+        self.schedule_button.setToolTip("Start runs at a set time, or only at night")
+        self.schedule_button.clicked.connect(self.schedule_dialog)
         self.validation_button = QPushButton("Validation…")
         self.validation_button.setToolTip(
             "Cases with a known answer, run and held against theory and measurements"
@@ -614,6 +629,7 @@ class RunPage(QWidget):
             self.add_results_button,
             self.campaign_button,
             self.validation_button,
+            self.schedule_button,
             self.pause_button,
             self.post_settings_button,
             self.programs_button,
@@ -770,6 +786,11 @@ class RunPage(QWidget):
         self.stop_button.clicked.connect(lambda: self._act("stop"))
         self.retry_button = QPushButton("Retry")
         self.retry_button.clicked.connect(lambda: self._act("retry"))
+        self.go_on_button = QPushButton("Go on…")
+        self.go_on_button.setToolTip(
+            "The run goes on from where it ended, to a later time (from REEF3D's checkpoint)"
+        )
+        self.go_on_button.clicked.connect(lambda: self._act("go on"))
         self.remove_button = QPushButton("Remove")
         self.remove_button.setToolTip("Out of the queue; the case folder and its results stay")
         self.remove_button.clicked.connect(lambda: self._act("remove"))
@@ -782,7 +803,7 @@ class RunPage(QWidget):
         self.open_button.setDefault(True)
         self.open_button.clicked.connect(lambda: self._act("open"))
         buttons = QHBoxLayout()
-        for button in (self.stop_button, self.retry_button, self.remove_button):
+        for button in (self.stop_button, self.go_on_button, self.retry_button, self.remove_button):
             buttons.addWidget(button)
         buttons.addStretch(1)
         self.post_button = QPushButton("Post-process")
@@ -1149,6 +1170,12 @@ class RunPage(QWidget):
             action.setEnabled(bool(there))
             action.triggered.connect(lambda _c=False, act=act: act())
         menu.addSeparator()
+        left = [j for j in jobs if j.state in ("waiting", "running")]
+        steady = menu.addAction("End its runs once they have settled")
+        steady.setCheckable(True)
+        steady.setEnabled(bool(left))
+        steady.setChecked(bool(left) and all(j.steady for j in left))
+        steady.triggered.connect(lambda on: self.until_steady(on, *left))
         menu.addAction("Show folder").triggered.connect(lambda: _show_folder(Path(folder)))
         return menu
 
@@ -1204,6 +1231,67 @@ class RunPage(QWidget):
             return False
         self.step()
         return True
+
+    # --------------------------------------------------------------- the clock
+    def schedule_dialog(self) -> bool:
+        """When runs may start (*Schedule…*)."""
+        dialog = ScheduleDialog(self.queue, self)
+        accepted = dialog.exec() == QDialog.Accepted
+        if accepted:
+            when, hours, keep = dialog.values()
+
+            def change() -> None:
+                with self.queue.together():
+                    self.queue.start_at(when)
+                    self.queue.only_between(*hours)
+                    self.queue.keep_checkpoints = keep
+
+            self._change(change)
+            self.step()
+        dialog.deleteLater()
+        return accepted
+
+    def postpone_dialog(self, job: Job) -> None:
+        """A single run at a set time."""
+        dialog = WhenDialog(job.name, job.not_before, self)
+        if dialog.exec() == QDialog.Accepted:
+            self._change(lambda: self.queue.postpone(job, dialog.when()))
+        dialog.deleteLater()
+
+    def until_steady(self, on: bool, *jobs: Job) -> None:
+        """End these runs once they have settled, or let them run to their end."""
+        from lagoonviz.core.steady import can_settle
+
+        if on:
+            whys = {}
+            for job in jobs:
+                try:
+                    why = can_settle(job.results)
+                except (OSError, ValueError) as error:
+                    why = str(error)
+                if why:
+                    whys[job.id] = why
+            if whys:
+                self.message.emit(f"{len(whys)} left as they are: {next(iter(whys.values()))}")
+            jobs = tuple(j for j in jobs if j.id not in whys)
+        self._change(lambda: self.queue.until_steady(*jobs, tolerance=2.0 if on else 0.0))
+
+    def _go_on(self, job: Job) -> None:
+        reached = self.queue.progress(job).time or 0.0
+        end = self.queue.progress(job).end or reached
+        value, ok = QInputDialog.getDouble(
+            self,
+            "Go on",
+            f"{job.name} is at {reached:.4g} s. Go on to which simulated time [s]? "
+            "(It goes into N 41 of its ctrl.txt.)",
+            end if end > reached * 1.001 else float(f"{1.5 * reached:.3g}"),
+            reached,
+            1e9,
+            3,
+        )
+        if ok:
+            self._change(lambda: self.queue.go_on(job, value))
+            self.step()
 
     def _pause(self, on: bool) -> None:
         self._change(lambda: self.queue.pause(on))
@@ -1339,8 +1427,13 @@ class RunPage(QWidget):
         self.summary.setText(
             "  ·  ".join(f"{n} {c.lower()}" for c, n in counts.items() if n)
             + ("  ·  paused" if self.queue.paused else "")
+            + (f"  ·  {clock}" if (clock := self._clock_words()) else "")
         )
         self._show_detail()
+
+    def _clock_words(self) -> str:
+        opens = self.queue.opens()
+        return f"starts {when_words(opens)}" if opens and self.queue.in_column("Waiting") else ""
 
     def _refresh_campaigns(self) -> None:
         campaigns = self.queue.campaigns()
@@ -1418,6 +1511,7 @@ class RunPage(QWidget):
             self.log.setPlainText("")
             for button in (
                 self.stop_button,
+                self.go_on_button,
                 self.retry_button,
                 self.remove_button,
                 self.post_button,
@@ -1443,9 +1537,11 @@ class RunPage(QWidget):
             + (
                 "its campaign is paused (Go on)"
                 if job.campaign in self.queue.held
-                else job.message or "for free cores"
+                else f"not before {when_words(job.not_before)}"
+                if job.not_before > time.time()
+                else self._clock_words() or job.message or "for free cores"
             ),
-            "running": "Stopping…" if job.stopping else "Running",
+            "running": job.message.capitalize() if job.stopping else "Running",
             "done": "Finished" + (f" ({job.message})" if job.message else ""),
             "failed": "Needs a look: " + (job.message or "failed"),
             "stopped": "Stopped",
@@ -1475,7 +1571,11 @@ class RunPage(QWidget):
             self.gauge_plot.title = gauge[0]
             self.gauge_plot.set_data(gauge[1], gauge[2])
         self._show_log(job)
-        self.stop_button.setEnabled(job.state == "running" and not job.stopping)
+        self.stop_button.setEnabled(
+            job.state == "running" and (not job.stopping or job.saving) and not job.settled
+        )
+        self.stop_button.setText("Stop now" if job.saving else "Stop")
+        self.go_on_button.setEnabled(job.state in ("failed", "stopped", "done") and job.can_go_on)
         self.remove_button.setEnabled(job.state != "running")
         self.retry_button.setEnabled(job.state in ("failed", "stopped", "done"))
         self.retry_button.setText("Run again" if job.state == "done" else "Retry")
@@ -1544,8 +1644,18 @@ class RunPage(QWidget):
                     lambda _c=False, to=to: self._change(lambda: self.queue.move(job, to))
                 )
             menu.addSeparator()
+            later = menu.addAction("Not before…")
+            later.setToolTip("Start it at a set time")
+            later.triggered.connect(lambda _c=False: self.postpone_dialog(job))
+        if job.state in ("waiting", "running"):
+            steady = menu.addAction("End it once it has settled")
+            steady.setCheckable(True)
+            steady.setChecked(bool(job.steady))
+            steady.triggered.connect(lambda on: self.until_steady(on, job))
+            menu.addSeparator()
         for button, what in (
             (self.stop_button, "stop"),
+            (self.go_on_button, "go on"),
             (self.retry_button, "retry"),
             (self.remove_button, "remove"),
             (self.post_button, "post"),
@@ -1566,7 +1676,11 @@ class RunPage(QWidget):
             going = time.time() - job.started
             if going < ASK_AFTER or self.ask(
                 f"{job.name} has run for {duration(going)}. Stop it? What it has written "
-                "stays; running it again starts from the beginning.",
+                + (
+                    "stays, and it can go on from there later."
+                    if self.queue.saves(job)
+                    else "stays; running it again starts from the beginning."
+                ),
                 "Stop the run",
             ):
                 self._change(lambda: self.queue.stop(job))
@@ -1576,6 +1690,8 @@ class RunPage(QWidget):
                 "Run again",
             ):
                 self._change(lambda: self.queue.retry(job))
+        elif what == "go on":
+            self._go_on(job)
         elif what == "remove":
             self._change(lambda: self.queue.remove(job))
         elif what == "folder":

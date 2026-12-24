@@ -44,6 +44,14 @@ LAGOON reads it there:
   one `mpirun`. Its progress and gauge are those of the CFD.
 - Opening the folder of a coupled run opens all its models.
 
+### A smarter queue
+
+- *Schedule…* starts runs at a set time or only at night; *Not before…* does it for one run.
+- *End it once it has settled* ends a run when its gauges and forces no longer change.
+- *Go on…* takes a run further than planned, from where it ended or was stopped. REEF3D saves
+  its state at the end of single runs for this (`P 48`), also when it is stopped.
+- The input check no longer refuses the optional second value of `P 48`.
+
 ### Case report
 
 - *File → Case report…* and *Report…* in the Run mode write a case as a Word or PDF file:

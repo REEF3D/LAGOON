@@ -290,3 +290,57 @@ def test_the_post_processing_settings(qtbot, tmp_path):
         field.setText(before)
     dialog._keep()
     assert dialog.result() == 1
+
+
+def test_the_clock_and_going_on(window, qtbot, tmp_path, monkeypatch):
+    """Schedule…, Not before…, End it once it has settled, Go on… (core: test_run_clock)."""
+    from PySide6.QtCore import QTime
+    from PySide6.QtWidgets import QDialog, QInputDialog
+
+    from lagoonviz.gui.schedule_dialog import ScheduleDialog, WhenDialog, when_words
+
+    window.set_mode("run")
+    page = window.run_page
+    page.queue.paused = True
+    job = page.add(WaveFlume().write(tmp_path / "flume"))
+    page.wait()
+
+    def tonight(dialog):
+        dialog.choice.later.setChecked(True)
+        dialog.nightly.setChecked(True)
+        dialog.first.setTime(QTime(21, 30))
+        assert dialog.keep.isChecked()
+        return QDialog.Accepted
+
+    monkeypatch.setattr(ScheduleDialog, "exec", tonight)
+    page.schedule_button.click()
+    page.wait()
+    assert page.queue.not_before > time.time() and page.queue.hours == [1290, 420]
+    page.refresh()
+    assert when_words(page.queue.opens()) in page.summary.text()
+    page.queue.start_at(0)
+    page.queue.only_between()
+    actions = {a.text(): a for a in page.card_menu(job.id).actions()}
+    actions["End it once it has settled"].trigger()
+    page.wait()
+    assert job.steady == 2.0
+    monkeypatch.setattr(WhenDialog, "exec", lambda d: d.choice.later.setChecked(True) or 1)
+    actions["Not before…"].trigger()
+    page.wait()
+    page.refresh()
+    assert job.not_before > time.time() and "not before" in page._cards[job.id].note.text()
+    # a run that has ended, with a checkpoint
+    page.queue.postpone(job, 0)
+    page.queue.pause(False)
+    assert _wait(qtbot, page, lambda: job.state == "done")
+    page.select(job.id)
+    assert not page.go_on_button.isEnabled()
+    (job.folder / "REEF3D_Checkpoint").mkdir()
+    (job.folder / "REEF3D_Checkpoint" / "latest").write_text("3\n")
+    page.refresh()
+    assert page.go_on_button.isEnabled()
+    monkeypatch.setattr(QInputDialog, "getDouble", lambda *a: (77.0, True))
+    page.queue.pause(True)
+    page.go_on_button.click()
+    page.wait()
+    assert job.state == "waiting" and "N 41 77" in (job.folder / "ctrl.txt").read_text()

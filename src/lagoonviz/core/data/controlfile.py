@@ -487,7 +487,8 @@ class Catalog:
                         "error",
                     )
                 )
-            elif info.count is not None and len(numbers) > info.count:
+            elif info.count is not None and len(numbers) > max(info.count, len(info.params)):
+                # (more names than values asked for: the last ones may be left out, P 48)
                 problems.append(
                     Problem(
                         number,

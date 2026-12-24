@@ -21,6 +21,10 @@ A coupled run (core.coupling: a folder with one case folder per model, B 92 62) 
 job: its models' grids, then all of them side by side in one mpirun; how it goes is that
 of the model that takes its waves from the others.
 
+Runs can wait for a time of the day (:meth:`RunQueue.start_at`, :meth:`RunQueue.only_between`),
+end once they have settled (:meth:`RunQueue.until_steady`, core.steady) and go on later from
+the checkpoint REEF3D leaves (:meth:`RunQueue.go_on`).
+
 What it keeps to:
 
 - **One queue, several windows.** Every change is made under a lock on the queue's
@@ -104,6 +108,15 @@ STOP_GRACE = 10.0
 DISK_NEEDED, DISK_LOW = 200e6, 2e9
 #: a post-processing that takes longer than this is ended [s]
 POST_LIMIT = 3600.0
+#: REEF3D's folder of checkpoints (P 48), the line that makes it keep one at the end of a
+#: run, and the one that makes a run go on from it (gone again once the run has ended)
+CHECKPOINTS = "REEF3D_Checkpoint"
+KEEP = "P 48 0 1e9 // LAGOON: a checkpoint at the end, so that the run can go on later"
+GO_ON = "// LAGOON: goes on from the checkpoint"
+#: a run that saves where it is before it stops has so long for it [s]
+SAVE_GRACE = 90.0
+#: how often a running case is looked at whether it has settled [s]
+LOOK_EVERY = 20.0
 #: a campaign is held when this many of its runs in a row failed
 FAILURES = 3
 MPIRUN_PLACES = ("/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin")
@@ -321,6 +334,14 @@ class Job:
     #: followed, the one that takes its waves from the others, and its module
     model: str = ""
     model_solver: str = ""
+    #: not started before this time (0: when its turn comes)
+    not_before: float = 0.0
+    #: ended once its gauges and forces change by less than this [%] (core.steady; 0: it
+    #: runs to its end), and what that found
+    steady: float = 0.0
+    settled: str = ""
+    #: told to stop, it first saves where it is (a checkpoint, P 48)
+    saving: bool = False
 
     @property
     def folder(self) -> Path:
@@ -342,6 +363,11 @@ class Job:
     @property
     def run_folder(self) -> Path:
         return self.folder / RUN_FOLDER
+
+    @property
+    def can_go_on(self) -> bool:
+        """Whether REEF3D left a checkpoint in its folder to go on from."""
+        return not self.model and (self.folder / CHECKPOINTS / "latest").is_file()
 
     @property
     def log(self) -> Path:
@@ -387,6 +413,14 @@ class RunQueue:
         self.machine = machine or Machine.local()
         self.jobs: list[Job] = []
         self.paused = False
+        #: no run is started before this time (0: at once), and only between these times
+        #: of the day [minutes after midnight] ([]: at any time)
+        self.not_before = 0.0
+        self.hours: list[int] = []
+        #: a single run leaves a checkpoint at its end, so that it can go on (P 48)
+        self.keep_checkpoints = True
+        self._awake: subprocess.Popen | None = None
+        self._looked: dict[str, float] = {}
         #: how many cores the runs may take together (None: the Mac's usual_cores)
         self.core_limit: int | None = None
         #: campaigns (their folders) of which no run is started, and why
@@ -502,6 +536,14 @@ class RunQueue:
             jobs.append(job)
         self.jobs = jobs
         self.paused = bool(data.get("paused", False))
+        clock = data.get("clock") if isinstance(data.get("clock"), dict) else {}
+        try:
+            self.not_before = float(clock.get("not_before", 0.0))
+            self.hours = [int(m) % 1440 for m in clock.get("hours", [])][:2]
+        except (TypeError, ValueError):
+            self.not_before, self.hours = 0.0, []
+        self.hours = self.hours if len(self.hours) == 2 else []
+        self.keep_checkpoints = bool(data.get("checkpoints", True))
         campaigns = data.get("campaigns")
         campaigns = campaigns if isinstance(campaigns, dict) else {}
         self.held = {f: str(c["held"]) for f, c in campaigns.items() if c.get("held")}
@@ -531,6 +573,8 @@ class RunQueue:
         data = {
             "version": 2,
             "paused": self.paused,
+            "clock": {"not_before": self.not_before, "hours": self.hours},
+            "checkpoints": self.keep_checkpoints,
             "cores": self.core_limit,
             "campaigns": {
                 f: {"held": self.held.get(f, ""), "released": self._released.get(f, 0.0)}
@@ -752,13 +796,128 @@ class RunQueue:
         with self._locked():
             if job.state in ("running", "waiting"):
                 return
-            self._drop_post(job)
-            job.state, job.message, job.exit_code = "waiting", "", None
-            job.started = job.ended = job.stopping = 0.0
-            job.pid, job.token, job.tree = 0, "", []
-            job.time = job.progress = None
-            self.jobs = [j for j in self.jobs if j.id != job.id] + [job]
+            _no_more_going_on(job.folder)  # (from the beginning)
+            self._again(job)
         self._status.pop(job.id, None)
+
+    def go_on(self, job: Job, end: float | None = None) -> None:
+        """A run that has ended back in the queue, to go on from REEF3D's checkpoint, to
+        the simulated time ``end`` (written into N 41). ValueError when it cannot."""
+        if job.state in ("running", "waiting"):
+            raise ValueError(f"{job.name} has not ended")
+        if job.model:
+            raise ValueError("a coupled run cannot go on: it runs again from the beginning")
+        if not job.can_go_on:
+            raise ValueError("REEF3D left no checkpoint (P 48) to go on from")
+        ctrl = _ctrl(job.folder)
+        was, reached = ctrl.value("N 41"), self.progress(job).time or 0.0
+        if end is not None:
+            if end <= reached:
+                raise ValueError(f"it is at {reached:g} s already")
+            ctrl.set("N 41", [end])
+        elif was is not None and was <= reached + 1e-6:
+            raise ValueError(f"it has reached its end time (N 41, {was:g} s): give a later one")
+        text = ctrl.text()
+        ctrl.set_text(text + ("" if text.endswith("\n") else "\n") + f"I 45 1 {GO_ON}\n")
+        ctrl.write()
+        with self._locked():
+            self._again(job)
+        self._status.pop(job.id, None)
+
+    def _again(self, job: Job) -> None:
+        """An ended job at the end of the waiting ones."""
+        self._drop_post(job)
+        job.state, job.message, job.exit_code = "waiting", "", None
+        job.started = job.ended = job.stopping = 0.0
+        job.pid, job.token, job.tree = 0, "", []
+        job.time = job.progress = None
+        job.settled, job.saving = "", False
+        self.jobs = [j for j in self.jobs if j.id != job.id] + [job]
+
+    # --------------------------------------------------------------- the clock
+    def start_at(self, when: float = 0.0) -> None:
+        """Start no run before this time (seconds since 1970; 0: at once)."""
+        with self._locked():
+            self.not_before = float(when)
+
+    def only_between(self, start: int | None = None, end: int | None = None) -> None:
+        """Start runs only between two times of the day, in minutes after midnight
+        (22 * 60, 6 * 60: at night); None: at any time. The running ones go on."""
+        with self._locked():
+            self.hours = [int(start), int(end)] if start is not None and end is not None else []
+
+    def opens(self, now: float | None = None) -> float:
+        """When the clock lets runs start: 0 now, else the time (seconds since 1970)."""
+        now = time.time() if now is None else now
+        when = max(now, self.not_before)
+        if self.hours and self.hours[0] != self.hours[1]:
+            start, end = self.hours
+            day = time.localtime(when)
+            minute = day.tm_hour * 60 + day.tm_min
+            inside = start <= minute < end if start < end else minute >= start or minute < end
+            if not inside:
+                ahead = 1 if minute >= start else 0
+                when = time.mktime(
+                    (day.tm_year, day.tm_mon, day.tm_mday + ahead, start // 60, start % 60, 0,
+                     0, 0, -1)
+                )  # fmt: skip
+        return 0.0 if when <= now else when
+
+    def postpone(self, job: Job, when: float = 0.0) -> None:
+        """Do not start a waiting job before this time (0: when its turn comes)."""
+        with self._locked():
+            job.not_before = float(when)
+            if job.state == "waiting":
+                job.message = ""
+
+    def _stay_awake(self) -> None:
+        """A Mac that waits for the clock with runs in the queue must not go to sleep: they
+        would not start. (While a run goes on, its own script sees to it.)"""
+        if sys.platform != "darwin":
+            return
+        now = time.time()
+        waits = not self.paused and any(
+            j.state == "waiting" and (self.opens(now) or j.not_before > now) for j in self.jobs
+        )
+        going = self._awake is not None and self._awake.poll() is None
+        if waits and not going:
+            try:
+                self._awake = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+            except OSError:
+                self._awake = None
+        elif going and not waits:
+            self._awake.terminate()
+            self._awake.wait(timeout=5)
+            self._awake = None
+
+    # --------------------------------------------------------------- settled runs
+    def until_steady(self, *jobs: Job, tolerance: float = 2.0) -> None:
+        """End these runs once their gauges and forces change by less than ``tolerance``
+        % (core.steady); 0: let them run to their end."""
+        with self._locked():
+            for job in jobs:
+                job.steady = float(tolerance)
+
+    def _look_whether_settled(self) -> None:
+        """End the running jobs that have settled and were to be ended then."""
+        from lagoonviz.core.steady import settled
+
+        for job in list(self.jobs):
+            if job.state != "running" or not job.steady or job.stopping:
+                continue
+            if time.time() - self._looked.get(job.id, 0.0) < LOOK_EVERY:
+                continue
+            self._looked[job.id] = time.time()
+            try:
+                yes, why = settled(job.results, job.steady)
+            except Exception:  # noqa: BLE001 - files being written must not stop the queue
+                log.debug("not looked at whether %s has settled", job.case, exc_info=True)
+                continue
+            if yes:
+                with self._locked():
+                    if job.state == "running" and not job.stopping:
+                        job.settled = f"steady: {why}"
+                self.stop(job)
 
     def pause(self, on: bool) -> None:
         """Start no more runs (the running ones go on), or go on."""
@@ -812,18 +971,23 @@ class RunQueue:
                     if job.state == "done" and self.post_after:
                         job.post, job.post_message = "waiting", ""
             self.posted = self._step_posts(commands, posts)
+        self._look_whether_settled()
         changed += self._start_waiting()
+        self._stay_awake()
         return changed
 
     def _start_waiting(self) -> list[Job]:
         changed: list[Job] = []
         blocked = ""
+        if self.opens():
+            self.blocked = ""
+            return changed
         with self._locked(write=False):
             waiting = [j for j in self.jobs if j.state == "waiting"]
         for job in waiting:
             if self.paused or self.busy_cores() >= self.cores:
                 break
-            if job.campaign in self.held:
+            if job.campaign in self.held or job.not_before > time.time():
                 continue
             # ---- as its files are now, without holding the queue
             problem = hold = before = ""
@@ -969,6 +1133,8 @@ class RunQueue:
             (job.run_folder / old).unlink(missing_ok=True)
         if job.log.is_file():  # the output of the run before, kept once
             job.log.replace(job.run_folder / "run-before.log")
+        if not job.model and (job.steady or (self.keep_checkpoints and not job.campaign)):
+            _leave_checkpoint(job.folder)
         script = job.run_folder / "run.sh"
         script.write_text(_script(job, self.programs, grid))
         script.chmod(0o755)
@@ -990,19 +1156,39 @@ class RunQueue:
         job.pid, job.state = process.pid, "running"
 
     def stop(self, job: Job) -> None:
-        """Tell a running job to end: its process group (DIVEMesh, mpirun, which ends
-        REEF3D's processes). It is *stopped* once they are gone, seen by the next steps;
-        what has not gone after STOP_GRACE is killed. What it wrote stays."""
+        """Tell a running job to end. REEF3D is asked to save where it is and to stop at the
+        end of its time step, when it writes checkpoints (P 48): it can go on later. Else,
+        and when told a second time, its process group ends at once (DIVEMesh, mpirun,
+        which ends REEF3D's processes). It is *stopped* once they are gone, seen by the
+        next steps; what has not gone after STOP_GRACE (SAVE_GRACE when it saves) is
+        killed. What it wrote stays."""
         with self._locked():
             if job.state != "running":
                 return
+            again = bool(job.stopping)
             if not job.stopping:
                 job.stopping = time.time()
                 job.message = "stopping"
             if job.mark not in _commands({job.pid}).get(job.pid, ""):
                 return  # not ours (any more): the next step says how it ended
             job.tree = _family(job.pid)
+            solver = [
+                pid
+                for pid, command in job.tree
+                if str(self.programs.reef3d) in command and " -np " not in command  # (mpirun)
+            ]
+            if solver and not again and not job.model and _writes_checkpoints(job.folder):
+                job.saving, job.message = True, "stopping: it saves where it is"
+                for pid in solver:
+                    _signal(pid, signal.SIGUSR1, group=False)
+                return
+            if again and job.saving:
+                job.saving, job.stopping = False, time.time()
             _signal(job.pid, signal.SIGTERM)
+
+    def saves(self, job: Job) -> bool:
+        """Whether a running job saves where it is when it is stopped."""
+        return not job.model and _writes_checkpoints(job.folder)
 
     def _follow(self, job: Job, commands: dict[int, str]) -> bool:
         """Whether a running job has ended (then its state and message are set)."""
@@ -1013,7 +1199,7 @@ class RunQueue:
         left = [pid for pid, command in job.tree if commands.get(pid) == command]
         exit_file = job.run_folder / "exit"
         if job.stopping and (alive or left):
-            if time.time() - job.stopping > STOP_GRACE:
+            if time.time() - job.stopping > (SAVE_GRACE if job.saving else STOP_GRACE):
                 if alive:
                     _signal(job.pid, signal.SIGKILL)
                 for pid in left:
@@ -1036,8 +1222,16 @@ class RunQueue:
         seen = self.progress(job)
         job.time, job.progress, job.exit_code = seen.time, seen.fraction, code
         status = self.status(job)
-        if job.stopping:
-            job.state, job.message, job.ended = "stopped", "stopped in LAGOON", time.time()
+        if job.stopping:  # (told to stop, it ended well: its exit file says what it is)
+            job.ended = time.time()
+            if job.settled:
+                job.state, job.message, job.progress = "done", job.settled, 1.0
+                exit_file.write_text("0 steady\n")
+                if job.campaign:  # (it is not to go on: a checkpoint takes room)
+                    shutil.rmtree(job.folder / CHECKPOINTS, ignore_errors=True)
+            else:
+                job.state, job.message = "stopped", "stopped in LAGOON"
+                exit_file.write_text("130 stopped\n")
         elif code == 0 and status is not None and status.state == "stopped":
             job.state = "failed"  # its run log says so
             job.message = f"REEF3D ended: {status.ended or 'not finished'}"
@@ -1050,7 +1244,9 @@ class RunQueue:
             )
         else:
             job.state, job.message = "failed", _why(job, code)
-        job.stopping, job.tree = 0.0, []
+        job.stopping, job.tree, job.saving = 0.0, [], False
+        if not job.model:
+            _no_more_going_on(job.folder)
         return True
 
     # --------------------------------------------------------------- post-processing
@@ -1287,6 +1483,43 @@ class RunQueue:
                 at = f" at x {place[1]} m" if len(place) == 3 else ""
                 return f"wave gauge {middle}{at}", times, heights
         return None
+
+
+def _ctrl(folder: Path):
+    from lagoonviz.core.data.controlfile import ControlFile
+
+    return ControlFile.read(folder / "ctrl.txt")
+
+
+def _writes_checkpoints(folder: Path) -> bool:
+    try:
+        return any((v or 0) > 0 for v in _ctrl(folder).values("P 48") or [])
+    except (OSError, ValueError):
+        return False
+
+
+def _leave_checkpoint(folder: Path) -> None:
+    """P 48 into a case's ctrl.txt when it has none: a checkpoint at the end."""
+    try:
+        ctrl = _ctrl(folder)
+        if "P 48" not in ctrl:
+            text = ctrl.text()
+            ctrl.set_text(text + ("" if text.endswith("\n") else "\n") + KEEP + "\n")
+            ctrl.write()
+    except OSError as error:  # a file that may only be read: it runs all the same
+        log.warning("no checkpoint for %s: %s", folder, error)
+
+
+def _no_more_going_on(folder: Path) -> None:
+    """Take out the line that made a run go on: the next one starts from the beginning."""
+    try:
+        path = folder / "ctrl.txt"
+        text = path.read_text(encoding="utf-8", errors="surrogateescape")
+        lines = [line for line in text.splitlines(keepends=True) if GO_ON not in line]
+        if "".join(lines) != text:
+            path.write_text("".join(lines), encoding="utf-8", errors="surrogateescape")
+    except OSError:
+        pass
 
 
 def run_folder_of(case: str | Path) -> Path:
