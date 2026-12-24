@@ -211,14 +211,19 @@ class Hull:
 
     def moved(self, points: np.ndarray) -> np.ndarray:
         """Her frame (4, 4) when the body mesh's points are these: the rigid motion."""
-        now = np.asarray(points, float)[self.points]
-        a, b = self.at.mean(0), now.mean(0)
-        u, _, vt = np.linalg.svd((self.at - a).T @ (now - b))
-        turn = np.diag([1.0, 1.0, np.sign(np.linalg.det(vt.T @ u.T)) or 1.0])
-        r = vt.T @ turn @ u.T
-        out = np.eye(4)
-        out[:3, :3], out[:3, 3] = r, b - r @ a
-        return out
+        return rigid(self.at, np.asarray(points, float)[self.points])
+
+
+def rigid(at: np.ndarray, now: np.ndarray) -> np.ndarray:
+    """The motion (4, 4) that takes points ``at`` to where they are ``now``, as near as a
+    turn and a shift can."""
+    a, b = at.mean(0), now.mean(0)
+    u, _, vt = np.linalg.svd((at - a).T @ (now - b))
+    turn = np.diag([1.0, 1.0, np.sign(np.linalg.det(vt.T @ u.T)) or 1.0])
+    r = vt.T @ turn @ u.T
+    out = np.eye(4)
+    out[:3, :3], out[:3, 3] = r, b - r @ a
+    return out
 
 
 #: a hull is at least so long [m] to get a deck and cargo, and so many times her beam
@@ -247,10 +252,15 @@ def pieces_of(p: np.ndarray, t: np.ndarray) -> list[np.ndarray]:
 
 
 def find_ships(
-    points: np.ndarray, triangles: np.ndarray, level: float, shortest: float = SHIP_LENGTH
+    points: np.ndarray,
+    triangles: np.ndarray,
+    level: float,
+    shortest: float = SHIP_LENGTH,
+    slender: tuple[float, float] = SHIP_SLENDER,
 ) -> list[Hull]:
-    """The ships among floating bodies: long slender pieces, ``shortest`` [m] at least, that
-    float in the water at ``level``, with what stands on their decks."""
+    """The ships among floating bodies: slender pieces (length over beam in ``slender``),
+    ``shortest`` [m] at least, that float in the water at ``level``, with what stands on
+    their decks."""
     p, t = np.asarray(points, float), np.asarray(triangles)
     pieces = pieces_of(p, t)
     boxes = []
@@ -262,7 +272,7 @@ def find_ships(
         low, high = boxes[k]
         if np.hypot(*(high - low)[:2]) < shortest or not low[2] < level < high[2]:
             continue
-        ship = _hull(p, t, own, level, shortest)
+        ship = _hull(p, t, own, level, shortest, slender)
         if ship is None:
             continue
         taken.add(k)
@@ -278,7 +288,7 @@ def find_ships(
     return sorted(ships, key=lambda ship: -round(ship.length, 1))
 
 
-def _hull(p, t, own, level, shortest: float = SHIP_LENGTH) -> Hull | None:
+def _hull(p, t, own, level, shortest=SHIP_LENGTH, slender=SHIP_SLENDER) -> Hull | None:
     index = np.unique(t[own])
     q = p[index]
     middle = 0.5 * (q[:, :2].min(0) + q[:, :2].max(0))
@@ -289,7 +299,7 @@ def _hull(p, t, own, level, shortest: float = SHIP_LENGTH) -> Hull | None:
     middle = middle + ahead * 0.5 * (along.min() + along.max())
     middle = middle + np.array([-ahead[1], ahead[0]]) * 0.5 * (side.min() + side.max())
     length, beam = float(np.ptp(along)), float(np.ptp(side))
-    if length < shortest or not SHIP_SLENDER[0] < length / max(beam, 1e-9) < SHIP_SLENDER[1]:
+    if length < shortest or not slender[0] < length / max(beam, 1e-9) < slender[1]:
         return None
     along -= 0.5 * (along.min() + along.max())
     side -= 0.5 * (side.min() + side.max())

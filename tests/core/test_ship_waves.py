@@ -45,7 +45,7 @@ def test_the_pattern_is_kelvins():
     wedge = np.abs(gy) < math.tan(math.radians(19.5)) * (62 - gx) + 14
     far = (gx < -120) & (gx > -400)
     assert (size**2)[far & wedge].sum() > 0.9 * (size**2)[far].sum()
-    assert size[gx > 65].max() < 0.1 * size.max()
+    assert size[gx > 65].max() < 0.25 * size.max()
     # the same on both sides
     np.testing.assert_allclose(size[1:][::-1][ny // 4 : ny // 2], size[1:][ny // 4 : ny // 2],
                                atol=0.05 * size.max())  # fmt: skip

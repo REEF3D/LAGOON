@@ -41,7 +41,40 @@ def bed(x, y):
     return np.where(y > 150, 4.0, np.clip(-12.0 + 0.15 * np.maximum(-y - 80, 0), -12, 4)) + LEVEL
 
 
-def make(folder: Path) -> Path:
+def tube(a, b, radius, end=None, sides=24) -> np.ndarray:
+    """(n, 3, 3) triangles of a round bar from a to b, closed at both ends."""
+    a, b = np.array(a, float), np.array(b, float)
+    d = (b - a) / np.linalg.norm(b - a)
+    u = np.cross(d, (0, 0, 1) if abs(d[2]) < 0.9 else (1, 0, 0))
+    u /= np.linalg.norm(u)
+    t = np.linspace(0, 2 * np.pi, sides + 1)
+    n = np.cos(t)[:, None] * u + np.sin(t)[:, None] * np.cross(d, u)
+    p, q = a + radius * n, b + (radius if end is None else end) * n
+    out = [np.stack([p[:-1], p[1:], q[1:]], 1), np.stack([p[:-1], q[1:], q[:-1]], 1)]
+    out += [np.stack([np.broadcast_to(m, (sides, 3)), r[:-1], r[1:]], 1) for m, r in ((a, p), (b, q))]
+    return np.concatenate(out)
+
+
+def semi(at) -> np.ndarray:
+    """A floater of three columns round one in the middle, for a turbine of 15 MW."""
+    parts = [tube((0, 0, -20), (0, 0, 15), 5.0)]
+    for angle in np.radians([60, 180, 300]):
+        e = 52 * np.array([np.cos(angle), np.sin(angle), 0])
+        parts += [tube(e + (0, 0, -20), e + (0, 0, 15), 6.25), tube((0, 0, -17), e + (0, 0, -17), 3)]
+        parts.append(tube((0, 0, 13), e + (0, 0, 13), 0.5))
+    return np.concatenate(parts) + np.asarray(at, float)
+
+
+def ring(at, wide=50.0, thick=0.3) -> np.ndarray:
+    """A floating collar."""
+    a = np.linspace(0, 2 * np.pi, 65)
+    p = 0.5 * wide * np.stack([np.cos(a), np.sin(a), 0 * a], 1)
+    return np.concatenate([tube(p[k], p[k + 1], thick) for k in range(64)]) + np.asarray(at, float)
+
+
+def make(folder: Path, shapes=None, sea: float = 0.0) -> Path:
+    """The harbour in ``folder``; or ``shapes`` (output -> bodies' triangles) in it, and for
+    ``sea`` [m] open water of that depth in waves instead, five times as wide."""
     folder.mkdir(exist_ok=True)
     (folder / "ctrl.txt").write_text("N 40 3\nP 30 1.0\nP 10 1\nA 10 2\n")
     x, y = np.meshgrid(np.arange(-300, 301, 20.0), np.arange(-200, 201, 20.0), indexing="ij")
@@ -49,7 +82,14 @@ def make(folder: Path) -> Path:
     q = np.arange(nx * ny).reshape(nx, ny)
     a, b, c, d = (m.ravel() for m in (q[:-1, :-1], q[1:, :-1], q[1:, 1:], q[:-1, 1:]))
     t = np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)])
-    z = bed(x, y)
+    z = bed(x, y) if not sea else np.full_like(x, LEVEL - sea)
+    if sea:
+        x, y = 5 * x, 5 * y
+    if shapes is None:
+
+        def shapes(k):
+            return hull() + (10.0 * k, 60, LEVEL), buoy((0, -40, LEVEL))
+
     wet = z < LEVEL - 0.5
 
     def surface(name, tag, k, height, data):
@@ -73,7 +113,7 @@ def make(folder: Path) -> Path:
             z,
             {"elevation": z.ravel(), "depth": (LEVEL - z).ravel()},
         )
-        eta = np.where(wet, 0.05 * np.sin(0.1 * x), 0.0)
+        eta = np.where(wet, 1.2 * np.sin(0.02 * x - 0.5 * k) if sea else 0.05 * np.sin(0.1 * x), 0.0)
         surface(
             "REEF3D_SFLOW_VTP_FSF",
             "FSF",
@@ -85,7 +125,7 @@ def make(folder: Path) -> Path:
                 "wetdry": wet.ravel().astype(float),
             },
         )
-        for i, shape in enumerate((hull() + (10.0 * k, 60, LEVEL), buoy((0, -40, LEVEL)))):
+        for i, shape in enumerate(shapes(k)):
             p = shape.reshape(-1, 3).astype(np.float32)
             write_piece(
                 bodies / f"REEF3D-6DOF-{i}-{k:06d}.vtp",

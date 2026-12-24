@@ -741,10 +741,20 @@ KINDS: dict[str, KindSpec] = {
             "material": PropertySpec("steel", "Material", choices=MATERIALS),
             "ship": PropertySpec(
                 "as computed",
-                "Ships drawn as",
-                choices=("as computed", "container ship", "tanker", "bulk carrier"),
-                tip="In the Harbour and Sea looks: long hulls get paint, deck, deckhouse and "
-                "cargo. Drawn only; they move as REEF3D computed",
+                "Drawn as",
+                choices=(
+                    "as computed",
+                    "container ship",
+                    "tanker",
+                    "bulk carrier",
+                    "sailing yachts",
+                    "wind turbines",
+                    "fish cages",
+                ),
+                tip="In the Harbour and Sea looks: long hulls as ships with paint, deck, deckhouse "
+                "and cargo, small ones as yachts; piles and floaters with a wind turbine on them "
+                "(its size follows from theirs); floating rings as fish cages. Drawn only; they "
+                "move as REEF3D computed",
             ),
             **_SHADOW,
             **_colouring("none", "viridis"),
@@ -787,6 +797,13 @@ KINDS: dict[str, KindSpec] = {
         {
             **_data_source("structures"),
             "material": PropertySpec("concrete", "Material", choices=MATERIALS),
+            "ship": PropertySpec(
+                "as computed",
+                "Drawn as",
+                choices=("as computed", "wind turbines"),
+                tip="In the Harbour and Sea looks: a wind turbine on each pile that stands in the "
+                "water, as large as the pile's diameter says. Drawn only",
+            ),
             **_SHADOW,
             "grid_lines": PropertySpec(
                 "off",

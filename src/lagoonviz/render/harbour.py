@@ -16,6 +16,7 @@ from functools import lru_cache
 
 import numpy as np
 
+from lagoonviz.core import craft
 from lagoonviz.core import scenery as made
 
 log = logging.getLogger("lagoon.scenery")
@@ -32,6 +33,7 @@ _ROUGH = {
     "glass": 0.08,
     "shed": 0.7,
     "lamp": 0.5,
+    "plain": 0.38,
 }
 
 
@@ -54,6 +56,7 @@ class Scenery:
         self._surroundings = None
         self.light = 1.0  # how strongly the surfaces mirror the surroundings
         self._lit = 0.0
+        self.time = 0.0  # of the picture [s]: rotors turn
         self._glow = (None, None)  # which lamps are drawn, and the light on the ground
         #: items whose own mesh stays hidden while ships are drawn for them
         self.hides: set[str] = set()
@@ -265,17 +268,28 @@ class Scenery:
 
     # ------------------------------------------------------------- the parts
     def update_ships(self, item_id: str, mesh, display, level: float, kind: str) -> None:
-        """Ships among a bodies item, drawn as ``kind``, moving as the results say; none
-        with "" or where none are found."""
+        """Ships among a bodies item, drawn as ``kind``, moving as the results say (or yachts,
+        wind turbines, fish cages: :mod:`lagoonviz.core.craft`); none with "" or where none
+        are found."""
         name = f"ships {item_id}"
         if not kind:
             self._as_computed(item_id)
             return
-        # found once for a mesh of these triangles; the points then carry her along
+        # found once for a mesh of these triangles; the points then carry them along
         key = (self._as_before(name, display.triangles, np.array_equal), kind)
         points, triangles, normals = display.positions, display.triangles, display.normals
 
         def work():
+            if kind == "sailing yachts":
+                hulls, which = craft.find_yachts(points, triangles, level)
+                drawn = {int(k): craft.yacht(int(k)) for k in np.unique(which)}
+                return hulls, (which, [craft.scaled(hull) for hull in hulls], drawn)
+            if kind == "wind turbines":
+                found = craft.find_towers(points, triangles, level)
+                return found, [craft.turbine(craft.rotor_of(thing)) for thing in found]
+            if kind == "fish cages":
+                found = craft.find_cages(points, triangles, level)
+                return found, [craft.cage(float(thing.size[:2].max())) for thing in found]
             ships = made.find_ships(points, triangles, level)
             return ships, [
                 made.dress_ship(ship, points, triangles, normals, kind, k)
@@ -286,12 +300,57 @@ class Scenery:
         if not found or not found[0]:
             self._as_computed(item_id)
             return
-        ships, dresses = found
-        self._show(name, key, lambda: [self._dressed(d) for d in dresses])
-        for ship, group in zip(ships, self.shown(name).children, strict=True):
-            group.local.matrix = ship.moved(display.positions)
-        self._leftovers(item_id, mesh, ships)
+        things, dresses = found
+        now = np.asarray(display.positions, float)
+        frames = [thing.moved(now) for thing in things]
+        if kind == "sailing yachts":
+            self._yachts(name, key, frames, dresses)
+        elif kind == "wind turbines":
+            self._show(name, key, lambda: [self._turbine(d) for d in dresses])
+            for k, (thing, group) in enumerate(
+                zip(things, self.shown(name).children, strict=True)
+            ):
+                group.local.matrix = _upright(frames[k])
+                angle = craft.turned(craft.rotor_of(thing), self.time, 0.9 * k)
+                group.children[-1].local.rotation = (np.sin(angle / 2), 0, 0, np.cos(angle / 2))
+        else:
+            self._show(name, key, lambda: [self._dressed(d) for d in dresses])
+            for frame, group in zip(frames, self.shown(name).children, strict=True):
+                group.local.matrix = frame
+        if not any(len(thing.triangles) for thing in things):  # nothing drawn in its place
+            self.hides.discard(item_id)
+            return
+        self._leftovers(item_id, mesh, things)
         self.hides.add(item_id)
+
+    def _yachts(self, name: str, key, frames, dresses) -> None:
+        """Many boats from a few drawn ones, each as long and wide as her hull."""
+        which, scales, drawn = dresses
+
+        def build():
+            groups = []
+            for k in sorted(drawn):
+                group = _group(self._meshes(drawn[k], int((which == k).sum())))
+                group.boats = np.flatnonzero(which == k)
+                groups.append(group)
+            return groups
+
+        self._show(name, key, build)
+        placed = np.array([f @ s for f, s in zip(frames, scales, strict=True)], np.float32)
+        for group in self.shown(name).children:
+            own = placed[group.boats].transpose(0, 2, 1)
+            for mesh in group.children:
+                if not np.array_equal(mesh.instance_buffer.data["matrix"], own):
+                    mesh.instance_buffer.data["matrix"] = own
+                    mesh.instance_buffer.update_full()
+
+    def _turbine(self, dress):
+        tower, rotor, hub = dress
+        group = self._dressed(tower)
+        blades = _group(self._meshes(rotor))
+        blades.local.position = tuple(map(float, hub))
+        group.add(blades)
+        return group
 
     def _as_computed(self, item_id: str) -> None:
         for name in (f"ships {item_id}", f"others {item_id}"):
@@ -442,7 +501,9 @@ class Scenery:
         out = []
         for name in [n for n in self._drawn if n.startswith("ships")]:
             for ship in self.shown(name).children:
-                meshes = [m for m in ship.children if not getattr(m, "is_lamp", False)]
+                if hasattr(ship, "boats"):
+                    continue
+                meshes = [m for m in _things(ship) if _solid(m)]
                 z = [m.geometry.positions.data[::7, 2] for m in meshes]
                 matrix = ship.local.matrix
                 out.append(
@@ -450,15 +511,23 @@ class Scenery:
                 )
         return out
 
+    @staticmethod
+    def _top_of(mesh) -> float:
+        m = mesh.instance_buffer.data["matrix"]  # (stored by columns)
+        return float((m[:, 3, 2] + mesh.geometry.positions.data[:, 2].max() * m[:, 2, 2]).max())
+
     def measure(self) -> float:
         """How high the highest thing drawn stands [m], -inf for none."""
         top = -np.inf
         for name in ("quays", *(n for n in self._drawn if n.startswith("ships"))):
             group = self.shown(name)
             for part in group.children if group is not None else ():
-                for mesh in part.children:
+                if hasattr(part, "boats"):
+                    top = max(top, *(self._top_of(mesh) for mesh in part.children))
+                    continue
+                for mesh in filter(_solid, _things(part)):
                     z = float(mesh.geometry.positions.data[:, 2].max())
-                    top = max(top, z + float(part.local.matrix[2, 3]))
+                    top = max(top, z + float(mesh.world.matrix[2, 3]))
         return top
 
 
@@ -470,6 +539,20 @@ def _group(meshes, lamps=()):
         group.add(mesh)
     group.lamps = lamps
     return group
+
+
+def _solid(thing) -> bool:
+    return getattr(thing, "geometry", None) is not None and not getattr(thing, "is_lamp", False)
+
+
+def _upright(frame: np.ndarray) -> np.ndarray:
+    """A frame as it is: it leans as its floater does, but keeps its heading to the wind."""
+    up = frame[:3, 2] / np.linalg.norm(frame[:3, 2])
+    ahead = np.array([1.0, 0.0, 0.0]) - up * up[0]
+    ahead /= max(np.linalg.norm(ahead), 1e-9)
+    out = np.array(frame)
+    out[:3, 0], out[:3, 1], out[:3, 2] = ahead, np.cross(up, ahead), up
+    return out
 
 
 def _placed(lamps: np.ndarray, frame: np.ndarray) -> np.ndarray:

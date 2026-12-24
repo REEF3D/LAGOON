@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from harbour_case import make
+from harbour_case import hull, make, ring, semi
 from test_water import _view, gpu
 
 from lagoonviz.core import Session
@@ -245,3 +245,53 @@ def test_ship_waves_are_drawn_on_the_water(harbour):
     harbour.set_sea_look(wake=True)
     view.render(1.0)
     np.testing.assert_array_equal(view.scene._seas()[0][1].display.positions[:, 2], z)
+
+
+@gpu
+def test_turbines_yachts_and_cages_in_place_of_bodies(tmp_path):
+    def farm(k):
+        return semi((0, 0, 5.0 + k)), semi((600, 200, 5.0))
+
+    session = Session()
+    session.open_case(make(tmp_path / "farm", farm, 60.0))
+    plain = _view(session, "sea").render(0.0)[..., :3].astype(int)
+    session.set_property("body-1", "ship", "wind turbines")
+    view = _view(session, "sea")
+    first = view.render(0.0)[..., :3].astype(int)
+    scenery = view.scene.scenery
+    turbines = scenery.shown("ships body-1").children
+    assert len(turbines) == 2 and "body-1" not in scenery.hides  # the floaters stay
+    assert np.abs(first - plain).max() > 20 and scenery.measure() > 200
+    rotor = turbines[0].children[-1]
+    before, angle = turbines[0].local.position[2], tuple(rotor.local.rotation)
+    view.render(1.0)
+    assert turbines[0].local.position[2] - before in (pytest.approx(1.0), pytest.approx(0.0))
+    assert tuple(rotor.local.rotation) != angle
+
+    def cages(k):
+        return ring((0, 0, 5.0)), ring((90, 0, 5.0 + k))
+
+    session = Session()
+    session.open_case(make(tmp_path / "cages", cages, 60.0))
+    session.set_property("body-1", "ship", "fish cages")
+    view = _view(session, "sea")
+    view.render(0.0)
+    scenery = view.scene.scenery
+    assert len(scenery.shown("ships body-1").children) == 2 and "body-1" in scenery.hides
+
+    def marina(k):
+        boat = hull(12.0, 4.0, 1.0, 1.2)
+        return [boat + (0, 8.0 * j, 5.0 + 0.2 * k) for j in range(6)]
+
+    session = Session()
+    session.open_case(make(tmp_path / "marina", marina, 60.0))
+    session.set_property("body-1", "ship", "sailing yachts")
+    view = _view(session, "sea")
+    view.render(0.0)
+    groups = view.scene.scenery.shown("ships body-1").children
+    assert sum(len(g.boats) for g in groups) == 6
+    z = groups[0].children[0].instance_buffer.data["matrix"][:, 3, 2].copy()
+    view.render(1.0)
+    now = groups[0].children[0].instance_buffer.data["matrix"][:, 3, 2]
+    np.testing.assert_allclose(now - z, 0.2, atol=1e-3)
+    assert 20 < view.scene.scenery.measure() < 25
