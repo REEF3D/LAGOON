@@ -119,6 +119,11 @@ gloss. Bodies in their default colour are painted hulls.
   the bed has its default colours. The beach is as high over the still water as 5 % of the
   water's largest depth. The grass is drawn, not data: it says nothing of what grows there.
 
+- **Loose stones on steep banks:** off by itself. On, blocks lie on the steep banks of rivers
+  and shores that the grid shows as smooth slopes (steeper than about 20°, cells up to 6 m), as
+  large as the height of the bank says, away from structures and quays. Drawn, not surveyed: the
+  water does not feel them, and the bed is where the run has it.
+
 *View → Sea and Harbour look...* turns the background ocean, the spray, the surroundings and
 what else is described below on or off, and sets how strong the **short waves** on the water are (0 to 200 %) and how high the **spray**
 is thrown (0 to 500 %); the view follows at once. The spray's 100 % is what follows from the
@@ -127,7 +132,7 @@ The settings are saved with the session and films use them too. In a script:
 
 ```python
 session.set_sea_look(ocean=False, grass=True, ripples=0.5, spray_strength=1.5)
-session.set_sea_look(rapids=False)   # no estimated white water
+session.set_sea_look(rapids=False, rubble=True)   # no estimated white water; stones on banks
 ```
 
 What is REEF3D's and what is drawn: the surface's shape and its waves inside the domain

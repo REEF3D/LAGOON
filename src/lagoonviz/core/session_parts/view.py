@@ -271,6 +271,7 @@ class ViewPart:
         mountains: float | None = None,
         skerries: bool | None = None,
         rapids: bool | None = None,
+        rubble: bool | None = None,
     ) -> dict[str, bool | float]:
         """What the Sea and Harbour looks draw besides the results: the ``ocean`` round the domain
         out to the horizon, the ``spray``, ``land`` beyond the domain (with grass, trees
@@ -288,9 +289,9 @@ class ViewPart:
         georeference; ``mountains``: how high they are behind that land [m], as along the
         Norwegian coast (0: a flat coast, at most 1500); ``skerries``: low rocky islands in
         front of it; ``rapids``: white water on standing waves and hydraulic jumps, estimated
-        from the surface flow (:mod:`lagoonviz.core.rapids`). None: as it is.
-        Returns all as they are then in the ``look`` (None: the Sea look). View state: not an
-        undo step."""
+        from the surface flow (:mod:`lagoonviz.core.rapids`); ``rubble``: loose stones on
+        steep banks (:mod:`lagoonviz.core.rubble`). None: as it is. Returns all as they are
+        then in the ``look`` (None: the Sea look). View state: not an undo step."""
         from lagoonviz.core.looks import LOOKS_OWN, sea_options
 
         given = {
@@ -313,6 +314,7 @@ class ViewPart:
             "mountains": mountains,
             "skerries": skerries,
             "rapids": rapids,
+            "rubble": rubble,
         }
         given = {name: value for name, value in given.items() if value is not None}
         if given:

@@ -166,7 +166,7 @@ def test_the_foam_pattern_drifts_with_the_water():
 
 
 @gpu
-def test_a_kayak_in_a_small_case(reef3d_run, tmp_path):
+def test_a_kayak_and_stones_in_a_small_case(reef3d_run, tmp_path):
     from lagoonviz.render import solids
 
     if not solids.available():
@@ -177,9 +177,11 @@ def test_a_kayak_in_a_small_case(reef3d_run, tmp_path):
     path.write_text("t,x,y,z\n0,2,1,0.6\n1,3,1,0.6\n")
     item = session.add_moving_body(path, scale=0.3)
     view = _view(session)
-    view.render(0.0)
+    without = view.render(0.0)[..., :3].astype(float)
     drawn = view.scene.scenery.shown(f"ships {item}")
     assert item in view.scene.scenery.hides and len(drawn.children) == 1
     assert drawn.children[0].local.position == pytest.approx((2, 1, 0.6), abs=1e-3)
     view.render(1.0)
     assert view.scene.scenery.shown(f"ships {item}").children[0].local.position[0] > 2.1
+    session.set_sea_look(rubble=True)  # (this bed has no banks: nothing goes wrong)
+    assert view.render(0.0)[..., :3].shape == without.shape

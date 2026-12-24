@@ -16,7 +16,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from lagoonviz.core import craft, skerries, surroundings
+from lagoonviz.core import craft, rubble, skerries, surroundings
 from lagoonviz.core import scenery as made
 from lagoonviz.core.mountains import lines
 
@@ -35,6 +35,7 @@ _ROUGH = {
     "shed": 0.7,
     "lamp": 0.5,
     "plain": 0.38,
+    "stone": 0.93,
 }
 
 
@@ -532,6 +533,32 @@ class Scenery:
         if planted is not None and len(planted):
             rock += self._trees((planted, np.zeros(len(planted), bool), True))
         return rock + ([self._dressed(cabins)] if cabins else [])
+
+    def update_rubble(self, bed, triangles, lowest_water: float, keep_off) -> None:
+        """Loose stones on steep banks of the bed (:mod:`lagoonviz.core.rubble`); None: none.
+        They stay as they were laid while the bed is as good as the same."""
+        if bed is None:
+            self.drop("rubble")
+            return
+        key = (self._as_before("rubble bed", bed, _same_bed), keep_off[0])
+        found = self.made(
+            "rubble", key, lambda: rubble.stones(bed, triangles, lowest_water, keep_off[1]())
+        )
+        if found is None:
+            if self.waits or "rubble" not in self._coming:
+                self.drop("rubble")
+            return
+        self._show("rubble", key, lambda: self._stones(*found))
+
+    def _stones(self, which, frames) -> list:
+        out = []
+        for kind in np.unique(which):
+            own = frames[which == kind].transpose(0, 2, 1).astype(np.float32)
+            for mesh in self._meshes(rubble.stone(int(kind)), len(own)):
+                mesh.instance_buffer.data["matrix"] = own
+                mesh.instance_buffer.update_full()
+                out.append(mesh)
+        return out
 
     def _ground(self, grounds, colour) -> list:
         import pygfx as gfx

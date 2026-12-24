@@ -34,6 +34,7 @@ LAGOON reads it there:
   (`session.follow_body`, `add_shot(follow=)`).
 - **Bodies moved by a file:** *Add → Moving body from a file*, a table of time, place and angles
   with LAGOON's kayak or your own STL (`session.add_moving_body`). Not part of the simulation.
+- **Loose stones on steep banks**, drawn, off by itself (`set_sea_look(rubble=True)`).
 
 ### Fixed
 

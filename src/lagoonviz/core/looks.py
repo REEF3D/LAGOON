@@ -87,6 +87,13 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "waves do not know of them. With surroundings from maps there are only the real islands",
         False,
     ),
+    "rubble": (
+        "Loose stones on steep banks",
+        "Blocks on the steep banks of rivers and shores that the grid shows as smooth slopes, as "
+        "large as the bank's height says; beds with cells up to 6 m. Drawn, not surveyed: the "
+        "water does not feel them",
+        False,
+    ),
     "real": (
         "Surroundings from maps",
         "Water, woods, roads and buildings around the domain from OpenStreetMap, the land's "
@@ -153,7 +160,7 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
 SEA_GROUPS: dict[str, tuple[str, ...]] = {
     "Water": ("ocean", "spray", "rapids", "wake", "ripples", "spray_strength"),
     "Results": ("results", "lines", "loads", "forces"),
-    "Surroundings": ("land", "grass", "trees", "houses", "skerries", "real", "mountains"),
+    "Surroundings": ("land", "grass", "trees", "houses", "rubble", "skerries", "real", "mountains"),
     "Picture": ("film", "clouds"),
 }
 SEA_MOST: dict[str, float] = {

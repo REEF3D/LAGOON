@@ -190,9 +190,10 @@ class LightPart:
         ]
         ships = {i: getattr(s.display, "ship", "") if wanted else "" for i, s in bodies}
         land = wanted and any(self.sea_options[k] for k in ("land", "trees", "houses"))
+        rubble = wanted and self.sea_options["rubble"]
         quays = self.quays if wanted else []
         if self.scenery is None:
-            if not (land or quays or any(ships.values())):
+            if not (land or rubble or quays or any(ships.values())):
                 return
         view = self._surroundings_of()
         if view.group.parent is None:
@@ -222,12 +223,19 @@ class LightPart:
         ]
         beds.sort(key=extent, reverse=True)
         view.update_quays(quays, level, beds[0].display.positions if beds else None)
+        stony = beds[0].display if beds and rubble else None
         bed = beds[0] if beds and land else None
         solid = [
             (i, s)
             for i, s in self._shown.items()
             if s.kind in ("structure", "dem", "body") and s.display is not None and s.mesh.visible
         ]
+        view.update_rubble(
+            None if stony is None else stony.positions,
+            None if stony is None else stony.triangles,
+            min((float(s.low[2]) for s in seas if s.low is not None), default=-np.inf),
+            (tuple(i for i, _ in solid), lambda: _keep_off(solid, quays)),
+        )
         maps = bed is not None and bool(self.sea_options["real"])
         georef = self.place(bed.display.item_id) if maps else None
         view.update_land(
