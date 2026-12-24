@@ -1892,6 +1892,8 @@ class DataManager:
     def _cut_between(key: FrameKey, dataset: Dataset) -> bool:
         """Cut from the volume between the outputs: iso-surfaces, streamlines, and CFD's
         slices (the water in them moves; other slices keep their points)."""
+        if dataset.role == "water_surface":  # (P 180: written as triangles)
+            return key.extra[0] == "iso"
         if dataset.kind != "UnstructuredGrid":
             return False
         return key.extra[0] in CUT_ANEW or (

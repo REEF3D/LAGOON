@@ -4,6 +4,14 @@
 
 ### Smooth films of CFD, and clearer settings for them
 
+- Hardened on runs with outputs every 0.01 - 0.02 s, most of them left out and drawn again:
+  - Water that hits a wall or a pile between two outputs, and what is thrown up there, no
+    longer comes out crumpled: the surface was up to seven times as rough as REEF3D's, now
+    it is as smooth, and nearer to it by a tenth to a quarter.
+  - The free surface REEF3D writes itself (`P 180`), which runs without refinement open with,
+    moves too; it stayed at its outputs (`lagoonviz.core.data.surface_between`).
+  - The speed on the surface of waves no longer goes down and up from output to output: the
+    velocity turns and keeps its length on the way.
 - CFD's free surface moves between the outputs too, in smooth films and playing, with
   iso-surfaces, iso-volumes, slices and streamlines of any volume
   (`lagoonviz.core.data.volume_between`): the level set, the velocity and the other variables go with

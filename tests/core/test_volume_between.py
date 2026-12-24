@@ -235,3 +235,94 @@ def test_films_and_views_ask_for_it(tmp_path):
         mesh = data.load_drawn(water, (4 + share) * STEP)
         assert off(mesh, 4 * STEP) < 0.02
     assert "from output to output" in data.between_note()
+
+
+def _bounce(x, z, t):
+    """A drop that flies to a wall at 4 m/s, turns there at 0.7 of the way to the next output
+    and comes back: other than on the one curve with both its velocities."""
+    turn = 0.7 * STEP
+    at = 8.0 + 4 * min(t, 2 * turn - t)
+    phi = 0.4 - np.hypot(x - at, z - 1.5)
+    return phi, np.full_like(x, 4.0 if t < turn else -4.0), np.zeros_like(x)
+
+
+def test_water_that_hits_something_between_the_outputs(tmp_path):
+    """It runs on as it was before, and comes as it is after."""
+    d = volume(cfd_run(tmp_path / "run", _bounce, frames=2))
+    for share, at in ((0.2, 8.2), (0.3, 8.3), (0.85, 8.55)):
+        mesh = read_between(d, 0, share, STEP, "read_iso", "phi", 0.0, [])
+        middle = 0.5 * (mesh.points[:, 0].min() + mesh.points[:, 0].max())
+        assert middle == pytest.approx(at, abs=0.1)
+        assert np.ptp(mesh.points[:, 0]) == pytest.approx(0.8, abs=0.1)
+
+
+def test_no_wrinkles_where_two_outputs_disagree(tmp_path):
+    """The flow carried into the air jumps where another water is the nearest: two sheets
+    that run against each other came out crumpled."""
+
+    def sheets(x, z, t):
+        low, high = 0.8 + 1.2 * t - z, z - (2.0 - 1.2 * t)
+        phi = np.maximum(low, high)
+        up = np.where(low > high, 1.2, -1.2)
+        return phi, np.where(low > high, 3.0, -3.0), up
+
+    d = volume(cfd_run(tmp_path / "run", sheets, frames=2))
+    mesh = read_between(d, 0, 0.5, STEP, "read_iso", "phi", 0.0, [])
+    x, z = mesh.points[:, 0], mesh.points[:, 2]
+    inside = (x > 1.5) & (x < 10.5)
+    lower = z < 1.4
+    assert np.abs(z - 0.95)[inside & lower].max() < 0.02
+    assert np.abs(z - 1.85)[inside & ~lower].max() < 0.02
+    flow = volume_between._flow(d, 0, STEP, {"phi", "velocity"}, True)
+    going = flow.a.base.fields["going"][..., 0]
+    assert going.max() > 2.5 and going.min() < -2.5  # (in the water as it is)
+    assert np.abs(np.diff(going, axis=0)).max() < 2.5  # not from 3 to -3 in one cell
+
+
+def test_arrows_turn_and_keep_their_length():
+    a, b = np.array([[1.0, 0, 0], [2.0, 0, 0]]), np.array([[0, 0, 1.0], [-2.0, 0, 0]])
+    half = volume_between.mixed(a, b, np.full(2, 0.5, np.float32))
+    np.testing.assert_allclose(half[0], [0.7071, 0, 0.7071], atol=1e-3)
+    np.testing.assert_allclose(half[1], 0.0, atol=1e-6)  # (turned round: through nothing)
+    np.testing.assert_allclose(volume_between.mixed(a, b, np.zeros(2, np.float32)), a)
+
+
+@pytest.mark.parametrize("with_volume", (True, False))
+def test_the_surface_reef3d_wrote_itself(tmp_path, with_volume):
+    """P 180: other triangles at every output and no volume to cut, moved all the same."""
+    from lagoon_format.store import StoreWriter
+
+    d = volume(cfd_run(tmp_path / "run"))
+    writer = StoreWriter.create(tmp_path / "store" / "REEF3D_CFD.lagoon", solver="CFD")
+    if with_volume:
+        box = [((0, 0, 0), (len(X), len(Y), len(Z)))]
+        out = writer.add_output(*("volume", "cartesian", X, Y, {"phi": 1, "velocity": 3}), box, z=Z)
+        z, _, x = np.meshgrid(Z, Y, X, indexing="ij")
+        phi, u, w = _wave(x, z, 0.0)
+        out.append(0.0, 0, [{"phi": phi, "velocity": np.stack([u, 0 * u, w], -1)}])
+    surface = writer.particle_writer(
+        "cfd_fsf",
+        {
+            "point_fields": {"velocity": (3, "float32")},
+            "cells": "polys",
+            "attributes": {"dataset": "cfd_fsf", "role": "water_surface"},
+        },
+    )
+    for n in range(5):
+        mesh = d.read_iso(n, "phi", 0.0, ["velocity"], grid_lines=False)
+        ends = np.arange(1, mesh.n_triangles + 1, dtype=np.int32) * 3
+        flow = {"velocity": mesh.point_data["velocity"]}
+        corners = mesh.triangles.astype(np.int32).ravel()
+        surface.append(STEP * n, n, mesh.points.astype(np.float32), flow, corners, ends)
+    writer.close()
+    session = Session()
+    session.open_case(tmp_path / "store")
+    data = session.data
+    item = next(i.id for i in session.scene if i.properties.get("dataset") == "cfd_fsf")
+    session.set_property(item, "variable", "velocity")
+    data.start_between(0.04)
+    t = 2.5 * STEP
+    mesh = data.load_drawn(item, t)
+    assert off(mesh, t) < 0.03 < off(data.load(item, 2 * STEP), t)
+    assert np.isfinite(mesh.point_data["velocity"]).all()
+    assert data.between_note() == ""

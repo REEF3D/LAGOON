@@ -1096,6 +1096,14 @@ class StoreWaterSurface(StoreParticleDataset):
             piece.point_data["phi"] = np.zeros(len(piece.points), np.float32)
         return piece
 
+    def volume_lines(self):
+        """The grid lines (x, y, z) of the run's volume, which the surface was cut on; None
+        without one."""
+        for output in self.store.outputs.values():
+            if output.grid == "cartesian" and output.z is not None and len(output.z) > 1:
+                return output.x, output.y, output.z
+        return None
+
     def read_iso(self, index, variable, value, variables=None, *args, **options) -> SurfaceMesh:
         """phi at 0: the surface itself; lines of its other variables, as on any surface."""
         if variable == "phi" and float(value) == 0.0:

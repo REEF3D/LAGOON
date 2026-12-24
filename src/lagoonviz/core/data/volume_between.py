@@ -6,21 +6,27 @@ CFD's free surface is where the level set phi is 0 (VOF 0.5), cut anew from the 
 every output: other points each time, so nothing to move from one output to the next. The
 level set itself can be moved: the water at a place has come from somewhere at the output
 before and goes somewhere until the next. :class:`FlowBetween` follows the flow from any
-point back to the one and on to the other (on the curve with both velocities at its ends)
-and takes the level set, the pressure, the velocity ... from there; the surface is then
-cut from that as from any output. Mixing the two outputs in place would flatten the
-crests, and a jet would fade out here and in there.
+point back to the one and on to the other and takes the level set, the pressure, the
+velocity ... from there; the surface is then cut from that as from any output. Mixing the
+two outputs in place would flatten the crests, and a jet would fade out here and in there.
 
+- The way there is the curve with both velocities at its ends: right for waves and jets.
+  Where that leaves the two outputs apart, water has hit a wall or a pile between them, or
+  is thrown up; there it goes in small steps through both flows, and through that of each
+  output alone, and the way both outputs agree on best counts most
+  (:meth:`FlowBetween.ways`). What stays unlike is smoothed, not left crumpled.
 - Near the surface the air is another flow than the water: it goes with the velocity of
-  the water nearest to it.
+  the water nearest to it, smoothed where that jumps from one water to another.
 - Away from the surface the outputs are mixed in place.
 - Mesh refinement (:mod:`lagoonviz.core.data.amr3d`): the values come from the finest
   block at each place; the blocks shown are those of the nearer output.
+- A free surface that REEF3D writes as triangles (P 180) gets a level set around it
+  (:mod:`lagoonviz.core.data.surface_between`).
 - Volumes without a level set (the sigma grids of NHFLOW and FNPF) keep their points from
   output to output: these move, with their values.
 
-Only drawn, as :mod:`lagoonviz.core.data.between` says. Splashes that live shorter than an
-output's interval, and water that hits a wall in it, are not known in between.
+Only drawn, as :mod:`lagoonviz.core.data.between` says: splashes that live shorter than an
+output's interval are not known.
 """
 
 from __future__ import annotations
@@ -47,6 +53,15 @@ FACING = 4.0
 SURFACES = (LEVEL_SET, "VOF")
 #: steps to find where the water at a place was and will be
 STEPS = 2
+#: cells the flow is smoothed over, and the surface where the two outputs disagree; from how
+#: many cells apart to how many they do
+SMOOTH_FLOW, SMOOTH_LEVEL, DOUBTFUL = 1.5, 1.3, (0.5, 2.0)
+#: steps through the flow where one curve does not do (at walls, piles, splashes): more give
+#: no better pictures
+SMALL_STEPS = 2
+#: cells the two outputs may be apart at a place for that curve to do, and from where to
+#: where they are taken for different water (the nearer one counts, not half of both)
+SURE, UNLIKE = 0.25, (1.0, 3.0)
 #: the surface is looked for this many cells around where the flow takes it
 MARGIN = 3.0
 #: points looked up at a time by one thread
@@ -71,6 +86,63 @@ def _workers() -> ThreadPoolExecutor:
         return _POOL
 
 
+def _step(x):
+    """From 0 to 1 without an edge."""
+    x = np.clip(x, 0.0, 1.0)
+    return x * x * (3 - 2 * x)
+
+
+def _nodes(lines) -> np.ndarray:
+    """The nodes (n, 3) of grid lines (x, y, z), x the fastest."""
+    z, y, x = np.meshgrid(*reversed(lines), indexing="ij")
+    return np.stack([x.ravel(), y.ravel(), z.ravel()], axis=1)
+
+
+def _wider(lines, cells: int) -> tuple[list[np.ndarray], tuple[slice, ...]]:
+    """Grid lines with some more on either side, and where the first ones are in them."""
+    out = []
+    for line in lines:
+        more = np.arange(1, cells + 1)
+        low, high = line[0] - more[::-1] * (line[1] - line[0]), line[-1] - line[-2]
+        out.append(np.concatenate([low, line, line[-1] + more * high]))
+    return out, tuple(slice(cells, cells + len(a)) for a in reversed(lines))
+
+
+def _around(found: np.ndarray, more: int) -> tuple[slice, ...] | None:
+    """The box (k, j, i) around what is True, and some cells more; None: nothing is."""
+    box = []
+    for axis in range(3):
+        at = np.flatnonzero(found.any(axis=tuple(d for d in range(3) if d != axis)))
+        if not len(at):
+            return None
+        box.append(slice(max(at[0] - more, 0), at[-1] + more + 1))
+    return tuple(box)
+
+
+def _blurred(field: np.ndarray, cells: float) -> np.ndarray:
+    """Smoothed over so many cells; not along an axis with hardly any (a 2D tank)."""
+    from scipy.ndimage import gaussian_filter
+
+    over = [cells if n > 3 else 0.0 for n in field.shape]
+    return gaussian_filter(field, over, mode="nearest", truncate=2.0)
+
+
+def mixed(a: np.ndarray, b: np.ndarray, after: np.ndarray) -> np.ndarray:
+    """From ``a`` to ``b``. An arrow (the velocity) turns and keeps its length on the way:
+    the mean of two arrows is shorter than both, and the speed under a wave would go down
+    and up from output to output. One that turns round does go through nothing."""
+    if a.ndim == 1:
+        return ((1 - after) * a + after * b).astype(np.float32)
+    out = (1 - after)[:, None] * a + after[:, None] * b
+    if a.shape[1] == 3:
+        long = [np.linalg.norm(v, axis=1) for v in (a, b, out)]
+        meant = (1 - after) * long[0] + after * long[1]
+        same = np.einsum("ij,ij->i", a, b) / np.maximum(long[0] * long[1], 1e-20)
+        turns = _step((same + 0.7) / 0.7)  # (from 135 degrees on less, at 90 whole)
+        out *= (1 + turns * (np.minimum(meant / np.maximum(long[2], 1e-20), 3.0) - 1))[:, None]
+    return out.astype(np.float32)
+
+
 # ======================================================================== one output
 class _Grid:
     """Node values on a box of straight grid lines: ``fields`` (nz, ny, nx[, c])."""
@@ -78,6 +150,12 @@ class _Grid:
     def __init__(self, x, y, z, fields: dict[str, np.ndarray]):
         self.axes = tuple(np.asarray(a, np.float64) for a in (x, y, z))
         self.fields = fields
+        #: the spacing along each axis, None where it changes
+        self.even: list[float | None] = []
+        for axis in self.axes:
+            step = float(axis[-1] - axis[0]) / max(len(axis) - 1, 1)
+            alike = np.allclose(np.diff(axis), step, rtol=1e-3, atol=0)
+            self.even.append(step if alike and step > 0 else None)
 
     @property
     def cell(self) -> float:
@@ -87,9 +165,8 @@ class _Grid:
         """The lower node and the share to the next along each axis, for points (n, 3)."""
         out = []
         for d, axis in enumerate(self.axes):
-            p = points[:, d]
-            step = (axis[-1] - axis[0]) / (len(axis) - 1)
-            if np.allclose(np.diff(axis), step, rtol=1e-3, atol=0):
+            p, step = points[:, d], self.even[d]
+            if step is not None:
                 at = np.clip((p - axis[0]) / step, 0.0, len(axis) - 1.0)
                 low = np.minimum(at.astype(np.int64), len(axis) - 2)
             else:
@@ -194,12 +271,25 @@ class _Output:
         owner = self.blocks.of(points)
         order = np.argsort(owner, kind="stable")
         ids, starts = np.unique(owner[order], return_index=True)
-        for n, low, high in zip(ids, starts, [*starts[1:], len(order)], strict=True):
-            if n < 0:
-                continue
-            at = order[low:high]
-            for name, values in self.blocks.grids[n].sample(names, points[at]).items():
-                found[name][at] = values
+        parts = [
+            (self.blocks.grids[n], order[at : min(at + CHUNK, high)])
+            for n, low, high in zip(ids, starts, [*starts[1:], len(order)], strict=True)
+            if n >= 0
+            for at in range(low, high, CHUNK)
+        ]
+
+        def work(part) -> None:
+            grid, at = part
+            values = {n: np.empty((len(at), *v.shape[1:]), np.float32) for n, v in found.items()}
+            grid._sample(points[at], values)
+            for name in names:
+                found[name][at] = values[name]
+
+        if len(parts) > 1 and len(points) > 5000:
+            list(_workers().map(work, parts))
+        else:
+            for part in parts:
+                work(part)
         return found
 
     def with_water_velocity(self, reach: float) -> None:
@@ -229,6 +319,39 @@ class _Output:
                 into = at + normal * (depth - phi[kk, jj, ii])[:, None]
                 going[kk, jj, ii] = np.nan_to_num(self.sample([FLOW], into)[FLOW])
             grid.fields["going"] = going
+        self._without_jumps(reach)
+
+    def _without_jumps(self, reach: float) -> None:
+        """``going`` smoothed: carried into the air it jumps where another water is the
+        nearest, and the surface it takes along would come out crumpled. The water counts
+        more than the air; across the edges of refined blocks as inside."""
+        smooth = []
+        for n, grid in enumerate(self.grids):
+            wide, inner = grid.fields, (slice(None),) * 3
+            box = _around(np.abs(wide[LEVEL_SET]) < reach, 3)
+            if box is None:
+                smooth.append((inner, wide["going"]))
+                continue
+            if n:  # a block: with some of what is around it
+                lines, inner = _wider(grid.axes, 3)
+                wide = self._on([LEVEL_SET, "going"], lines)
+                box = (slice(None),) * 3
+            around = box
+            weight = np.where(wide[LEVEL_SET][around] > 0, 1.0, 0.3).astype(np.float32)
+            flow = wide["going"][around]
+            fields = [weight, *(flow[..., d] * weight for d in range(3))]
+            total, *parts = _workers().map(lambda f: _blurred(f, SMOOTH_FLOW), fields)
+            going = np.stack([(p / total)[inner] for p in parts], axis=-1)
+            smooth.append((box, going))
+        for grid, (box, going) in zip(self.grids, smooth, strict=True):
+            grid.fields["going"] = grid.fields["going"].copy()
+            grid.fields["going"][box] = going
+
+    def _on(self, names, lines) -> dict[str, np.ndarray]:
+        """The fields on the nodes of grid lines (x, y, z), (nz, ny, nx[, c])."""
+        shape = tuple(len(a) for a in reversed(lines))
+        found = self.sample(names, _nodes(lines))
+        return {n: v.reshape(*shape, *v.shape[1:]) for n, v in found.items()}
 
 
 def _base_grid(dataset: Dataset, index: int, names: list[str]) -> _Grid | None:
@@ -333,7 +456,7 @@ class FlowBetween:
         k, j, i = (n[some] for n in at)
         x, y, z = grid.axes
         points = np.stack([x[i], y[j], z[k]], axis=1)
-        came = self.a.sample([LEVEL_SET], self.follow(points, 1.0)[0])[LEVEL_SET]
+        came = self.a.sample([LEVEL_SET], self.ways(points, 1.0)[1])[LEVEL_SET]
         was = self.a.sample([LEVEL_SET], points)[LEVEL_SET]
         left, way = np.abs(came - phi[k, j, i]), np.abs(was - phi[k, j, i])
         # (the middle ones: a corner of the surface where it hits a wall is not the rest)
@@ -385,25 +508,106 @@ class FlowBetween:
             out["elevation"] = points[:, 2].astype(np.float32)
         return out
 
-    def carried(self, points, names, share: float, going=None) -> dict[str, np.ndarray]:
-        """The fields at points, taken along with the flow from both outputs."""
-        x0, x1 = self.follow(points, share, going)
-        names, out = list(names), {}
-        if going is None and set(names) - {LEVEL_SET}:
-            # water stays as deep under the surface as it is: without this the values of a
-            # thin jet were partly those of the air beside it, and its colours paled
-            a, b = self.a.sample([LEVEL_SET], x0)[LEVEL_SET], self.b.sample([LEVEL_SET], x1)
-            depth = (1 - share) * a + share * b[LEVEL_SET]
-            x0 = self._to_depth(self.a, x0, a, depth)
-            x1 = self._to_depth(self.b, x1, b[LEVEL_SET], depth)
-            if LEVEL_SET in names:
-                out[LEVEL_SET] = depth.astype(np.float32)
-                names.remove(LEVEL_SET)
-        fa, fb = self.a.sample(names, x0), self.b.sample(names, x1)
-        return out | {n: ((1 - share) * fa[n] + share * fb[n]).astype(np.float32) for n in names}
+    def _through(self, points, share: float) -> tuple[np.ndarray, np.ndarray]:
+        """As :meth:`follow`, in small steps through both flows, standing and mixed in time:
+        water that turns at a wall or a pile."""
+        x0, x1 = points, points
 
-    def _to_depth(self, output: _Output, points, phi, depth) -> np.ndarray:
+        def flow(at, time):
+            a, b = (o.sample(["going"], at)["going"] for o in (self.a, self.b))
+            return ((1 - time) * a + time * b) * self.step
+
+        for k in range(SMALL_STEPS):
+            h = share / SMALL_STEPS
+            time = share - k * h
+            half = x0 - 0.5 * h * flow(x0, time)
+            x0 = x0 - h * flow(half, time - 0.5 * h)
+            h = (1 - share) / SMALL_STEPS
+            time = share + k * h
+            half = x1 + 0.5 * h * flow(x1, time)
+            x1 = x1 + h * flow(half, time + 0.5 * h)
+        return x0, x1
+
+    def _on_its_own(self, points, share: float) -> tuple[np.ndarray, np.ndarray]:
+        """As :meth:`follow`, from each output through its own flow alone: water that runs
+        freely until it hits something, and what is thrown up from then on."""
+        ends = []
+        for output, time in ((self.a, -share * self.step), (self.b, (1 - share) * self.step)):
+            at, h = points, time / SMALL_STEPS
+            for _ in range(SMALL_STEPS):
+                half = at + 0.5 * h * output.sample(["going"], at)["going"]
+                at = at + h * output.sample(["going"], half)["going"]
+            ends.append(at)
+        return ends[0], ends[1]
+
+    def ways(self, points, share: float):
+        """How the water comes to points and goes on, and the level set that gives there:
+        ``phi``, the places at the output before and at the next, how much the next one
+        counts, and how far apart (cells) the first way leaves the two. The flow says it in
+        more than one way (:meth:`follow`, and where that leaves the outputs apart
+        :meth:`_through`, :meth:`_on_its_own`): the more both agree on a way, the more it
+        counts."""
+        most = 6 * self.cell
+
+        def look(x0, x1):
+            a = self.a.sample([LEVEL_SET], x0)[LEVEL_SET]
+            b = self.b.sample([LEVEL_SET], x1)[LEVEL_SET]
+            return a, b, np.abs(np.clip(a, -most, most) - np.clip(b, -most, most)) / self.cell
+
+        def later(off):
+            """Two outputs that do not agree: the nearer one, not half of both."""
+            unlike = _step((off - UNLIKE[0]) / (UNLIKE[1] - UNLIKE[0]))
+            return (1 - unlike) * share + unlike * _step(2 * share - 0.5)
+
+        x0, x1 = self.follow(points, share)
+        a, b, off = look(x0, x1)
+        after, doubt = later(off), off
+        phi = (1 - after) * a + after * b
+        some = np.flatnonzero(off > SURE)
+        if len(some):
+            x0, x1 = np.array(x0), np.array(x1)
+            least, weight = off[some].copy(), 1 / (off[some] + 0.25) ** 2
+            total = weight * phi[some]
+            joins = _step(off[some] / SURE - 1)  # (no edge where the others begin to count)
+            for way in (self._through, self._on_its_own):
+                y0, y1 = way(points[some], share)
+                a, b, off = look(y0, y1)
+                then = later(off)
+                counts = joins / (off + 0.25) ** 2
+                total += counts * ((1 - then) * a + then * b)
+                weight += counts
+                better = off < least
+                at = some[better]
+                x0[at], x1[at], after[at] = y0[better], y1[better], then[better]
+                least = np.minimum(least, off)
+            phi[some] = total / weight
+        return phi.astype(np.float32), x0, x1, after.astype(np.float32), doubt
+
+    def carried(self, points, names, share: float, going=None) -> dict[str, np.ndarray]:
+        """The fields at points, taken along with the flow from both outputs. ``going``: a
+        first guess alone (:meth:`follow`)."""
+        names, out = list(names), {}
+        if going is not None:
+            x0, x1 = self.follow(points, share, going)
+            after = np.full(len(points), share, np.float32)
+        else:
+            depth, x0, x1, after, _ = self.ways(points, share)
+            if LEVEL_SET in names:
+                out[LEVEL_SET] = depth
+                names.remove(LEVEL_SET)
+            if names:
+                # water stays as deep under the surface as it is: without this the values of
+                # a thin jet were partly those of the air beside it, and its colours paled
+                x0 = self._to_depth(self.a, x0, depth)
+                x1 = self._to_depth(self.b, x1, depth)
+        fa, fb = self.a.sample(names, x0), self.b.sample(names, x1)
+        for name in names:
+            out[name] = mixed(fa[name], fb[name], after)
+        return out
+
+    def _to_depth(self, output: _Output, points, depth) -> np.ndarray:
         """Points moved along the level set's gradient to a depth, near the surface."""
+        phi = output.sample([LEVEL_SET], points)[LEVEL_SET]
         off = np.clip(depth - phi, -MARGIN * self.cell, MARGIN * self.cell)
         some = np.flatnonzero((off > 0.02 * self.cell) & (np.abs(phi) < self.reach))
         if not len(some):
@@ -428,23 +632,54 @@ class FlowBetween:
         from lagoonviz.core.data.mesh import scalar_values
 
         name = variable.partition(".")[0]
-        grids = self.a.base, self.b.base
-        flows = [g.fields["going"] for g in grids]
-        now, then = (g.fields[name] for g in grids)
-        out = (1 - share) * now + share * then
-        at = np.nonzero(self.near(share, [g.fields[LEVEL_SET] for g in grids], flows, deep))
-        if len(at[0]):
-            x, y, z = grids[0].axes
-            points = np.stack([x[at[2]], y[at[1]], z[at[0]]], axis=1)
-            names = [*dict.fromkeys([name, LEVEL_SET])]
-            found = self.carried(points, names, share, [f[at] for f in flows])
-            # (where it matters: exactly)
-            close = np.abs(found[LEVEL_SET]) < 2 * MARGIN * self.cell
-            found[name][close] = self.carried(points[close], [name], share)[name]
-            out[at] = found[name]
+        out = self.on_lines(name, share, deep)
         return scalar_values({name: out.reshape(-1, *out.shape[3:])}, variable).reshape(
             out.shape[:3]
         )
+
+    def on_lines(self, name: str, share: float, deep: float, lines=None) -> np.ndarray:
+        """A field on the nodes of grid lines (x, y, z), the volume's own without: near the
+        surface taken along with the flow, elsewhere mixed in place."""
+        wanted = [*dict.fromkeys([name, LEVEL_SET, "going"])]
+        if lines is None:
+            lines = self.a.base.axes
+            now, then = self.a.base.fields, self.b.base.fields
+        else:
+            now, then = self.a._on(wanted, lines), self.b._on(wanted, lines)
+        flows = [f["going"] for f in (now, then)]
+        out = (1 - share) * now[name] + share * then[name]
+        at = np.nonzero(self.near(share, [f[LEVEL_SET] for f in (now, then)], flows, deep))
+        if not len(at[0]):
+            return out
+        x, y, z = lines
+        points = np.stack([x[at[2]], y[at[1]], z[at[0]]], axis=1)
+        guess = self.carried(points, {name, LEVEL_SET}, share, [f[at] for f in flows])
+        # (where it matters: exactly)
+        close = np.abs(guess[LEVEL_SET]) < 1.3 * MARGIN * self.cell
+        if name != LEVEL_SET:
+            guess[name][close] = self.carried(points[close], [name], share)[name]
+            out[at] = guess[name]
+            return out
+        guess[name][close], *_, doubt = self.ways(points[close], share)
+        out[at] = guess[name]
+        return self._calmed(out, tuple(n[close] for n in at), doubt)
+
+    def _calmed(self, phi: np.ndarray, at, doubt: np.ndarray) -> np.ndarray:
+        """The level set smoothed where the outputs disagree about it (at the nodes ``at``):
+        what is made of two different waters is wrinkled, and none of it is known. A filter
+        that gives back what smoothing takes, so that thin sheets stay."""
+        low, high = DOUBTFUL
+        where = np.zeros(phi.shape, np.float32)
+        where[at] = _step((doubt - low) / (high - low))
+        if not where.any():
+            return phi
+        where = np.clip(1.5 * _blurred(where, SMOOTH_LEVEL), 0.0, 1.0)
+        most = 2 * MARGIN * self.cell
+        level = np.clip(phi, -most, most)
+        once = _blurred(level, SMOOTH_LEVEL)
+        smooth = once + 1.5 * (once - _blurred(once, SMOOTH_LEVEL))
+        near = np.abs(phi) < 4 * self.cell
+        return np.where(near, (1 - where) * phi + where * smooth, phi).astype(np.float32)
 
 
 class _Skin:
@@ -501,18 +736,16 @@ def _worn(mesh: SurfaceMesh, flow: FlowBetween, share: float, skins, names) -> d
     outputs in thin sheets, where the level set carried there is a little lower.)"""
     if any(skin.tree is None for skin in skins):
         return mesh.point_data
-    places = flow.follow(np.asarray(mesh.points, np.float64), share)
+    _, *places, after, _ = flow.ways(np.asarray(mesh.points, np.float64), share)
     normals = vertex_normals(mesh.points, mesh.triangles)
     (a, near_a), (b, near_b) = (
         skin.at(x, normals, 3 * flow.cell) for skin, x in zip(skins, places, strict=True)
     )
-    of_b = share * near_b / (share * near_b + (1 - share) * near_a)
+    of_b = after * near_b / (after * near_b + (1 - after) * near_a)
     data = dict(mesh.point_data)
     for name in names:
         name = name.partition(".")[0]
-        va, vb = a(name), b(name)
-        w = of_b if va.ndim == 1 else of_b[:, None]
-        data[name] = ((1 - w) * va + w * vb).astype(np.float32)
+        data[name] = mixed(a(name), b(name), of_b)
     return data
 
 
@@ -574,7 +807,14 @@ class CartesianBetween(_Stand):
         names = names if point_arrays is None else list(point_arrays)
         piece = self.of._piece(path, point_arrays=[], with_cells=with_cells)
         if names and len(piece.points):
-            piece.point_data = self.flow.at(piece.points, names, self.share, self._water_margin())
+            deep = self._water_margin()
+            piece.point_data = self.flow.at(piece.points, names, self.share, deep)
+            if LEVEL_SET in names:
+                if LEVEL_SET not in self._fields:
+                    self._fields[LEVEL_SET] = self.flow.on_nodes(LEVEL_SET, self.share, deep)
+                level = _Grid(*self.flow.a.base.axes, {LEVEL_SET: self._fields[LEVEL_SET]})
+                at = np.asarray(piece.points, np.float64)
+                piece.point_data |= level.sample([LEVEL_SET], at)
         return piece
 
     def _iso_piece(
@@ -633,6 +873,47 @@ class CartesianBetween(_Stand):
         return replace(mesh, point_data={**mesh.point_data, **values})
 
 
+class SurfaceBetween(CartesianBetween):
+    """CFD's free surface that is written as triangles (P 180), between two outputs."""
+
+    def __init__(self, dataset: Dataset, index: int, share: float, flow: FlowBetween):
+        super().__init__(dataset, index, share, flow)
+        self.kind = "UnstructuredGrid"  # (cut from cells, as a volume)
+
+
+class _Cells(dict):
+    """The cells' values of a refined block between two outputs, each made when it is asked
+    for (the free surface asks for the level set alone)."""
+
+    def __init__(self, own, lines, stand: CartesianBetween):
+        from lagoonviz.core.data.amr3d import BLOCK_ARRAYS
+
+        super().__init__({n: own[n] for n in BLOCK_ARRAYS if n in own})
+        self.lines = tuple(0.5 * (a[:-1] + a[1:]) for a in lines)
+        self.stand = stand
+        self.more = {n for n in own if n in stand.flow.a.base.fields} - set(self)
+
+    def __contains__(self, name) -> bool:
+        return super().__contains__(name) or name in self.more
+
+    def get(self, name, default=None):
+        return self[name] if name in self else default
+
+    def __missing__(self, name) -> np.ndarray:
+        if name not in self.more:
+            raise KeyError(name)
+        flow, share, deep = self.stand.flow, self.stand.share, self.stand._water_margin()
+        if name == LEVEL_SET:
+            lines, inner = _wider(self.lines, 3)
+            values = flow.on_lines(name, share, deep, lines)[inner]
+        else:
+            shape = tuple(len(a) for a in reversed(self.lines))
+            values = flow.at(_nodes(self.lines), [name], share, deep)[name]
+            values = values.reshape(*shape, *values.shape[1:])
+        self[name] = values
+        return values
+
+
 class _BlocksBetween:
     """The refined blocks of the nearer output with the values between."""
 
@@ -644,20 +925,12 @@ class _BlocksBetween:
         return getattr(self.blocks, name)
 
     def block(self, key):
-        from lagoonviz.core.data.amr3d import BLOCK_ARRAYS, Block
+        from lagoonviz.core.data.amr3d import Block
 
         found = self._made.get(key)
         if found is None:
             own = self.blocks.block(key)
-            x, y, z = (0.5 * (a[:-1] + a[1:]) for a in (own.x, own.y, own.z))
-            kk, jj, ii = np.meshgrid(*(np.arange(len(a)) for a in (z, y, x)), indexing="ij")
-            points = np.stack([x[ii.ravel()], y[jj.ravel()], z[kk.ravel()]], axis=1)
-            stand = self.stand
-            known = stand.flow.a.base.fields
-            names = [n for n in own.cells if n in known and n not in BLOCK_ARRAYS]
-            values = stand.flow.at(points, names, stand.share, stand._water_margin())
-            cells = {n: own.cells[n] for n in BLOCK_ARRAYS if n in own.cells}
-            cells |= {n: v.reshape(*kk.shape, *v.shape[1:]) for n, v in values.items()}
+            cells = _Cells(own.cells, (own.x, own.y, own.z), self.stand)
             found = self._made[key] = Block(own.path, own.x, own.y, own.z, cells)
         return found
 
@@ -767,6 +1040,23 @@ def _flow(
     return kept.get(("surface" if surface else "flow", index), names, make)
 
 
+def _surface_flow(dataset: Dataset, index: int, step: float) -> FlowBetween | None:
+    """The flow between two outputs of a free surface of triangles: a level set around it."""
+    from lagoonviz.core.data.surface_between import grid_lines, level_set
+
+    def make(_names) -> FlowBetween | None:
+        meshes = [
+            dataset.read_iso(n, LEVEL_SET, 0.0, [FLOW], grid_lines=False)
+            for n in (index, index + 1)
+        ]
+        if any(not m.n_triangles for m in meshes):
+            return None
+        lines = grid_lines(meshes, dataset.volume_lines())
+        return FlowBetween(*(_Output(_Grid(*lines, level_set(m, lines))) for m in meshes), step)
+
+    return _kept(dataset).get(("surface", index), {LEVEL_SET, FLOW}, make)
+
+
 def explained(dataset: Dataset, index: int) -> bool:
     """Whether what was made between an output and the next is more than a guess."""
     kept = _kept(dataset)
@@ -787,8 +1077,13 @@ def read_between(
 ) -> SurfaceMesh | None:
     """``dataset.method(index, *args, **options)`` at the ``share`` of the time ``step`` [s]
     from output ``index`` to the next; None where nothing can be said between them."""
-    if dataset.kind != "UnstructuredGrid" or getattr(getattr(dataset, "output", None), "moving", 0):
+    written = dataset.role == "water_surface"  # as triangles
+    if written and not (method == "read_iso" and args[0] == LEVEL_SET and args[1] == 0.0):
         return None
+    if not written:
+        moving = getattr(getattr(dataset, "output", None), "moving", 0)
+        if dataset.kind != "UnstructuredGrid" or moving:
+            return None
     if not {LEVEL_SET, FLOW} <= set(dataset.components):
         return getattr(MovingBetween(dataset, index, share), method)(0, *args, **options)
     names = {LEVEL_SET, FLOW}
@@ -798,12 +1093,15 @@ def read_between(
                 names.add(name.partition(".")[0])
     names -= {"level", "elevation"}
     surface = method == "read_iso" and args[0] in SURFACES and not hasattr(dataset, "blocks")
-    flow = _flow(dataset, index, step, names, surface)
+    if written:
+        flow = _surface_flow(dataset, index, step) if FLOW in dataset.components else None
+    else:
+        flow = _flow(dataset, index, step, names, surface)
     if flow is None:
         return None
     options.pop("near_surface", None), options.pop("stride", None)
     coloured = []
-    if method == "read_iso" and args[0] == LEVEL_SET and options.get("water_side"):
+    if method == "read_iso" and args[0] == LEVEL_SET and (written or options.get("water_side")):
         if float(args[1]) == 0.0:  # its colours: those of the surface at both outputs
             coloured, args = [n for n in args[2] if n.partition(".")[0] in names], (*args[:2], [])
             options["water_side"] = False
@@ -816,7 +1114,8 @@ def read_between(
 
 def _made(dataset, index: int, share: float, flow, method: str, args, options):
     if not hasattr(dataset, "blocks"):
-        stand = CartesianBetween(dataset, index, share, flow)
+        written = dataset.role == "water_surface"
+        stand = (SurfaceBetween if written else CartesianBetween)(dataset, index, share, flow)
         return getattr(stand, method)(0, *args, **options)
     from lagoonviz.core.data.amr3d import RefinedVolume
 

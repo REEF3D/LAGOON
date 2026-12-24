@@ -49,9 +49,11 @@ rather than less smoothly.
 - **CFD's free surface**, with iso-surfaces, iso-volumes, slices and streamlines, is cut
   from the volume at the time between: the level set and the other variables are taken along
   with the flow from the output before and the one after, so jets fly on and splashes do not
-  fade out and in. Also with mesh refinement. This takes longer than a picture at an output:
-  a third of a second for a small tank, some seconds for ten million cells, where a
-  film is the better choice.
+  fade out and in. Also with mesh refinement, and the free surface that REEF3D writes itself
+  (`P 180`). This takes longer than a picture at an output: about half a second for a small
+  tank, some seconds for ten million cells or a refined run, where a film is the better choice.
+  A splash that comes and goes between two outputs is in none of them, and not in the film:
+  outputs every 0.02 - 0.05 s show those of a laboratory tank.
 - What gains or loses points on the way (particles born), and a CFD tank that is shaken or
   tilted, stays as it is until the next output.
 
