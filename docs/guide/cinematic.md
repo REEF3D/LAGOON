@@ -114,6 +114,8 @@ gloss. Bodies in their default colour are painted hulls.
   They stand in space, with sides in the light and grey bases, and throw their shadows on land
   and sea where the sky has them (*Cloud shadows*, on by itself). Water coloured by a variable
   at 100 % keeps its colours: no shadow of a cloud or a mountain lies on them.
+- **Camera look:** on by itself. A little more contrast, a crisp picture, and bright light that
+  glows, as a camera has it. Not while an item is coloured by its values.
 - **Background ocean:** the sea goes on from the domain to the horizon, the waves at the
   domain's edge dying out in it.
 - **Land beyond the domain:** off by itself. On, a coast goes on beyond the domain with grass,
@@ -217,7 +219,22 @@ session.set_sea_look(results=0.45, lines=True, loads=True, forces=True)
 
 ### Evening and night
 
-Two more skies in *View → Sun and sky...*: in the *evening* the sun has just set where the
+*Time of day* in *View → Sun and sky...* puts the sun where it is at an hour of a day, and the
+sky, the light and the lamps of the Sea and Harbour looks follow: a low warm sun, dusk, the blue
+hour, night with a full moon across from the sun, dawn. The hours are **solar time**: at 12:00
+the sun is in the south. A case with a [georeference](maps.md) knows its latitude and where north
+is; without one it lies at 60° N with north towards +y. In films and while playing the clock
+*stands still*, *goes on until* another hour that it reaches at the end of the run (a time lapse),
+or goes *as fast as the run*, for a storm surge over days. The other looks take the direction of
+the light from it, too. In a script:
+
+```python
+session.set_time_of_day(17.5, date=(3, 20))              # half past five, on 20 March
+session.set_time_of_day(4, date=(6, 1), until=22)        # a film through the day
+session.set_time_of_day(0, date=(8, 7), real=True)       # with the run's own seconds
+```
+
+Without a clock there are two more skies: in the *evening* the sun has just set where the
 slider has it, its glow over the horizon; at *night* the moon stands in the sun's place. Lamps
 are lit then: on the terminals' masts and cranes, in streets, on ships (with their side lights,
 red to port and green to starboard) and in windows, with long streaks of light on the water.
@@ -240,7 +257,10 @@ real ones are.
 *Bodies drawn as* (or *Drawn as* in a body's Properties) also has:
 
 - **Sailing yachts:** every small hull (4 to 45 m) becomes a yacht as long and wide as she is;
-  with a mast if the run's geometry has one on her, else a motor boat.
+  with a mast if the run's geometry has one on her, else a motor boat. The 40 nearest to the
+  camera are drawn in full, with cockpit, rigging, rails and fenders. An item with the same
+  boats as they lay at the start (such as *Boats (static)* of a marina) is left out while they
+  are drawn.
 - **Wind turbines:** one stands on every pile or floater that comes out of the water, on the
   middle column of several. The rotor follows from the size of the pile or floater (240 m for
   a pile of 10 m), its tips go at 80 m/s and it faces -x. The body itself stays visible.

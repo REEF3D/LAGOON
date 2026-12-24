@@ -30,13 +30,8 @@ YACHT_LENGTH = (4.0, 45.0)
 LONG, BEAM = 12.0, 3.8
 _GELCOAT, _TEAK, _ALU = (0.80, 0.80, 0.78), (0.36, 0.25, 0.15), (0.50, 0.51, 0.52)
 _WIRE = (0.20, 0.21, 0.22)
-#: hull, stripe, canvas of the drawn ones
-_BOATS = (
-    ((0.80, 0.80, 0.78), (0.03, 0.07, 0.20), (0.03, 0.06, 0.17)),
-    ((0.80, 0.80, 0.77), (0.32, 0.03, 0.03), (0.26, 0.03, 0.04)),
-    ((0.025, 0.045, 0.11), (0.70, 0.70, 0.68), (0.55, 0.52, 0.44)),
-    ((0.80, 0.79, 0.74), (0.05, 0.16, 0.12), (0.04, 0.14, 0.10)),
-)
+#: the drawn ones that have no mast, and those that have
+MOTOR, SAILING = (4, 5), (0, 1, 2, 3, 6, 7, 8, 9)
 
 
 @dataclass
@@ -65,7 +60,7 @@ def find_yachts(points, triangles, level: float):
     for k, hull in enumerate(hulls):
         top = p[t[hull.cargo].ravel(), 2].max() if len(hull.cargo) else -np.inf
         sails = top - level > 0.55 * hull.length
-        which.append(k % 4 if sails or not len(hull.cargo) else 4 + k % 2)
+        which.append(SAILING[k % 8] if sails or not len(hull.cargo) else MOTOR[k % 2])
     return hulls, np.array(which, int)
 
 
@@ -75,161 +70,12 @@ def scaled(hull) -> np.ndarray:
     return np.diag([s, hull.beam / BEAM, s, 1.0])
 
 
-def yacht(which: int = 0) -> Solids:
-    """A boat of :data:`LONG` by :data:`BEAM`, amidships on the water line, x to the bow: 0 to 3
-    sail, 4 and 5 have an engine only."""
-    b = Builder(40 + which)
-    sails = which < 4
-    hull, stripe, canvas = _BOATS[which % 4]
-    _boat_hull(b, hull, stripe, fine=sails)
-    if sails:
-        _sailing(b, canvas)
-    else:
-        _motor(b, stripe)
-    return b.solids()
+def yacht(which: int = 0, near: bool = True) -> Solids:
+    """A boat of :data:`LONG` by :data:`BEAM`, amidships on the water line, x to the bow: 4 and
+    5 have an engine only, the others sail; ``near``: one to be seen from close by."""
+    from lagoonviz.core import yachts
 
-
-def _half(s, fine: bool) -> np.ndarray:
-    """Half the breadth at the deck along the boat, 0 at the stern to 1 at the bow."""
-    s = np.asarray(s, float)
-    aft = 0.5 * BEAM * (1 - (0.26 if fine else 0.08) * ((0.45 - np.minimum(s, 0.45)) / 0.45) ** 2)
-    ahead = np.clip((s - 0.45) / 0.55, 0, 1)
-    return aft * (1 - ahead ** (2.3 if fine else 2.8))
-
-
-def _sheer(s, fine: bool) -> np.ndarray:
-    """The deck's height over the water."""
-    s = np.asarray(s, float)
-    return (1.02 + 0.32 * s**2) if fine else (1.05 + 0.75 * s**2)
-
-
-def _boat_hull(b: Builder, hull, stripe, fine: bool) -> None:
-    s = np.unique(np.r_[np.linspace(0, 1, 25), 0.97, 0.985])
-    rows = np.array([-0.45, -0.12, 0.06, 0.16, 0.45, 0.80, 1.0])
-    # rake: the bow leans ahead, the stern slopes
-    x = (s[:, None] - 0.5) * LONG - np.where(s > 0.8, (s - 0.8) / 0.2, 0)[:, None] * 0.75 * (
-        1 - np.clip(rows, 0, 1)
-    )
-    high = _sheer(s, fine)[:, None] * rows
-    full = np.interp(rows, [-0.45, 0.0, 0.45, 1.0], [0.0, 0.72, 0.93, 1.0])
-    y = _half(s, fine)[:, None] * full
-    left = np.stack([x, y, high], -1)
-    colors = [stripe if k in (1, 2) else hull for k in range(len(rows) - 1)]
-    colors[0] = (0.03, 0.05, 0.10)
-    for side in (1, -1):
-        p = left * (1, side, 1)
-        n = np.cross(np.gradient(p, axis=0), np.gradient(p, axis=1))
-        n *= np.where(n[..., 1:2] * side < 0, -1, 1)
-        n /= np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-9)
-        for k, color in enumerate(colors):
-            q, m = p[:, k : k + 2], n[:, k : k + 2]
-            corners = [(0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)]
-            points = np.stack([q[i : len(s) - 1 + i, j] for i, j in corners], 1)
-            normals = np.stack([m[i : len(s) - 1 + i, j] for i, j in corners], 1)
-            b.add(points.reshape(-1, 3, 3), color, "plain", normals.reshape(-1, 3, 3))
-    # transom and deck
-    a = left[0]
-    for k in range(len(rows) - 1):
-        b.quad(a[k] * (1, -1, 1), a[k], a[k + 1], a[k + 1] * (1, -1, 1), colors[k], "plain")
-    top = left[:, -1]
-    for i in range(len(s) - 1):
-        color = _TEAK if fine and s[i] < 0.93 else _GELCOAT
-        b.quad(top[i] * (1, -1, 1), top[i + 1] * (1, -1, 1), top[i + 1], top[i], color, "plain")
-    # toe rail
-    for i in range(len(s) - 1):
-        for side in (1, -1):
-            b.beam(top[i] * (1, side, 1), top[i + 1] * (1, side, 1), 0.05, 0.07, _ALU)
-
-
-def _house(b: Builder, x0, x1, w0, w1, z0, z1, color, slope: float = 0.35, glass=True) -> None:
-    """A coachroof: sloping sides, a front that leans back, long windows."""
-    low = [(x0, -w0, z0), (x1, -w1, z0), (x1, w1, z0), (x0, w0, z0)]
-    c = 0.80
-    high = [(x0, -w0 * c, z1), (x1 - slope, -w1 * c, z1 - 0.06), (x1 - slope, w1 * c, z1 - 0.06),
-            (x0, w0 * c, z1)]  # fmt: skip
-    low, high = np.array(low, float), np.array(high, float)
-    for k in range(4):
-        j = (k + 1) % 4
-        b.quad(low[k], low[j], high[j], high[k], color, "plain")
-        if glass and k != 3:
-            out = np.cross(low[j] - low[k], high[k] - low[k])
-            out *= 0.012 / np.linalg.norm(out)
-
-            def at(u, v, k=k, j=j, out=out):
-                a, e = low[k] + u * (low[j] - low[k]), high[k] + u * (high[j] - high[k])
-                return a + v * (e - a) + out
-
-            b.quad(at(0.12, 0.35), at(0.88, 0.35), at(0.88, 0.78), at(0.12, 0.78),
-                   (0.03, 0.04, 0.05), "glass")  # fmt: skip
-    b.quad(*high, color, "plain")
-
-
-def _sailing(b: Builder, canvas) -> None:
-    deck = 1.12
-    _house(b, -1.4, 3.1, 1.05, 0.62, deck, deck + 0.46, _GELCOAT, 0.9)
-    b.box(-4.6, -1.5, -0.85, 0.85, deck - 0.04, deck + 0.02, (0.20, 0.16, 0.11), "plain")  # cockpit
-    for side in (-1, 1):  # coamings
-        b.box(-4.7, -1.4, side * 1.02 - 0.09, side * 1.02 + 0.09, deck, deck + 0.24, _GELCOAT,
-              "plain")  # fmt: skip
-    # the spray hood, the wheel
-    for k in range(5):
-        a, e = np.pi * k / 5, np.pi * (k + 1) / 5
-        p = [(-1.0, 1.0 * np.cos(v), deck + 0.42 + 0.62 * np.sin(v)) for v in (a, e)]
-        q = [(-1.95, 1.05 * np.cos(v), deck + 0.40 + 0.80 * np.sin(v)) for v in (a, e)]
-        b.quad(q[0], q[1], p[1], p[0], canvas, "plain")
-    t = np.linspace(0, 2 * np.pi, 13)
-    ring = np.stack([np.full(13, -3.7), 0.48 * np.cos(t), deck + 0.72 + 0.48 * np.sin(t)], 1)
-    for i in range(12):
-        b.tube(ring[i], ring[i + 1], 0.022, _ALU, 5)
-    b.tube((-3.62, 0, deck), (-3.62, 0, deck + 0.75), 0.06, _GELCOAT, 6)
-    # mast, spreaders, boom with the sail under its cover
-    foot, top = np.array([1.15, 0, deck + 0.4]), np.array([0.95, 0, 17.2])
-    b.tube(foot, top, 0.085, _ALU, 8, 0.055)
-    for h, w in ((0.40, 1.05), (0.70, 0.80)):
-        at = foot + h * (top - foot)
-        for side in (-1, 1):
-            b.tube(at, at + (-0.15, side * w, 0.05), 0.03, _ALU, 5)
-    boom = np.array([-3.4, 0, deck + 1.45])
-    b.tube((1.0, 0, deck + 1.35), boom, 0.075, _ALU, 7)
-    b.tube((0.95, 0, deck + 1.62), boom + (0.2, 0, 0.16), 0.20, canvas, 9, 0.13)
-    # the rolled fore sail and the wires
-    bow, stern = (0.485 * LONG, 0, 1.36), (-0.485 * LONG, 0, 1.05)
-    b.tube(bow, top - (0, 0, 1.1), 0.085, (0.72, 0.71, 0.67), 7, 0.045)
-    b.tube(stern, top, 0.014, _WIRE, 4)
-    for side in (-1, 1):
-        chain = np.array([0.7, side * 0.46 * BEAM, 1.12])
-        for h, w in ((0.98, 1.05), (0.68, 0.0)):
-            at = foot + h * (top - foot)
-            if w:
-                knee = foot + 0.40 * (top - foot) + (-0.15, side * w, 0.05)
-                b.tube(chain, knee, 0.014, _WIRE, 4)
-                b.tube(knee, at, 0.014, _WIRE, 4)
-            else:
-                b.tube(chain, at, 0.012, _WIRE, 4)
-    _rail(b, True, np.linspace(0.03, 0.985, 11))
-
-
-def _rail(b: Builder, fine: bool, s) -> None:
-    """Stanchions and the wires between them."""
-    x, y, z = (s - 0.5) * LONG, _half(s, fine) * 0.96, _sheer(s, fine)
-    for side in (-1, 1):
-        p = np.stack([x, side * y, z], 1)
-        for q in p:
-            b.tube(q, q + (0, 0, 0.62), 0.016, _WIRE, 4)
-        for up in (0.32, 0.62):
-            for i in range(len(p) - 1):
-                b.tube(p[i] + (0, 0, up), p[i + 1] + (0, 0, up), 0.011, _WIRE, 4)
-
-
-def _motor(b: Builder, stripe) -> None:
-    deck = 1.15
-    _house(b, -3.2, 2.9, 1.45, 0.85, deck, deck + 0.95, _GELCOAT, 1.5)
-    _house(b, -2.6, 0.6, 1.10, 0.90, deck + 0.9, deck + 1.75, _GELCOAT, 1.0)
-    b.box(-5.4, -3.3, -1.45, 1.45, deck - 0.05, deck + 0.02, _TEAK, "plain")
-    b.box(-3.0, 0.1, -1.15, 1.15, deck + 1.78, deck + 1.88, stripe, "plain", True)
-    b.tube((-2.4, 0, deck + 1.8), (-2.7, 0, deck + 3.2), 0.05, _GELCOAT, 6)
-    b.box(-2.9, -2.3, -0.5, 0.5, deck + 2.6, deck + 2.75, _GELCOAT, "plain", True)
-    _rail(b, False, np.linspace(0.45, 0.985, 8))
+    return yachts.motor(which, near) if which in MOTOR else yachts.sailing(which, near)
 
 
 # ======================================================================== wind turbines

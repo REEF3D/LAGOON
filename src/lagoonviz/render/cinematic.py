@@ -474,36 +474,39 @@ def environment_faces(preset: Preset, size: int = 256) -> np.ndarray:
 
 
 class MovingSky:
-    """The surroundings of a look with clouds, drawn anew as these move over: a cube texture
-    whose faces :meth:`at` a time are computed above the horizon only."""
+    """The surroundings of a look with clouds, drawn anew as these move over or the sun goes on:
+    one cube texture whose faces are computed :meth:`at` a time."""
 
     def __init__(self, preset: Preset) -> None:
         import pygfx as gfx
 
-        self.preset, n = preset, preset.sky_size
-        self.texture = gfx.Texture(
-            environment_faces(preset, n), dim=2, size=(n, n, 6), generate_mipmaps=True
-        )
-        d = cube_directions(n).astype(np.float32)
-        self._over = [d[k][d[k][..., 2] >= 0] for k in range(6)]
-        self._where = [d[k][..., 2] >= 0 for k in range(6)]
+        n = preset.sky_size
         self.drift = (0.0, 0.0)  # how far they have gone (x, y; in cloud heights)
+        self.preset: Preset | None = None
+        self.texture = gfx.Texture(
+            np.zeros((6, n, n, 4), np.uint8), dim=2, size=(n, n, 6), generate_mipmaps=True
+        )
+        self._d = cube_directions(n).astype(np.float32)
 
-    def at(self, time: float) -> None:
-        """The clouds as they are at a time [s] of the run."""
+    def at(self, time: float, preset: Preset) -> None:
+        """The clouds as they are at a time [s] of the run, under the preset's sun."""
         from lagoonviz.render.sky import CLOUD_HEIGHT
 
         far = CLOUD_SPEED / CLOUD_HEIGHT * float(time)
         drift = (round(0.94 * far, 5), round(0.34 * far, 5))
-        if drift == self.drift:
+        if drift == self.drift and preset == self.preset:
             return
-        self.drift = drift
+        # (below the horizon only the sun and the weather count)
+        same = self.preset == preset
+        self.drift, self.preset = drift, preset
+        clouded_colours(self._d[:, :1, :1], preset)  # what all faces share, made once
         from concurrent.futures import ThreadPoolExecutor
 
         def face(k: int) -> None:
-            if len(self._over[k]):
-                seen = clouded_colours(self._over[k], self.preset, drift=drift)
-                self.texture.data[k][self._where[k]] = _to_uint8(seen)
+            over = self._d[k][..., 2] >= 0 if same else np.ones(self._d.shape[1:3], bool)
+            if over.any():
+                seen = clouded_colours(self._d[k][over], preset, drift=drift)
+                self.texture.data[k][over] = _to_uint8(seen)
 
         with ThreadPoolExecutor(6) as pool:
             list(pool.map(face, range(6)))
@@ -761,6 +764,11 @@ def pbr_material(surface: str, preset: Preset):
     if preset.water == "sea" and solids.available():
         wet = solids.WET.get(surface, solids.WET_ELSE)
         material = solids.solid_classes()[0](wet=wet, **kwargs)
+        weathered = {"wood": "timber", "rock": "boulder"}.get(surface)
+        if weathered:
+            from lagoonviz.core.scenery import DETAILS
+
+            material.set(detail=float(DETAILS[weathered]))
     else:
         material = gfx.MeshPhysicalMaterial(**kwargs)
     if s.clearcoat:

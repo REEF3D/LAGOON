@@ -258,6 +258,32 @@ def test_the_weather_in_the_window(live):
     assert live.view.sun.intensity == pytest.approx(2.4)  # the engineering looks have no weather
 
 
+def test_the_time_of_day_in_the_window(live, qtbot):
+    """View > Sun and sky > Time of day: a clock that goes on with the run takes the light and
+    the sky along, from day to night."""
+    live.window.look_actions["sea"].trigger()
+    live.settle()
+    session, view = live.window.session, live.view
+    session.set_time(0.0)
+    session.set_time_of_day(12.0, (3, 20), until=24.0)
+    live.settle()
+    end = session.data.time_range()[1]
+    assert end > 0
+    noon, day = view.sun.intensity, view._sky_made[1]
+    assert view.sky_sun[2] > 0.4
+    session.set_time(end)
+    assert view.sky_sun[2] < 0 < view.sun_direction[2]  # the light at once: the moon's
+    assert view.sun.intensity < 0.2 * noon
+    coarse = view._sky_made[1]
+    assert coarse is not day and coarse.size[0] == view.preset.sky_size // 4
+    qtbot.waitUntil(lambda: view._sky_made[1].size[0] == view.preset.sky_size, timeout=60000)
+    live.settle()
+    session.set_time_of_day(None)
+    session.set_time(0.0)
+    live.settle()
+    assert view.sun_override is None and view.sun.intensity == pytest.approx(noon, rel=0.6)
+
+
 def test_the_sea_looks_settings_in_the_window(live):
     """View > Sea look: the open window's boxes and slider change the 3D view at once."""
     live.window.look_actions["sea"].trigger()

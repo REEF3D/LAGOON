@@ -39,7 +39,16 @@ _ROUGH = {
     "pane": 0.08,
     "boards": 0.8,
     "roof": 0.75,
+    "gelcoat": 0.16,
+    "teak": 0.75,
+    "canvas": 0.95,
+    "metal": 0.34,
 }
+#: how much of a metal they are
+_METAL = {"metal": 0.85}
+
+#: so many boats are drawn in full, those nearest to the camera and nearer than this [m]
+NEAR_BOATS, NEAR_BOAT = 40, 220.0
 
 
 class Scenery:
@@ -69,9 +78,14 @@ class Scenery:
         #: the land as heights (lagoonviz.core.scenery.Land), what its shadows are made from
         self.ground = None
         self.time = 0.0  # of the picture [s]: rotors turn
+        self._fleets: dict = {}  # name -> where its boats are
+        self._eye = None  # the camera's place
         self._glow = (None, None)  # which lamps are drawn, and the light on the ground
         #: items whose own mesh stays hidden while ships are drawn for them
         self.hides: set[str] = set()
+        #: items that are the boats once more, as they lay at the start: hidden with these
+        self.doubles: set[str] = set()
+        self._judged: dict = {}  # item -> (what it was judged by, whether it is one)
         self._rest: dict = {}
         self._seen: dict = {}  # name -> (the array last given, the one it was as, a number)
 
@@ -148,6 +162,7 @@ class Scenery:
         for name in list(self._drawn):
             self.drop(name)
         self.hides.clear()
+        self.doubles.clear()
         self._rest.clear()
 
     def shown(self, name: str):
@@ -173,7 +188,7 @@ class Scenery:
             wet=0.0,
             side="both",
             roughness=_ROUGH.get(detail, 0.8),
-            metalness=0.0,
+            metalness=_METAL.get(detail, 0.0),
             color_mode="uniform" if colour else "vertex",
             color=colour or "#ffffff",
         )
@@ -294,7 +309,10 @@ class Scenery:
         def work():
             if kind == "sailing yachts":
                 hulls, which = craft.find_yachts(points, triangles, level)
-                drawn = {int(k): craft.yacht(int(k)) for k in np.unique(which)}
+                drawn = {
+                    int(k): (craft.yacht(int(k)), craft.yacht(int(k), near=False))
+                    for k in np.unique(which)
+                }
                 return hulls, (which, [craft.scaled(hull) for hull in hulls], drawn)
             if kind == "wind turbines":
                 found = craft.find_towers(points, triangles, level)
@@ -343,24 +361,74 @@ class Scenery:
         self.hides.add(item_id)
 
     def _yachts(self, name: str, key, frames, dresses) -> None:
-        """Many boats from a few drawn ones, each as long and wide as her hull."""
+        """Many boats from a few drawn ones, each as long and wide as her hull: those near the
+        camera in full, the others simpler (:meth:`look_from` says which)."""
         which, scales, drawn = dresses
 
         def build():
             groups = []
             for k in sorted(drawn):
-                group = _group(self._meshes(drawn[k], int((which == k).sum())))
-                group.boats = np.flatnonzero(which == k)
+                boats = np.flatnonzero(which == k)
+                most = min(len(boats), NEAR_BOATS)
+                full, plain = drawn[k]
+                group = _group([*self._meshes(full, most), *self._meshes(plain, len(boats))])
+                group.boats = boats
+                group.full = group.children[: len(full)]
                 groups.append(group)
             return groups
 
         self._show(name, key, build)
         placed = np.array([f @ s for f, s in zip(frames, scales, strict=True)], np.float32)
-        for group in self.shown(name).children:
-            own = placed[group.boats].transpose(0, 2, 1)
-            for mesh in group.children:
-                if not np.array_equal(mesh.instance_buffer.data["matrix"], own):
-                    mesh.instance_buffer.data["matrix"] = own
+        self._fleets[name] = placed.transpose(0, 2, 1)
+        self._man(name)
+
+    def update_doubles(self, items) -> None:
+        """Which of the ``items`` [(id, display)] that do not move are the boats once more, as
+        they lay at the start of the run: hidden while these are drawn."""
+        self.doubles = set()
+        for item_id, display in items:
+            for name, placed in self._fleets.items():
+                key = (id(display.positions), name)
+                judged = self._judged.get(item_id)
+                if judged is None or judged[0] != key:
+                    judged = (key, _boats_again(display.positions, placed))
+                    self._judged[item_id] = judged
+                if judged[1]:
+                    self.doubles.add(item_id)
+
+    def look_from(self, eye) -> None:
+        """Where the camera is: the boats near it are drawn in full."""
+        eye = np.asarray(eye, float)
+        if self._eye is not None and np.linalg.norm(eye - self._eye) < 2.0:
+            return
+        self._eye = eye
+        for name in list(self._fleets):
+            self._man(name)
+
+    def _man(self, name: str) -> None:
+        group = self.shown(name)
+        if group is None:
+            self._fleets.pop(name, None)
+            return
+        placed = self._fleets[name]
+        near = np.zeros(len(placed), bool)
+        if self._eye is None:
+            near[:NEAR_BOATS] = True
+        else:
+            away = np.linalg.norm(placed[:, 3, :3] - self._eye, axis=1)
+            near[np.argsort(away, kind="stable")[:NEAR_BOATS]] = True
+            near &= away < NEAR_BOAT
+        for kind in group.children:
+            own = placed[kind.boats]
+            full = near[kind.boats]
+            for mesh in kind.children:
+                close = any(mesh is m for m in kind.full)
+                matrix = np.zeros(mesh.instance_buffer.data["matrix"].shape, np.float32)
+                some = own[full] if close else own[~full]
+                matrix[: len(some)] = some
+                matrix[len(some) :, 3, 3] = 1.0  # (nothing to see of the rest)
+                if not np.array_equal(mesh.instance_buffer.data["matrix"], matrix):
+                    mesh.instance_buffer.data["matrix"] = matrix
                     mesh.instance_buffer.update_full()
 
     def _turbine(self, dress):
@@ -658,6 +726,20 @@ class Scenery:
         return top
 
 
+def _boats_again(points, placed: np.ndarray, reach: float = 1.5) -> bool:
+    """Nearly all ``points`` lie where the boats (n, 4, 4: by columns) are."""
+    from scipy.spatial import cKDTree
+
+    p = np.asarray(points, float)
+    p = p[np.isfinite(p).all(axis=1)][:: max(len(points) // 5000, 1)]
+    if not len(p) or not len(placed):
+        return False
+    half = 0.5 * craft.LONG * np.linalg.norm(placed[:, 0, :3], axis=1) + reach
+    away, which = cKDTree(placed[:, 3, :2]).query(p[:, :2], k=min(4, len(placed)))
+    away, which = away.reshape(len(p), -1), which.reshape(len(p), -1)
+    return float((away < half[which]).any(axis=1).mean()) > 0.97
+
+
 def _scaled(solids, scale: float):
     for solid in solids.values():
         solid.points = solid.points * np.float32(scale)
@@ -757,3 +839,66 @@ def film_class():
         wgsl = _FILM
 
     return FilmPass
+
+
+# ======================================================================== the camera
+_CAMERA = """
+    fn camera_light(at: vec2<i32>, size: vec2<i32>) -> vec3<f32> {
+        return max(textureLoad(colorTex, clamp(at, vec2<i32>(0), size - 1), 0).rgb,
+            vec3<f32>(0.0));
+    }
+    @fragment
+    fn fs_main(varyings: Varyings) -> @location(0) vec4<f32> {
+        let at = vec2<i32>(varyings.position.xy);
+        let size = vec2<i32>(textureDimensions(colorTex));
+        let color = textureLoad(colorTex, at, 0);
+        var c = max(color.rgb, vec3<f32>(0.0));
+        // crisp, as a camera's picture is: what differs from around it a little more so
+        let around = 0.25 * (camera_light(at + vec2<i32>(1, 0), size)
+            + camera_light(at - vec2<i32>(1, 0), size) + camera_light(at + vec2<i32>(0, 1), size)
+            + camera_light(at - vec2<i32>(0, 1), size));
+        c = max(c + 0.35 * clamp(c - around, vec3<f32>(-0.12), vec3<f32>(0.12)), vec3<f32>(0.0));
+        // very bright light spreads in the lens
+        var glow = vec3<f32>(0.0);
+        let turn = 6.2831853 * fract(52.9829189 * fract(dot(varyings.position.xy,
+            vec2<f32>(0.06711056, 0.00583715))));
+        let wide = 0.035 * f32(size.y);
+        for (var i = 0; i < 20; i++) {
+            let share = (f32(i) + 0.5) / 20.0;
+            let angle = f32(i) * 2.3999632 + turn;
+            let away = share * share * wide + 1.5;
+            let there = camera_light(at + vec2<i32>(round(
+                vec2<f32>(cos(angle), sin(angle)) * away)), size);
+            let much = max(there.r, max(there.g, there.b));
+            glow += there * smoothstep(0.80, 1.0, much) * (1.0 - share);
+        }
+        c += 0.16 * glow / 10.0 * (1.0 - c);
+        if (u_effect.curve > 0.0) {
+            // the darks deeper, the middle a little richer (on what a screen shows)
+            var s = pow(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2));
+            let bent = s * s * (3.0 - 2.0 * s);
+            s = mix(s, bent, 0.42 * u_effect.curve);
+            let grey = dot(s, vec3<f32>(0.30, 0.59, 0.11));
+            s = max(mix(vec3<f32>(grey), s, 1.0 + 0.10 * u_effect.curve), vec3<f32>(0.0));
+            let off = (varyings.position.xy - 0.5 * vec2<f32>(size)) / f32(size.x);
+            s *= 1.0 - 0.22 * u_effect.curve * dot(off, off);
+            c = pow(s, vec3<f32>(2.2));
+        }
+        return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), color.a);
+    }
+"""
+
+
+@lru_cache(maxsize=1)
+def camera_class():
+    """The pass that makes the picture one of a camera's, made on the first use."""
+    from pygfx.renderers.wgpu import EffectPass
+
+    class CameraPass(EffectPass):
+        uniform_type = dict(EffectPass.uniform_type, curve="f4")
+        wgsl = _CAMERA
+
+        def set(self, curve: float) -> None:
+            self._uniform_data["curve"] = curve
+
+    return CameraPass

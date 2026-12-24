@@ -35,6 +35,12 @@ DETAILS = {
     "boards": 11,
     "roof": 12,
     "stone": 13,
+    "gelcoat": 14,
+    "teak": 15,
+    "canvas": 16,
+    "metal": 17,
+    "timber": 18,
+    "boulder": 19,
 }
 #: the light of lamps (linear): sodium on masts and in streets, floodlights, red ones on
 #: what stands high, a ship's side lights
@@ -186,7 +192,9 @@ class Builder:
         self.quad(*[a + c[k] for k in (3, 2, 1, 0)], color)
         self.quad(*[b + c[k] for k in range(4)], color)
 
-    def tube(self, a, b, r: float, color, sides: int = 8, end: float | None = None) -> None:
+    def tube(
+        self, a, b, r: float, color, sides: int = 8, end: float | None = None, detail="paint"
+    ) -> None:
         """A round bar from a to b of radius r, ``end`` at b."""
         a, b, end = np.array(a, float), np.array(b, float), r if end is None else end
         d = (b - a) / max(np.linalg.norm(b - a), 1e-9)
@@ -199,12 +207,13 @@ class Builder:
         self.add(
             np.concatenate([np.stack([p[i], p[j], q[j]], 1), np.stack([p[i], q[j], q[i]], 1)]),
             color,
+            detail,
             normals=np.concatenate(
                 [np.stack([n[i], n[j], n[j]], 1), np.stack([n[i], n[j], n[i]], 1)]
             ),
         )
         k = np.arange(1, sides - 1)
-        self.add(np.stack([np.broadcast_to(q[0], (len(k), 3)), q[k], q[k + 1]], 1), color)
+        self.add(np.stack([np.broadcast_to(q[0], (len(k), 3)), q[k], q[k + 1]], 1), color, detail)
 
     def paint(self, n: int) -> np.ndarray:
         """Colours of ``n`` containers."""

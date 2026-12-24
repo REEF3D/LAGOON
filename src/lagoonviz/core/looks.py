@@ -107,6 +107,13 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "Not while something is coloured by values: its colours stay those of the colour bar",
         False,
     ),
+    "camera": (
+        "Camera look",
+        "The picture as a camera takes it: a little more contrast, crisp, bright light (the sun "
+        "on the water, lamps) that glows. Not while something is coloured by values: its colours "
+        "stay those of the colour bar",
+        True,
+    ),
     "cloud_shadows": (
         "Cloud shadows",
         "The clouds of a fair, cloudy or hazy sky throw their shadows on land and sea, where the "
@@ -167,7 +174,7 @@ SEA_GROUPS: dict[str, tuple[str, ...]] = {
     "Water": ("ocean", "spray", "rapids", "wake", "ripples", "spray_strength"),
     "Results": ("results", "lines", "loads", "forces"),
     "Surroundings": ("land", "grass", "trees", "houses", "rubble", "skerries", "real", "mountains"),
-    "Picture": ("film", "cloud_shadows", "clouds"),
+    "Picture": ("camera", "film", "cloud_shadows", "clouds"),
 }
 SEA_MOST: dict[str, float] = {
     "results": 1.0,

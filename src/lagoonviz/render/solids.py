@@ -151,6 +151,38 @@ fn solid_detail(kind: i32, base: vec3<f32>, at: vec3<f32>, n: vec3<f32>, pixel: 
         let along = dot(at.xy, vec2<f32>(-n.y, n.x));
         c *= 0.55 + 0.85 * solid_fbm(vec2<f32>(along * 2.3 + at.x, at.z * 2.9 + at.y), 4);
         c *= 1.0 - 0.30 * solid_lines(at.z, 0.32, 0.04, pixel);
+    } else if (kind == 14) {  // gelcoat: polished, a little dull and yellow at the water
+        c *= 0.95 + 0.08 * solid_fbm(vec2<f32>(along * 0.7, at.z * 1.1), 3);
+        let grime = (1.0 - smoothstep(0.18, 0.60, at.z)) * smoothstep(-0.05, 0.12, at.z);
+        c = mix(c, c * vec3<f32>(0.80, 0.74, 0.60), grime * (0.35 + 0.5 * solid_noise(
+            vec2<f32>(along * 3.1, at.z * 0.8))));
+    } else if (kind == 15) {  // teak: planks along the boat, dark seams, silver where it is worn
+        c = mix(c, vec3<f32>(0.30, 0.27, 0.23), 0.55 * solid_fbm(at.xy * vec2<f32>(0.5, 2.0), 3));
+        c *= 0.78 + 0.44 * solid_noise(vec2<f32>(at.x * 1.7, floor(at.y / 0.055) * 7.1));
+        c *= 1.0 - 0.80 * solid_lines(at.y, 0.055, 0.008, pixel);
+    } else if (kind == 16) {  // canvas: folds, faded on top
+        c *= 0.72 + 0.50 * solid_fbm(vec2<f32>(at.x * 2.3 + at.y, at.z * 1.3 + at.x * 0.4), 4);
+        c = mix(c, c + vec3<f32>(0.035), 0.6 * smoothstep(0.2, 0.9, n.z));
+    } else if (kind == 17) {  // metal
+        c *= 0.86 + 0.20 * solid_noise(vec2<f32>(along * 1.3, at.z * 0.4));
+    } else if (kind == 18) {  // timber out in the weather: grey, cracked, green at the water
+        let grain = vec2<f32>(dot(at.xy, vec2<f32>(9.0, 7.0)), at.z * 0.6);
+        let lying = vec2<f32>(at.y * 9.0 + at.z * 9.0, at.x * 0.7);
+        let lines = solid_fbm(select(lying, grain, upright), 4);
+        let grey = dot(c, vec3<f32>(0.35, 0.50, 0.15));
+        c = mix(c, vec3<f32>(1.02, 0.97, 0.88) * grey, 0.72) * (0.35 + 1.05 * lines);
+        let cracks = solid_noise(select(lying, grain, upright) * vec2<f32>(5.3, 1.7));
+        c *= 1.0 - 0.45 * smoothstep(0.66, 0.92, cracks) * (1.0 - smoothstep(0.01, 0.05, pixel));
+        let over = at.z - u_material.sea_level;
+        let slimy = 1.0 - smoothstep(0.15, 0.75, over + 0.5 * lines);
+        c = mix(c, vec3<f32>(0.022, 0.030, 0.014), 0.85 * slimy * u_material.has_sea);
+    } else if (kind == 19) {  // blocks of rock, no two alike
+        let near = solid_on(0, at, n, 7.0, pixel);
+        let one = solid_fbm(at.xy * 0.45 + at.z * 0.3, 3);
+        c *= mix(1.0, near.w * (0.60 + 0.85 * one), 0.9);
+        let over = at.z - u_material.sea_level;
+        let weed = 1.0 - smoothstep(-0.1, 0.55, over + 0.6 * (one - 0.5));
+        c = mix(c, vec3<f32>(0.030, 0.028, 0.013) * near.w, 0.7 * weed * u_material.has_sea);
     } else {  // paint
         c *= 0.84 + 0.30 * solid_fbm(vec2<f32>(at.x * 0.3 + at.y * 0.2, at.z * 0.3), 3);
     }

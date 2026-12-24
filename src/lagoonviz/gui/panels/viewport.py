@@ -579,6 +579,7 @@ class Viewport3D(QWidget):
         self._view_timer.setSingleShot(True)
         self._view_timer.setInterval(300)
         self._view_timer.timeout.connect(self._follow_view)
+        self._sky_for = None  # the sun that the sky was made for while a clock goes on
         self._sun_timer = QTimer(self)  # the sky's sun glow follows once the sun rests
         self._sun_timer.setSingleShot(True)
         self._sun_timer.setInterval(150)
@@ -608,7 +609,7 @@ class Viewport3D(QWidget):
         if self.session.scene.camera:
             self.view.set_camera_state(self.session.scene.camera)
             self.controller.sync()  # (moved by LAGOON: the controller follows)
-        if self.session.scene.sun is not None:
+        if self.session.sun_direction() is not None:
             self.view.set_sun_direction(self.session.sun_direction())
         self.view.set_sky(self.session.scene.sky)
         self.view.set_sea_look(self.session.scene.sea_look)
@@ -1152,7 +1153,22 @@ class Viewport3D(QWidget):
 
     def _on_time(self) -> None:
         self.follow_path()
+        self._go_with_the_clock()
         self.refresh(time_only=True)
+
+    def _go_with_the_clock(self) -> None:
+        """A time of day that goes on with the run: the light of this time at once, the sky
+        with it when the sun has moved a little, a coarse one while playing."""
+        clock = self.session.scene.clock
+        if clock is None or not clock.moves:
+            return
+        direction = np.asarray(self.session.sun_direction())
+        self.view.set_sun_direction(direction, surroundings=False)
+        made = self._sky_for
+        if made is None or float(direction @ made) < math.cos(math.radians(0.8)):
+            self._sky_for = direction
+            self.view.refresh_surroundings(quick=True)
+        self._sun_timer.start()  # the full one once it rests
 
     def follow_path(self) -> bool:
         """With the camera path on, put the camera where the path is at this time; or

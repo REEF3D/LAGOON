@@ -118,6 +118,13 @@ class FilesPart:
         if self.scene.sun is not None:
             azimuth, elevation = self.scene.sun
             lines.append(f"session.set_sun({azimuth!r}, {elevation!r})")
+        if self.scene.clock is not None:
+            one = self.scene.clock
+            options = [f"{one.hour!r}", f"date=({one.month}, {one.day})"]
+            options += [f"latitude={one.latitude!r}"] if one.latitude is not None else []
+            options += [f"until={one.until!r}"] if one.until is not None else []
+            options += ["real=True"] if one.real else []
+            lines.append(f"session.set_time_of_day({', '.join(options)})")
         if self.scene.sky is not None:
             lines.append(f"session.set_sky({self.scene.sky!r})")
         if self.scene.sea_look:

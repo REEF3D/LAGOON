@@ -176,6 +176,7 @@ class SceneRenderer(
         self.quays: list[dict] = []
         self.scenery_ready = None
         self._film = None
+        self._camera = None
         #: SFLOW's surfaces with the dents of the ships closed: (as given, as drawn, the
         #: bodies it was made with)
         self._dents: dict[str, tuple] = {}
@@ -188,6 +189,9 @@ class SceneRenderer(
         #: moving over the sky)
         self.films = False
         self._open = None  # the shadows of land and clouds (lagoonviz.render.open_sky)
+        #: the session's clock goes on: in films the sky is made for each picture
+        self.clock_moves = False
+        self._sky_made = None  # (look, sky) and the surroundings last made
         self._moving_sky = None
         self._bed_heights: tuple[np.ndarray, object] | None = None  # bed positions -> heights
         #: background maps: a textured rectangle (or frame round the domain) per item,
@@ -444,9 +448,7 @@ class SceneRenderer(
         self.scene.remove(self.background)
         self.background = _look_background(look, self.sun_override, self.sky_override)
         self.scene.add(self.background)
-        self.sun_direction = (
-            self.sun_override if self.sun_override is not None else _sun_direction(look)
-        )
+        self._aim_light()
         self._light()
         self.sun.cast_shadow = self._shadows(look)
         self._shadow_fit = None
@@ -594,11 +596,13 @@ class SceneRenderer(
         self.face_camera()
         self.apply_effects(renderer)
         self._close_dents()
+        if self._moving_sky is not None and self.sea:
+            self._surroundings()  # as it is at this time
         self._update_scenery()
         self._draw_forces()
         hidden = [
             self._shown[i].mesh
-            for i in (self.scenery.hides if self.scenery is not None else ())
+            for i in (self.scenery.hides | self.scenery.doubles if self.scenery is not None else ())
             if i in self._shown and self._shown[i].mesh.visible
         ]
         try:

@@ -31,6 +31,16 @@
 - **Houses** with boards, windows in frames, doors and chimneys, turned any way; on the skerries
   cabins, wind-bent pines, junipers and boulders; foam where the sea beyond the domain meets
   rock.
+- **Time of day:** *View → Sun and sky... → Time of day*, `session.set_time_of_day`: the sun, the
+  sky, the light and the lamps of an hour of a day at the case's latitude, from dawn to night;
+  in films it stands still, goes on to another hour or with the run's seconds
+  (`lagoonviz.core.daytime`).
+- **Yachts** drawn anew: hulls with proper lines, cockpit, coachroof, rigging, covers, fenders,
+  in ten colours; simpler ones far off (`lagoonviz.core.yachts`). The same boats in a static item
+  no longer stick out of them.
+- **Water from near** has finer ripples; piles and jetties are weathered timber, stones are rock.
+- **Camera look:** contrast, crispness and glow of a photograph (`set_sea_look(camera=False)` for
+  none).
 
 ### More of a run in the LAGOON store (format 0.6)
 

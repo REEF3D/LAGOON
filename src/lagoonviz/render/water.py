@@ -539,13 +539,21 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     let q3 = (turn3 * q1) * 8.3 + vec2<f32>(0.61, 0.47);
     let level3 = clamp(log2(max(foot * 8.3 * texels / m.ripple_tile, 1.0)), 0.0, last);
     let r3 = textureSampleLevel(t_ripples, s_ripples, q3, level3);
+    // and from very near a fourth: what the breeze draws on all of them
+    let turn4 = mat2x2<f32>(0.90, 0.44, -0.44, 0.90);
+    let q4 = (turn4 * q1) * 23.0 + vec2<f32>(0.13, 0.77);
+    let level4 = clamp(log2(max(foot * 23.0 * texels / m.ripple_tile, 1.0)), 0.0, last);
+    let r4 = textureSampleLevel(t_ripples, s_ripples, q4, level4);
     let gust = 0.65 + 0.7 * value_noise(p.xy / m.ripple_tile * vec2<f32>(0.51, 0.37));
     let strength = m.ripple_slope * gust;
-    var slope = strength
-        * (r1.xy + 0.42 * (transpose(turn) * r2.xy) + 0.34 * (transpose(turn3) * r3.xy));
-    var lost = strength * strength * (max(r1.z - dot(r1.xy, r1.xy), 0.0)
-        + 0.176 * max(r2.z - dot(r2.xy, r2.xy), 0.0)
-        + 0.116 * max(r3.z - dot(r3.xy, r3.xy), 0.0));
+    // near by the small ones make the picture, far off the long ones
+    let close = select(1.0 - smoothstep(12.0, 160.0, distance), 0.0, parallel);
+    let share = mix(vec4<f32>(1.0, 0.42, 0.34, 0.20), vec4<f32>(0.42, 0.50, 0.62, 0.62), close);
+    var slope = strength * (share.x * r1.xy + share.y * (transpose(turn) * r2.xy)
+        + share.z * (transpose(turn3) * r3.xy) + share.w * (transpose(turn4) * r4.xy));
+    var lost = strength * strength * dot(share * share, max(vec4<f32>(
+        r1.z - dot(r1.xy, r1.xy), r2.z - dot(r2.xy, r2.xy),
+        r3.z - dot(r3.xy, r3.xy), r4.z - dot(r4.xy, r4.xy)), vec4<f32>(0.0)));
     // the waves of ships under way that the grid does not have
     var wake = vec3<f32>(0.0);
     if (m.wake_gone.x > 0.0) {
@@ -762,7 +770,9 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         body = body * (1.0 - clear) + under.rgb * clear;
     }
 
-    var fresnel = (0.03 + 0.97 * pow(1.0 - nv, 5.0)) * (1.0 - 0.35 * rough);
+    // (a small wave's far side, seen flatly, is behind the wave before it: not all mirror)
+    let seen_at = mix(nv, clamp(dot(n0, v), 0.05, 1.0), 0.55 * close);
+    var fresnel = (0.03 + 0.97 * pow(1.0 - seen_at, 5.0)) * (1.0 - 0.35 * rough);
     $$ if use_map
     // softly coloured: the colours show through the mirror images too
     fresnel *= select(1.0 - 0.5 * m.tint, 1.0, m.tint > 0.999);

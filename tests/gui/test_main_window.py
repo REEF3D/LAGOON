@@ -1046,6 +1046,33 @@ def test_sun_dialog_moves_the_light(window):
     dialog.close()
 
 
+def test_the_time_of_day(window):
+    """View > Sun and sky: a clock in place of the two sliders."""
+    dialog, session = window.show_sun_dialog(), window.session
+    dialog.look = lambda: "sea"
+    dialog.show_sun()
+    assert dialog.hour_row.isHidden() and not dialog.azimuth.parentWidget().isHidden()
+    dialog.clock.click()
+    assert session.scene.clock.hour == 18.0 and dialog.hour.label.text() == "18:00"
+    assert not dialog.hour_row.isHidden() and dialog.azimuth.parentWidget().isHidden()
+    assert dialog.until_row.isHidden() and "sun is" in dialog.note.text()
+    dialog.hour.setValue(12 * 12)
+    assert session.scene.clock.hour == 12.0 and dialog.latitude.value() == 60.0
+    assert session.scene.clock.latitude is None  # as the case has it
+    dialog.latitude.setValue(70.0)
+    assert session.scene.clock.latitude == 70.0 and "does not rise or set" in dialog.note.text()
+    dialog.goes.setCurrentIndex(dialog.goes.findData("until"))
+    dialog.until.setValue(6 * 12)
+    assert session.scene.clock.until == 30.0 and dialog.until.label.text() == "06:00 next day"
+    night = dialog.sky.model().item(dialog.sky.findData("night"))
+    assert not night.isEnabled()  # the clock says when it is
+    dialog.goes.setCurrentIndex(dialog.goes.findData("real"))
+    assert session.scene.clock.real and session.scene.clock.until is None
+    dialog.own.click()
+    assert session.scene.clock is None and not dialog.clock.isChecked() and night.isEnabled()
+    dialog.close()
+
+
 def test_timeline_play_range_and_repeat(window, tmp_path):
     from PySide6.QtCore import QPoint
     from PySide6.QtTest import QTest

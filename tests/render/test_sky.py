@@ -134,3 +134,28 @@ def test_clouds_shade_the_ground_under_them():
     assert share * sky.CLOUD_HEIGHT * sky.CLOUD_TILE == pytest.approx(1.0)
     moved = sky.shadow_place(SUN, (0.5, 0.0))
     assert (x - moved[0]) % 1.0 == pytest.approx(0.5 / sky.CLOUD_TILE) and moved[1] == y
+
+
+def test_from_day_to_night_in_one_piece():
+    d = cinematic.cube_directions(24)[[0, 2]].reshape(-1, 3).astype(np.float32)
+    d = d[d[:, 2] > 0.05]
+    before = None
+    for height in np.arange(4.0, -16.0, -0.5):
+        sun = direction_of(200.0, float(height))
+        kinds = sky.hours("fair", sun)
+        assert sum(share for _, _, share in kinds) == pytest.approx(1.0)
+        seen = np.clip(sky.sky_picture(d, sun, "fair", 0.0), 0, 1).mean()
+        light = cinematic.scene_light(cinematic.with_sun(cinematic.SEA, sun))
+        now = np.array([seen, light[3], sky.lamps("fair", sun)])
+        if before is not None:  # no step anywhere
+            assert (np.abs(now - before) < (0.09, 0.05, 0.2)).all(), height
+        before = now
+        assert sky.light_from("fair", sun)[2] > 0  # never from below
+    assert before[2] == 1.0 and before[0] < 0.2
+    # then the full moon shines, across from the sun
+    moon = sky.light_from("fair", direction_of(200.0, -30.0))
+    np.testing.assert_allclose(moon, direction_of(20.0, 30.0), atol=1e-6)
+    # what is set by hand stays as it was: day above the horizon, evening, night
+    for name, height in (("fair", 5.0), ("evening", 20.0), ("night", 20.0)):
+        ((kind, _, share),) = sky.hours(name, direction_of(0.0, height))
+        assert kind is sky.SKIES[name] and share == 1.0
