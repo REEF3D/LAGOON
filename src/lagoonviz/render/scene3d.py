@@ -22,6 +22,7 @@ from lagoonviz.render.cinematic import (
     PRESETS,
     grain_coords,
     look_colour,
+    paint,
     scene_light,
     surface_of,
 )
@@ -119,6 +120,8 @@ class SceneRenderer(
         #: the session's sky (the Sea look's weather), or None for the look's own
         self.sky_override: str | None = None
         self.sun_direction = _sun_direction(look)
+        #: the look's preset in the light of its sun (:attr:`preset`), and what it is for
+        self._exposed: tuple | None = None
         self._light()
         self.sun.local.position = tuple(self.sun_direction)
         self._fog = None
@@ -240,14 +243,16 @@ class SceneRenderer(
     def preset(self):
         """The cinematic preset of the look (with the session's sun, if it has one), or
         None for an engineering look."""
-        from lagoonviz.render.cinematic import with_sun
+        from lagoonviz.render.cinematic import exposed, sun_key, with_sun
 
         preset = PRESETS.get(STYLES[self.style_name].get("cinematic") or "")
         if preset is None:
             return None
-        return with_sun(
-            preset, getattr(self, "sun_override", None), getattr(self, "sky_override", None)
-        )
+        sun, sky = getattr(self, "sun_override", None), getattr(self, "sky_override", None)
+        key = (preset.name, sky, None if sun is None else sun_key(sun))
+        if self._exposed is None or self._exposed[0] != key:
+            self._exposed = (key, exposed(with_sun(preset, sun, sky)))
+        return self._exposed[1]
 
     def _light(self) -> None:
         """The sun's and the sky's light of the look: colours and strengths."""
@@ -259,6 +264,17 @@ class SceneRenderer(
             colour, strength, tint, around = scene_light(preset)
         self.sun.intensity, self.ambient.intensity = strength, around
         self.sun.color, self.ambient.color = tuple(colour), tuple(tint)
+        if preset is None:
+            return
+        lamp = getattr(self, "headlamp", None)
+        if lamp is not None:
+            lamp.intensity = preset.headlamp
+        for shown in getattr(self, "_shown", {}).values():
+            material = getattr(shown.mesh, "material", None)
+            if getattr(material, "env_map", None) is not None:
+                material.env_map_intensity = preset.env_intensity
+        if getattr(self, "scenery", None) is not None:
+            self.scenery.set_light(preset.env_intensity)
 
     def _surface(self, kind: str, shown: DisplaySurface) -> tuple[str, str]:
         """The colour and surface an item is drawn with in the look: the look's own
@@ -267,6 +283,11 @@ class SceneRenderer(
         given = look_colour(self.preset, kind, shown.color, shown.material, view=True)
         if given is not None and shown.values is None and not getattr(shown, "solid", False):
             return given
+        if kind == "body" and self.preset is not None and getattr(shown, "solid", False):
+            # painted in the colour chosen for it: bare steel (what bodies are by default)
+            # mirrors the sky
+            if shown.material in ("", "steel"):
+                return paint(shown.color), "hull"
         if not shown.material and _is_water(kind, shown):  # CFD's free surface too
             return shown.color, "water"
         return shown.color, surface_of(kind, shown.material)
@@ -412,8 +433,11 @@ class SceneRenderer(
 
     def _casts(self, mesh, kind: str, shown: DisplaySurface) -> bool:
         """An item's shadow: not of views into the water, nor where it is switched off,
-        nor of the Sea look's water, which lets the light through to the bed."""
+        nor of water one sees through (the Sea look's, any that is not opaque): it lets the
+        light through to the bed."""
         if self._is_sea(mesh.material):
+            return False
+        if _is_water(kind, shown) and float(getattr(mesh.material, "opacity", 1.0)) < 1.0:
             return False
         return kind not in NO_SHADOW_CAST and getattr(shown, "shadow", True)
 

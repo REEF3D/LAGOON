@@ -230,9 +230,10 @@ class WaterPart:
             clear = min(clear, river[3])
         absorb = water.ABSORB if river is None else water.RIVER_ABSORB
         colour, strength, tint, around = scene_light(self.preset)
-        sun = np.asarray(colour) ** 2.2 * strength / self.preset.sun
+        stop = self.preset.exposure
+        sun = np.asarray(colour) ** 2.2 * strength / self.preset.sun * stop
         # the light in the water: the sun's and the sky's, 1 in the look's own light
-        sky_light = np.asarray(tint) ** 2.2 * around / self.preset.ambient
+        sky_light = np.asarray(tint) ** 2.2 * around / self.preset.ambient * stop
         dull = 0.45 * (1.0 - min(strength / self.preset.sun, 1.0))  # grey under clouds
         deep, light = (c + (float(np.mean(c)) - c) * dull for c in (deep, light))
         daylight = 0.55 * sun * max(self.sun_direction[2], 0.0) ** 0.3 / 0.7625 + 0.45 * sky_light

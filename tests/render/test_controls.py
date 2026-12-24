@@ -440,6 +440,31 @@ def test_an_objects_shadow_can_be_switched_off(tmp_path):
     assert export.objects[-1]["shadow"] is False
     session.set_property(body.id, "shadow", True)
     assert drawn()[1].cast_shadow
+    # a colour chosen for it is its paint in the natural looks, not bare steel that mirrors
+    # the sky (white boats were lilac)
+    session.set_property(body.id, "solid_color", "#ffffff")
+    session.set_property(body.id, "variable", "none")
+    view.set_style("sea")
+    mesh = drawn()[1]
+    assert mesh.material.metalness == 0 and tuple(mesh.material.color)[:3] < (0.95, 0.95, 0.95)
+
+
+def test_water_one_sees_through_throws_no_shadow_on_the_bed(tmp_path):
+    """With the sun overhead the surface darkened the deeper bed: a dark patch."""
+    from reef3d_fixtures import make_run
+
+    from lagoonviz.core import Session
+    from lagoonviz.render.scene3d import SceneRenderer
+
+    session = Session()
+    session.open_case(make_run(tmp_path / "run"))
+    items = [session.scene.get(i) for i in session.data.data_items()]
+    water = next(i for i in items if i.kind == "free_surface")
+    view = SceneRenderer("open_ocean")
+    for opacity, casts in ((0.5, False), (1.0, True)):
+        session.set_property(water.id, "opacity", opacity)
+        view.update("free_surface", session.data.display(water.id, session.data.load(water.id)))
+        assert view._shown[water.id].mesh.cast_shadow is casts
 
 
 def test_zooming_in_on_a_detail_keeps_it_in_view():

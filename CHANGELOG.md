@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### A high sun in the natural looks
+
+- With the sun high up everything level got twice the light and ran into one flat bright tone. The
+  3D view now stops down for it as a camera does, with darker darks: all looks from *Sea* to
+  *Diorama*. The looks' own suns, low suns and dusk are as they were.
+- The Sea look at noon: deep water is darker and bluer from above, shallow water keeps its
+  turquoise, ripples draw a net of light on a shallow bed, and the sun's glitter seen from high up
+  no longer lies on the water as white scratches.
+- Bodies with a colour chosen for them are painted in it. They were bare steel that mirrored the
+  sky: white boats came out lilac.
+- Fixed: dark patches in wave troughs with the *Background ocean* on, where the coast makes a long
+  shallow bay (Schilksee): the sea beyond the domain lay over the results.
+- Fixed: water one sees through threw a shadow on the bed, a dark patch over deep water under a
+  high sun (*Open ocean*, *Wave flume*, *Diorama*).
+
 ### Solitary waves in FNPF
 
 - The *Solitary wave* scenario runs with FNPF too, on a level flume or up a slope. It needs a REEF3D

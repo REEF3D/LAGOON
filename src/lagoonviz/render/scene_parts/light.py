@@ -239,7 +239,7 @@ class LightPart:
             view.hides.clear()
             return
         preset = self.preset
-        view.light = preset.env_intensity
+        view.set_light(preset.env_intensity)
         view.time = self._water_time[0]
         view.wind = float(self.sea_options["wind"])
         view.wind_time = groves.wind_time(*self._water_time)

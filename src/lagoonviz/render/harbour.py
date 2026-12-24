@@ -191,6 +191,13 @@ class Scenery:
             for material in self._materials:
                 material.env_map = texture
 
+    def set_light(self, light: float) -> None:
+        """How strongly the surfaces mirror the surroundings."""
+        if light != self.light:
+            self.light = light
+            for material in self._materials:
+                material.env_map_intensity = getattr(material, "env_share", 1.0) * light
+
     # ------------------------------------------------------------- objects
     def _material(self, detail: str, colour: str | None = None, env: float = 1.0):
         from lagoonviz.render.solids import solid_classes
@@ -205,6 +212,7 @@ class Scenery:
         )
         material.env_map = self._surroundings
         material.env_map_intensity = env * self.light
+        material.env_share = env
         material.set(detail=float(made.DETAILS.get(detail, -1)))
         self._materials.append(material)
         return material

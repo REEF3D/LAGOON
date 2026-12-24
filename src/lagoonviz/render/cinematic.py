@@ -94,6 +94,8 @@ class Preset:
     sky_size: int = 256  # texels across a face of the surroundings' cube map
     #: a made sky's weather (lagoonviz.render.sky.SKIES); the light follows it
     sky: str = DEFAULT_SKY
+    #: what the 3D view's light is dimmed to under a high sun (:func:`exposed`)
+    exposure: float = 1.0
     extra: dict = field(default_factory=dict)
 
 
@@ -310,6 +312,18 @@ def look_colour(preset: Preset | None, kind: str, color, material: str = "", vie
     if kind in ("structure", "body") and preset.structure:
         return preset.structure, "painted"
     return None
+
+
+#: the brightest paint there is, as an sRGB share: fresh white gives back four fifths of the
+#: light, and a whole white one would show no shape in the sun
+WHITEST = 0.91
+
+
+def paint(color: str) -> str:
+    """A colour chosen for a body, as paint: white no whiter than paint is."""
+    if not (isinstance(color, str) and len(color) == 7 and color.startswith("#")):
+        return color
+    return "#" + "".join(f"{round(255 * min(c, WHITEST)):02x}" for c in _rgb(color))
 
 
 # ======================================================================== environments
@@ -721,6 +735,39 @@ def scene_light(preset: Preset) -> tuple[tuple, float, tuple, float]:
         preset.sun * most,
         tuple(map(float, cool / cool.max())),
         preset.ambient * mean,
+    )
+
+
+#: how far the 3D view stops down for the brighter ground under a high sun (1: all the way),
+#: and how much of the sky's light a clear noon loses against the sun's: the darks stay dark
+STOP_DOWN, NOON_FILL = 0.80, 0.30
+
+
+def exposed(preset: Preset) -> Preset:
+    """The preset with its light as a camera would take it: a sun higher than the look's own
+    puts far more light on everything level (twice as much from overhead), and white decks,
+    sand and grass ran into one flat bright tone. A lower sun, dusk and night are as they
+    are."""
+
+    def level(one: Preset) -> tuple[float, float, float]:
+        _, sun, _, around = scene_light(one)
+        z = one.sun_direction[2] / float(np.linalg.norm(one.sun_direction))
+        return z, sun * max(z, 0.0) / np.pi, around + 0.5 * one.env_intensity
+
+    own_z, own_sun, own_sky = level(replace(preset, sun_direction=LOOK_SUNS[preset.name]))
+    z, sun, sky = level(preset)
+    if z <= own_z or sun + sky <= own_sun + own_sky:
+        return preset
+    high = (z - own_z) / max(1.0 - own_z, 1e-6) * min(sun / max(own_sun, 1e-6), 1.0)
+    fill = 1.0 - NOON_FILL * high
+    stop = min(((own_sun + own_sky) / (sun + fill * sky)) ** STOP_DOWN, 1.0)
+    return replace(
+        preset,
+        sun=preset.sun * stop,
+        ambient=preset.ambient * stop * fill,
+        headlamp=preset.headlamp * stop * fill,
+        env_intensity=preset.env_intensity * stop * fill,
+        exposure=stop,
     )
 
 

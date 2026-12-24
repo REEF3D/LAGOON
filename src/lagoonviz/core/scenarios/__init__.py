@@ -155,6 +155,7 @@ def recorded_scenario(ctrl_text: str) -> Scenario | None:
 
 
 __all__ = [
+    "FNPF_SOLITARY",
     "COST",
     "ChannelGroyne",
     "ChannelPier",

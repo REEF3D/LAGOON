@@ -105,6 +105,10 @@ gloss. Bodies in their default colour are painted hulls.
   results), light from the water on what faces down, darker corners, the haze of the air. The
   shadows are aimed at what you see from near, so a boat throws its shadow in a harbour a
   kilometre long. Mountains shade the land and the water behind them as far as the sun is low.
+- **High sun:** the view stops down for it as a camera does, so white decks, sand and grass
+  keep their shape at noon; the sea is deeper blue where one looks down into it, and the ripples
+  draw a net of light on a shallow bed. The same holds for the other natural looks. A body with a
+  colour of its own is painted in it (white boats are white, not mirrors of the sky).
 - **Sky:** computed from the light the air scatters, so a low sun turns it and the light on
   the scene warm. *View → Sun and sky...* sets the weather (clear, fair, cloudy, overcast,
   hazy, or the hours after sunset, see [Evening and night](#evening-and-night)): the clouds,
