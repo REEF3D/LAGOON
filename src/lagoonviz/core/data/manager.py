@@ -3264,6 +3264,8 @@ class DataManager:
         dataset = self.dataset_for("iso_surface", properties)
         if dataset is None:
             return None
+        if dataset.role == "water_surface":
+            return "phi", 0.0
         if dataset.kind != "UnstructuredGrid":
             found = self._surface_range(dataset)
             if found is None:
@@ -3824,7 +3826,8 @@ def shows(kind: str, dataset) -> bool:
     if kind in ("slice", "streamlines", "volume"):
         return volume
     if kind in ("iso_surface", "iso_volume"):
-        return volume or getattr(dataset, "surface_like", False) or dataset.role == "amr"
+        cut = dataset.role == "water_surface" and kind == "iso_surface"  # (P 180: already cut)
+        return volume or cut or getattr(dataset, "surface_like", False) or dataset.role == "amr"
     roles = {
         "free_surface": ("free_surface",),
         "bathymetry": ("bed", "topo"),

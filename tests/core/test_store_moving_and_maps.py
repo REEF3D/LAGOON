@@ -171,6 +171,12 @@ def maxima(tmp_path):
     return tmp_path
 
 
+def test_a_case_with_maxima_keeps_its_name(tmp_path):
+    s = Session()
+    s.open_case(maxima(tmp_path))
+    assert next(i for i in s.scene if i.kind == "case").name == tmp_path.name
+
+
 def test_maxima_cell_by_cell_on_all_blocks(tmp_path):
     case = open_case(maxima(tmp_path))
     found = case.datasets["sflow_maxima"]

@@ -156,6 +156,7 @@ class Dataset:
             "bed": (),  # by depth (made where the output has none): blues and sand
             "volume": ("velocity", "pressure", "elevation"),
             "particles": ("velocity", "age"),
+            "water_surface": ("velocity",),
             "cpm_bed": ("bed_change",),
             "seastate": ("Hs",),
         }.get(self.role, ())

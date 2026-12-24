@@ -102,6 +102,16 @@ from the volume's own cells.
 With `P 18` REEF3D writes the blocks into the LAGOON store as well (`P 18 1`:
 instead of the files); LAGOON reads them from there the same way.
 
+A CFD run **without refinement** that writes its **free surface at its own outputs**
+(`P 180`, usually far more often than the volume) opens with that surface from the store:
+*Free surface*, an iso-surface item (`phi` at 0) that is read, not cut, coloured by the
+velocity on it. The one cut from the volume is in the scene too, *Free surface (from the
+volume)*, switched off: its colours can come from the water below the interface band, and a
+path traced film has the water under it; in a smooth film it moves between its outputs too,
+the surface of `P 180` goes from output to output. In a tank that is shaken or tilted it is the other
+way round, as REEF3D's surface does not move with the tank. The `.vtp` files of `P 180`
+(`REEF3D_CFD_FSF`) are for ParaView; LAGOON does not read them.
+
 **NHFLOW's direct forcing solids** (A 581 - A 589 in ctrl.txt) are a *Structures*
 item of the case: NHFLOW's file of them (`REEF3D_NHFLOW_FORCING_VTP`, with an STL
 and DIVEMesh's solids), or, before a run or when ctrl.txt was changed since, the

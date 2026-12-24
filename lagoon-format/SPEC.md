@@ -555,7 +555,7 @@ points of all outputs one after another:
   type, and the array that holds them: the name with characters other than
   `[A-Za-z0-9_.-]` replaced by `_`).
 - `role`: what LAGOON shows it as (`particles`, `dem`, `ice`, `rods`, `mooring`,
-  `net`).
+  `net`, `membrane`, `water_surface`).
 
 | array                 | shape        | dtype   | content |
 |-----------------------|--------------|---------|---------|
@@ -602,6 +602,13 @@ catenary, quasi-static bars, dynamic lines, springs): the points of every line,
 with `Tension` [N] as REEF3D's `REEF3D-Mooring-<line>-<output>.vtk` files have
 them; the segments as its line cells, with the cell field `line`: the number of
 the line.
+
+CFD's free surface at its own outputs (`P 180`) is the set `cfd_fsf` (role
+`water_surface`): the zero of the level set on level 0, cut into triangles, another
+number of them at every output. The points are shared by the triangles around them,
+also across the ranks, and every triangle faces the water (its normal by the right-hand
+rule points to where `phi` rises); `velocity` [m/s] at the points. Their height is the z of
+`position`, not a field of its own. It does not move with a moving tank (section 2.4).
 
 ## 11. Adaptive mesh refinement surfaces and blocks
 

@@ -428,6 +428,7 @@ class Case:
             "net",
             "membrane",
             "free_surface",
+            "water_surface",
             "amr",
         )
         return {role: chosen[role] for role in order if role in chosen}

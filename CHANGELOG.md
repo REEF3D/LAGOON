@@ -34,6 +34,8 @@ LAGOON reads it there:
 - *Maxima of the run*, new: SFLOW's `P 112` (highest water and its time, depth, speed, how
   long and when flooded) of all blocks, and *Tidal statistics*: NHFLOW's `P 160`. In the
   scene, switched off. Drawn cell by cell in the cell's own value.
+- CFD's free surface at its own outputs (`P 180`): a run without refinement opens with it,
+  read instead of cut from the volume, and at every output of it.
 
 ### White water, rivers and cameras that go along
 
@@ -109,6 +111,8 @@ LAGOON reads it there:
 
 - The *Dam break* scenario in CFD could run away as the water hits the wall: its time step is
   smaller now (`N 47 0.1`, as in REEF3D's tutorial).
+- A case with a map of the run (*Maxima of the run*, *Tidal statistics*) was named after the
+  map when it was opened.
 - Fetching sea data in the *Sea* tab and making `geo.dat` could, rarely, freeze the window for
   good just as the job ended.
 
