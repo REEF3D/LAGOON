@@ -55,6 +55,7 @@ from lagoonviz.core.campaign_results import (
     Results,
     Window,
 )
+from lagoonviz.core.goal import progress_text
 from lagoonviz.gui.theme import COLORS
 from lagoonviz.render.campaign_figure import COLOURS, MARKERS
 
@@ -445,6 +446,12 @@ class ResultsView(QWidget):
         self.said.setObjectName("resultsSaid")
         self.said.setWordWrap(True)
         self.said.setStyleSheet(f"color: {COLORS['dim']};")
+        self.goal = QLabel()
+        self.goal.setObjectName("resultsGoal")
+        self.goal.setTextFormat(Qt.PlainText)
+        self.goal.setWordWrap(True)
+        self.goal.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.goal.hide()
         split = QSplitter(Qt.Vertical)
         split.addWidget(self.table)
         split.addWidget(below)
@@ -455,6 +462,7 @@ class ResultsView(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addLayout(top)
         layout.addWidget(self.said)
+        layout.addWidget(self.goal)
         layout.addWidget(split, 1)
         self.poll = QTimer(self)
         self.poll.setInterval(POLL)
@@ -570,6 +578,9 @@ class ResultsView(QWidget):
         for button in (self.formula_button, self.save_button, self.copy_button):
             button.setEnabled(bool(columns))
         self.add_button.setEnabled(results is not None)
+        found = progress_text(results.folder, results) if results is not None else ""
+        self.goal.setText(found)
+        self.goal.setVisible(bool(found))
         self._draw()
         self.select_run(chosen)
         self._say()

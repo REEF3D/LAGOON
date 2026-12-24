@@ -245,3 +245,56 @@ def test_a_grid_study(window, qtbot, flume, monkeypatch):  # noqa: F811
     view.plot.repaint()
     view.save_figure(flume.parent / "grids.pdf")
     assert (flume.parent / "grids.pdf").stat().st_size > 1000
+
+
+def test_a_goal_instead_of_a_table(window, qtbot, tmp_path, monkeypatch):  # noqa: F811
+    """Goal…: the first runs in the table, the goal in the campaign's folder, said in its
+    results; another table is no goal any more."""
+    from lagoonviz.core.goal import GOAL, Goal
+    from lagoonviz.core.scenarios import WavesOnBreakwater
+    from lagoonviz.gui.goal_dialog import GoalDialog
+
+    case = WavesOnBreakwater().write(tmp_path / "mound")
+
+    def choose(dialog):
+        dialog.parameter.setCurrentIndex(dialog.parameter.findText("Crest above the water [m]"))
+        assert dialog.low.value() == pytest.approx(0.075)
+        dialog.low.setValue(-0.05)
+        dialog.target.setValue(0.1)
+        assert dialog.buttons.button(dialog.buttons.StandardButton.Ok).isEnabled()
+        assert "starts with 3 runs" in dialog.said.text()
+        dialog.high.setValue(-1.0)
+        assert not dialog.buttons.button(dialog.buttons.StandardButton.Ok).isEnabled()
+        dialog.high.setValue(0.3)
+        return QDialog.Accepted
+
+    monkeypatch.setattr(GoalDialog, "exec", choose)
+    seen = {}
+
+    def fill(dialog):
+        dialog.goal_button.click()
+        assert dialog.goal is not None and len(dialog.campaign.rows) == 3
+        rows = [list(r) for r in dialog.campaign.rows]
+        dialog.add_row()
+        assert dialog.goal is None  # a table of one's own
+        dialog.goal_button.click()
+        assert dialog.campaign.rows == rows
+        seen["name"] = dialog.name.text()
+        return QDialog.Accepted
+
+    monkeypatch.setattr(CampaignDialog, "exec", fill)
+    page = window.run_page
+    window.set_mode("run")
+    page.queue.paused = True
+    page.new_campaign(case)
+    qtbot.waitUntil(lambda: bool(page.campaign), timeout=10000)
+    page.wait()
+    folder = tmp_path / seen["name"]
+    assert seen["name"] == "mound_goal" and (folder / GOAL).is_file()
+    assert Goal.load(folder).symbol == "Kt"
+    page.results_button.click()
+    view = page.results_view
+    view.wait()
+    assert not view.goal.isHidden()
+    assert view.goal.text().startswith("The lowest crest above the water between -0.05 and 0.3 m")
+    assert "Looking, 3 runs so far" in view.goal.text()

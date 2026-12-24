@@ -163,6 +163,9 @@ class CampaignDialog(QDialog):
         self.resize(980, 640)
         self.cores = max(cores, 1)
         self.campaign: Campaign | None = None
+        #: what the campaign looks for (core.goal), with the first runs in the table
+        self.goal = None
+        self._goal_rows: list = []
         self.checker = _Checker()
         self._filling = False
         self._kept_for: tuple = (None, {})
@@ -239,6 +242,13 @@ class CampaignDialog(QDialog):
         self.suggest_button.setObjectName("campaignSuggested")
         self.suggest_button.setToolTip("Campaigns that suit this case")
         self.suggest_button.setMenu(QMenu(self.suggest_button))
+        self.goal_button = QPushButton("Goal…")
+        self.goal_button.setObjectName("campaignGoal")
+        self.goal_button.setToolTip(
+            "Instead of a table: say what is looked for, such as the lowest crest that lets less "
+            "than a tenth of the wave through, and LAGOON chooses the runs one after another"
+        )
+        self.goal_button.clicked.connect(self.goal_dialog)
         self.row_button = QPushButton("Add run")
         self.row_button.clicked.connect(self.add_row)
         self.delete_button = QPushButton("Delete runs")
@@ -257,6 +267,7 @@ class CampaignDialog(QDialog):
             self.suggest_button,
             self.combine_button,
             self.grid_button,
+            self.goal_button,
             self.row_button,
             self.delete_button,
             self.paste_button,
@@ -607,6 +618,7 @@ class CampaignDialog(QDialog):
         self._filling = False
         for button in (self.combine_button, self.row_button, self.delete_button):
             button.setEnabled(bool(columns))
+        self.goal_button.setEnabled(self.campaign is not None and not self.adding)
         self._changed()
 
     def _cell_changed(self, row: int, column: int) -> None:
@@ -616,7 +628,41 @@ class CampaignDialog(QDialog):
         self._message = ""
         self._changed()
 
+    def goal_dialog(self) -> None:
+        """What the campaign is to look for (gui.goal_dialog); its first runs."""
+        from lagoonviz.gui.goal_dialog import GoalDialog
+
+        if self.campaign is None:
+            return
+        name = self.campaign.columns[0].key if len(self.campaign.columns) == 1 else ""
+        dialog = GoalDialog(self.campaign.case, self, name, self.cores)
+        if dialog.exec() == QDialog.Accepted:
+            self.set_goal(dialog.goal())
+        dialog.deleteLater()
+
+    def set_goal(self, goal) -> None:
+        """Look for ``goal``: the table is its first runs, LAGOON adds the others."""
+        from lagoonviz.core.goal import start
+
+        try:
+            start(self.campaign, goal)
+        except ValueError as error:
+            self._message = str(error)
+            self.fill()
+            return
+        self.goal = goal
+        self._goal_rows = [list(r) for r in self.campaign.rows]
+        self._message = ""
+        if not self._name_typed:
+            self.name.setText(_free(self.campaign.parent, f"{self.campaign.case.name}_goal"))
+            self._name_changed()
+        self.fill()
+
     def _changed(self) -> None:
+        if self.goal is not None and (
+            self.campaign is None or self.campaign.rows != self._goal_rows
+        ):
+            self.goal = None  # (another table now)
         self.checker.stop()
         self._show_checks()
         self._later.start()

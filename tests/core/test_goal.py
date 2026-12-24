@@ -1,0 +1,158 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Architect: Hans Bihs
+"""Campaigns that look for a goal (core.goal): the search on known curves, the numbers a
+case offers, and a queue that adds the runs it needs by itself."""
+
+import math
+import sys
+
+import numpy as np
+import pytest
+from test_runs import _program, _queue, _until, programs  # noqa: F401
+
+from lagoonviz.core.campaigns import Campaign, campaign_runs, find_parameter
+from lagoonviz.core.goal import Goal, candidates, goal_for, points_of, progress_text, start, write
+from lagoonviz.core.scenarios import SCENARIOS, WaveFlume, WavesOnBreakwater
+
+
+def _run(goal, curve):
+    goal.check()
+    points = [(x, curve(x)) for x in goal.first()]
+    while new := goal.next(points):
+        points += [(x, curve(x)) for x in new]
+    return points
+
+
+def _transmission(crest):
+    return 0.6 * math.exp(-9.0 * (crest + 0.05))
+
+
+LIMIT = math.log(6.0) / 9.0 - 0.05  # where it is 0.1
+
+
+@pytest.mark.parametrize("batch", [1, 2, 3])
+def test_the_lowest_that_will_do(batch):
+    goal = Goal("p", -0.05, 0.4, "Kt", "at most", 0.1, tolerance=0.005, batch=batch, most=30)
+    points = _run(goal, _transmission)
+    assert goal.ended == "found" and len(points) <= (8 if batch == 1 else 16)
+    crest, value = goal.answer(points)
+    assert LIMIT <= crest <= LIMIT + 0.006 and value <= 0.1
+    assert goal.verdict(points).startswith("P 0.15")
+
+
+def test_the_highest_that_will_do_and_a_value():
+    goal = Goal("p", 0, 10, "y", "at least", 5.0, "highest", tolerance=0.02, most=20)
+    points = _run(goal, lambda x: 10 - x**2 / 10)
+    assert goal.answer(points)[0] == pytest.approx(math.sqrt(50), abs=0.02)
+    assert goal.answer(points)[1] >= 5.0
+    goal = Goal("p", 0, 10, "y", "equal", 5.0, tolerance=0.02, most=20)
+    points = _run(goal, lambda x: x**2 / 7)
+    assert goal.answer(points)[0] == pytest.approx(math.sqrt(35), abs=0.01)
+
+
+def test_the_ends_of_the_range():
+    goal = Goal("p", 0.2, 0.4, "Kt", "at most", 0.1, tolerance=0.005)
+    points = _run(goal, _transmission)
+    assert goal.ended == "found" and len(points) == 3 and goal.answer(points)[0] == 0.2
+    assert "no lower value" in goal.verdict(points)
+    goal = Goal("p", -0.05, 0.1, "Kt", "at most", 0.1, tolerance=0.005)
+    points = _run(goal, _transmission)
+    assert goal.ended == "none" and goal.answer(points) is None
+    assert goal.verdict(points).startswith("No p between")
+
+
+def test_a_peak():
+    def heave(period):
+        ratio = period / 1.3
+        return 1 / math.hypot(1 - ratio**2, 0.3 * ratio)
+
+    exact = min(np.linspace(0.5, 3, 25001), key=lambda t: -heave(t))
+    goal = Goal("p", 0.5, 3.0, "h", "largest", tolerance=0.05, most=20)
+    points = _run(goal, heave)
+    assert goal.ended == "found" and goal.answer(points)[0] == pytest.approx(exact, abs=0.05)
+    goal = Goal("p", 1.5, 3.0, "h", "largest", tolerance=0.05, most=20)
+    assert "end of the range" in goal.verdict(_run(goal, heave))
+
+
+def test_runs_that_fail_and_too_few_runs():
+    goal = Goal("p", 0, 10, "y", "at most", 5.0, "highest", tolerance=0.1, most=5)
+    points = _run(goal, lambda x: x**4 / 700)
+    assert goal.ended == "enough" and "the most allowed" in goal.verdict(points)
+    goal = Goal("p", 0, 10, "y", "at most", 4.0, "highest", tolerance=0.1, most=30)
+    points = _run(goal, lambda x: x if x in (0, 5, 10) else math.nan)
+    assert goal.ended == "stuck" and len(points) < 10
+    with pytest.raises(ValueError, match="tolerance"):
+        Goal("p", 0, 1, "y", tolerance=2).check()
+
+
+def test_every_scenario_offers_numbers(tmp_path):
+    for name, kind in SCENARIOS.items():
+        for solver in kind.solvers:
+            folder = kind(solver=solver).write(tmp_path / f"{name}_{solver}")
+            offered = candidates(folder)
+            assert offered or name == "open_channel", (name, solver)  # (it has no gauges)
+            symbols = [c.symbol for c in offered]
+            assert len(set(symbols)) == len(symbols), symbols
+
+
+# ======================================================================== with a queue
+#: a REEF3D that writes two gauges; behind the crest the waves are as _transmission says
+GAUGES = f"""
+exec {sys.executable} - <<'PY'
+import math, re
+text = open("ctrl.txt").read()
+crest = float(re.search(r"^B 210 \\S+ \\S+ \\S+ \\S+ \\S+ (\\S+)", text, re.M)[1]) - 0.5
+height = 0.08
+kt = 0.6 * math.exp(-9.0 * (crest + 0.05))
+import os
+os.makedirs("REEF3D_NHFLOW_WSF", exist_ok=True)
+with open("REEF3D_NHFLOW_WSF/REEF3D-NHFLOW-WSF-HG.dat", "w") as f:
+    f.write("number of gauges:  5\\n\\nx_coord     y_coord\\n")
+    for k in range(1, 6): f.write(f"{{k}}\\t {{k}}\\t 0.05\\n")
+    f.write("\\n\\n\\ntime\\tP1\\tP2\\tP3\\tP4\\tP5\\n")
+    for n in range(1200):
+        t = 0.025 * n
+        wave = 0.5 * height * math.cos(2 * math.pi * t / 1.8)
+        f.write("\\t".join(f"{{v:.6g}}" for v in (t, *[wave] * 3, *[kt * wave] * 2)) + "\\n")
+PY
+"""
+
+
+@pytest.mark.skipif(sys.platform.startswith("win"), reason="shell scripts")
+def test_a_queue_finds_the_crest(tmp_path, programs):  # noqa: F811
+    _program(programs.reef3d, GAUGES)
+    case = WavesOnBreakwater().write(tmp_path / "mound")
+    kt = next(c for c in candidates(case) if c.symbol == "Kt")
+    parameter = find_parameter(case, "Crest above the water")
+    goal = goal_for(case, parameter, kt, low=-0.05, high=0.3, wanted="at most", target=0.1,
+                    tolerance=0.01)  # fmt: skip
+    assert goal.text() == (
+        "The lowest crest above the water between -0.05 and 0.3 m for which the wave height at "
+        "gauge 5 over the incident one is at most 0.1"
+    )
+    campaign = Campaign(case, "crest")
+    start(campaign, goal)
+    runs = campaign.create()
+    assert len(runs) == 3
+    write(campaign.folder, goal)
+    assert Goal.load(campaign.folder) == goal
+    queue = _queue(tmp_path, programs, cores=4)
+    queue.add_many(runs, campaign.folder)
+    folder = str(campaign.folder.resolve())
+    assert _until(queue, lambda: queue.goals.get(folder) == 0, timeout=60)
+    assert all(j.state == "done" for j in queue.jobs) and 4 < len(queue.jobs) < 9
+    assert campaign_runs(folder) == [j.folder for j in queue.jobs]
+    ended = Goal.load(folder)
+    assert ended.ended == "found"
+    crest, value = ended.answer(points_of(folder, ended))
+    assert LIMIT - 0.001 <= crest <= LIMIT + 0.012 and value <= 0.1
+    assert "Crest above the water 0.1" in progress_text(folder)
+    before = len(queue.jobs)
+    queue.step()  # it stays ended
+    assert len(queue.jobs) == before
+
+
+def test_a_goal_needs_a_parameter_that_varies(tmp_path):
+    case = WaveFlume().write(tmp_path / "flume")
+    with pytest.raises(ValueError, match="varies continuously"):
+        goal_for(case, find_parameter(case, "Solver"), candidates(case)[0], low=0, high=1)

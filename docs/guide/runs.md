@@ -332,6 +332,24 @@ Finished runs come in by themselves while the others go on.
 
 What is chosen stays in the campaign's folder (`results.json`).
 
+### Campaigns that look for a goal
+
+*Goal…* in the campaign dialog takes a question instead of a table: *the lowest crest above the
+water between 0 and 0.3 m for which the wave height behind it over the incident one is at most
+0.1*, or *the wave period at which the amplitude in heave is largest*.
+
+1. Choose the parameter and its range, the number that counts (LAGOON lists what the case will
+   write: heights and transmission, reflection, forces, motions, scour, run-up), what is wanted
+   of it, how close the answer has to be, and the most runs.
+2. LAGOON starts with three runs over the range (five for a largest or smallest value). When
+   they have finished, it chooses the next from their results, until the answer is known to the
+   tolerance. LAGOON has to be open for this; it goes on with it when it is opened again.
+3. The campaign's results say what has been found, with the run on the other side of the
+   limit: *Crest above the water 0.152 m: … is 0.097 (at 0.147 m it is 0.102)*.
+
+This takes for granted that the number goes one way over the range, or has one peak. The plot
+shows whether it does. When a run that is needed fails, the search stops and says so.
+
 ### Grid studies
 
 *Grid study…* (in *Ready to run?* and in the campaign dialog) runs the case on three grids

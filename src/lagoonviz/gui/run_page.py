@@ -65,6 +65,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from lagoonviz.core.goal import progress_text
+from lagoonviz.core.goal import write as write_goal
 from lagoonviz.core.nwt import POST_FOLDER
 from lagoonviz.core.run_monitor import duration
 from lagoonviz.core.runs import (
@@ -345,7 +347,8 @@ class RunCard(QFrame):
         if shown == self._shown:  # (drawing hundreds of cards again takes time)
             return
         self._shown = shown
-        self.title.setText(f"<b>{html.escape(job.name)}</b>")
+        # (a long name of a campaign's run may break after each _)
+        self.title.setText(f"<b>{html.escape(job.name).replace('_', '_&#8203;')}</b>")
         parts = [job.solver or "REEF3D", f"{job.processes} core{'s' if job.processes > 1 else ''}"]
         if job.cells:
             parts.append(f"{job.cells:,} cells")
@@ -624,17 +627,22 @@ class RunPage(QWidget):
         self.summary.setStyleSheet(f"color: {COLORS['dim']};")
         top.addWidget(self.summary, 1)
         for button in (
-            self.add_button,
-            self.add_open_button,
-            self.add_results_button,
-            self.campaign_button,
-            self.validation_button,
             self.schedule_button,
             self.pause_button,
             self.post_settings_button,
             self.programs_button,
         ):
             top.addWidget(button)
+        adding = QHBoxLayout()
+        for button in (
+            self.add_button,
+            self.add_open_button,
+            self.add_results_button,
+            self.campaign_button,
+            self.validation_button,
+        ):
+            adding.addWidget(button)
+        adding.addStretch(1)
 
         # ---- the machines
         self.machine_card = MachineCard(self.queue.machine)
@@ -672,7 +680,7 @@ class RunPage(QWidget):
         campaigns.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         campaigns.setWidget(self.campaigns_holder)
         left.addWidget(campaigns, 1)
-        machines.setMinimumWidth(200)
+        machines.setMinimumWidth(225)
         machines.setMaximumWidth(280)
 
         # ---- the queue
@@ -803,7 +811,7 @@ class RunPage(QWidget):
         self.open_button.setDefault(True)
         self.open_button.clicked.connect(lambda: self._act("open"))
         buttons = QHBoxLayout()
-        for button in (self.stop_button, self.go_on_button, self.retry_button, self.remove_button):
+        for button in (self.stop_button, self.go_on_button, self.retry_button, self.report_button):
             buttons.addWidget(button)
         buttons.addStretch(1)
         self.post_button = QPushButton("Post-process")
@@ -817,9 +825,9 @@ class RunPage(QWidget):
         post_buttons.addWidget(self.show_post_button)
         post_buttons.addStretch(1)
         buttons2 = QHBoxLayout()
+        buttons2.addWidget(self.remove_button)
         buttons2.addWidget(self.folder_button)
         buttons2.addStretch(1)
-        buttons2.addWidget(self.report_button)
         buttons2.addWidget(self.open_button)
         detail = QFrame()
         detail.setObjectName("runDetail")
@@ -836,7 +844,7 @@ class RunPage(QWidget):
         right.addLayout(buttons)
         right.addLayout(post_buttons)
         right.addLayout(buttons2)
-        detail.setMinimumWidth(310)
+        detail.setMinimumWidth(365)
         self.detail = detail
 
         split = QSplitter(Qt.Horizontal)
@@ -850,6 +858,7 @@ class RunPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 8, 10, 10)
         layout.addLayout(top)
+        layout.addLayout(adding)
         layout.addWidget(split, 1)
 
         self.timer = QTimer(self)
@@ -978,7 +987,7 @@ class RunPage(QWidget):
 
     def _campaign_dialog(self, dialog) -> None:
         if dialog.exec() == QDialog.Accepted:
-            self.create_campaign(dialog.campaign)
+            self.create_campaign(dialog.campaign, dialog.goal)
         dialog.deleteLater()
 
     # --------------------------------------------------------------- validation
@@ -1057,12 +1066,15 @@ class RunPage(QWidget):
         else:
             self._change(lambda: self.queue.hold_campaign(folder))
 
-    def create_campaign(self, campaign) -> None:
-        """Make a campaign's case folders and queue them (a thread, with its progress)."""
+    def create_campaign(self, campaign, goal=None) -> None:
+        """Make a campaign's case folders and queue them (a thread, with its progress);
+        ``goal``: what it looks for (core.goal), the queue adds the runs it needs."""
         from lagoonviz.gui.jobs import run_job
 
         def work(progress):
             folders = campaign.create(progress)
+            if goal is not None:
+                write_goal(campaign.folder, goal)
             return self.queue.add_many(folders, campaign.folder)
 
         def finish(jobs) -> None:
@@ -1358,6 +1370,10 @@ class RunPage(QWidget):
                 self.message.emit(
                     f"Campaign finished: {name}, {len(runs) - look} of {len(runs)} done"
                 )
+                ended = True
+        for folder in list(self.queue.goals):
+            if not self.queue.goals.pop(folder, 0):  # it has ended: what was found
+                self.message.emit(f"{Path(folder).name}: {progress_text(folder)}")
                 ended = True
         if self.results_shown and any(j.campaign == self.campaign for j in changed):
             self._results.update_runs()

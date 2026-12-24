@@ -387,6 +387,7 @@ class ValidationView(QWidget):
         self.plot = CurvesPlot()
         self.note = QLabel()
         self.note.setObjectName("validationNote")
+        self.note.setTextFormat(Qt.PlainText)
         self.note.setWordWrap(True)
         self.note.setStyleSheet(f"color: {COLORS['dim']};")
         below = QWidget()
@@ -558,12 +559,12 @@ class ValidationView(QWidget):
         one = next((c for c in self.checked if c.run.name == name), None)
         if one is None or one.outcome is None:
             self.plot.show_curves([], empty=one.why if one else "The curves of a finished run")
-            self.note.setText(html.escape(f"Compared with {one.reference}") if one else "")
+            self.note.setText(f"Compared with {one.reference}" if one else "")
             return
         out = one.outcome
         self.plot.show_curves(out.curves, out.x_label, out.y_label)
         said = [f"Compared with {one.reference}", *out.notes]
-        self.note.setText(html.escape(". ".join(s.rstrip(".") for s in said if s) + "."))
+        self.note.setText(". ".join(s.rstrip(".") for s in said if s) + ".")
 
     def _row_chosen(self) -> None:
         name = self._selected()

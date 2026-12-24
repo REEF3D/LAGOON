@@ -421,6 +421,10 @@ class RunQueue:
         self.keep_checkpoints = True
         self._awake: subprocess.Popen | None = None
         self._looked: dict[str, float] = {}
+        #: the campaigns that look for a goal: how many runs the last step added (0: it
+        #: has ended); taken out by who has told of it
+        self.goals: dict[str, int] = {}
+        self._no_goal: set[str] = set()  # campaigns without one, or whose has ended
         #: how many cores the runs may take together (None: the Mac's usual_cores)
         self.core_limit: int | None = None
         #: campaigns (their folders) of which no run is started, and why
@@ -890,6 +894,57 @@ class RunQueue:
             self._awake.wait(timeout=5)
             self._awake = None
 
+    # --------------------------------------------------------------- goals
+    def _follow_goals(self) -> None:
+        """The next runs of the campaigns that look for a goal (core.goal), once the ones
+        there are have ended."""
+        if self.paused:
+            return
+        for folder, jobs in self.campaigns().items():
+            if folder in self.held or folder in self._no_goal:
+                continue
+            if any(j.state in ("waiting", "running") for j in jobs):
+                continue
+            from lagoonviz.core.goal import GOAL, Goal, advance
+
+            if not (Path(folder) / GOAL).is_file():
+                self._no_goal.add(folder)
+                continue
+            with self._alone_in(Path(folder)) as alone:
+                if not alone:  # another window does it
+                    continue
+                goal = Goal.load(folder)
+                if goal is None or goal.ended:
+                    self._no_goal.add(folder)
+                    continue
+                try:
+                    new = advance(folder)
+                    added = self.add_many(new, folder)
+                    if added and all(j.steady for j in jobs):  # as those before them
+                        self.until_steady(*added, tolerance=jobs[0].steady)
+                except Exception as error:  # noqa: BLE001 - said on the campaign's card
+                    log.exception("the goal of %s", folder)
+                    self.hold_campaign(folder, f"its goal cannot go on: {error}")
+                    continue
+                self.goals[folder] = len(new)
+
+    @contextmanager
+    def _alone_in(self, folder: Path):
+        """Whether no other window works in a campaign's folder now, held meanwhile."""
+        try:
+            handle = open(folder / ".lagoon.lock", "a")  # noqa: SIM115 - closed below
+        except OSError:
+            yield False
+            return
+        try:
+            if fcntl is not None:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield True
+        except BlockingIOError:
+            yield False
+        finally:
+            handle.close()
+
     # --------------------------------------------------------------- settled runs
     def until_steady(self, *jobs: Job, tolerance: float = 2.0) -> None:
         """End these runs once their gauges and forces change by less than ``tolerance``
@@ -972,6 +1027,7 @@ class RunQueue:
                         job.post, job.post_message = "waiting", ""
             self.posted = self._step_posts(commands, posts)
         self._look_whether_settled()
+        self._follow_goals()
         changed += self._start_waiting()
         self._stay_awake()
         return changed
@@ -1055,6 +1111,7 @@ class RunQueue:
 
     def release_campaign(self, folder: str) -> None:
         """A held campaign goes on; the failures so far no longer count."""
+        self._no_goal.discard(folder)
         with self._locked():
             self.held.pop(folder, None)
             self._released[folder] = time.time()

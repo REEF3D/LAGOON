@@ -44,6 +44,12 @@ LAGOON reads it there:
   one `mpirun`. Its progress and gauge are those of the CFD.
 - Opening the folder of a coupled run opens all its models.
 
+### Campaigns that look for a goal
+
+- *Goal…* in the campaign dialog: say what is looked for, such as the lowest crest that lets
+  less than a tenth of the wave through, or the period of the largest heave. LAGOON chooses the
+  runs one after another and says what it has found.
+
 ### A smarter queue
 
 - *Schedule…* starts runs at a set time or only at night; *Not before…* does it for one run.
