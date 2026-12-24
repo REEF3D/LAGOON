@@ -1,0 +1,16 @@
+// the tutorial's flume in NHFLOW: 10 layers, 7 cells over the cylinder's diameter
+B 10 0.0 54.0 0.0 5.0 0.0 3.8
+B 2 540 50 10
+
+S 61 21.0 44.0 -0.1 5.1 0.0 2.30
+S 10 44.0 54.1 -0.1 5.1 0.0 2.30
+
+C 11 6
+C 12 3
+C 13 3
+C 14 7
+C 15 21
+C 16 3
+
+M 10 6
+M 20 2

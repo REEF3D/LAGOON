@@ -74,13 +74,17 @@ from lagoonviz.core.runs import (
     has_results,
     run_folder_of,
 )
+from lagoonviz.core.validation import is_suite, make_suite
 from lagoonviz.gui.campaign_results import ResultsView
 from lagoonviz.gui.panels.run_monitor import Sparkline
 from lagoonviz.gui.post_results import PostResults
 from lagoonviz.gui.theme import COLORS
+from lagoonviz.gui.validation import ValidationDialog, ValidationView
 
 log = logging.getLogger(__name__)
 
+#: settings: where validations go, and the folder of the user's own cases
+VALIDATIONS, OWN_CASES = "run/validations", "run/validation_cases"
 #: how often the queue is followed, and how often its thread is asked whether it is
 #: through [ms]
 STEP_MS, POLL_MS = 2000, 60
@@ -571,6 +575,11 @@ class RunPage(QWidget):
         self.campaign_button = QPushButton("New campaign…")
         self.campaign_button.setToolTip("Many runs from one case and a table of parameters")
         self.campaign_button.clicked.connect(lambda: self.new_campaign())
+        self.validation_button = QPushButton("Validation…")
+        self.validation_button.setToolTip(
+            "Cases with a known answer, run and held against theory and measurements"
+        )
+        self.validation_button.clicked.connect(lambda: self.new_validation())
         self.pause_button = QPushButton("Pause queue")
         self.pause_button.setCheckable(True)
         self.pause_button.setToolTip("Start no more runs (the running ones go on); again to go on")
@@ -603,6 +612,7 @@ class RunPage(QWidget):
             self.add_open_button,
             self.add_results_button,
             self.campaign_button,
+            self.validation_button,
             self.pause_button,
             self.post_settings_button,
             self.programs_button,
@@ -716,6 +726,12 @@ class RunPage(QWidget):
         self.middle = QStackedWidget()
         self.middle.addWidget(lanes)
         self.middle.addWidget(self.results_view)
+        self.validation_view = ValidationView()
+        self.validation_view.own = str(self.settings.value(OWN_CASES, "") or "")
+        self.validation_view.runChosen.connect(self._result_chosen)
+        self.validation_view.openRequested.connect(self.openRequested)
+        self.validation_view.againRequested.connect(self._validate_again)
+        self.middle.addWidget(self.validation_view)
         self.tanks = PostResults()
         self.tanks.chosen.connect(self.select)
         self.tanks.opened.connect(self._open_job)
@@ -939,6 +955,44 @@ class RunPage(QWidget):
             self.create_campaign(dialog.campaign)
         dialog.deleteLater()
 
+    # --------------------------------------------------------------- validation
+    def new_validation(self, chosen: list[tuple[str, str]] | None = None) -> None:
+        """The dialog of the validation library, then its cases made and queued;
+        ``chosen``: (case, solver) ticked at the start."""
+        place = str(self.settings.value(VALIDATIONS, "") or Path.home() / "LAGOON validation")
+        own = str(self.settings.value(OWN_CASES, "") or "")
+        dialog = ValidationDialog(place, own, self.queue.cores, self, chosen)
+        if dialog.exec() == QDialog.Accepted:
+            self.settings.setValue(VALIDATIONS, dialog.folder.text())
+            self.settings.setValue(OWN_CASES, dialog.own)
+            self.validation_view.own = dialog.own
+            self.create_validation(
+                dialog.folder.text(),
+                dialog.name.text().strip(),
+                dialog.chosen(),
+                dialog.processes.value(),
+            )
+        dialog.deleteLater()
+
+    def create_validation(self, parent, name: str, chosen, processes: int = 1) -> bool:
+        """Make a validation's runs and queue them; False (said) when it cannot be."""
+        try:
+            Path(parent).expanduser().mkdir(parents=True, exist_ok=True)
+            folder, runs = make_suite(parent, name, chosen, processes)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "The validation was not made", str(error))
+            return False
+        self._change(lambda: self.queue.add_many(runs, folder))
+        self.show_campaign(str(folder.resolve()))
+        self.message.emit(f"{name}: {len(runs)} runs in the queue")
+        self.step()
+        return True
+
+    def _validate_again(self, folder: str) -> None:
+        cases = [(c.key, c.solver) for c in self.validation_view.checked]
+        self.settings.setValue(VALIDATIONS, str(Path(folder).parent))
+        self.new_validation(cases)
+
     def add_runs(self, folder: str) -> None:
         """The dialog that adds runs to a campaign that is there."""
         from lagoonviz.core.campaigns import Campaign
@@ -1007,16 +1061,25 @@ class RunPage(QWidget):
 
     @property
     def results_shown(self) -> bool:
-        return self.middle.currentWidget() is self.results_view
+        return self.middle.currentWidget() in (self.results_view, self.validation_view)
+
+    @property
+    def _results(self):
+        """The view of the shown campaign's results: a validation has one of its own."""
+        there = self.campaign and is_suite(self.campaign)
+        return self.validation_view if there else self.results_view
 
     def show_results(self, on: bool = True) -> None:
         """The results of the campaign that is shown, or its runs in their columns."""
         on = bool(on and self.campaign)
-        self.middle.setCurrentIndex(1 if on else 0)
+        view = self._results
         if on:
-            self.results_view.show_campaign(self.campaign)
+            self.middle.setCurrentWidget(view)
+            view.show_campaign(self.campaign)
             job = self.queue.get(self.selected)
-            self.results_view.select_run(Path(job.case).name if job is not None else "")
+            view.select_run(Path(job.case).name if job is not None else "")
+        else:
+            self.middle.setCurrentIndex(0)
         self.refresh()
 
     @property
@@ -1057,7 +1120,7 @@ class RunPage(QWidget):
         menu = QMenu(self)
         for text, there, act in (
             ("Results", True, lambda: self._campaign_results(folder)),
-            ("Add runs…", True, lambda: self.add_runs(folder)),
+            ("Add runs…", not is_suite(folder), lambda: self.add_runs(folder)),
             (
                 "Post-process its finished runs",
                 done,
@@ -1204,7 +1267,7 @@ class RunPage(QWidget):
                 )
                 ended = True
         if self.results_shown and any(j.campaign == self.campaign for j in changed):
-            self.results_view.update_runs()
+            self._results.update_runs()
         if ended:  # (the Dock icon jumps when LAGOON is not in front; once a campaign)
             QApplication.alert(self.window())
         self._problem = problem

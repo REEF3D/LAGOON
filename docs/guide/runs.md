@@ -332,6 +332,51 @@ campaign.grid_study(grids=3, ratio=1.5)
 campaign.create()
 ```
 
+### Validation: cases with a known answer
+
+*Validation…* in the Run mode has cases whose answer is known. REEF3D runs them, LAGOON holds
+the results against the reference and says how far off they are:
+
+| Case | Compared with | Solvers |
+|---|---|---|
+| Regular waves along a flume | Stokes' wave theory | FNPF, NHFLOW, CFD |
+| Dam break onto water | Stoker's exact solution (1957) | SFLOW, NHFLOW |
+| Run-up of a solitary wave | Synolakis' law (1987) | NHFLOW |
+| Wave force on a large cylinder | diffraction theory (MacCamy and Fuchs 1954) | NHFLOW |
+| Level before a broad-crested weir | critical flow over the crest | SFLOW, NHFLOW, CFD |
+| Wave forces on a cylinder | measurements of REEF3D's tutorial 11.14 | CFD, NHFLOW |
+| Breaking wave forces on a cylinder | measurements of tutorial 11.15 | CFD, NHFLOW |
+
+1. Tick the cases; the quick ones, together a few minutes, are ticked already. *Create and
+   queue* makes them as a campaign.
+2. Its *Results* have a row per number: REEF3D's, the reference, the difference and what it
+   may be. A click shows the curves, the reference broad and grey, REEF3D's on it.
+3. After a change of REEF3D, *Run these again…* runs the same cases anew. *beside* then puts an
+   earlier validation next to it: *Moved* is how far each difference has moved.
+
+What the differences may be are LAGOON's own limits for these grids, not a judgement of the
+solver: a finer grid comes closer.
+
+**Your own cases.** *My cases…* takes a folder with a case folder for each: `control.txt`,
+`ctrl.txt`, the measured data as text or CSV (time, value) and a `validation.json`:
+
+```json
+{
+  "title": "Force on my pile",
+  "source": "my flume, 2026",
+  "solver": "NHFLOW",
+  "compare": [
+    {"name": "Force", "series": "Force box 1", "column": "Fx", "unit": "N",
+     "data": "force.csv", "waves": true, "limit": 15}
+  ]
+}
+```
+
+`series` and `column` are named as in the plots (*Wave gauges*, `P1`). With `waves` the mean
+height from trough to crest counts, else the largest value; `limit` is in %. The measured
+series is moved in time to be in step with the run, unless `"shift": false`. For several
+solvers give a list and `ctrl.NHFLOW.txt`, `control.NHFLOW.txt` beside `ctrl.txt`.
+
 **Reflection and spurious waves** are those of the [wave tank
 analysis](plots.md#wave-tanks-in-a-batch): $K_r$ and its spread, the incident height, the
 free second harmonic or the free long waves, and the height lost per wave length. Left

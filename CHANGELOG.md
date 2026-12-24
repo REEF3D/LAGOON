@@ -44,6 +44,13 @@ LAGOON reads it there:
   one `mpirun`. Its progress and gauge are those of the CFD.
 - Opening the folder of a coupled run opens all its models.
 
+### Validation library
+
+- *Validation…* in the Run mode runs cases with a known answer, theory and measurements, and
+  says how far REEF3D is from it, with the curves on each other.
+- Two validations beside each other show what a change of REEF3D has moved.
+- Cases of one's own with measured data are read from a folder.
+
 ### Grid studies
 
 - *Grid study…* runs a case on three grids or more. Its results give the observed order of
