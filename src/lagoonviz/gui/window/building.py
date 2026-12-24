@@ -76,6 +76,12 @@ class BuildingPart:
             tip="Start a wave flume or an open channel from a few values: LAGOON writes "
             "control.txt and ctrl.txt and checks them",
         )
+        self.act_new_case_coupled = self._action(
+            "New cou&pled case...",
+            self.new_coupled_case_dialog,
+            tip="A CFD box in the waves of an FNPF case: both cases written, checked against "
+            "each other and run together",
+        )
         self.act_new_case = self._action(
             "&New case...",
             self.new_case_dialog,
@@ -365,6 +371,7 @@ class BuildingPart:
         file_menu = bar.addMenu("&File")
         file_menu.addAction(self.act_open_case)
         file_menu.addAction(self.act_new_case_scenario)
+        file_menu.addAction(self.act_new_case_coupled)
         file_menu.addAction(self.act_new_case)
         file_menu.addAction(self.act_new_case_map)
         file_menu.addAction(self.act_open_file)

@@ -173,12 +173,38 @@ def check_case(case_dir: str | Path) -> InputReport:
             _waves(report, setup)
             _open_channel(report, setup)
             _refinement(report, setup)
+            _coupling(report, ctrl, case_dir)
         except (ValueError, ZeroDivisionError, OverflowError):  # numbers that make no sense
             pass
     _cost(report, setup, ranks)
     order = {level: k for k, level in enumerate(LEVELS)}
     report.problems.sort(key=lambda p: order.get(p.level, 9))
     return report
+
+
+def _coupling(report: InputReport, ctrl, case_dir: Path) -> None:
+    """A model of a coupled run (B 92 62): whether it fits the models beside it."""
+    from lagoonviz.core.coupling import COUPLED, check_coupled, coupled_above, read_coupled
+
+    above = coupled_above(case_dir)
+    if above is not None:
+        coupled = read_coupled(above)
+        report.problems += [
+            Finding(f.level, "coupled run", f.message)
+            for f in check_coupled(coupled)
+            if f.where == case_dir.name
+        ]
+        others = " and ".join(m.name for m in coupled.models if m.name != case_dir.name)
+        report.facts.append(("Coupled run", f"runs together with {others}, in one mpirun"))
+    elif ctrl.int("B 92", 0) == COUPLED and ctrl.int("B 90", 0) > 0:
+        report.problems.append(
+            Finding(
+                "error",
+                "B 92",
+                "62 takes the waves from an FNPF model in the same run: its case folder has to "
+                "stand beside this one (File › New coupled case makes both)",
+            )
+        )
 
 
 def _divemesh_stl(control) -> bool:

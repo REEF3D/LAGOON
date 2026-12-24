@@ -98,6 +98,7 @@ class ReadyPage(QWidget):
 
     def refresh(self) -> None:
         """Check the case's saved input files and show what was found."""
+        from lagoonviz.core.coupling import coupled_above, read_coupled
         from lagoonviz.gui.panels.setup_editor import report_html
 
         case = self.panel.case_id
@@ -137,6 +138,10 @@ class ReadyPage(QWidget):
         if getattr(there, "address", None) is not None:  # a case on another computer
             folder = there.folder
             where = f"on {there.address.host} in {folder}"
+        elif (above := coupled_above(folder)) is not None:  # a model of a coupled run
+            folder = above
+            launch = read_coupled(above).command()
+            where = f"in {folder}, for all its models together"
         self.command.setText(f"Then, in a terminal {where}: <code>{launch}</code>")
         self._launch = f'cd "{folder}" && {launch}'
 

@@ -17,6 +17,10 @@ How a running case is going comes from its run log and main log
     job.state, queue.progress(job).fraction, queue.log_tail(job)
     queue.stop(job)         # told to end; the next steps see it ended (or kill it)
 
+A coupled run (core.coupling: a folder with one case folder per model, B 92 62) is one
+job: its models' grids, then all of them side by side in one mpirun; how it goes is that
+of the model that takes its waves from the others.
+
 What it keeps to:
 
 - **One queue, several windows.** Every change is made under a lock on the queue's
@@ -66,7 +70,9 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
+from lagoonviz.core.coupling import coupled_above, model_folders, read_coupled
 from lagoonviz.core.divemesh_run import find_divemesh
 from lagoonviz.core.nwt import POST_FOLDER, RESULT_FILE, Recipe, Result, read_result
 
@@ -262,6 +268,17 @@ def _sysctl(name: str) -> str:
 
 
 # ======================================================================== runs
+class Facts(NamedTuple):
+    """What the queue knows of a case from its files."""
+
+    solver: str
+    processes: int
+    cells: int
+    #: a coupled run (core.coupling): the folder in it that is followed, its module
+    model: str = ""
+    model_solver: str = ""
+
+
 @dataclass
 class Job:
     """A run in the queue: a case folder and how it is going."""
@@ -300,10 +317,27 @@ class Job:
     post_pid: int = 0
     post_token: str = ""
     post_started: float = 0.0
+    #: a coupled run (its folder has one per model, core.coupling): the model that is
+    #: followed, the one that takes its waves from the others, and its module
+    model: str = ""
+    model_solver: str = ""
 
     @property
     def folder(self) -> Path:
         return Path(self.case)
+
+    @property
+    def results(self) -> Path:
+        """The case folder whose logs, gauges and results count: the job's own, that of
+        the model followed in a coupled run."""
+        return self.folder / self.model if self.model else self.folder
+
+    @property
+    def facts(self) -> Facts:
+        return Facts(self.solver, self.processes, self.cells, self.model, self.model_solver)
+
+    def take(self, facts: Facts) -> None:
+        self.solver, self.processes, self.cells, self.model, self.model_solver = facts
 
     @property
     def run_folder(self) -> Path:
@@ -527,11 +561,11 @@ class RunQueue:
         is, one that has run waits again."""
         from lagoonviz.core.remote import refuse_to_write
 
-        folder = Path(case).expanduser().resolve()
+        folder = run_folder_of(case)
         refuse_to_write(folder / "ctrl.txt")  # (a case on another computer runs there)
-        if not (folder / "ctrl.txt").is_file():
+        if not (folder / "ctrl.txt").is_file() and not model_folders(folder):
             raise FileNotFoundError(f"{folder} has no ctrl.txt")
-        solver, processes, cells = self._case_facts(folder)
+        facts = self._case_facts(folder)
         with self._locked():
             known = self.of_case(folder)
             if known is not None:
@@ -541,11 +575,9 @@ class RunQueue:
             job = Job(
                 str(folder),
                 name=name or folder.name,
-                solver=solver,
-                processes=processes,
-                cells=cells,
                 machine=self.machine.name,
             )
+            job.take(facts)
             self.jobs.append(job)
         return job
 
@@ -555,19 +587,19 @@ class RunQueue:
         is in the queue stays as it is. ``ValueError`` without results in the folder."""
         from lagoonviz.core.remote import refuse_to_write
 
-        folder = Path(case).expanduser().resolve()
+        folder = run_folder_of(case)
         known = self.of_case(folder)
         if known is not None:
             return known
         refuse_to_write(folder / "ctrl.txt")
-        if not (folder / "ctrl.txt").is_file():
+        if not (folder / "ctrl.txt").is_file() and not model_folders(folder):
             raise FileNotFoundError(f"{folder} has no ctrl.txt")
         if not has_results(folder):
             raise ValueError(f"{folder.name} has no results (REEF3D_… folders)")
         with self._locked():
             for job in self.add_many([folder]):
                 try:
-                    last = max(p.stat().st_mtime for p in folder.glob("REEF3D_*"))
+                    last = max(p.stat().st_mtime for p in job.results.glob("REEF3D_*"))
                 except (OSError, ValueError):
                     last = time.time()
                 job.state, job.progress, job.ended = "done", 1.0, last
@@ -581,18 +613,14 @@ class RunQueue:
         jobs = []
         for case in cases:
             folder = Path(case).expanduser().resolve()
-            solver, processes, cells = self._case_facts(folder)
-            jobs.append(
-                Job(
-                    str(folder),
-                    name=folder.name,
-                    solver=solver,
-                    processes=processes,
-                    cells=cells,
-                    machine=self.machine.name,
-                    campaign=str(Path(campaign).expanduser().resolve()) if campaign else "",
-                )
+            job = Job(
+                str(folder),
+                name=folder.name,
+                machine=self.machine.name,
+                campaign=str(Path(campaign).expanduser().resolve()) if campaign else "",
             )
+            job.take(self._case_facts(folder))
+            jobs.append(job)
         with self._locked():
             there = {j.case for j in self.jobs}
             jobs = [j for j in jobs if j.case not in there]
@@ -642,27 +670,35 @@ class RunQueue:
         """Several changes written as one: ``with queue.together(): ...``."""
         return self._locked()
 
-    def _case_facts(self, folder: Path) -> tuple[str, int, int]:
-        """(solver, processes, cells) of a case, read again when its files change."""
+    def _case_facts(self, folder: Path) -> Facts:
+        """What there is to know of a case, read again when its files change."""
         from lagoonviz.core.data.setup import read_setup
 
         stamps = []
-        for name in ("ctrl.txt", "control.txt"):
+        models = model_folders(folder)
+        for path in [p / n for p in models or [folder] for n in ("ctrl.txt", "control.txt")]:
             try:
-                stat = (folder / name).stat()
-                stamps.append((stat.st_mtime_ns, stat.st_size))
+                stat = path.stat()
+                stamps.append((str(path), stat.st_mtime_ns, stat.st_size))
             except OSError:
                 stamps.append(None)
         kept = self._facts.get(str(folder))
         if kept is not None and kept[0] == stamps:
             return kept[1]
-        setup = read_setup(folder)
-        processes = max(setup.ctrl.int("M 10", 1), 1) if setup.ctrl else 1
-        cells = 0
-        if setup.cells is not None:
-            nx, ny, nz = setup.cells
-            cells = int(nx * ny * (1 if setup.solver == "SFLOW" else nz))
-        facts = (setup.solver, processes, cells)
+        if models:
+            coupled = read_coupled(folder)
+            main = coupled.main
+            facts = Facts(
+                coupled.label, coupled.processes, coupled.cell_count, main.name, main.solver
+            )
+        else:
+            setup = read_setup(folder)
+            processes = max(setup.ctrl.int("M 10", 1), 1) if setup.ctrl else 1
+            cells = 0
+            if setup.cells is not None:
+                nx, ny, nz = setup.cells
+                cells = int(nx * ny * (1 if setup.solver == "SFLOW" else nz))
+            facts = Facts(setup.solver, processes, cells)
         self._facts[str(folder)] = (stamps, facts)
         return facts
 
@@ -791,16 +827,18 @@ class RunQueue:
                 continue
             # ---- as its files are now, without holding the queue
             problem = hold = before = ""
-            grid = looked_at = False
-            facts = (job.solver, job.processes, job.cells)
+            grid: list[str] = []
+            looked_at = False
+            facts = job.facts
             try:
                 facts = self._case_facts(job.folder)
-                if self._fits(facts[1]):
+                if self._fits(facts.processes):
                     looked_at = True
-                    problem, hold, grid = self._before(job, facts[1])
+                    problem, hold, grid = self._before(job, facts.processes)
                     if not problem and not hold:
-                        before = _last_run(job.folder, facts[0])
-                elif not job.message and facts == (job.solver, job.processes, job.cells):
+                        followed = job.folder / facts.model if facts.model else job.folder
+                        before = _last_run(followed, facts.model_solver or facts.solver)
+                elif not job.message and facts == job.facts:
                     continue
             except FileNotFoundError:
                 problem = f"{job.folder} is not there (moved, deleted, or its disk not connected)"
@@ -826,9 +864,9 @@ class RunQueue:
                     self._hold_failing(job)
                     changed.append(job)
                     continue
-                job.solver, job.processes, job.cells = facts
+                job.take(facts)
                 job.message = hold
-                if hold or not looked_at or not self._fits(facts[1]):
+                if hold or not looked_at or not self._fits(facts.processes):
                     continue
                 job.before = before
                 try:
@@ -874,38 +912,48 @@ class RunQueue:
                 f": {last[-1].message}" if same else ""
             )
 
-    def _before(self, job: Job, processes: int) -> tuple[str, str, bool]:
-        """(why the run cannot be, why it has to wait, whether its grid is to be made)."""
+    def _before(self, job: Job, processes: int) -> tuple[str, str, list[str]]:
+        """(why the run cannot be, why it has to wait, the folders in it whose grid is
+        to be made: "." its own, those of a coupled run's models)."""
         folder = job.folder
         if fcntl is None:
-            return "the Run mode starts runs on macOS and Linux", "", False
-        if not (folder / "ctrl.txt").is_file():
+            return "the Run mode starts runs on macOS and Linux", "", []
+        coupled = read_coupled(folder)
+        if coupled is None and not (folder / "ctrl.txt").is_file():
             raise FileNotFoundError(folder)
         if processes > self.machine.cores:
             return (
                 f"it needs {processes} processes (M 10), {self.machine.name} has "
                 f"{self.machine.cores} cores: M 10 {self.machine.cores} or less, in ctrl.txt "
-                "and control.txt",
+                "and control.txt"
+                + (" (of all its models together)" if coupled is not None else ""),
                 "",
-                False,
+                [],
             )
         if not os.access(folder, os.W_OK):
-            return f"{folder} cannot be written to", "", False
+            return f"{folder} cannot be written to", "", []
         try:
             free = shutil.disk_usage(folder).free
         except OSError:
             free = None
         if free is not None and free < DISK_NEEDED:
-            return f"the disk is full ({free / 1e6:.0f} MB free)", "", False
+            return f"the disk is full ({free / 1e6:.0f} MB free)", "", []
         missing = self.programs.missing(processes)
-        grid = False
+        grid: list[str] = []
         if not missing:
-            if _running_in(folder):
-                return "", "REEF3D is running in this folder already, started elsewhere", False
-            problems, grid = _before_run(folder)
+            problems = []
+            folders = [m.folder for m in coupled.models] if coupled is not None else [folder]
+            for path in folders:
+                if _running_in(path):
+                    return "", "REEF3D is running in this folder already, started elsewhere", []
+                wrong, to_make = _before_run(path)
+                name = f"{path.name}/" if coupled is not None else ""
+                problems += [name + problem for problem in wrong]
+                if to_make:
+                    grid.append(path.name if coupled is not None else ".")
             if problems:
                 return "the input check stops it: " + "; ".join(problems), "", grid
-            missing = self.programs.missing(processes, grid)
+            missing = self.programs.missing(processes, bool(grid))
         if missing:
             where = "they are" if len(missing) > 1 else "it is"
             return (
@@ -915,7 +963,7 @@ class RunQueue:
             )
         return "", "", grid
 
-    def _launch(self, job: Job, grid: bool) -> None:
+    def _launch(self, job: Job, grid: list[str]) -> None:
         job.run_folder.mkdir(exist_ok=True)
         for old in ("exit", "stage"):
             (job.run_folder / old).unlink(missing_ok=True)
@@ -1040,12 +1088,12 @@ class RunQueue:
 
     def result(self, job: Job) -> Result | None:
         """What the post-processing of a job found, None before it is done."""
-        return read_result(job.folder) if job.post == "done" else None
+        return read_result(job.results) if job.post == "done" else None
 
     def _post_there(self, job: Job) -> None:
         """A post-processing made before (by lagoon-post, or another queue) counts."""
         try:
-            made = (job.folder / POST_FOLDER / RESULT_FILE).stat().st_mtime
+            made = (job.results / POST_FOLDER / RESULT_FILE).stat().st_mtime
         except OSError:
             return
         if made >= job.ended - 2.0:
@@ -1082,7 +1130,7 @@ class RunQueue:
         recipe = job.run_folder / "post.json"
         recipe.write_text(json.dumps(self.recipe.to_dict(), indent=1))
         job.post_token = f"lagoon-post-{uuid.uuid4().hex[:12]}"
-        command = [*post_command(), str(job.folder), "--recipe", str(recipe)]
+        command = [*post_command(), str(job.results), "--recipe", str(recipe)]
         nice = shutil.which("nice")  # (the runs go first)
         with open(job.run_folder / "post.log", "w") as output:
             process = subprocess.Popen(
@@ -1108,7 +1156,7 @@ class RunQueue:
                 pass
         job.post_pid, job.post_token = 0, ""
         try:  # (file systems keep times to the second or two)
-            made = (job.folder / POST_FOLDER / RESULT_FILE).stat().st_mtime
+            made = (job.results / POST_FOLDER / RESULT_FILE).stat().st_mtime
         except OSError:
             made = 0.0
         if not why and made > job.post_started - 2.0:
@@ -1118,7 +1166,7 @@ class RunQueue:
         said = lines[-1].strip() if lines else ""
         job.post = "failed"
         job.post_message = (
-            why or said.removeprefix(f"{job.folder.name}: ") or "it was killed (out of memory?)"
+            why or said.removeprefix(f"{job.results.name}: ") or "it was killed (out of memory?)"
         )
 
     def _drop_post(self, job: Job) -> None:
@@ -1145,7 +1193,7 @@ class RunQueue:
             from lagoonviz.core.run_monitor import run_status
 
             try:
-                status = run_status(job.folder, job.solver)
+                status = run_status(job.results, job.model_solver or job.solver)
             except Exception:  # noqa: BLE001 - a log just being written must not stop the queue
                 log.exception("the logs of %s", job.case)
                 status = None
@@ -1171,7 +1219,7 @@ class RunQueue:
             seen = _from_output(self.log_tail(job, 400))
             if seen is not None:
                 out.iteration, out.time = seen
-                end, iterations = _ends(job.folder)
+                end, iterations = _ends(job.results)
                 out.end = end
                 parts = []
                 if end:
@@ -1204,7 +1252,7 @@ class RunQueue:
     def gauge(self, job: Job) -> tuple[str, list[float], list[float]] | None:
         """(name, times, free surface) of the case's middle wave gauge (P 51) over the
         last part of this run; None without gauges."""
-        for path in sorted(job.folder.glob("REEF3D_*WSF/*WSF-HG.dat")):
+        for path in sorted(job.results.glob("REEF3D_*WSF/*WSF-HG.dat")):
             try:
                 if path.stat().st_mtime < job.started - 1.0:
                     continue  # an earlier run's
@@ -1241,11 +1289,19 @@ class RunQueue:
         return None
 
 
+def run_folder_of(case: str | Path) -> Path:
+    """The folder a case runs in: its own, or that of the coupled run it is a model of
+    (its models only run together)."""
+    folder = Path(case).expanduser().resolve()
+    return coupled_above(folder) or folder
+
+
 def has_results(folder: str | Path) -> bool:
     """Whether a case has run before: a new run writes over its results."""
     return any(
         path.is_dir() and any(path.iterdir())
-        for path in Path(folder).glob("REEF3D_*")
+        for case in model_folders(folder) or [Path(folder)]
+        for path in case.glob("REEF3D_*")
         if path.name not in ("REEF3D_Case", "REEF3D_Log", "REEF3D_Log-Wave")
     )
 
@@ -1346,9 +1402,10 @@ def _before_run(folder: Path) -> tuple[list[str], bool]:
     return problems, grid
 
 
-def _script(job: Job, programs: Programs, grid: bool) -> str:
-    """The shell script of a run: DIVEMesh when the grid is to be made, then REEF3D
-    (with mpirun for more than one process); the exit code into LAGOON_Run/exit."""
+def _script(job: Job, programs: Programs, grid: list[str]) -> str:
+    """The shell script of a run: DIVEMesh in the folders whose grid is to be made, then
+    REEF3D (with mpirun for more than one process; the models of a coupled run side by
+    side in one mpirun); the exit code into LAGOON_Run/exit."""
     q = shlex.quote
     exit_file, stage = q(f"{RUN_FOLDER}/exit"), q(f"{RUN_FOLDER}/stage")
     lines = [
@@ -1361,14 +1418,22 @@ def _script(job: Job, programs: Programs, grid: bool) -> str:
         lines.append("caffeinate -i -w $$ >/dev/null 2>&1 &")
     if programs.mpirun is not None:  # (a Mac app from the Finder has a short PATH)
         lines.append(f"PATH={q(str(programs.mpirun.parent))}:$PATH; export PATH")
-    if grid:
+    for name in grid:
+        run = q(str(programs.divemesh))
+        what = "the grid"
+        if name != ".":  # a model of a coupled run
+            run, what = f"(cd {q(name)} && {run})", f"the grid of {name}"
         lines += [
             f"echo divemesh > {stage}",
-            'echo "LAGOON: DIVEMesh makes the grid"',
-            f"{q(str(programs.divemesh))} || code=$?",
+            f"echo {q(f'LAGOON: DIVEMesh makes {what}')}",
+            f"{run} || code=$?",
             f'if [ "$code" != 0 ]; then echo "$code divemesh" > {exit_file}; exit "$code"; fi',
         ]
-    if job.processes > 1 or programs.mpirun is not None:
+    coupled = read_coupled(job.folder)
+    if coupled is not None:
+        flags = "".join(f"{flag} " for flag in _mpi_flags(str(programs.mpirun)))
+        run = coupled.command(str(programs.mpirun), flags, str(programs.reef3d))
+    elif job.processes > 1 or programs.mpirun is not None:
         flags = "".join(f"{flag} " for flag in _mpi_flags(str(programs.mpirun)))
         run = f"{q(str(programs.mpirun))} {flags}-np {job.processes} {q(str(programs.reef3d))}"
     else:

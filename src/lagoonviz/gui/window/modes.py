@@ -129,18 +129,25 @@ class ModesPart:
     def open_run_results(self, folder: str) -> None:
         """A run's case in the Results (opened when it is not open yet; reloaded when
         it is, for the outputs written since)."""
+        from lagoonviz.core.coupling import model_folders
+
         resolved = Path(folder).expanduser().resolve()
-        case_id = None
+        wanted = model_folders(resolved) or [resolved]  # (a coupled run: all its models)
+        there = set()
         for item in self.session.scene:
             if item.kind == "case":
                 known = self.session.data.case_folder(item.id)
-                if known is not None and Path(known).resolve() == resolved:
-                    case_id = item.id
+                if known is not None:
+                    there.add(Path(known).resolve())
         self.set_mode("results")
-        if case_id is None:
+        missing = [path for path in wanted if path not in there]
+        if len(missing) < len(wanted):
+            self.reload_cases()  # the outputs written since they were opened
+        if len(missing) == len(wanted):
             self.open_case(resolved)
         else:
-            self.reload_cases()  # the outputs written since it was opened
+            for path in missing:
+                self.open_case(path)
 
     def _make_plots_editor(self):
         """The figure editor as the 2D plots page; the last figure comes back."""

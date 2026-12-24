@@ -36,6 +36,14 @@ LAGOON reads it there:
   with LAGOON's kayak or your own STL (`session.add_moving_body`). Not part of the simulation.
 - **Loose stones on steep banks**, drawn, off by itself (`set_sea_look(rubble=True)`).
 
+### Coupled FNPF–CFD cases
+
+- *File → New coupled case…* puts a CFD or NHFLOW box into the waves of an FNPF case: drag it in
+  the sketch, LAGOON writes both sets of input files and says what does not fit.
+- The Run mode runs a coupled case as one card: the grids of all models, then all of them in
+  one `mpirun`. Its progress and gauge are those of the CFD.
+- Opening the folder of a coupled run opens all its models.
+
 ### Fixed
 
 - Fetching sea data in the *Sea* tab and making `geo.dat` could, rarely, freeze the window for

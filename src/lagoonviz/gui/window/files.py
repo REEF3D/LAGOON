@@ -95,6 +95,44 @@ class FilesPart:
         )
         return case_id
 
+    def new_coupled_case_dialog(self) -> str | None:
+        """File → New coupled case: a CFD box in an FNPF case (gui.coupling_dialog), both
+        opened, the box's case in the set-up."""
+        from lagoonviz.gui.coupling_dialog import CouplingDialog
+
+        cases = [
+            str(folder)
+            for item in self.session.scene
+            if item.kind == "case"
+            and (folder := self.session.data.case_folder(item.id)) is not None
+            and not self.session.inputs_modified(item.id)
+        ]
+        dialog = CouplingDialog(cases, self._last_dir(), self)
+        self._coupling_dialog = dialog  # (for tests and scripts while it is open)
+        if dialog.exec() != QDialog.Accepted:
+            return None
+        return self.open_coupled_case(dialog.target())
+
+    def open_coupled_case(self, folder) -> str | None:
+        """A coupled case, just made: its models opened, the box's set-up shown."""
+        case_id = self.open_case(folder)
+        if case_id is None:
+            return None
+        self._remember_dir(str(Path(folder).parent))
+        panel = self.setup_panel
+        panel.refresh()
+        self.docks["setup"].show()
+        self.docks["setup"].raise_()
+        panel.case_box.setCurrentIndex(max(panel.case_box.findData(case_id), 0))
+        panel.tabs.setCurrentWidget(panel.guided)
+        panel.guided.select("ready")
+        self.statusBar().showMessage(
+            f"New coupled case {Path(folder).name}. Run REEF3D (Ready to run?) runs its models "
+            "together",
+            15000,
+        )
+        return case_id
+
     def new_case_from_map_dialog(self) -> str | None:
         """File → New case from map: where (a place name or latitude, longitude), then
         a draft case there, with a map, in the set-up's 2D view and the Map tab."""

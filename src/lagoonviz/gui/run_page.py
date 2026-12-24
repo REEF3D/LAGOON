@@ -66,7 +66,14 @@ from PySide6.QtWidgets import (
 
 from lagoonviz.core.nwt import POST_FOLDER
 from lagoonviz.core.run_monitor import duration
-from lagoonviz.core.runs import COLUMNS, Job, RunQueue, find_programs, has_results
+from lagoonviz.core.runs import (
+    COLUMNS,
+    Job,
+    RunQueue,
+    find_programs,
+    has_results,
+    run_folder_of,
+)
 from lagoonviz.gui.campaign_results import ResultsView
 from lagoonviz.gui.panels.run_monitor import Sparkline
 from lagoonviz.gui.post_results import PostResults
@@ -819,7 +826,7 @@ class RunPage(QWidget):
     def add(self, folder: str | Path, ask: bool = True) -> Job | None:
         """A case folder into the queue (not twice while it waits or runs); one with
         results is asked about first, as the new run writes over them."""
-        resolved = Path(folder).expanduser().resolve()
+        resolved = run_folder_of(folder)  # (a model of a coupled run: the whole run)
         known = self.queue.of_case(resolved)
         if known is not None and known.state in ("waiting", "running"):
             self.select(known.id)
@@ -843,9 +850,9 @@ class RunPage(QWidget):
         return job
 
     def add_open(self) -> list[Job]:
-        folders = [Path(f) for f in self.open_cases() if (Path(f) / "ctrl.txt").is_file()]
+        folders = [run_folder_of(f) for f in self.open_cases() if (Path(f) / "ctrl.txt").is_file()]
         busy = {j.case for j in self.queue.jobs if j.state in ("waiting", "running")}
-        folders = [f for f in folders if str(f.expanduser().resolve()) not in busy]
+        folders = [f for f in dict.fromkeys(folders) if str(f) not in busy]
         again = [f.name for f in folders if has_results(f)]
         if again and not self.ask(
             f"{', '.join(again)}: results are there. Running again writes over them.",
@@ -902,10 +909,22 @@ class RunPage(QWidget):
             "Save",
         ):
             self.save_open(True)
+        if case and run_folder_of(case) != Path(case).expanduser().resolve():
+            QMessageBox.information(
+                self,
+                "New campaign",
+                f"{Path(case).name} is a model of a coupled run: campaigns are of single cases.",
+            )
+            return
         cases = [str(case)] if case else []
-        cases += [c for c in self.open_cases() if (Path(c) / "ctrl.txt").is_file()]
-        cases += [j.case for j in self.queue.jobs if not j.campaign and j.folder.is_dir()]
-        cases = list(dict.fromkeys(str(Path(c).expanduser().resolve()) for c in cases))
+        cases += self.open_cases()
+        cases += [j.case for j in self.queue.jobs if not j.campaign]
+        cases = [str(Path(c).expanduser().resolve()) for c in dict.fromkeys(cases)]
+        cases = [
+            c
+            for c in dict.fromkeys(cases)
+            if (Path(c) / "ctrl.txt").is_file() and str(run_folder_of(c)) == c
+        ]
         self._campaign_dialog(CampaignDialog(cases, self.queue.cores, self, self._most()))
 
     def _most(self) -> int:

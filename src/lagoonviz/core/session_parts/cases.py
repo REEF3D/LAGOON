@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from lagoonviz.core.commands import AddItem, OpenCase, SetMode
+from lagoonviz.core.coupling import model_folders, read_coupled
 from lagoonviz.core.data.reef3d import ROLE_LABELS, ROLES, plic_marker_phi
 from lagoonviz.core.data.setup import has_inputs, reads_geo_dat
 from lagoonviz.core.kinds import KINDS
@@ -38,8 +39,21 @@ class CasesPart:
         (control.txt, ctrl.txt, geo.dat): DIVEMesh's solids and a "Case set-up" item
         with the domain, the kinds of its sides, relaxation zones, gauges and probes. A
         case with results and input files gets that item too, switched off.
+
+        The folder of a coupled run (core.coupling: a case folder per model in it) opens
+        all its models; the id returned is that of the one that takes its waves from
+        the others.
         """
         path = os.fspath(path)
+        if not is_remote(path) and model_folders(path):
+            coupled = read_coupled(path)
+            opened = {}
+            for model in coupled.models:
+                title = (
+                    f"{Path(path).name} {model.name}" if name is None else f"{name} {model.name}"
+                )
+                opened[model.name] = self.open_case(model.folder, title)
+            return opened[coupled.main.name]
         if is_remote(path):  # on another computer: ssh://user@host/folder
             path = str(parse_address(path))
             self.data.forget_error(path)

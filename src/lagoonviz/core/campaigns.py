@@ -53,6 +53,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from lagoonviz.core.coupling import coupled_above, model_folders
 from lagoonviz.core.data.controlfile import ControlFile, catalog_for
 from lagoonviz.core.data.plain import plain
 from lagoonviz.core.scenario_fields import FIELDS
@@ -504,6 +505,11 @@ class Campaign:
 
     def __init__(self, case: str | Path, name: str = "", parent: str | Path | None = None) -> None:
         self.case = Path(case).expanduser().resolve()
+        if coupled_above(self.case) or model_folders(self.case):
+            raise ValueError(
+                f"{self.case.name} is a coupled run: a campaign varies one model's files, not "
+                "two that have to fit"
+            )
         if not (self.case / CTRL).is_file():
             raise FileNotFoundError(f"{self.case} has no {CTRL}")
         self.name = name or f"{self.case.name}_campaign"
