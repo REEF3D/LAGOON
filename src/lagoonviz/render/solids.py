@@ -459,9 +459,15 @@ _CHANGES = (
         let solid_way = u_stdinfo.cam_transform_inv[3].xyz - varyings.world_pos;
         let solid_haze = 1.0 - exp(-length(solid_way) / u_material.haze);
         let solid_far = normalize(vec3<f32>(solid_way.x, -solid_way.y, 0.03 * length(solid_way)));
-        let solid_air = srgb2physical(textureSampleLevel(t_env_map, s_env_map, solid_far, 3.0).rgb);
-        // (a little air scatters blue, much of it is white)
-        let solid_blue = mix(vec3<f32>(0.74, 0.92, 1.16), vec3<f32>(0.94), solid_haze);
+        let solid_air = srgb2physical(textureSampleLevel(t_env_map, s_env_map, solid_far, 5.0).rgb);
+        // a little air scatters blue, much of it is white; lit by a low sun it is golden
+        // (yellow on dark woods would look green)
+        let solid_red = max(solid_air.r, 1e-4);
+        let solid_warm = (1.0 - smoothstep(0.55, 1.0, solid_air.b / solid_red))
+            * smoothstep(0.35, 0.75, solid_air.g / solid_red);
+        let solid_thin = (1.0 - solid_haze) * (1.0 - smoothstep(0.6, 0.95, solid_air.g));
+        let solid_blue = mix(mix(vec3<f32>(0.94), vec3<f32>(0.74, 0.92, 1.16), solid_thin),
+            vec3<f32>(0.97, 0.74, 0.72), solid_warm);
         physical_color = mix(physical_color, solid_air * solid_blue, solid_haze);
     }
     $$ endif
