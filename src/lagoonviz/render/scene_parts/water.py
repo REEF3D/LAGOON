@@ -216,7 +216,7 @@ class WaterPart:
         scenery = self.scenery if self.scenery is not None and self.scenery.group.visible else None
         top = max(scenery.measure(), level) if scenery is not None else level
         if scenery is not None:
-            scenery.look_from(self.camera.world.position)
+            scenery.look_from(*_sight(self.camera, renderer.logical_size))
         self._focus_shadow(renderer, level)
         beds = [s.low[2] for s in others if s.kind == "bathymetry"]
         depth = max(level - float(min(beds)), 1e-3 * extent) if beds else 0.1 * extent
@@ -247,6 +247,7 @@ class WaterPart:
                 alpine = (1.0, alpine[1])  # nothing but rock
         open_sky = self._open_sky(level)
         box, shore = self._shore_map(lead)
+        woods = float(scenery is not None and scenery.shown("trees") is not None)
         solid = [(s.mesh, self._grass_from(s, depth, alpine[0] > 0)) for s in others]
         solid += [(mesh, 0.0) for mesh in self._stand.values()]
         for mesh, grass_from in solid:
@@ -263,6 +264,7 @@ class WaterPart:
                     from_water=(*(0.45 * light * daylight), 1.0),
                     grass_from=grass_from,
                     alpine=alpine if grass_from > 0 else (0.0, 0.0),
+                    trees=woods,
                 )
         if scenery is not None:
             green = max((self._grass_from(s, depth, alpine[0] > 0) for s in others), default=0.0)
@@ -277,6 +279,7 @@ class WaterPart:
                     from_water=(*(0.45 * light * daylight), 1.0),
                     grass_from=green if getattr(material, "is_land", False) else 0.0,
                     alpine=alpine if getattr(material, "is_land", False) else (0.0, 0.0),
+                    trees=woods,
                 )
                 if rocky:
                     tufts = skerries.TREE_LINE if self.sea_options["grass"] else 1.0
@@ -549,3 +552,19 @@ class WaterPart:
             ]
             tops = self.scenery.ship_tops() if self.scenery is not None else []
             self._forces.update(bodies, tops)
+
+
+def _sight(camera, size):
+    """(place, way, half its angle to the side [rad]) of the ``camera``; one without
+    perspective, or that has no size yet, sees all round."""
+    m = np.asarray(camera.world.matrix, float)
+    way = -m[:3, 2] / max(float(np.linalg.norm(m[:3, 2])), 1e-12)
+    fov = float(getattr(camera, "fov", 0.0) or 0.0)
+    if fov <= 0:
+        return m[:3, 3], way, math.pi
+    try:
+        camera.set_view_size(*size)
+        half = math.atan(1.0 / float(camera.projection_matrix[0, 0]))
+    except (AttributeError, ZeroDivisionError, ValueError):
+        half = math.pi
+    return m[:3, 3], way, half

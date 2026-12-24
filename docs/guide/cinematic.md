@@ -163,7 +163,10 @@ water, spray, sun and sky work as in the Sea look. It also draws surroundings:
 - **Land beyond the domain:** where the bed is land at the domain's edge, it goes on, with a
   winding shore and low hills. Not around domains smaller than 250 m, such as flumes.
 - **Trees** and **houses**, each switched by itself, on that land and on the land in the domain,
-  away from structures, bodies and quays.
+  away from structures, bodies and quays. The trees are single ones with trunk, limbs and leaves:
+  broadleaf trees and birches at a flat coast, spruces, birches and pines with mountains. Those
+  near the camera are drawn in full, those farther off simpler, and only where the camera looks.
+  They are made up, not surveyed. If a computer turns the view slowly, switch *Trees* off first.
 - **Ships:** *Bodies drawn as* in the window below (or in a body's Properties) gives every long
   hull among the bodies paint, a deck, a deckhouse and cargo: *container ship*, *tanker* or
   *bulk carrier*. Found are hulls of 45 m and more that float; buoys, caissons and small boats

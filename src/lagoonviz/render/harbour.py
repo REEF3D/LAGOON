@@ -12,13 +12,15 @@ for that (:attr:`Scenery.waits` False) and shows when it is there.
 from __future__ import annotations
 
 import logging
-from functools import lru_cache
+from functools import lru_cache, partial
 
 import numpy as np
 
 from lagoonviz.core import craft, land_light, rubble, skerries, surroundings
 from lagoonviz.core import scenery as made
+from lagoonviz.core import trees as woods
 from lagoonviz.core.mountains import lines
+from lagoonviz.render.groves import Grove
 
 log = logging.getLogger("lagoon.scenery")
 
@@ -43,6 +45,9 @@ _ROUGH = {
     "teak": 0.75,
     "canvas": 0.95,
     "metal": 0.34,
+    "foliage": 0.85,
+    "bark": 0.95,
+    "birch": 0.8,
 }
 #: how much of a metal they are
 _METAL = {"metal": 0.85}
@@ -79,6 +84,8 @@ class Scenery:
         self.ground = None
         self.time = 0.0  # of the picture [s]: rotors turn
         self._fleets: dict = {}  # name -> where its boats are
+        self._groves: dict = {}  # name -> its trees (lagoonviz.render.groves)
+        self._sight = (None, None, 1.0)  # where from, which way and how wide the camera looks
         self._eye = None  # the camera's place
         self._glow = (None, None)  # which lamps are drawn, and the light on the ground
         #: items whose own mesh stays hidden while ships are drawn for them
@@ -153,6 +160,7 @@ class Scenery:
 
     def drop(self, name: str) -> None:
         drawn = self._drawn.pop(name, None)
+        self._groves.pop(name, None)
         if drawn is not None:
             self.group.remove(drawn[1])
             gone = {id(m) for m in _materials_of(drawn[1])}
@@ -198,7 +206,9 @@ class Scenery:
         self._materials.append(material)
         return material
 
-    def _meshes(self, solids: dict, count: int | None = None) -> list:
+    def _meshes(self, solids: dict, count: int | None = None, materials: dict | None = None):
+        """``solids`` as meshes, ``count`` times each; ``materials``: those of the details made
+        before, shared by things that are drawn alike."""
         import pygfx as gfx
 
         out = []
@@ -210,7 +220,10 @@ class Scenery:
                 normals=solid.normals.reshape(-1, 3),
                 colors=np.repeat(solid.colors, 3, 0),  # (linear light, as vertex colours are)
             )
-            material = self._material(detail)
+            if materials is None:
+                material = self._material(detail)
+            elif (material := materials.get(detail)) is None:
+                material = materials[detail] = self._material(detail)
             if count is None:
                 mesh = gfx.Mesh(geometry, material)
             else:
@@ -396,9 +409,14 @@ class Scenery:
                 if judged[1]:
                     self.doubles.add(item_id)
 
-    def look_from(self, eye) -> None:
-        """Where the camera is: the boats near it are drawn in full."""
+    def look_from(self, eye, way=None, half: float = 1.0) -> None:
+        """Where the camera is, which ``way`` it looks and how far to the side [rad]: the
+        boats and trees near it are drawn in full, trees only where it looks."""
         eye = np.asarray(eye, float)
+        if way is not None:
+            self._sight = (eye, np.asarray(way, float), half)
+            for grove in self._groves.values():
+                grove.look(*self._sight)
         if self._eye is not None and np.linalg.norm(eye - self._eye) < 2.0:
             return
         self._eye = eye
@@ -573,8 +591,8 @@ class Scenery:
                 off_shore = (
                     skerries.surface(rocks, level),
                     [
-                        (skerries.pines(rocks, level), made.pine, 4),
-                        (skerries.bushes(rocks, level), made.bush, 2),
+                        skerries.pines(rocks, level),
+                        skerries.bushes(rocks, level),
                     ]
                     if trees
                     else None,
@@ -583,9 +601,7 @@ class Scenery:
                 )
             return (
                 (grounds, lines(land.tops)),
-                None
-                if planted is None
-                else (planted, made.near_ones(planted, land), bool(land.tops)),
+                None if planted is None else woods.mixed(planted, bool(land.tops)),
                 built,
                 (found.credits, found.report) if found is not None else ([], ""),
                 off_shore,
@@ -623,10 +639,10 @@ class Scenery:
         ground, planted, cabins, boulders = made_of
         rock = self._ground([ground], colour)
         rock[0].material.is_skerry = True
-        for some, make, kinds in planted or ():
-            for kind in range(kinds):
-                if len(own := some[kind::kinds]):
-                    rock += self._instances(make(kind), made.standing(own))
+        if planted is not None:
+            what = np.repeat([woods.KINDS.index(k) for k in ("pine", "bush")], [*map(len, planted)])
+            if len(what):
+                rock += self._grove("skerries", np.concatenate(planted), what)
         if boulders is not None:
             rock += self._stones(*boulders)
         return rock + ([self._dressed(cabins)] if cabins else [])
@@ -676,20 +692,12 @@ class Scenery:
         return out
 
     def _trees(self, planted) -> list:
-        if planted is None:
-            return []
-        planted, near, north = planted
-        out = []
-        for kind in range(8):
-            own = planted[near if kind < 4 else ~near][kind % 4 :: 4]
-            if not len(own):
-                continue
-            if north and kind % 4 == 0:  # birches: fewer, not as high as the spruces
-                own = own[::2] * (1, 1, 1, 0.62, 1)
-            # in the mountains most are spruces
-            tree = made.spruce if north and kind % 4 else made.crown
-            out += self._instances(tree(kind % 4, kind < 4), made.standing(own))
-        return out
+        return [] if planted is None or not len(planted[0]) else self._grove("trees", *planted)
+
+    def _grove(self, name: str, planted, what) -> list:
+        grove = self._groves[name] = Grove(planted, what, partial(self._meshes, materials={}))
+        grove.look(*self._sight)
+        return [grove.group]
 
     def ship_tops(self) -> list:
         """(place, height) of each ship drawn: that of her cargo, without masts."""

@@ -165,6 +165,19 @@ fn solid_detail(kind: i32, base: vec3<f32>, at: vec3<f32>, n: vec3<f32>, pixel: 
         c = mix(c, c + vec3<f32>(0.035), 0.6 * smoothstep(0.2, 0.9, n.z));
     } else if (kind == 17) {  // metal
         c *= 0.86 + 0.20 * solid_noise(vec2<f32>(along * 1.3, at.z * 0.4));
+    } else if (kind == 20) {  // leaves, needles: the light in them, each a little its own
+        c *= 0.80 + 0.42 * solid_noise(vec2<f32>(at.x + at.z, at.y - at.z) * 7.0);
+        // and from tree to tree
+        let tree = solid_noise(at.xy * 0.16);
+        c *= vec3<f32>(0.74 + 0.62 * tree, 0.80 + 0.42 * tree, 0.92 + 0.10 * tree);
+    } else if (kind == 21) {  // bark: furrows up the trunk
+        let furrows = solid_fbm(vec2<f32>(along * 16.0, at.z * 2.2), 3);
+        c *= 0.35 + 1.25 * furrows;
+    } else if (kind == 22) {  // a birch's: white, black scars across it
+        let scars = solid_noise(vec2<f32>(along * 5.0, at.z * 9.0));
+        let rough = 1.0 - smoothstep(0.4, 2.2, at.z - floor(at.z / 40.0) * 40.0);
+        c *= 0.86 + 0.2 * solid_noise(vec2<f32>(along * 22.0, at.z * 3.0));
+        c = mix(c, vec3<f32>(0.025, 0.022, 0.020), smoothstep(0.66, 0.78, scars) * 0.9);
     } else if (kind == 18) {  // timber out in the weather: grey, cracked, green at the water
         let grain = vec2<f32>(dot(at.xy, vec2<f32>(9.0, 7.0)), at.z * 0.6);
         let lying = vec2<f32>(at.y * 9.0 + at.z * 9.0, at.x * 0.7);
@@ -187,6 +200,22 @@ fn solid_detail(kind: i32, base: vec3<f32>, at: vec3<f32>, n: vec3<f32>, pixel: 
         c *= 0.84 + 0.30 * solid_fbm(vec2<f32>(at.x * 0.3 + at.y * 0.2, at.z * 0.3), 3);
     }
     return vec4<f32>(c, 0.0);
+}
+// how far a place on a face is from the nearest leaf's middle, in leaves (1: between them)
+fn solid_leaf(p: vec2<f32>, size: f32) -> f32 {
+    let q = p / size;
+    let cell = floor(q);
+    var least = 1.0;
+    for (var i = 0; i < 9; i++) {
+        let c = cell + vec2<f32>(f32(i % 3) - 1.0, f32(i / 3) - 1.0);
+        let h = solid_hash(c);
+        let at = c + vec2<f32>(0.5) + 0.36 * vec2<f32>(cos(h * 40.0), sin(h * 71.0));
+        let d = q - at;
+        let turn = vec2<f32>(cos(h * 19.0), sin(h * 19.0));
+        let own = vec2<f32>(dot(d, turn), 1.75 * (turn.x * d.y - turn.y * d.x));
+        least = min(least, length(own));
+    }
+    return least;
 }
 // the light that shines out of a surface after sunset: lamps, lit rooms
 fn solid_shine(kind: i32, base: vec3<f32>, at: vec3<f32>, n: vec3<f32>, pixel: f32)
@@ -319,6 +348,13 @@ _CHANGES = (
             var forest = mix(vec3<f32>(0.022, 0.044, 0.019), vec3<f32>(0.052, 0.082, 0.026),
                 clamp(0.35 + 0.8 * large + 0.5 * broad, 0.0, 1.0));
             forest *= crowns.z * crowns.z;
+            // where single trees stand there is the forest's floor: moss, needles, heather
+            let camera_at = u_stdinfo.cam_transform_inv[3].xyz;
+            let trees_drawn = (1.0 - smoothstep(900.0, 2200.0,
+                distance(camera_at, varyings.world_pos))) * u_material.trees;
+            let floor_ = mix(vec3<f32>(0.034, 0.050, 0.016), vec3<f32>(0.056, 0.050, 0.024),
+                clamp(0.45 + 0.9 * small + 0.5 * large, 0.0, 1.0)) * (0.35 + 0.65 * tufts.z);
+            forest = mix(forest, floor_, trees_drawn);
             var heath = mix(vec3<f32>(0.080, 0.100, 0.034), vec3<f32>(0.150, 0.098, 0.052),
                 clamp(0.5 + 0.8 * large + 0.6 * broad, 0.0, 1.0));
             heath *= tufts_light * (1.0 + 0.8 * small);
@@ -350,7 +386,8 @@ _CHANGES = (
             solid_ground = mix(solid_ground, cover, solid_green);
             solid_ground = mix(solid_ground, vec3<f32>(0.74, 0.77, 0.82), snow);
             solid_slope = mix(rocky * (near.xyz + 0.8 * far.xyz),
-                vec3<f32>(mix(tufts.xy, 0.8 * crowns.xy, wooded), 0.0), solid_green)
+                vec3<f32>(mix(tufts.xy, 0.8 * crowns.xy, wooded * (1.0 - trees_drawn)), 0.0),
+                solid_green)
                 * (1.0 - 0.85 * snow);
             solid_green *= 1.0 - snow;
             solid_rough = (1.0 - 0.85 * snow) * smoothstep(4.0, 60.0, solid_over);
@@ -382,6 +419,20 @@ _CHANGES = (
     if (u_material.detail > -0.5) {
         let own = u_wobject.world_transform_inv * vec4<f32>(varyings.world_pos, 1.0);
         let facing = transpose(u_wobject.world_transform) * vec4<f32>(surface_normal, 0.0);
+        if (i32(u_material.detail + 0.5) == 20 && solid_pixel < 2.0) {
+            // a spray of leaves is cut out of each face
+            let level_ = normalize(cross(dpdx(varyings.world_pos), dpdy(varyings.world_pos)));
+            let w = abs(level_);
+            var on = own.xy;
+            if (w.x > w.y && w.x > w.z) { on = own.yz; } else if (w.y > w.z) { on = own.xz; }
+            // (far off whole sprays: what is as small as a pixel only flickers)
+            let size = 0.115 * exp2(ceil(log2(max(solid_pixel * 3.0 / 0.115, 1.0))));
+            let open = mix(0.52, 0.74, smoothstep(0.03, 0.14, solid_pixel));
+            // (nor is one seen from its edge: a streak)
+            let view_way = normalize(u_stdinfo.cam_transform_inv[3].xyz - varyings.world_pos);
+            let edge_on = abs(dot(level_, view_way)) < 0.20 && solid_pixel < 0.2;
+            if (edge_on || solid_leaf(on, size) > open) { discard; }
+        }
         if (i32(u_material.detail + 0.5) == 5 && solid_pixel < 0.35) {
             // leaves end raggedly
             let view_way = normalize(u_stdinfo.cam_transform_inv[3].xyz - varyings.world_pos);
@@ -438,6 +489,15 @@ _CHANGES = (
     reflected_light.direct_specular *= solid_sky.x;
     reflected_light.indirect_diffuse *= solid_sky.y;
     reflected_light.indirect_specular *= solid_sky.y;
+    $$ if num_dir_lights > 0
+    if (i32(u_material.detail + 0.5) == 20) {
+        // the sun shines through leaves
+        let solid_sun = normalize(-u_directional_lights[0].direction.xyz);
+        let through = max(-dot(normal, solid_sun), 0.0) + 0.25;
+        reflected_light.indirect_diffuse += physical_albedo * vec3<f32>(1.25, 1.35, 0.55)
+            * srgb2physical(u_directional_lights[0].color.rgb) * through * solid_sky.x * 0.16;
+    }
+    $$ endif
     // light that comes back up from the water, on what looks down to it
     let solid_down = clamp(0.10 - 0.90 * normal.z, 0.0, 1.0);
     reflected_light.indirect_diffuse += u_material.has_sea * physical_albedo * solid_down
@@ -646,6 +706,7 @@ def solid_classes():
             has_sea="f4",
             grass_from="f4",
             detail="f4",  # lagoonviz.core.scenery.DETAILS; -1: none
+            trees="f4",  # single trees stand in the forests
             alpine="2xf4",  # tree line and snow line over the water [m] (0: no mountains)
             glow_box="4xf4",  # the map of the ground that lamps light: x, y, width, height
             glow_top="f4",  # how high over the water they hang
@@ -662,7 +723,7 @@ def solid_classes():
             self._store.ground = ground_tiles()
             open_sky.nothing(self)
             self.set(wet=wet, has_sea=0.0, haze=1.0, wave_reach=1.0, detail=-1.0, glow_top=1.0)
-            self.set(glow_box=(0.0, 0.0, 1.0, 1.0), lamps=0.0)
+            self.set(glow_box=(0.0, 0.0, 1.0, 1.0), lamps=0.0, trees=0.0)
 
         @property
         def shore(self):

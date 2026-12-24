@@ -41,6 +41,9 @@ DETAILS = {
     "metal": 17,
     "timber": 18,
     "boulder": 19,
+    "foliage": 20,
+    "bark": 21,
+    "birch": 22,
 }
 #: the light of lamps (linear): sodium on masts and in streets, floodlights, red ones on
 #: what stands high, a ship's side lights
@@ -969,7 +972,11 @@ def land_beyond(land: Land, level: float, step: int = 2, under: float = 0.25):
 
 
 #: at most so many trees and houses
-MOST_TREES, MOST_HOUSES = 16000, 900
+MOST_TREES, MOST_HOUSES = 240000, 900
+#: the trees of a wood stand so far from each other [m], and to so far from the domain [m]
+IN_WOODS, WOODS_TO = 7.5, 1100.0
+#: none on slopes steeper than this
+STEEPEST_WOOD = 1.3
 
 
 def _clear_of(xy, keep_off, distance: float) -> np.ndarray:
@@ -994,59 +1001,43 @@ def trees(land: Land, level: float, keep_off=None, seed: int = 4) -> np.ndarray:
     """(n, 5) trees on the land: x, y, z, height, turn; in woods, rows along the shore
     and single ones, away from ``keep_off`` (points of quays, bodies, structures)."""
     r = np.random.default_rng(seed)
-    ny, nx = land.height.shape
-    size = np.array([nx - 1, ny - 1]) * land.cell
-    middle = land.low + 0.5 * size
-    j, i = np.nonzero(land.inside)
-    half = 0.5 * land.cell * max(np.ptp(i), np.ptp(j), 1)
-    # near the domain more than far from it, where the haze takes them
-    n = 90000 if not land.tops else 260000
-    reach = half + (0.5 * float(size.max()) - half) * r.random(n) ** 2.2
-    reach = np.where(r.random(n) < 0.35, half * np.sqrt(r.random(n)), reach)
-    # (on a square, as the domain is)
-    side, along = r.integers(0, 4, n), r.uniform(-1, 1, n)
-    x = np.where(side < 2, along * reach, np.where(side == 2, reach, -reach))
-    y = np.where(side < 2, np.where(side == 0, reach, -reach), along * reach)
-    xy = middle + np.column_stack([x, y])
+    xy = planting(land, r)
     shore, height = land.at(xy, land.shore), land.at(xy, land.height)
     wood = land.at(xy, _noise(land.height.shape, 95.0 / land.cell, 8))
-    likely = np.where(shore < 60, 0.35 + 0.6 * (wood > -0.4), 0.0)  # along the shore
-    likely = np.maximum(likely, np.clip((wood - 0.25) * 1.6, 0.0, 0.95))
-    likely = np.maximum(likely, 0.03)
-    most = MOST_TREES
+    likely = np.where(shore < 60, 0.05 + 0.25 * (wood > -0.4), 0.0)  # along the shore
+    likely = np.maximum(likely, np.clip((wood - 0.25) * 1.9, 0.0, 0.95))
+    likely = np.maximum(likely, 0.008)
     if land.tops:  # woods up the slopes to the tree line, none on the cliffs
-        most, line = 2 * MOST_TREES, _tree_line(land.tops)
-        likely = np.maximum(likely, 0.75 * (wood > -0.9) * np.clip((height - 4) / 20, 0, 1))
+        line = _tree_line(land.tops)
+        likely = np.maximum(likely, 0.96 * (wood > -1.25) * np.clip((height - 4) / 20, 0, 1))
         likely *= np.clip((line * (1 + 0.18 * wood) - height) / (0.2 * line), 0, 1)
-        likely *= np.clip((1.05 - land.at(xy, _slope(land))) / 0.3, 0, 1)
-    keep = (shore > 14) & (height > 1.2) & (r.random(n) < likely)
+        likely *= np.clip((STEEPEST_WOOD - land.at(xy, _slope(land))) / 0.35, 0, 1)
+    keep = (shore > 14) & (height > 1.2) & (r.random(len(xy)) < likely)
     keep[keep] &= _clear_of(xy[keep], keep_off, 26.0)
-    xy, height = xy[keep][:most], height[keep][:most]
+    if keep.sum() > MOST_TREES:
+        keep[keep] &= r.random(keep.sum()) < 0.99 * MOST_TREES / keep.sum()
+    xy, height = xy[keep][:MOST_TREES], height[keep][:MOST_TREES]
     m = len(xy)
     return np.column_stack(
         [xy, level + height - 0.3, r.triangular(5, 10, 20, m), r.uniform(0, 2 * np.pi, m)]
     ).astype(np.float32)
 
 
-#: the trees nearest to the results get full crowns, at most so many
-NEAR_TREES = 2200
-
-
-def near_ones(planted: np.ndarray, land: Land) -> np.ndarray:
-    """Which trees are near the domain's water: those are seen from close by."""
-    j, i = np.nonzero(land.inside & (land.height < 0))
-    if not len(i):
-        j, i = np.nonzero(land.inside)
-    if not len(planted) or not len(i):
-        return np.zeros(len(planted), bool)
-    from scipy.spatial import cKDTree
-
-    some = slice(None, None, max(len(i) // 20000, 1))
-    water = land.low + land.cell * np.column_stack([i[some], j[some]])
-    away = cKDTree(water).query(planted[:, :2])[0]
-    near = np.zeros(len(planted), bool)
-    near[np.argsort(away, kind="stable")[:NEAR_TREES]] = True
-    return near
+def planting(land: Land, r, lowest: float = 0.6) -> np.ndarray:
+    """(n, 2) places for trees on all of the land, evenly but not in rows: as far apart as in
+    a wood up to :data:`WOODS_TO` from the domain, fewer beyond."""
+    ny, nx = land.height.shape
+    size = np.array([nx - 1, ny - 1]) * land.cell
+    x, y = (np.arange(0.5 * IN_WOODS, s, IN_WOODS) for s in size)
+    xy = np.stack(np.meshgrid(x, y), -1).reshape(-1, 2)
+    xy[:, 0] += 0.5 * IN_WOODS * (np.arange(len(xy)) // len(x) % 2)
+    j, i = np.nonzero(land.inside)
+    if len(i):
+        low, high = (land.cell * np.array([f(i), f(j)]) for f in (np.min, np.max))
+        off = np.hypot(*np.maximum(np.maximum(low - xy, xy - high), 0.0).T)
+        xy = xy[r.random(len(xy)) < (WOODS_TO / np.maximum(off, WOODS_TO)) ** 2]
+    xy = land.low + xy + r.uniform(-0.42, 0.42, xy.shape) * IN_WOODS
+    return xy[land.at(xy, land.height) > lowest]
 
 
 def spruce_places(xy, z, height, r) -> np.ndarray:
@@ -1066,138 +1057,6 @@ def standing(planted: np.ndarray) -> np.ndarray:
     m[:, 2, 2], m[:, 3, 3] = high, 1.0
     m[:, :3, 3] = planted[:, :3]
     return m
-
-
-def spruce(kind: int = 0, near: bool = False) -> Solids:
-    """A spruce of height 1 on the origin: whorls of hanging branches round a trunk."""
-    r = np.random.default_rng(60 + kind)
-    b = Builder()
-    green = np.array(
-        [(0.030, 0.062, 0.030), (0.036, 0.070, 0.030), (0.027, 0.055, 0.032)][kind % 3]
-    )
-    rows, sides = (11, 11) if near else (4, 6)
-    for k in range(rows):
-        low, high = 0.10 + 0.86 * k / rows, 0.10 + 0.86 * (k + 1.75) / rows
-        wide = 0.215 * (1 - k / rows) ** 0.85 + 0.012
-        a = np.linspace(0, 2 * np.pi, 2 * sides + 1) + r.uniform(0, 6)
-        # the ends of the branches stand out and hang
-        out = np.where(np.arange(2 * sides + 1) % 2, 0.62, 1.0) * wide
-        lumps = r.uniform(0.82, 1.15, 2 * sides + 1)
-        lumps[-1] = lumps[0]
-        out *= lumps
-        z = low - np.where(np.arange(2 * sides + 1) % 2, 0.0, 0.022)
-        rim = np.stack([out * np.cos(a), out * np.sin(a), z], 1)
-        top = np.array([0, 0, min(high, 1.0)])
-        n = np.stack([np.cos(a), np.sin(a), np.full(len(a), 0.55)], 1)
-        n /= np.linalg.norm(n, axis=1, keepdims=True)
-        up = np.broadcast_to((0, 0, 1.0), (2 * sides, 3))
-        faces = np.stack([rim[:-1], rim[1:], np.broadcast_to(top, (2 * sides, 3))], 1)
-        b.add(faces, green * r.uniform(0.85, 1.15), "leaves", np.stack([n[:-1], n[1:], up], 1))
-    b.tube((0, 0, -0.1), (0, 0, 0.3), 0.014, (0.10, 0.075, 0.055), 5)
-    return b.solids()
-
-
-def pine(kind: int = 0, near: bool = True) -> Solids:
-    """A pine by the sea, of height 1 on the origin: a bent trunk, and flat tufts of needles
-    that the wind has pushed to one side."""
-    r = np.random.default_rng(80 + kind)
-    b = Builder()
-    lean = r.uniform(0.10, 0.26)
-    height = np.linspace(-0.08, 0.92, 6)
-    bend = lean * np.maximum(height, 0) ** 1.6
-    bark = (0.150, 0.085, 0.050)
-    for k in range(5):
-        p, q = (bend[k], 0, height[k]), (bend[k + 1], 0, height[k + 1])
-        b.tube(p, q, 0.028 * (1 - 0.15 * k), bark, 7, 0.028 * (0.85 - 0.15 * k))
-    green = np.array(
-        [(0.036, 0.062, 0.028), (0.042, 0.068, 0.026), (0.034, 0.056, 0.032)][kind % 3]
-    )
-    tufts = 9 if near else 5
-    for k in range(tufts):
-        up = 0.42 + 0.54 * (k + 0.5) / tufts
-        turn, out = 2.4 * k + r.uniform(-0.4, 0.4), 0.27 * (1.12 - up) + 0.05
-        x = lean * up**1.6 + out * np.cos(turn) + 0.07
-        y = out * np.sin(turn)
-        size = r.uniform(0.12, 0.19) * (1.25 - 0.5 * up)
-        b.tube((lean * up**1.6, 0, up - 0.06), (x, y, up), 0.010, bark, 4, 0.005)
-        _tuft(b, r, (x, y, up), size, 0.42 * size, green * r.uniform(0.85, 1.15), (x, y, up - 0.12))
-    return b.solids()
-
-
-def bush(kind: int = 0) -> Solids:
-    """A juniper or a willow, 1 high and as wide: some tufts on the ground."""
-    r = np.random.default_rng(95 + kind)
-    b = Builder()
-    green = np.array([(0.050, 0.075, 0.032), (0.085, 0.110, 0.040)][kind % 2])
-    for _ in range(5):
-        x, y = r.uniform(-0.35, 0.35, 2)
-        size = r.uniform(0.30, 0.45)
-        _tuft(b, r, (x, y, 0.35), size, 1.2 * size, green * r.uniform(0.85, 1.15), (0, 0, 0))
-    return b.solids()
-
-
-def _tuft(b: Builder, r, at, wide: float, high: float, colour, middle) -> None:
-    """A lump of leaves or needles, lit as the crown round ``middle`` is."""
-    from scipy.ndimage import zoom
-
-    u, v = np.meshgrid(np.linspace(0, np.pi, 6), np.linspace(0, 2 * np.pi, 9), indexing="ij")
-    lumps = zoom(r.normal(size=(4, 5)), (6 / 4, 9 / 5), order=1)
-    lumps[:, -1] = lumps[:, 0]
-    q = 1 + 0.22 * lumps
-    q[0], q[-1] = q[0].mean(), q[-1].mean()
-    way = np.stack([np.sin(u) * np.cos(v), np.sin(u) * np.sin(v), np.cos(u)], 2)
-    s = np.asarray(at) + q[..., None] * way * (wide, wide, high)
-    n = 0.10 * way + (s - np.asarray(middle))
-    n /= np.linalg.norm(n, axis=2, keepdims=True)
-
-    def two(f):
-        a, c, d, e = (m.reshape(-1, 3) for m in (f[:-1, :-1], f[1:, :-1], f[1:, 1:], f[:-1, 1:]))
-        return np.concatenate([np.stack([a, c, d], 1), np.stack([a, d, e], 1)])
-
-    b.add(two(s), colour, "leaves", two(n))
-
-
-def crown(kind: int = 0, near: bool = False) -> dict[str, Solid]:
-    """A tree of height 1 on the origin: a lumpy crown on a trunk; ``near``: one to be
-    seen from close by, of many tufts."""
-    from scipy.ndimage import zoom
-
-    r = np.random.default_rng(kind)
-    b = Builder()
-    green = [(0.075, 0.13, 0.035), (0.095, 0.15, 0.045), (0.06, 0.11, 0.04), (0.11, 0.15, 0.04)]
-    middle = np.array([0, 0, 0.52])
-
-    def tuft(at, wide: float, high: float, rows: int, sides: int, lumpy: float) -> None:
-        u, v = np.linspace(0, np.pi, rows), np.linspace(0, 2 * np.pi, sides)
-        u, v = np.meshgrid(u, v, indexing="ij")
-        lumps = zoom(r.normal(size=(4, 6)), (rows / 4, sides / 6), order=1)
-        lumps[:, -1] = lumps[:, 0]
-        q = 1 + lumpy * lumps
-        q[0], q[-1] = q[0].mean(), q[-1].mean()
-        way = np.stack([np.sin(u) * np.cos(v), np.sin(u) * np.sin(v), np.cos(u)], 2)
-        s = np.asarray(at) + q[..., None] * way * (wide, wide, high)
-        n = 0.45 * way + (s - middle)  # lit as the crown is, not as each tuft alone
-        n /= np.linalg.norm(n, axis=2, keepdims=True)
-
-        def two(w):
-            a, c = w[:-1, :-1], w[1:, :-1]
-            d, e = w[1:, 1:], w[:-1, 1:]
-            a, c, d, e = (m.reshape(-1, 3) for m in (a, c, d, e))
-            return np.concatenate([np.stack([a, c, d], 1), np.stack([a, d, e], 1)])
-
-        b.add(two(s), np.array(green[kind % 4]) * r.uniform(0.85, 1.15), "leaves", two(n))
-
-    if near:
-        tuft((0, 0, 0.55), 0.29, 0.33, 7, 10, 0.12)
-        for k in range(13):
-            turn, up = 2.4 * k + r.uniform(-0.3, 0.3), 0.30 + 0.58 * (k + 0.5) / 13
-            out = 0.33 * np.sqrt(max(1 - ((up - 0.55) / 0.42) ** 2, 0.02))
-            size = r.uniform(0.13, 0.19)
-            tuft((out * np.cos(turn), out * np.sin(turn), up), size, 0.85 * size, 5, 7, 0.22)
-    else:
-        tuft((0, 0, 0.57), 0.42, 0.43, 7, 9, 0.24)
-    b.tube((0, 0, -0.1), (0, 0, 0.35), 0.022, (0.10, 0.08, 0.06), 5)
-    return b.solids()
 
 
 _PAINTS = ((0.60, 0.59, 0.56), (0.60, 0.59, 0.56), (0.26, 0.045, 0.030), (0.26, 0.045, 0.030),

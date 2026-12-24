@@ -43,6 +43,10 @@
   is stronger against the light of the sky.
 - **Ground that stays sharp from near:** rock with joints and lichen, heath, grass, and forests
   of single crowns on slopes far off (`lagoonviz.core.ground`).
+- **Trees** with trunk, limbs, twigs and leaves: spruces, birches, broadleaf trees, pines,
+  junipers and willows (`lagoonviz.core.trees`), the sun through their leaves; **woods of
+  single trees** out to some kilometres instead of a texture. The camera decides which are
+  drawn and how finely (`lagoonviz.render.groves`).
 - **Houses** with boards, windows in frames, doors and chimneys, turned any way; on the skerries
   cabins, wind-bent pines, junipers and boulders; foam where the sea beyond the domain meets
   rock.
