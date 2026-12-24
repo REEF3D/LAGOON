@@ -28,6 +28,26 @@ class _Runner(QObject):
 _RUNNING: set = set()
 
 
+def hold(thread: threading.Thread, *held) -> None:
+    """Keep ``held`` (the Qt objects and functions a job's thread uses) until the thread
+    is gone, then let them go in the window's thread. Were the job's thread the last to
+    hold one, it would tell Qt to disconnect it just when the window works on it: each
+    waiting for the other, for good."""
+    key = object()
+    _HELD[key] = held
+
+    def look() -> None:
+        if thread.is_alive():
+            QTimer.singleShot(20, look)
+        else:
+            _HELD.pop(key, None)
+
+    QTimer.singleShot(20, look)
+
+
+_HELD: dict = {}
+
+
 def run_job(parent: QWidget, title: str, work, finish, failed=None) -> None:
     """``work(progress)`` in a thread (``progress(fraction, text)``; it raises
     :class:`Cancelled` once cancelled), then ``finish(result)`` in the window's

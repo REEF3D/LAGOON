@@ -66,11 +66,14 @@ def window(qtbot, tmp_path, monkeypatch):
 
 def _wait(qtbot, page, done, timeout=15.0):
     start = time.time()
-    while time.time() - start < timeout and not done():
+    seen = done()
+    while not seen and time.time() - start < timeout:
         page.step()
         page.wait()
         qtbot.wait(50)
-    return done()
+        seen = done()
+    page.refresh()  # (the state changes in the queue's thread, the card follows)
+    return seen
 
 
 def test_run_from_ready_to_run(window, qtbot, tmp_path):

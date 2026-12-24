@@ -51,6 +51,7 @@ from PySide6.QtWidgets import (
 )
 
 from lagoonviz.core.geo.bathy import Cancelled
+from lagoonviz.gui.jobs import hold
 from lagoonviz.gui.panels.map_setup import _Runner
 
 log = logging.getLogger(__name__)
@@ -425,7 +426,7 @@ class SeaTab(QWidget):
         runner.progressed.connect(
             lambda value, text: (dialog.setValue(value), dialog.setLabelText(text))
         )
-        dialog.canceled.connect(stop.set)
+        dialog.canceled.connect(lambda: stop.set())
         box: dict = {}
 
         def ended(error) -> None:
@@ -461,7 +462,9 @@ class SeaTab(QWidget):
 
         self._runner = runner  # kept until done
         self.refresh()
-        threading.Thread(target=run, name="lagoon-sea", daemon=True).start()
+        thread = threading.Thread(target=run, name="lagoon-sea", daemon=True)
+        hold(thread, dialog, runner, progress, run, ended)
+        thread.start()
 
     def find_storms(self) -> None:
         from lagoonviz.core import sea

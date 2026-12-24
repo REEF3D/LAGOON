@@ -1296,3 +1296,26 @@ def test_every_control_of_the_set_up_can_be_used(window, tmp_path, qtbot, monkey
     assert not raised, "\n".join(f"{e[0].__name__}: {e[1]}" for e in raised)
     assert not slow
     assert used > 40  # the tabs' controls were used, not passed by
+
+
+def test_a_job_of_the_sea_tab_does_not_freeze_the_window(window, qtbot):
+    """The job's thread was at times the last to hold a Qt object, and waited for the
+    window as the window for it: many short jobs, the threads changing often."""
+    import sys
+
+    tab = window.setup_panel.sea_tab
+    done = []
+
+    def work(progress):
+        progress(0.5, "half")
+        return 1
+
+    before = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        for _ in range(60):
+            tab._job("Test", work, done.append)
+            qtbot.waitUntil(lambda: tab._runner is None, timeout=10000)
+    finally:
+        sys.setswitchinterval(before)
+    assert done == [1] * 60

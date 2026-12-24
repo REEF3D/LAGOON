@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- Fetching sea data in the *Sea* tab and making `geo.dat` could, rarely, freeze the window for
+  good just as the job ended.
+
 ### Simpler set-up pages
 
 - All settings at the levels *Basic* and *Standard* have plain words, with units and names for
@@ -27,6 +32,7 @@
   grids); before, the sketch had only the boxes, and nothing for CFD.
 - The input check warns of boxes the solver does not read or that refine nothing.
 - In a script: `session.add_refinement_box`.
+
 ### Results, real surroundings, night, ship waves and shots in the Sea and Harbour looks
 
 - **Results on the realistic water:** a tint by the free surface's variable, contour lines,
