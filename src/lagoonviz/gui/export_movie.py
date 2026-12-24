@@ -16,9 +16,10 @@ import traceback
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -32,12 +33,16 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressDialog,
     QPushButton,
+    QRadioButton,
     QSpinBox,
+    QVBoxLayout,
     QWidget,
 )
 
 from lagoonviz.core import Session
 from lagoonviz.core.foam import DEFAULT_WHITE_WATER, WHITE_WATER_AMOUNTS
+from lagoonviz.core.playback import span
+from lagoonviz.core.smooth import advice, why_not
 
 log = logging.getLogger("lagoon.gui")
 
@@ -83,7 +88,8 @@ def set_white_water(window, name: str) -> None:
 
 
 class ExportAnimationDialog(QDialog):
-    """Where to, how big, which outputs, how fast."""
+    """Where to, how big, which part of the run, a picture per output or a smooth film
+    (:mod:`lagoonviz.core.smooth`), how fast."""
 
     def __init__(self, parent: QWidget, session: Session, folder: str, viewport_size) -> None:
         super().__init__(parent)
@@ -92,7 +98,7 @@ class ExportAnimationDialog(QDialog):
         steps = session.data.timeline()[1]
         first = int(steps[0]) if len(steps) else 0
         last = int(steps[-1]) if len(steps) else 0
-        form = QFormLayout(self)
+        form = self.form = QFormLayout(self)
 
         self.path = QLineEdit(str(Path(folder) / "lagoon_animation.mp4"))
         browse = QPushButton("Choose…")
@@ -133,45 +139,84 @@ class ExportAnimationDialog(QDialog):
         # the first frame never after the last
         self.start.valueChanged.connect(lambda v: self.end.setValue(max(self.end.value(), v)))
         self.end.valueChanged.connect(lambda v: self.start.setValue(min(self.start.value(), v)))
-        self.every = QSpinBox()
-        self.every.setRange(1, 1000)
+        self.part = QLabel()  # the same in seconds
         outputs = QHBoxLayout()
-        for text, widget in (("from", self.start), ("to", self.end), ("every", self.every)):
+        outputs.setContentsMargins(0, 0, 0, 0)
+        for text, widget in (("from", self.start), ("to", self.end)):
             outputs.addWidget(QLabel(text))
             outputs.addWidget(widget)
-        holder = QWidget()
-        holder.setLayout(outputs)
-        form.addRow("Frames", holder)
+        outputs.addWidget(self.part, 1)
+        form.addRow("Part of the run", _row(outputs))
 
-        # between the outputs: a film at the real speed whatever their interval
+        # a picture per output, or a film at a speed whatever their interval
         times, _, unit = session.data.timeline()
-        self.smooth = QCheckBox("Smooth: draw between the outputs too, at")
+        self.by_output = QRadioButton("One picture per output")
+        self.by_output.setToolTip("REEF3D's outputs one after the other, as many a second as below")
+        self.smooth = QRadioButton("Smooth: also draw the motion between the outputs")
         self.smooth.setToolTip(
-            "The film runs at the real speed (or as many times it), 25 pictures per second "
-            "say, whatever the interval of the outputs: between two of them the water goes "
-            "on by REEF3D's surface velocity, boats and stones on their way. These "
-            "pictures are drawn, not computed: values and plots stay with the outputs."
+            "The film runs at a speed of your choice, whatever the interval of the outputs. "
+            "Between two of them the water goes on by REEF3D's velocity, boats and stones on "
+            "their way. These pictures are drawn, not computed: values and plots stay with "
+            "the outputs."
         )
-        from lagoonviz.gui.panels.timeline import SpeedBox
+        self._motion = QButtonGroup(self)
+        motion = QVBoxLayout()
+        motion.setContentsMargins(0, 0, 0, 0)
+        for button in (self.by_output, self.smooth):
+            self._motion.addButton(button)
+            motion.addWidget(button)
+        form.addRow("Motion", _row(motion))
+
+        from lagoonviz.gui.smooth import SpeedChoice
         from lagoonviz.render.movie import film_speed
 
-        self.speed = SpeedBox(" × the real speed")
-        self.speed.setValue(film_speed(session))
-        self._can_be_smooth = unit == "s" and len(times) > 1
-        self.smooth.setEnabled(self._can_be_smooth)
+        self._fit = film_speed(session)
+        self.speed = SpeedChoice(self._fit)
+        self.speed.setToolTip(
+            "How fast the film shows what happens: at the real speed a wave of 8 s takes 8 s "
+            "of video"
+        )
+        form.addRow("Speed", self.speed)
+        self.length = QDoubleSpinBox()
+        self.length.setRange(0.1, 360_000.0)
+        self.length.setDecimals(1)
+        self.length.setSuffix(" s of video")
+        self.length.setKeyboardTracking(False)
+        self.length.setToolTip("How long the film gets; type a length and the speed follows")
+        self.length.valueChanged.connect(self._on_length)
+        form.addRow("Length", self.length)
+        self.every = QSpinBox()
+        self.every.setRange(1, 1000)
+        self.every.setPrefix("every ")
+        self.every.setSpecialValueText("all")
+        self.every.setToolTip("All of them, or every second, third, ... to make the film shorter")
+        form.addRow("Outputs", self.every)
+
+        self._why_not = why_not(session)
+        self._advice = [] if self._why_not else advice(session)
+        self._smooth_wanted = False
+        self.by_output.setChecked(True)
         timeline = getattr(parent, "timeline", None)  # as it plays in the window
+        last = getattr(parent, "last_film", None) or {}  # or as the last film of this run
         if timeline is not None and getattr(timeline, "smooth", False):
-            self.smooth.setChecked(True)
+            self._smooth_wanted = True
             self.speed.setValue(timeline.speed.value())
-        self.smooth.toggled.connect(lambda _: self._on_engine())
-        motion = QHBoxLayout()
-        motion.setContentsMargins(0, 0, 0, 0)
-        motion.addWidget(self.smooth)
-        motion.addWidget(self.speed)
-        motion.addStretch(1)
-        holder = QWidget()
-        holder.setLayout(motion)
-        form.addRow("Motion", holder)
+        elif last.get("smooth") and last.get("fit") == self._fit:
+            self._smooth_wanted = True
+            self.speed.setValue(last["smooth"])
+        self.smooth.setChecked(self._smooth_wanted and not self._why_not)
+        self.smooth.toggled.connect(self._on_smooth)
+
+        self.fps = QDoubleSpinBox()
+        self.fps.setRange(1, 120)
+        self.fps.setDecimals(0)
+        self.fps.setValue(last.get("fps", 25))
+        self.fps.setToolTip("25 or 30 look smooth; 50 or 60 for fast motion")
+        form.addRow("Pictures per second", self.fps)
+        self.notes = QLabel()
+        self.notes.setWordWrap(True)
+        self.notes.setObjectName("filmNotes")
+        form.addRow("", self.notes)
 
         self.shots = QCheckBox()
         self.shots.setToolTip(
@@ -186,12 +231,6 @@ class ExportAnimationDialog(QDialog):
         )
         self.shots.toggled.connect(lambda _: self._on_engine())
         form.addRow("Cameras", self.shots)
-
-        self.fps = QDoubleSpinBox()
-        self.fps.setRange(1, 120)
-        self.fps.setDecimals(0)
-        self.fps.setValue(25)
-        form.addRow("Frames per second", self.fps)
 
         self.overlay = QCheckBox("Time and colour bars")
         self.overlay.setChecked(True)
@@ -243,20 +282,22 @@ class ExportAnimationDialog(QDialog):
         cycles.addWidget(self.samples)
         cycles.addWidget(QLabel("white water"))
         cycles.addWidget(self.foam)
-        cycles.addWidget(self.blender_label, 1)
-        self.cycles_row = QWidget()
-        self.cycles_row.setLayout(cycles)
+        cycles.addStretch(1)
+        with_blender = QVBoxLayout()
+        with_blender.addLayout(cycles)
+        with_blender.addWidget(self.blender_label)
+        self.cycles_row = _row(with_blender)
         form.addRow("", self.cycles_row)
         self.engine.currentIndexChanged.connect(lambda _: self._on_engine())
 
         self.summary = QLabel()
-        form.addRow("", self.summary)
+        self.summary.setWordWrap(True)
+        form.addRow("Film", self.summary)
         self._on_engine()
         for spin in (self.start, self.end, self.every):
             spin.valueChanged.connect(self._update_summary)
         self.fps.valueChanged.connect(self._update_summary)
         self.speed.valueChanged.connect(self._update_summary)
-        self._update_summary()
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setText("Export")
@@ -267,18 +308,43 @@ class ExportAnimationDialog(QDialog):
 
     def _on_engine(self) -> None:
         cycles = self.engine.currentData() == "cycles"
-        self.cycles_row.setVisible(cycles)
+        self.form.setRowVisible(self.cycles_row, cycles)
         self.overlay.setEnabled(not cycles)  # Cycles films show the scene alone
         self.legend_button.setVisible(not cycles)
-        self.smooth.setVisible(not cycles)  # (Cycles films: one picture per output)
-        self.speed.setVisible(not cycles)
-        self.speed.setEnabled(self.is_smooth)
-        self.every.setEnabled(not self.is_smooth and not self.of_shots)
-        self.shots.setVisible(not cycles)
-        for widget in (self.start, self.end, self.smooth):
-            widget.setEnabled(not self.of_shots)
-        if not self.of_shots:
-            self.smooth.setEnabled(self._can_be_smooth)
+        self.form.setRowVisible(self.shots, not cycles and bool(self.session.scene.shots))
+        shots = self.of_shots
+        for widget in (self.start, self.end):
+            widget.setEnabled(not shots)
+        # Cycles draws the outputs alone; back to LAGOON's own renderer, the choice is back
+        can = not (cycles or shots or self._why_not)
+        self.by_output.setEnabled(not shots)
+        self.smooth.setEnabled(can)
+        smooth = shots or (self._smooth_wanted and not (cycles or self._why_not))
+        with QSignalBlocker(self.smooth), QSignalBlocker(self.by_output):
+            (self.smooth if smooth else self.by_output).setChecked(True)
+        for widget, shown in (
+            (self.speed, self.is_smooth),
+            (self.length, self.is_smooth),
+            (self.every, not smooth),
+        ):
+            self.form.setRowVisible(widget, shown)
+        self._update_summary()
+        if self.isVisible():  # as high as its rows need
+            self.resize(self.width(), max(self.sizeHint().height(), self.minimumHeight()))
+
+    def _on_smooth(self, on: bool) -> None:
+        self._smooth_wanted = on
+        self._on_engine()
+
+    def _on_length(self, seconds: float) -> None:
+        """A length typed: the speed that gives it."""
+        from lagoonviz.render.movie import smooth_count
+
+        first, last = self._part()
+        step = (last - first) / 10_000 or 1.0  # (the time filmed, without what is missing)
+        filmed = smooth_count(self.session, self.start.value(), self.end.value(), 1.0, step) * step
+        fps = max(self.fps.value(), 1)
+        self.speed.setValue(max(filmed / max(seconds - 1 / fps, 1 / fps), 0.001))
         self._update_summary()
 
     def _allow_export(self) -> None:
@@ -316,8 +382,8 @@ class ExportAnimationDialog(QDialog):
 
     @property
     def is_smooth(self) -> bool:
-        cycles = self.engine.currentData() == "cycles"
-        return self.smooth.isChecked() and self.smooth.isEnabled() and not cycles
+        """A smooth film at :attr:`speed` (a film of shots has the shots' speeds)."""
+        return self.smooth.isChecked() and not self.of_shots
 
     @property
     def of_shots(self) -> bool:
@@ -325,28 +391,63 @@ class ExportAnimationDialog(QDialog):
 
     def _update_summary(self) -> None:
         self._allow_export()
+        fps = max(self.fps.value(), 1)
+        first, last = self._part()
+        in_seconds = self.session.data.time_in_seconds()
+        self.part.setText(f"{first:.4g} s to {last:.4g} s" if in_seconds else "")
+        self._show_notes()
         if self.of_shots:
             from lagoonviz.core.shots import seconds
 
             shots = self.session.scene.shots
             long = sum(seconds(s) for s in shots)
-            pictures = round(long * max(self.fps.value(), 1))
-            self.summary.setText(f"{len(shots)} shots, {pictures} pictures, {long:.1f} s of video")
+            count = f"{len(shots)} shots" if len(shots) > 1 else "1 shot"
+            self.summary.setText(f"{span(long)} of video: {count}, {round(long * fps)} pictures")
             return
         if self.is_smooth:
-            from lagoonviz.core.playback import span
-            from lagoonviz.render.movie import film_speed
-
-            fps, frames = max(self.fps.value(), 1), self._smooth_count()
-            text = f"{frames} pictures, {span(frames / fps)} of video"
+            pictures = self._smooth_count()
+            with QSignalBlocker(self.length):
+                self.length.setValue(pictures / fps)
+            text = f"{span(pictures / fps)} of video: {pictures} pictures"
             if self._too_many():
-                fit = film_speed(self.session)
-                text += f": too many. {fit:g} × suits these outputs"
+                text += f", too many. {self._fit:g} × the real speed suits this run"
+            else:
+                text += f" from {self._outputs()} outputs"
             self.summary.setText(text)
             return
-        frames = len(range(self.start.value(), self.end.value() + 1, self.every.value()))
-        seconds = frames / max(self.fps.value(), 1)
-        self.summary.setText(f"{frames} frames, {seconds:.1f} s of video")
+        pictures = len(range(self.start.value(), self.end.value() + 1, self.every.value()))
+        text = f"{span(pictures / fps)} of video: {pictures} pictures"
+        if in_seconds and pictures > 1:
+            text += f", {float(f'{(last - first) * fps / (pictures - 1):.2g}'):g} × the real speed"
+        self.summary.setText(text)
+
+    def _outputs(self) -> int:
+        """How many outputs the part filmed has."""
+        steps = self.session.data.timeline()[1]
+        return int(((steps >= self.start.value()) & (steps <= self.end.value())).sum())
+
+    def _part(self) -> tuple[float, float]:
+        """The times of the first and the last output filmed."""
+        times, steps, _ = self.session.data.timeline()
+        if not len(steps):
+            return 0.0, 0.0
+        found = np.searchsorted(steps, (self.start.value(), self.end.value()))
+        first, last = np.clip(found, 0, len(steps) - 1)
+        return float(times[first]), float(times[last])
+
+    def _show_notes(self) -> None:
+        """What to know about the choice made, before the film is drawn."""
+        cycles = self.engine.currentData() == "cycles"
+        if self.of_shots:
+            notes = ["Smooth, each shot at its own speed: View → Shots."]
+        elif cycles:
+            notes = ["Blender Cycles films have one picture per output."]
+        elif self._why_not:
+            notes = [f"No smooth film here: {self._why_not}."]
+        else:
+            notes = self._advice if self.is_smooth else []
+        self.notes.setText("\n".join(notes))
+        self.form.setRowVisible(self.notes, bool(notes))
 
     def settings(self) -> dict:
         return {
@@ -354,7 +455,7 @@ class ExportAnimationDialog(QDialog):
             "size": self.size.currentData(),
             "start": self.start.value(),
             "end": self.end.value(),
-            "every": self.every.value(),
+            "every": 1 if self.is_smooth else self.every.value(),
             "fps": self.fps.value(),
             "smooth": self.speed.value() if self.is_smooth else None,
             "shots": self.of_shots,
@@ -363,6 +464,14 @@ class ExportAnimationDialog(QDialog):
             "samples": self.samples.value(),
             "foam": self.foam.currentData(),
         }
+
+
+def _row(layout) -> QWidget:
+    """A layout as one field of a form."""
+    layout.setContentsMargins(0, 0, 0, 0)
+    holder = QWidget()
+    holder.setLayout(layout)
+    return holder
 
 
 def make_overlay(session: Session, look: str | None = None):
@@ -402,6 +511,7 @@ def export_animation(window) -> str | None:
     if dialog.exec() != QDialog.Accepted:
         return None
     settings = dialog.settings()
+    window.last_film = {"smooth": settings["smooth"], "fps": settings["fps"], "fit": dialog._fit}
     if settings.get("engine") == "cycles":  # remembered for the next film or still
         set_white_water(window, settings["foam"])
     path = Path(settings["path"]).expanduser()
@@ -437,14 +547,18 @@ def export_animation(window) -> str | None:
     else:
         times = frame_times(session, start, end, settings["every"])
     keep_time = session.scene.time
-    progress = QProgressDialog("Rendering frames…", "Stop", 0, len(times), window)
+    progress = QProgressDialog("Drawing the film…", "Stop", 0, len(times), window)
     progress.setWindowTitle("Export animation")
     progress.setWindowModality(Qt.WindowModal)
     progress.setMinimumDuration(0)
 
+    began = time_module.monotonic()
+
     def report(done: int, total: int) -> bool:
         progress.setValue(done)
-        progress.setLabelText(f"Rendering frame {done} of {total}…")
+        spent = time_module.monotonic() - began
+        left = f", about {_duration(spent / done * (total - done))} left" if spent > 5 else ""
+        progress.setLabelText(f"Picture {done} of {total}{left}…")
         QApplication.processEvents()
         return not progress.wasCanceled()
 

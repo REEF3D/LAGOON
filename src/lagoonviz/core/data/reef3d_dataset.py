@@ -685,6 +685,16 @@ class Dataset:
             return SurfaceMesh(empty, np.zeros((0, 3), np.uint32), {})
         return _joined(parts)
 
+    def read_between(
+        self, index: int, share: float, step: float, method: str, *args, **options
+    ) -> SurfaceMesh | None:
+        """``method`` (``read_iso``, ``read_slice`` ...) of the volume between two outputs:
+        at the ``share`` of the ``step`` seconds from output ``index`` to the next
+        (:mod:`lagoonviz.core.data.volume_between`); None when nothing can be said there."""
+        from lagoonviz.core.data.volume_between import read_between
+
+        return read_between(self, index, share, step, method, *args, **options)
+
     def read_streamlines(
         self,
         index: int,

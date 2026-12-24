@@ -159,8 +159,8 @@ ISO_PREVIEW_POINTS = 1_500_000
 POINT_KINDS = ("particles", "geodat")
 #: kinds drawn as the free surface: the still water level, dry land
 WATER_KINDS = ("free_surface", "amr")
-#: what is read from a volume anew at every output (another surface each time): nothing
-#: is drawn between two of them; nor of a map over a window of time
+#: what is cut from a volume, another surface each time: between two outputs it is cut
+#: from the volume there (:mod:`lagoonviz.core.data.volume_between`)
 CUT_ANEW = ("iso", "isovol", "stream")
 #: outputs further apart than this many of the usual intervals are not joined
 GAP = 2.5
@@ -1188,11 +1188,7 @@ class DataManager:
 
     def _key_between(self, item_id: str, key: FrameKey, time: float | None) -> FrameKey:
         dataset = self.dataset(item_id)
-        if (
-            len(dataset.frames) < 2
-            or dataset.role in ("statistics", *RUN_MAPS)
-            or (key.extra and key.extra[0] in CUT_ANEW)
-        ):
+        if len(dataset.frames) < 2 or dataset.role in ("statistics", *RUN_MAPS):
             return key
         if self.scene.get(item_id).kind in WATER_KINDS and "velocity" in dataset.components:
             key = replace(key, arrays=tuple(sorted({*key.arrays, "velocity"})))
@@ -1202,7 +1198,7 @@ class DataManager:
         if not 0 <= index < len(times) - 1:
             return key
         step = times[index + 1] - times[index]
-        if step > GAP * self._usual_step(dataset):
+        if step > GAP * self.usual_step(dataset):
             return key  # outputs missing: what is there stays until the next
         share = round(float((time - times[index]) / step), 9)
         return replace(key, index=index, share=share) if share > 0 else key
@@ -1214,7 +1210,8 @@ class DataManager:
         steps = np.asarray(dataset.steps, float)
         return steps * (self.print_interval() or 1.0) + dataset.time_offset
 
-    def _usual_step(self, dataset: Dataset) -> float:
+    def usual_step(self, dataset: Dataset) -> float:
+        """The time from one output of a dataset to the next [s], 0 with fewer than two."""
         cache = self.__dict__.setdefault("_usual_steps", {})
         key = (dataset.folder, dataset.key, len(dataset.frames))
         if key not in cache:
@@ -1222,6 +1219,14 @@ class DataManager:
             steps = steps[steps > 0]
             cache[key] = float(np.median(steps)) if len(steps) else 0.0
         return cache[key]
+
+    def goes_between(self, item_id: str) -> bool:
+        """Whether an item can be drawn between its outputs at all (a tank that moves
+        cannot yet, nor a map of a whole run)."""
+        dataset = self.dataset(item_id)
+        if dataset is None or len(dataset.frames) < 2 or dataset.role in ("statistics", *RUN_MAPS):
+            return True  # (nothing that moves)
+        return not getattr(getattr(dataset, "output", None), "moving", 0)
 
     def picture_interval(self) -> float | None:
         """The model's time from one picture to the next: from output to output, or
@@ -1844,7 +1849,7 @@ class DataManager:
                 return None
             if n not in (0, 1):  # beside the two: only where nothing is missing
                 near = times[key.index if n < 0 else key.index + 1]
-                if abs(times[k] - near) > GAP * self._usual_step(dataset):
+                if abs(times[k] - near) > GAP * self.usual_step(dataset):
                     return None
             return self.load_key(replace(key, index=k, share=0.0, fields=()))
 
@@ -1855,6 +1860,8 @@ class DataManager:
                 made.append(mesh and (mesh, float(times[key.index + n] - times[key.index])))
             return made
 
+        if key.extra and self._cut_between(key, dataset):
+            return self._cut_there(key, dataset, float(times[key.index + 1] - times[key.index]))
         with lock:  # (one thread reads them, the others find them read)
             a = output(0)
             try:
@@ -1881,6 +1888,37 @@ class DataManager:
                 apart.add(key.index)
         return a if made is None else made
 
+    @staticmethod
+    def _cut_between(key: FrameKey, dataset: Dataset) -> bool:
+        """Cut from the volume between the outputs: iso-surfaces, streamlines, and CFD's
+        slices (the water in them moves; other slices keep their points)."""
+        if dataset.kind != "UnstructuredGrid":
+            return False
+        return key.extra[0] in CUT_ANEW or (
+            key.extra[0] == "slice" and {"phi", "velocity"} <= set(dataset.components)
+        )
+
+    def _cut_there(self, key: FrameKey, dataset: Dataset, step: float) -> SurfaceMesh:
+        """An item cut from its volume between two outputs; where that cannot be, as at the
+        output before."""
+        from lagoonviz.core.data.volume_between import explained
+
+        steps, apart, guessed = self._between_steps.setdefault(
+            (key.case, key.dataset), (set(), set(), set())
+        )
+        steps.add(key.index)
+        try:
+            mesh = self._read_key(key, step)
+        except Exception:  # noqa: BLE001 (the output before it is there to draw)
+            self._not_between(key, "%s stays at its outputs")
+            mesh = None
+        if mesh is None:
+            apart.add(key.index)
+            return self.load_key(replace(key, share=0.0, fields=()))
+        if not explained(dataset, key.index):
+            guessed.add(key.index)
+        return mesh
+
     def start_between(self, step: float) -> None:
         """Draw between the outputs from now on, ``step`` seconds from picture to picture."""
         self.smooth, self.between = float(step), True
@@ -1893,9 +1931,6 @@ class DataManager:
         for item_id in self.data_items():
             dataset, item = self.dataset(item_id), self.scene.get(item_id)
             if dataset is None or not self.shown(item_id):
-                continue
-            if item.kind in ("iso_surface", "iso_volume", "streamlines"):
-                jumps.append(item.name)
                 continue
             found = self._between_steps.get((self._case_key(item_id), dataset.key))
             if found is None:
@@ -1914,13 +1949,23 @@ class DataManager:
             )
         return "; ".join(notes)
 
-    def _read_key(self, key: FrameKey) -> SurfaceMesh:
-        """Read a frame (no cache)."""
+    def _read_key(self, key: FrameKey, step: float = 0.0) -> SurfaceMesh | None:
+        """Read a frame (no cache). With ``step``, the seconds to the next output: cut from
+        the volume at the key's share of the way there, None when that cannot be."""
         case = self._cases.get(key.case) or self.open(key.case)
         dataset = case.datasets[key.dataset]
+
+        def cut(method: str, *args, apart: bool = True, **options) -> SurfaceMesh | None:
+            if step:  # (here: its pictures share what is read of the two outputs)
+                return dataset.read_between(key.index, key.share, step, method, *args, **options)
+            mesh = None
+            if apart:
+                mesh = self._cut_apart(key, dataset, method, key.index, *args, **options)
+            return mesh or getattr(dataset, method)(key.index, *args, **options)
+
         if key.extra and key.extra[0] == "slice":
-            mesh = dataset.read_slice(key.index, key.extra[1], key.extra[2], list(key.arrays))
-            if len(key.extra) > 3 and key.extra[3] and "phi" in mesh.point_data:
+            mesh = cut("read_slice", key.extra[1], key.extra[2], list(key.arrays), apart=False)
+            if mesh and len(key.extra) > 3 and key.extra[3] and "phi" in mesh.point_data:
                 # CFD: the water alone, cut at the level set's zero (phi >= 0)
                 from lagoonviz.core.data.mesh import clip_surface
 
@@ -1929,29 +1974,24 @@ class DataManager:
             lines = bool(key.extra[3]) if len(key.extra) > 3 else True
             water = bool(key.extra[4]) if len(key.extra) > 4 else False
             near = bool(key.extra[5]) if len(key.extra) > 5 else False
-            args = (key.index, key.extra[1], key.extra[2], list(key.arrays))
             options = {"grid_lines": lines, "water_side": water, "near_surface": near}
             if any(f.name == key.extra[1] for f in key.fields):  # of a calculated field
                 options["calculated"] = (list(key.fields), self._constants(key))
             if key.detail > 1:  # while the time moves (_iso_detail)
                 options["stride"] = key.detail
-            mesh = self._cut_apart(key, dataset, "read_iso", *args, **options)
-            if mesh is None:
-                mesh = dataset.read_iso(*args, **options)
+            mesh = cut("read_iso", key.extra[1], key.extra[2], list(key.arrays), **options)
         elif key.extra and key.extra[0] == "isovol":
             _, variable, low, high = key.extra
-            args = (key.index, variable, low, high, list(key.arrays))
             more = {}
             if any(f.name == variable for f in key.fields):  # of a calculated field
                 more["calculated"] = (list(key.fields), self._constants(key))
-            mesh = self._cut_apart(key, dataset, "read_iso_volume", *args, **more)
-            if mesh is None:
-                mesh = dataset.read_iso_volume(*args, **more)
+            mesh = cut("read_iso_volume", variable, low, high, list(key.arrays), **more)
         elif key.extra and key.extra[0] == "stream":
             _, vector, axis, position, count, lines_in = key.extra
-            mesh = dataset.read_streamlines(
-                key.index, vector, axis, position, count, list(key.arrays), lines_in
-            )
+            mesh = cut(
+                "read_streamlines", vector, axis, position, count, list(key.arrays), lines_in,
+                apart=False,
+            )  # fmt: skip
         elif key.extra and key.extra[0] == "levels":
             mesh = dataset.read(key.index, list(key.arrays), max_level=key.extra[1])
         elif key.detail > 1:

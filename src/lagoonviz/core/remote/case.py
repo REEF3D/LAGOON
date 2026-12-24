@@ -135,6 +135,12 @@ class RemoteDataset(Dataset):
     def read_streamlines(self, index: int, vector: str, *args, **options) -> SurfaceMesh:
         return self._ask("read_streamlines", int(index), vector, *args, **options)
 
+    def read_between(
+        self, index: int, share: float, step: float, method: str, *args, **options
+    ) -> SurfaceMesh | None:
+        where = int(index), float(share), float(step), method
+        return self._ask("read_between", *where, *args, **options)
+
     def triangles(self) -> tuple[np.ndarray, np.ndarray]:
         """Solids as they are, with their faces in the bed."""
         return self._once("triangles")

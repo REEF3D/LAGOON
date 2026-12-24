@@ -9,9 +9,9 @@ film is smooth whatever the window does. A progress dialog shows how far it is;
 | --- | --- |
 | File | where the `.mp4` goes (by default next to the case) |
 | Size | the 3D view's shape at Full HD, HD or 4K width, or 16:9 sizes up to 4K |
-| Frames | from, to, and every how many, numbered as on the timeline |
-| Motion | *Smooth* draws between the outputs too, at so many times the real speed: a film at 25 frames per second from outputs every half second ([Smooth playing](timeline.md#smooth-playing)); *every* does not count then |
-| Frames per second | of the film |
+| Part of the run | from and to, numbered as the frames on the timeline, with the times beside them |
+| Motion | *One picture per output*, or *Smooth*: also draw the motion between the outputs, see [below](#smooth-films) |
+| Pictures per second | of the film |
 | Show | the time and colour bars on the frames; *Legend…* places them |
 | Renderer | LAGOON's own (fast, as the 3D view draws), or Blender Cycles (path traced, see [below](#path-traced-films)) |
 
@@ -23,6 +23,25 @@ shape shows more at the sides or above and below.
 From 2560 pixels wide, a Mac encodes the film with its video hardware, which
 keeps 4K films fast. Without `imageio-ffmpeg`, numbered PNG frames are written
 instead of the MP4.
+
+## Smooth films
+
+A run writes an output every half second, say. *One picture per output* shows them one after the
+other: the film's speed follows from their interval and the pictures per second, and the motion
+jumps where they are far apart. *Outputs* takes all of them, or every second, third, ...
+
+*Smooth: also draw the motion between the outputs* makes a film that runs evenly at the speed
+you choose, whatever the interval of the outputs ([what moves and how](timeline.md#smooth-playing)):
+
+- **Speed**: in words (*Real speed*, *Slow motion, 4 × slower*, *5 × faster*) or as a number.
+- **Length**: how long the film gets. Type a length and the speed follows.
+
+The line *Film* gives the length and the number of pictures before anything is drawn. The dialog
+says there too if the outputs are too far apart for the waves (with the `P 30` that would do), or
+why a run cannot be filmed smoothly: a single output, or outputs whose times are not known. It
+opens as the timeline plays, or with the settings of the last film. Films of
+[shots](#shots) are smooth, each shot at its own speed; Blender Cycles films have one picture
+per output.
 
 ## The time and the colour bars
 

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Smooth films of CFD, and clearer settings for them
+
+- CFD's free surface moves between the outputs too, in smooth films and playing, with
+  iso-surfaces, iso-volumes, slices and streamlines of any volume
+  (`lagoonviz.core.data.volume_between`): the level set, the velocity and the other variables go with
+  the flow from the output before and the one after, and the surface is cut there. Jets and
+  splashes fly on where mixing two outputs would fade them. Also with mesh refinement, from
+  LAGOON stores, for VOF-PLIC and on remote machines. Left out of real runs, every second output
+  came back to within 0.1 - 0.7 cells, where the surface held from output to output was 2 - 6
+  cells off.
+- *File > Export animation*: *Motion* is a plain choice now, *One picture per output* or
+  *Smooth*, with the film's speed in words or as a number and its length, which go together;
+  only the settings that count are shown. What limits a smooth film is said before it is drawn:
+  too few outputs for the waves (with the `P 30` that would do), or why there can be none. The
+  dialog keeps the settings of the last film, and the progress says how long it still takes.
+- Timeline: the button says *Smooth*, with a menu of speeds in words.
+
 ### More of a run in the LAGOON store (format 0.6)
 
 What REEF3D wrote as VTK files with `P 18 1` all the same now goes into its store, and
