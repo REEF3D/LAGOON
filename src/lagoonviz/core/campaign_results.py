@@ -518,16 +518,23 @@ class Results:
         if not done:
             return []
         first = Run(done[0])
+        try:
+            scenario = case_scenario(done[0])
+        except (OSError, ValueError):
+            scenario = None
         out: list[Number] = []
         for source in self.sources():
             if "theor" in source.name.lower():
                 continue
             if source.group == "wave gauges":
                 what = {"regular": "height", "irregular": "hm0"}.get(first.waves, "max")
-                out += [Number(source.name, c, what) for c in source.columns[:3]]
+                mine = scenario.result_gauges() if scenario is not None else ()
+                shown = [f"P{k}" for k in mine if f"P{k}" in source.columns]
+                out += [Number(source.name, c, what) for c in shown or source.columns[:3]]
                 row = {round(p[0], 6) for p in source.locations.values()}
-                if first.waves == "regular" and len(row) > 2:
-                    out.append(Number("reflection", "", "kr"))
+                before = scenario.reflection_gauges() if scenario is not None else ()
+                if first.waves == "regular" and len(row) > 2 and before is not None:
+                    out.append(Number("reflection", " ".join(f"P{k}" for k in before), "kr"))
             elif source.group in ("forces", "VRANS forces"):
                 out += [
                     Number(source.name, c, "absmax") for c in ("Fx", "Fz") if c in source.columns

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### More scenarios
+
+- *File → New case from a scenario…* has ten more: irregular waves, a solitary wave, waves on
+  a beach, on a pile and on a breakwater, a channel with a pier, a weir or a groyne, a river
+  reach and a dam break, each with the solvers that suit it. All can vary in campaigns.
+- The dialog only asks the values that count with the others.
+- The input check warns of a solitary wave in FNPF, which REEF3D does not make there.
+
 ### Mesh refinement in the set-up
 
 - *Domain and grid › Mesh refinement* sets the levels (G 1), adds and draws boxes (G 10; in

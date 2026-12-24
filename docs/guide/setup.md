@@ -14,9 +14,28 @@ empty files:
   height and period, the length of the test section (in wavelengths), the width
   (0: a 2D slice), and the solver: FNPF (fast, waves that do not break), NHFLOW
   (waves and currents with structures) or CFD (breaking, impacts, detail).
+- **Irregular waves**: a sea state, JONSWAP or Pierson-Moskowitz, with its Hs, Tp and
+  number of waves; FNPF, NHFLOW or CFD.
+- **Solitary wave**: one long wave along a level bed and up a slope (run-up), or along
+  a level flume; SFLOW, NHFLOW or CFD.
+- **Waves on a beach**: regular waves that shoal, break and run up a plane slope; the
+  kind of breaker and the run-up expected; FNPF, NHFLOW or CFD.
+- **Waves on a pile**: a vertical cylinder in regular waves, the force on it beside
+  Morison's; NHFLOW, or CFD with a refined box around it.
+- **Waves on a breakwater**: a porous rubble mound, with gauges for its reflection and
+  transmission; NHFLOW or CFD.
 - **Open channel**: a straight channel with a level bed. It asks the discharge, the
   width, the depth at the outflow, the length, the bed roughness ks, and a 2D slice
   or the whole width with its side walls; NHFLOW or CFD.
+- **Channel with a pier**, **with a weir**, **with a groyne**: the same channel with a
+  round pier (its force, its wake), a broad-crested weir (the level it holds, free or
+  drowned) or a groyne from one bank (the contraction, the recirculation); SFLOW,
+  NHFLOW or CFD.
+- **River reach**: a meandering river in its valley, given as points (`geo.dat`): the
+  discharge, the bed's width, the banks, the fall and the bends; it starts at normal
+  depth. SFLOW or NHFLOW. For a real river use *Map* and *River corridor*.
+- **Dam break**: a column of water let go in a tank, with a block in its way if wanted:
+  the quickest first run; SFLOW, NHFLOW or CFD.
 
 As the values are typed, *What you get* shows what LAGOON works out: the
 wavelength (dispersion relation), the wave theory (linear, Stokes or cnoidal, by
@@ -32,7 +51,12 @@ the case in the set-up at *Ready to run?*. In a script:
 ```python
 session.new_case_from_scenario("wave_flume", "~/runs/flume", solver="NHFLOW",
                                depth=1.0, height=0.1, period=2.0)
+session.new_case_from_scenario("channel_weir", "~/runs/weir", discharge=0.2, height=0.3)
 ```
+
+A value that does not count with the others (the layers in CFD, the peak enhancement of
+a Pierson-Moskowitz spectrum) is not asked. Any of the values can vary in a campaign
+(*Campaign…*, [Runs](runs.md)): a river's bed, a breakwater's crest, the seed of a sea.
 
 ## Ready to run?
 

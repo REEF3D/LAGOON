@@ -225,7 +225,10 @@ def _output_and_end(report: InputReport, ctrl) -> None:
     every = ctrl.value("P 20")
     interval = ctrl.value("P 30")
     store = ctrl.int("P 18", 0)
-    if not (every and every > 0) and not (interval and interval > 0):
+    if report.solver == "SFLOW":  # its output is the free surface's
+        if not any((ctrl.value(code) or 0) > 0 for code in ("P 20", "P 181", "P 182")):
+            add(Finding("warning", CTRL, "no output: P 182 writes one every t seconds"))
+    elif not (every and every > 0) and not (interval and interval > 0):
         add(
             Finding(
                 "warning",
@@ -295,6 +298,15 @@ def _waves(report: InputReport, setup) -> None:
 
     ctrl = setup.ctrl
     theory = ctrl.int("B 92", 0)
+    if setup.waves and theory in (9, 10) and report.solver == "FNPF":
+        report.problems.append(
+            Finding(
+                "warning",
+                "B 92",
+                "REEF3D's solitary waves (B 92 9, 10) have no velocity potential, which FNPF "
+                "needs: the wave comes out a quarter as high. SFLOW, NHFLOW and CFD make it",
+            )
+        )
     if not setup.waves or theory not in REGULAR:  # (solitary waves have no period)
         return
     depth = ctrl.value("B 94") or _depth(setup)
@@ -424,6 +436,8 @@ def _open_channel(report: InputReport, setup) -> None:
     ctrl = setup.ctrl
     discharge = ctrl.value("W 10")
     if ctrl.int("B 60", 0) < 1 or not discharge or setup.domain is None:
+        return
+    if setup.control.int("G 10", 0) > 0:  # a river's bed: no one depth and width
         return
     xs, xe, ys, ye, zs, _ze = setup.domain
     level = ctrl.value("F 62") or ctrl.value("F 60")

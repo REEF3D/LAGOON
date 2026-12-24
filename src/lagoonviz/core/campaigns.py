@@ -138,7 +138,23 @@ def _address(key: str) -> tuple[str, str, int, int]:
 #: changed there after the case was made
 STANDS_IN = {
     "WaveFlume": {"height": ("B 93", 0), "period": ("B 93", 1), "depth": ("F 60", 0)},
+    "IrregularWaves": {
+        "height": ("B 93", 0),
+        "period": ("B 93", 1),
+        "depth": ("F 60", 0),
+        "gamma": ("B 88", 0),
+        "seed": ("B 139", 0),
+    },
+    "SolitaryWave": {"height": ("B 91", 0), "depth": ("F 60", 0)},
+    "WavesOnBeach": {"height": ("B 93", 0), "period": ("B 93", 1), "depth": ("F 60", 0)},
+    "WavesOnPile": {"height": ("B 93", 0), "period": ("B 93", 1), "depth": ("F 60", 0)},
+    "WavesOnBreakwater": {"height": ("B 93", 0), "period": ("B 93", 1), "depth": ("F 60", 0)},
     "OpenChannel": {"discharge": ("W 10", 0), "depth": ("F 60", 0), "roughness": ("B 50", 0)},
+    "ChannelPier": {"discharge": ("W 10", 0), "depth": ("F 60", 0), "roughness": ("B 50", 0)},
+    "ChannelWeir": {"discharge": ("W 10", 0), "depth": ("F 60", 0), "roughness": ("B 50", 0)},
+    "ChannelGroyne": {"discharge": ("W 10", 0), "depth": ("F 60", 0), "roughness": ("B 50", 0)},
+    "RiverReach": {"discharge": ("W 10", 0), "roughness": ("B 50", 0)},
+    "DamBreak": {"tailwater": ("F 60", 0)},
 }
 
 
@@ -208,12 +224,13 @@ def parameters(case: str | Path) -> list[Parameter]:
                     spec.label,
                     spec.unit,
                     spec.kind,
-                    f"{value:.10g}",
+                    value if spec.kind == "choice" else f"{value:.10g}",
                     spec.symbol,
                     spec.help,
                     spec.low,
                     spec.high,
                     zero=spec.zero,
+                    options=tuple(name for name, _ in spec.options),
                 )
             )
     for file in (CTRL, CONTROL):
@@ -720,6 +737,27 @@ class Campaign:
                 files[name].set(code, values, line)
         return files
 
+    def data(self, index: int) -> dict[str, str]:
+        """The other input files a run's scenario makes for its values (a river's
+        geo.dat); one changed by hand in the case stays as it is there."""
+        if not any(one.of_scenario for one in self.columns):
+            return {}
+        made = self.scenario(index).data_files()
+        if not made:
+            return {}
+        recorded = recorded_scenario(ControlFile.read(self.case / CTRL).text())
+        first = recorded.data_files() if recorded is not None else {}
+        out = {}
+        for name, text in made.items():
+            path = self.case / name
+            try:
+                own = path.is_file() and path.read_text(encoding="utf-8") != first.get(name)
+            except (OSError, UnicodeDecodeError):
+                own = True
+            if not own:
+                out[name] = text
+        return out
+
     def _inputs(self) -> list[Path]:
         """The case's other input files (geo.dat, STL, wave files ...), and the saved
         states when it starts from one (I 40)."""
@@ -743,7 +781,7 @@ class Campaign:
 
         out = Checked()
         try:
-            files = self.files(index)
+            files, data = self.files(index), self.data(index)
         except (ValueError, ZeroDivisionError, OverflowError) as error:
             out.errors.append(str(error))
             return out
@@ -758,7 +796,10 @@ class Campaign:
                 out.errors.append(str(error))
                 return out
             for path in inputs:
-                (place / path.name).symlink_to(path)
+                if path.name not in data:
+                    (place / path.name).symlink_to(path)
+            for name, text in data.items():
+                (place / name).write_text(text, encoding="utf-8")
             report = check_case(place)
             for finding in report.problems:
                 if finding.where == GRID_FOLDER or "run DIVEMesh" in finding.message:
@@ -818,7 +859,7 @@ class Campaign:
             for done, (index, files) in enumerate(texts.items()):
                 if progress is not None:
                     progress(done / len(texts), names[index])
-                self._make(making / names[index], inputs, files)
+                self._make(making / names[index], inputs, files, self.data(index))
             if self.made:
                 for index in texts:
                     if (folder / names[index]).exists():
@@ -855,10 +896,18 @@ class Campaign:
         return {n: ControlFile.read(self.case / n) for n in (CTRL, CONTROL)}
 
     @staticmethod
-    def _make(run: Path, inputs: list[Path], files: dict[str, ControlFile]) -> None:
+    def _make(
+        run: Path,
+        inputs: list[Path],
+        files: dict[str, ControlFile],
+        data: dict[str, str] | None = None,
+    ) -> None:
         run.mkdir()
         for path in inputs:
-            _copy(path, run / path.name)
+            if not data or path.name not in data:
+                _copy(path, run / path.name)
+        for name, text in (data or {}).items():
+            (run / name).write_text(text, encoding="utf-8")
         for name, file in files.items():
             if file:
                 file.write(run / name)
