@@ -250,6 +250,9 @@ case and a table of the values that vary:
    them, paste cells from Excel, or read a CSV or Excel file whose first line names the
    parameters (*From file…*).
 
+   *Suggested* has the campaigns that suit a scenario: the response curve of a floating box
+   over the wave period, the transmission of a breakwater over its crest height.
+
 Every run is checked as it would be made: *Check* says how many cells it has, what the
 input check finds, and whether it needs more processes than the Mac has cores. Below the
 table are the number of runs and, for cases from a scenario, roughly how long they take
@@ -284,7 +287,10 @@ gives a row per run with its parameters and the numbers chosen, and below it a p
 Finished runs come in by themselves while the others go on.
 
 - LAGOON starts with what the runs wrote: the wave height at up to three gauges, the
-  reflection coefficient, the largest force of each force box, the run-up.
+  reflection coefficient, the largest force of each force box, the run-up, a floating body's
+  motions. The runs of a *Moored floating box* also start with its response per wave
+  amplitude (`RAO_heave`, `RAO_surge`) and per wave slope (`RAO_pitch`), those of a *Decay
+  test* with the natural period (`heave_Tn`) and the damping ratio (`heave_zeta`).
 - *Add number…*: any statistic (mean, significant or largest wave height, period,
   maximum, mean, standard deviation, …) of any time series REEF3D wrote (wave gauges,
   forces, run-up gauges, floating bodies, probes), the reflection and the spurious waves,

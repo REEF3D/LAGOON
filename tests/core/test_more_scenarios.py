@@ -21,7 +21,10 @@ from lagoonviz.core.scenarios import (
     ChannelPier,
     ChannelWeir,
     DamBreak,
+    DecayTest,
+    FloatingBox,
     IrregularWaves,
+    PierScour,
     RiverReach,
     SolitaryWave,
     WavesOnBeach,
@@ -215,3 +218,55 @@ def test_a_campaign_of_rivers_makes_each_its_bed(tmp_path):
     campaign = Campaign(folder, "own")
     vary(campaign, {"Discharge": "10, 20"})
     assert all((run / "geo.dat").read_text() == own for run in campaign.create())
+
+
+def test_what_a_scenario_suggests_makes_a_campaign(tmp_path):
+    for name, kind in SCENARIOS.items():
+        for solver in kind.solvers:
+            made = kind(solver=solver)
+            for number, (title, values) in enumerate(made.suggested()):
+                folder = made.write(tmp_path / f"{name}_{solver}_{number}")
+                campaign = Campaign(folder)
+                for parameter in values:
+                    campaign.add_column(parameter)
+                assert title and campaign.combine(values) >= 3
+                assert not campaign.problems()
+                assert not campaign.check(0).errors, (name, solver, campaign.check(0).errors)
+
+
+def test_floating_boxes():
+    box = FloatingBox(solver="NHFLOW")
+    ctrl = ControlFile("ctrl.txt", box.files()["ctrl.txt"])
+    x0, x1, _y0, y1, z0, z1 = ctrl.values("X 110")
+    assert x1 - x0 == pytest.approx(box.length) and z1 - z0 == pytest.approx(box.box_height)
+    assert box.depth - z0 == pytest.approx(box.draft)
+    # it floats at that draft, and the springs hold it at the period asked for
+    assert ctrl.value("X 21") * (z1 - z0) == pytest.approx(1000 * box.draft, rel=1e-3)
+    springs = ctrl.all("X 312")
+    assert [s[1] for s in springs] == pytest.approx([x0, x1])
+    assert all(s[4] == s[5] == box.depth and s[7] > 0 for s in springs)
+    stiffness = sum(s[6] for s in springs) / y1
+    mass = 1.5 * 1000 * box.length * box.draft
+    assert 2 * math.pi * math.sqrt(mass / stiffness) == pytest.approx(box.surge_period, rel=0.01)
+    near = FloatingBox(period=box.pitch_period)
+    assert any("natural period in pitch" in text for _l, text in near.findings())
+    assert FloatingBox(box_height=1.5, draft=0.1).findings()[-1][0] == "error"  # turns over
+    turned = DecayTest(motion="pitch", offset=5.0)
+    ctrl = ControlFile("ctrl.txt", turned.files()["ctrl.txt"])
+    assert ctrl.values("X 11") == [0, 0, 0, 0, 1, 0] and ctrl.values("X 101") == [0, 5, 0]
+    assert DecayTest(offset=0.0).findings()[0][0] == "error"
+
+
+def test_scour():
+    pier = PierScour()
+    assert 0.4 < pier.shields / pier.critical_shields < 1.0  # clear water
+    # Soulsby's curve: about 0.03 for 1 mm sand, 0.055 for gravel
+    assert pier.critical_shields == pytest.approx(0.032, abs=0.003)
+    assert PierScour(grain=30.0).critical_shields == pytest.approx(0.055, abs=0.002)
+    control = ControlFile("control.txt", pier.files()["control.txt"])
+    ctrl = ControlFile("ctrl.txt", pier.files()["ctrl.txt"])
+    assert control.values("B 10")[4] <= -pier.expected_scour  # sand to dig in
+    assert ctrl.value("S 57") == 0.0 and ctrl.value("S 19") == 7200
+    assert ctrl.value("B 50") == pytest.approx(3 * ctrl.value("S 20"))
+    wide = ControlFile("ctrl.txt", PierScour(diameter=0.5, length=3.0).files()["ctrl.txt"])
+    assert all(0 < x < 3.0 for x, _y in wide.all("P 51"))

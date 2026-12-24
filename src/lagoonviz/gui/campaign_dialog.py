@@ -52,6 +52,7 @@ from PySide6.QtWidgets import (
 from lagoonviz.core.campaigns import (
     Campaign,
     Checked,
+    case_scenario,
     hand_changes,
     parameters,
     parse_table,
@@ -234,6 +235,10 @@ class CampaignDialog(QDialog):
             "Every run on three grids or more: the order of convergence and the error of the grid"
         )
         self.grid_button.clicked.connect(self.grid_dialog)
+        self.suggest_button = QPushButton("Suggested")
+        self.suggest_button.setObjectName("campaignSuggested")
+        self.suggest_button.setToolTip("Campaigns that suit this case")
+        self.suggest_button.setMenu(QMenu(self.suggest_button))
         self.row_button = QPushButton("Add run")
         self.row_button.clicked.connect(self.add_row)
         self.delete_button = QPushButton("Delete runs")
@@ -249,6 +254,7 @@ class CampaignDialog(QDialog):
         self.file_button.clicked.connect(self._from_file)
         tools = QHBoxLayout()
         for button in (
+            self.suggest_button,
             self.combine_button,
             self.grid_button,
             self.row_button,
@@ -372,6 +378,7 @@ class CampaignDialog(QDialog):
         self.choice.setCurrentIndex(-1)
         self.choice.setEditText("")
         self._name_changed()
+        self._fill_suggested()
         self.fill()
 
     def _name_changed(self, *typed) -> None:
@@ -525,6 +532,25 @@ class CampaignDialog(QDialog):
         except ValueError as error:
             self._message = str(error)
         self.fill()
+
+    def _fill_suggested(self) -> None:
+        """The campaigns the case's scenario suggests (*Suggested*)."""
+        menu = self.suggest_button.menu()
+        menu.clear()
+        scenario = case_scenario(self.campaign.case) if self.campaign is not None else None
+        for name, values in scenario.suggested() if scenario is not None else []:
+            menu.addAction(name).triggered.connect(lambda _c=False, v=values: self.suggest(v))
+        self.suggest_button.setVisible(bool(menu.actions()))
+
+    def suggest(self, values: dict[str, str]) -> None:
+        """The table of a suggested campaign: its parameters added, their values combined."""
+        try:
+            for name in values:
+                if not any(name in (c.key, c.label) for c in self.campaign.columns):
+                    self.campaign.add_column(name)
+        except ValueError as error:
+            self._message = str(error)
+        self.combine(values)
 
     def grid_dialog(self) -> None:
         """Every run on several grids (:meth:`Campaign.grid_study`)."""

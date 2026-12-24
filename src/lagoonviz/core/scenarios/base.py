@@ -222,6 +222,15 @@ class Scenario:
         """The wave gauges a campaign's results start with; empty: the first three."""
         return ()
 
+    def suggested(self) -> list[tuple[str, dict[str, str]]]:
+        """Campaigns that suit it: (name, {parameter: its values as the dialog of all
+        combinations takes them})."""
+        return []
+
+    def result_formulas(self) -> dict[str, str]:
+        """Columns worked out from the others that its campaigns' results start with."""
+        return {}
+
     def control_lines(self) -> list[str]:
         raise NotImplementedError
 

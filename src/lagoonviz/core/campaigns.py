@@ -161,6 +161,9 @@ STANDS_IN = {
     "ChannelGroyne": {"discharge": ("W 10", 0), "depth": ("F 60", 0), "roughness": ("B 50", 0)},
     "RiverReach": {"discharge": ("W 10", 0), "roughness": ("B 50", 0)},
     "DamBreak": {"tailwater": ("F 60", 0)},
+    "DecayTest": {"depth": ("F 60", 0)},
+    "FloatingBox": {"height": ("B 93", 0), "period": ("B 93", 1), "depth": ("F 60", 0)},
+    "PierScour": {"discharge": ("W 10", 0), "depth": ("F 60", 0)},
 }
 
 

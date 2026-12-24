@@ -44,6 +44,16 @@ LAGOON reads it there:
   one `mpirun`. Its progress and gauge are those of the CFD.
 - Opening the folder of a coupled run opens all its models.
 
+### Floating bodies and scour as scenarios
+
+- Three more scenarios: a decay test of a floating box, a moored floating box in waves, and
+  the scour around a pier.
+- A campaign's results know a floating body's motions: amplitudes, and of a decay test the
+  natural period and the damping ratio. (The heave was meant to be among the numbers a table
+  starts with, but never came.)
+- *Suggested* in the campaign dialog: the response curve of a floating box, the transmission
+  of a breakwater over its crest height, and others.
+
 ### Validation library
 
 - *Validation…* in the Run mode runs cases with a known answer, theory and measurements, and

@@ -45,6 +45,7 @@ from lagoonviz.core.campaigns import CTRL, GRID, campaign_table, case_scenario
 from lagoonviz.core.data.controlfile import ControlFile
 from lagoonviz.core.data.series import SeriesFile, TimeSeries, find_series
 from lagoonviz.core.grid_study import Convergence, convergence
+from lagoonviz.core.motion import decay, motion_name
 from lagoonviz.core.scenario_fields import FIELDS
 from lagoonviz.core.scenarios import SCENARIOS
 from lagoonviz.core.tables import evaluate
@@ -62,7 +63,7 @@ IRREGULAR = {31, 32, 33, 51, 52, 53}
 class Statistic:
     label: str
     symbol: str  # "H" for "H_P1"; "" for the column's own name
-    kind: str = "value"  # "value": the column's unit, "time": s
+    kind: str = "value"  # "value": the column's unit, "time": s, "ratio": none
 
 
 #: what can be taken from a time series
@@ -79,6 +80,8 @@ STATISTICS: dict[str, Statistic] = {
     "mean": Statistic("mean", "mean"),
     "amplitude": Statistic("mean amplitude", "amp"),
     "std": Statistic("standard deviation", "std"),
+    "decay_period": Statistic("natural period (a decay test)", "Tn", "time"),
+    "decay_damping": Statistic("damping ratio (a decay test)", "zeta", "ratio"),
 }
 #: of the run itself
 RUN_FACTS = {
@@ -86,6 +89,8 @@ RUN_FACTS = {
     "simulated": ("Simulated time", "s", "t_sim"),
     "cells": ("Cells", "", "cells"),
 }
+#: REEF3D's deepest erosion of a sediment bed over time (P 122)
+SCOUR = ("Maximum bed change", "maximum erosion")
 REFLECTION = {
     "kr": ("Reflection coefficient Kr", "", "Kr"),
     "incident": ("Incident wave height", "m", "Hi"),
@@ -124,6 +129,13 @@ class Number:
         found = re.search(r"(\d+)$", self.source)
         number = f"{found[1]}" if found and found[1] != "1" else ""
         name = re.sub(r"\W", "", self.column) + number
+        if self.source == SCOUR[0] and self.statistic == "min":
+            return "scour"
+        body = re.fullmatch(r"Body (\d+) motion", self.source)
+        if body and motion_name(self.column):  # "heave", of the second body "heave1"
+            name = motion_name(self.column) + (body[1] if body[1] != "0" else "")
+            if self.statistic == "amplitude":
+                return name
         if "theory" in self.source.lower():
             name += "_theory"
         if "run-up" in self.source.lower():
@@ -138,6 +150,13 @@ class Number:
             return RUN_FACTS[self.statistic][0]
         if self.source == "reflection":
             return REFLECTION[self.statistic][0] + (f" ({self.column})" if self.column else "")
+        if self.source == SCOUR[0] and self.statistic == "min":
+            return "Deepest scour"
+        body = re.fullmatch(r"Body (\d+) motion", self.source)
+        if body and motion_name(self.column):
+            which = f" of body {body[1]}" if body[1] != "0" else ""
+            name = motion_name(self.column).capitalize()
+            return f"{name}{which}: {STATISTICS[self.statistic].label}"
         return f"{self.source}, {self.column}: {STATISTICS[self.statistic].label}"
 
 
@@ -241,8 +260,8 @@ class Run:
     @property
     def waves(self) -> str:
         """ "regular", "irregular" or "" (none, a solitary or focused wave)."""
-        if self.ctrl.int("B 90", 0) <= 0:
-            return ""
+        if self.ctrl.int("B 90", 0) <= 0 or self.ctrl.value("B 93", 1.0) == 0.0:
+            return ""  # (height 0: zones that take waves out, a decay test)
         theory = self.ctrl.int("B 92", 0)
         return "regular" if theory in REGULAR else "irregular" if theory in IRREGULAR else ""
 
@@ -366,6 +385,17 @@ class Run:
         return self._tanks[key]
 
 
+def _moves(run: Run, name: str, column: str) -> bool:
+    """Whether a body moves in this way in a run."""
+    table = run.series(name)
+    if not motion_name(column) or table is None or column not in table.columns:
+        return False
+    values = table.columns[column]
+    values = values[np.isfinite(values)]
+    least = 1e-3 if motion_name(column) in ("roll", "pitch", "yaw") else 1e-6
+    return values.size > 1 and float(np.ptp(values)) > least
+
+
 def _clean(time: np.ndarray, values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     good = np.isfinite(time) & np.isfinite(values) & (np.abs(values) < 1e15)
     if not good.any():
@@ -388,6 +418,8 @@ def _statistic(what: str, time, values, start: float, end: float, pieces: int = 
             return mean
         std = math.sqrt(integrate((part - mean) ** 2, t) / (t[-1] - t[0]))
         return 4.0 * std if what == "hm0" else std
+    if what in ("decay_period", "decay_damping"):
+        return decay(time[inside], part)[0 if what == "decay_period" else 1]
     if what == "tp":
         value = wave_parameters(*spectrum(time, values, pieces, start, end)).tp
     else:
@@ -404,6 +436,81 @@ def _statistic(what: str, time, values, start: float, end: float, pieces: int = 
     if not math.isfinite(value):
         raise ValueError("no waves in the window")
     return float(value)
+
+
+def series_sources(runs: list[Run]) -> list[Source]:
+    """The time series that runs wrote, wave gauges first."""
+    found: dict[str, Source] = {}
+    for one in runs:
+        for name, file in one.files.items():
+            table = one.series(name)
+            if table is None or not table.names:
+                continue
+            places = dict(table.locations) if file.group == "wave gauges" else {}
+            source = found.setdefault(name, Source(name, file.group, [], dict(table.units), places))
+            source.columns += [c for c in table.names if c not in source.columns]
+    order = {"wave gauges": 0, "forces": 1, "run-up": 2, "6DOF": 3}
+    return sorted(
+        found.values(),
+        key=lambda s: ("theor" in s.name.lower(), order.get(s.group, 9), s.name),
+    )
+
+
+def default_numbers(first: Run, sources: list[Source]) -> list[Number]:
+    """The numbers to start with for runs like ``first`` (:meth:`Results.defaults`)."""
+    try:
+        scenario = case_scenario(first.folder)
+    except (OSError, ValueError):
+        scenario = None
+    out: list[Number] = []
+    for source in sources:
+        if "theor" in source.name.lower():
+            continue
+        if source.group == "wave gauges":
+            what = {"regular": "height", "irregular": "hm0"}.get(first.waves, "max")
+            mine = scenario.result_gauges() if scenario is not None else ()
+            shown = [f"P{k}" for k in mine if f"P{k}" in source.columns]
+            out += [Number(source.name, c, what) for c in shown or source.columns[:3]]
+            row = {round(p[0], 6) for p in source.locations.values()}
+            before = scenario.reflection_gauges() if scenario is not None else ()
+            if first.waves == "regular" and len(row) > 2 and before is not None:
+                out.append(Number("reflection", " ".join(f"P{k}" for k in before), "kr"))
+        elif source.group in ("forces", "VRANS forces"):
+            out += [Number(source.name, c, "absmax") for c in ("Fx", "Fz") if c in source.columns]
+        elif source.group == "run-up":
+            levels = [c for c in source.columns if not c.startswith("X")]  # (X: how far)
+            out += [Number(source.name, c, "max") for c in levels[:6]]
+        elif source.group == "6DOF" and source.name.endswith("motion"):
+            free = [c for c in source.columns if _moves(first, source.name, c)]
+            if first.waves:
+                out += [Number(source.name, c, "amplitude") for c in free]
+            else:
+                out += [
+                    Number(source.name, c, what)
+                    for c in free
+                    for what in ("decay_period", "decay_damping")
+                ]
+        elif (source.name, SCOUR[1]) == SCOUR and SCOUR[1] in source.columns:
+            out.append(Number(*SCOUR, "min"))
+    return out[:12]
+
+
+def single_run_numbers(folder: str | Path, window: Window) -> list[tuple[Number, float, str, str]]:
+    """What a table would start with, of one run: (number, value, unit, why there is no
+    value)."""
+    run = Run(Path(folder))
+    sources = series_sources([run])
+    by_name = {s.name: s for s in sources}
+    out = []
+    for number in default_numbers(run, sources):
+        value, why = math.nan, ""
+        try:
+            with np.errstate(all="ignore"):
+                value = float(run.number(number, window))
+        except (ValueError, ZeroDivisionError, OverflowError, IndexError) as error:
+            why = str(error)
+        out.append((number, value, _unit(number, by_name.get(number.source)), why))
+    return out
 
 
 # ======================================================================== the campaign
@@ -487,23 +594,8 @@ class Results:
         look: dict = {}
         for run in done:
             look.setdefault(ControlFile.read(run / CTRL).int("A 10", 6), run)
-        found: dict[str, Source] = {}
-        for run in dict.fromkeys([*look.values(), *done[:1], *done[-1:]]):
-            one = Run(run)
-            for name, file in one.files.items():
-                table = one.series(name)
-                if table is None or not table.names:
-                    continue
-                places = dict(table.locations) if file.group == "wave gauges" else {}
-                source = found.setdefault(
-                    name, Source(name, file.group, [], dict(table.units), places)
-                )
-                source.columns += [c for c in table.names if c not in source.columns]
-        order = {"wave gauges": 0, "forces": 1, "run-up": 2, "6DOF": 3}
-        out = sorted(
-            found.values(),
-            key=lambda s: ("theor" in s.name.lower(), order.get(s.group, 9), s.name),
-        )
+        runs = dict.fromkeys([*look.values(), *done[:1], *done[-1:]])
+        out = series_sources([Run(run) for run in runs])
         self._sources = (len(done), out)
         return out
 
@@ -520,35 +612,7 @@ class Results:
         done = self.finished()
         if not done:
             return []
-        first = Run(done[0])
-        try:
-            scenario = case_scenario(done[0])
-        except (OSError, ValueError):
-            scenario = None
-        out: list[Number] = []
-        for source in self.sources():
-            if "theor" in source.name.lower():
-                continue
-            if source.group == "wave gauges":
-                what = {"regular": "height", "irregular": "hm0"}.get(first.waves, "max")
-                mine = scenario.result_gauges() if scenario is not None else ()
-                shown = [f"P{k}" for k in mine if f"P{k}" in source.columns]
-                out += [Number(source.name, c, what) for c in shown or source.columns[:3]]
-                row = {round(p[0], 6) for p in source.locations.values()}
-                before = scenario.reflection_gauges() if scenario is not None else ()
-                if first.waves == "regular" and len(row) > 2 and before is not None:
-                    out.append(Number("reflection", " ".join(f"P{k}" for k in before), "kr"))
-            elif source.group in ("forces", "VRANS forces"):
-                out += [
-                    Number(source.name, c, "absmax") for c in ("Fx", "Fz") if c in source.columns
-                ]
-            elif source.group == "run-up":
-                levels = [c for c in source.columns if not c.startswith("X")]  # (X: how far)
-                out += [Number(source.name, c, "max") for c in levels[:6]]
-            elif source.group == "6DOF" and "position" in source.name.lower():
-                heave = next((c for c in source.columns if c.lower() in ("zg", "z", "heave")), "")
-                out += [Number(source.name, heave, "amplitude")] if heave else []
-        return out[:12]
+        return default_numbers(Run(done[0]), self.sources())
 
     # --------------------------------------------------------------- working it out
     def compute(self, progress=None) -> int:
@@ -577,6 +641,21 @@ class Results:
                     value, why = math.nan, str(error)
                 self._values[self._key(folder, stamp, number, window)] = (value, why)
         return read
+
+    def default_formulas(self) -> dict[str, str]:
+        """The formulas the runs' scenario starts with (a floating body's response), those
+        that the columns there are can work out."""
+        done = self.finished()
+        try:
+            scenario = case_scenario(done[0]) if done else None
+        except (OSError, ValueError):
+            scenario = None
+        symbols = {n.symbol for n in self.numbers}
+        out = {}
+        for name, text in (scenario.result_formulas() if scenario is not None else {}).items():
+            if any(re.search(rf"\b{re.escape(s)}\b", text) for s in symbols):
+                out[name] = text
+        return out
 
     def _key(self, folder: Path, stamp: float, number: Number, window: Window) -> tuple:
         return str(folder), stamp, window.kind, window.value, number
@@ -887,13 +966,17 @@ def _unit(number: Number, source: Source | None) -> str:
         return REFLECTION[number.statistic][1]
     if STATISTICS[number.statistic].kind == "time":
         return "s"
+    if STATISTICS[number.statistic].kind == "ratio":
+        return ""
     if source is None:
         return ""
     unit = source.units.get(number.column, "")
     if unit:
         return unit
-    if source.group in ("wave gauges", "run-up"):
-        return "m"
+    if source.group in ("wave gauges", "run-up", "sediment"):
+        return "" if "shear" in source.name.lower() else "m"
+    if source.group == "6DOF" and motion_name(number.column):
+        return "°" if motion_name(number.column) in ("roll", "pitch", "yaw") else "m"
     if source.group in ("forces", "VRANS forces"):
         return "Nm" if number.column.startswith("M") else "N" if number.column[:1] == "F" else ""
     return ""

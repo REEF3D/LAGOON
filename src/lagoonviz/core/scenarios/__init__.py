@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Architect: Hans Bihs
 """New cases from a scenario: waves in a flume, on a beach, a pile or a breakwater, a
-channel with a pier, a weir or a groyne, a river reach, a dam break (no Qt).
+channel with a pier, a weir or a groyne, a river reach, a dam break, a floating box let go
+or moored in waves, the scour around a pier (no Qt).
 
 A scenario asks only what a first run needs (the water depth, the wave or the
 discharge, the length, how fine), works out the rest (the wavelength, the zones,
@@ -16,8 +17,9 @@ and REEF3D's ``ctrl.txt`` with a comment on every line::
     channel = OpenChannel(solver="CFD", discharge=0.5, width=1.0, depth=0.5)
     weir = scenario("channel_weir", discharge=0.2, height=0.3)
 
-:mod:`.waves` and :mod:`.flow` hold them, :mod:`.base` what they share; :data:`SCENARIOS`
-lists them by name. What each asks, in words: :mod:`lagoonviz.core.scenario_fields`.
+:mod:`.waves`, :mod:`.flow` and :mod:`.floating` hold them, :mod:`.base` what they share;
+:data:`SCENARIOS` lists them by name. What each asks, in words:
+:mod:`lagoonviz.core.scenario_fields`.
 
 The numbers it works out:
 
@@ -61,6 +63,7 @@ from lagoonviz.core.scenarios.base import (
     wavelength,
     wavenumber,
 )
+from lagoonviz.core.scenarios.floating import DecayTest, FloatingBox, PierScour
 from lagoonviz.core.scenarios.flow import (
     ChannelGroyne,
     ChannelPier,
@@ -95,6 +98,9 @@ SCENARIOS: dict[str, type[Scenario]] = {
         ChannelGroyne,
         RiverReach,
         DamBreak,
+        DecayTest,
+        FloatingBox,
+        PierScour,
     )
 }
 #: the dialog's list: a heading and the scenarios under it
@@ -115,6 +121,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "river_reach",
         "dam_break",
     ),
+    "Floating bodies and scour": ("decay_test", "floating_box", "pier_scour"),
 }
 
 
@@ -152,12 +159,15 @@ __all__ = [
     "ChannelPier",
     "ChannelWeir",
     "DamBreak",
+    "DecayTest",
+    "FloatingBox",
     "G",
     "GROUPS",
     "Grid",
     "IrregularWaves",
     "OUTPUT_BYTES",
     "OpenChannel",
+    "PierScour",
     "RECORD",
     "RULES",
     "RiverReach",

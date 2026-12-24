@@ -495,6 +495,7 @@ class ResultsView(QWidget):
             return
         if not self.results.chosen and not self.worker.busy:
             self.results.numbers = self.results.defaults()
+            self.results.formulas = self.results.default_formulas()
         self._work()
 
     def _work(self) -> None:

@@ -1217,3 +1217,14 @@ class WavesOnBreakwater(WaveFlume):
 
     def result_gauges(self) -> tuple[int, ...]:
         return 1, 5  # before and behind it
+
+    def suggested(self) -> list[tuple[str, dict[str, str]]]:
+        crests = ", ".join(f"{_nice(f * self.height, 3):g}" for f in (-0.5, 0.0, 0.5, 1.0, 1.5))
+        periods = ", ".join(f"{_nice(f * self.period, 3):g}" for f in (0.7, 0.85, 1.0, 1.2, 1.5))
+        return [
+            ("Transmission over the crest height", {"Crest above the water": crests}),
+            ("Reflection over the wave period", {"Wave period": periods}),
+        ]
+
+    def result_formulas(self) -> dict[str, str]:
+        return {"Kt": "H_P5 / H"}

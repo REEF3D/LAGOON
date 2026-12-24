@@ -36,6 +36,13 @@ empty files:
   depth. SFLOW or NHFLOW. For a real river use *Map* and *River corridor*.
 - **Dam break**: a column of water let go in a tank, with a block in its way if wanted:
   the quickest first run; SFLOW, NHFLOW or CFD.
+- **Decay test of a floating box**: a box lifted (heave) or turned (pitch) in still water
+  and let go, for its natural period and damping; FNPF, NHFLOW or CFD.
+- **Moored floating box in waves**: a pontoon on soft springs, how it surges, heaves and
+  pitches, with gauges for what it reflects and lets through; FNPF, NHFLOW or CFD.
+- **Scour around a pier**: a round pier in a sand bed and the hole the flow digs around it
+  over some hours; the sand's Shields number and the depth to expect (HEC-18) are said
+  before the run; NHFLOW or CFD (in 3D: hours to days).
 
 As the values are typed, *What you get* shows what LAGOON works out: the
 wavelength (dispersion relation), the wave theory (linear, Stokes or cnoidal, by

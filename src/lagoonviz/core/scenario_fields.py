@@ -95,6 +95,12 @@ _CHANNEL_END = [
 ]
 
 
+_BOX = [
+    Field("length", "Box length", "m", 0.01, 1e3, 3, 0.05, "Along the waves", symbol="B"),
+    Field("draft", "Box draft", "m", 0.005, 1e3, 3, 0.01, "Under the still water", symbol="Dr"),
+    Field("box_height", "Box height", "m", 0.01, 1e3, 3, 0.05, "Bottom to top", symbol="hb"),
+]
+
 FIELDS: dict[str, list[Field]] = {
     "wave_flume": [
         Field(
@@ -473,6 +479,73 @@ FIELDS: dict[str, list[Field]] = {
         ),
         _resolution("", "Cells over the water", ""),
         _duration("0: until the water has gone to and fro three times"),
+        _PROCESSES,
+    ],
+    "decay_test": [
+        _depth("Still water depth"),
+        *_BOX,
+        Field(
+            "motion",
+            "It moves in",
+            kind="choice",
+            options=(("heave", "heave: up and down"), ("pitch", "pitch: it turns")),
+            help="The one motion that is free",
+        ),
+        Field(
+            "offset",
+            "Out of place",
+            "",
+            -1e2,
+            1e2,
+            3,
+            0.01,
+            "Where it is let go: lifted by so many m (heave), turned by so many degrees (pitch)",
+            symbol="z0",
+        ),
+        _resolution("", "Cells over the draft", ""),
+        _LAYERS,
+        _duration("0: ten natural periods"),
+        _PROCESSES,
+    ],
+    "floating_box": [
+        _depth(),
+        _height(),
+        _period(),
+        *_BOX,
+        Field(
+            "surge_period",
+            "Period on the mooring",
+            "s",
+            0.1,
+            1e5,
+            2,
+            1.0,
+            "The natural period of the surge on the springs: far above the waves'",
+            symbol="Ts",
+        ),
+        _test_section("Holds the box and the gauges before and behind it"),
+        _resolution("Cells per wavelength (FNPF, NHFLOW) or over the wave height (CFD)"),
+        _LAYERS,
+        _duration("0: until the waves have crossed the flume, plus ten periods"),
+        _PROCESSES,
+    ],
+    "pier_scour": [
+        *_CHANNEL,
+        Field("diameter", "Pier diameter", "m", 0.001, 1e3, 3, 0.05, symbol="D"),
+        Field("grain", "Sand d50", "mm", 0.05, 100, 3, 0.1, "Median grain", symbol="d50"),
+        Field(
+            "hours",
+            "Time of the bed",
+            "h",
+            0.01,
+            1e4,
+            2,
+            0.5,
+            "How long the hole grows; the bed's time runs ahead of the flow's",
+            symbol="h",
+        ),
+        *_CHANNEL_END[1:2],
+        _duration("0: worked out from the time of the bed, which ends the run"),
         _PROCESSES,
     ],
 }
