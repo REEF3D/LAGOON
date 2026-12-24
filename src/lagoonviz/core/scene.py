@@ -44,6 +44,7 @@ VIEW_EVENTS = (
     "legend",
     "captions",
     "shots",
+    "follow",
     "georef_tried",
 )
 
@@ -143,6 +144,9 @@ class Scene:
         self.camera_keys: list[dict[str, Any]] = []
         #: the views and films follow the camera path through the keys
         self.camera_path: bool = False
+        #: the body the camera goes with (lagoonviz.core.follow): {"item", "mount", "part"},
+        #: and the camera "view" as it was at "time"; None: with none
+        self.follow: dict[str, Any] | None = None
         #: where the sun is: (azimuth, elevation) in degrees, azimuth from +x towards
         #: +y, elevation above the horizon; None: where the look puts it
         self.sun: tuple[float, float] | None = None
@@ -294,7 +298,22 @@ class Scene:
         self.camera_keys = [k.to_dict() for k in ordered]
         if path is not None:
             self.camera_path = bool(path)
+        if self.camera_path:  # one or the other
+            self.follow = None
         self._notify("camera_keys", None)
+
+    def set_follow(
+        self, follow: dict | None, view: dict[str, Any] | None = None, time: float = 0.0
+    ) -> None:
+        """The body the camera goes with, and the camera as it is at ``time``; None: with
+        none. Observers get "follow"."""
+        from lagoonviz.core.follow import checked
+
+        found = checked(follow)
+        if found is not None:
+            found |= {"view": copy.deepcopy(dict(view or {})), "time": float(time)}
+        self.follow = found
+        self._notify("follow", None)
 
     def set_sun(self, sun: tuple[float, float] | None) -> None:
         """Where the sun is (azimuth, elevation in degrees), or None for the look's
@@ -397,6 +416,7 @@ class Scene:
             "plan_side": self.plan_side,
             "camera_keys": copy.deepcopy(self.camera_keys),
             "camera_path": self.camera_path,
+            "follow": copy.deepcopy(self.follow),
             "sun": list(self.sun) if self.sun is not None else None,
             "sky": self.sky,
             "sea_look": copy.deepcopy(self.sea_look),
@@ -437,6 +457,19 @@ class Scene:
             if isinstance(k, dict) and "time" in k and isinstance(k.get("state"), dict)
         ]
         self.camera_path = bool(data.get("camera_path", False)) and bool(self.camera_keys)
+        self.follow = None
+        if isinstance(data.get("follow"), dict):
+            from lagoonviz.core.follow import checked
+
+            given = data["follow"]
+            try:
+                self.follow = checked(given)
+            except (TypeError, ValueError):  # another version's
+                self.follow = None
+            if self.follow is not None and isinstance(given.get("view"), dict):
+                self.follow |= {"view": dict(given["view"]), "time": float(given.get("time", 0.0))}
+            else:
+                self.follow = None
         sun = data.get("sun")
         self.sun = (float(sun[0]), float(sun[1])) if isinstance(sun, list | tuple) else None
         from lagoonviz.core.looks import SEA_OPTIONS, SKIES

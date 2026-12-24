@@ -29,6 +29,9 @@ LAGOON reads it there:
 - **Breakers that stand stay where they are:** they were drawn along with the water's speed
   between two outputs, a metre to and fro with outputs every half second. How a crest moves is
   now read from the two surfaces.
+- **Cameras that go with a body:** behind it, beside it, on board, or as the view is, in shots
+  (*Goes with*), in the 3D view (*View → Go with a body*) and in films
+  (`session.follow_body`, `add_shot(follow=)`).
 - **Bodies moved by a file:** *Add → Moving body from a file*, a table of time, place and angles
   with LAGOON's kayak or your own STL (`session.add_moving_body`). Not part of the simulation.
 

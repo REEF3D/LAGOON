@@ -378,7 +378,7 @@ def write_movie(
     if shots:
         from lagoonviz.core.shots import plan
 
-        pictures = plan(session.scene.shots, fps)
+        pictures = plan(session.scene.shots, fps, session.follower)
         times, smooth = [p.time for p in pictures], session.data.time_in_seconds()
     if not times:
         raise ValueError("nothing to film: no frames in the session")

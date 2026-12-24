@@ -472,6 +472,8 @@ class BuildingPart:
         view_menu.addAction(self.act_previous_frame)
         view_menu.addAction(self.act_next_frame)
         view_menu.addAction(self.act_fit_range)
+        self.follow_menu = view_menu.addMenu("Go with a &body")
+        self.follow_menu.aboutToShow.connect(self._fill_follow_menu)
         camera_menu = view_menu.addMenu("&Camera path")
         camera_menu.addAction(self.act_add_key)
         camera_menu.addAction(self.act_remove_key)

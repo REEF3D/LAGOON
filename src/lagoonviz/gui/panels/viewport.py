@@ -593,6 +593,7 @@ class Viewport3D(QWidget):
         # the Sea look's white water, made in a thread of its own: (its layer, the time
         # it is wanted for, whether one is being made)
         self._foam_made.connect(self._on_foam_made)
+        self._follow_at: float | None = None  # the time the followed camera was put for
         self._foam_layer = None
         self._foam_wanted: float | None = None
         self._foam_busy = False
@@ -1154,7 +1155,16 @@ class Viewport3D(QWidget):
         self.refresh(time_only=True)
 
     def follow_path(self) -> bool:
-        """With the camera path on, put the camera where the path is at this time."""
+        """With the camera path on, put the camera where the path is at this time; or
+        where it goes with a body."""
+        follow = self.session.scene.follow
+        if follow is not None and self.session.previewed_shot is None:
+            # what was turned and zoomed since stays: it goes along from there
+            if follow["mount"] == "as set" and self._follow_at is not None:
+                follow["view"], follow["time"] = self.view.camera_state(), self._follow_at
+            self._follow_at = float(self.session.scene.time)
+        else:
+            self._follow_at = None
         state = self.session.camera_at()
         if state is None:
             return False
@@ -1172,7 +1182,9 @@ class Viewport3D(QWidget):
             self._update_setup()
             self.redraw()
             return
-        if event == "camera_keys":
+        if event == "follow":  # (from the view as it is)
+            self._follow_at = None
+        if event in ("camera_keys", "follow"):
             self.follow_path()
             return
         if event == "sun":

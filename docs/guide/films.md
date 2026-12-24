@@ -73,6 +73,13 @@ be slow motion and the next one fast) and its **fade** in seconds, from and to b
 camera that travels, set the view and the time where the shot ends, and press *Ends here*.
 *Play* shows a shot in the 3D view, with its camera.
 
+*Goes with* lets the camera go with a floating body of the run, or one
+[moved by a file](scene.md#a-body-moved-by-a-file): *Behind it* and above, *Beside it* (on the
+side the view was on), *On board*, or *As the view is now*, going along without turning. It
+follows softly, as if held by hand: over half a second for a kayak, some seconds for a ship.
+*View → Go with a body* does the same in the 3D view, without shots; films, too, then follow
+unless they are made of shots.
+
 Shots follow each other in the order of the table and need not be in the order of time. *File →
 Export animation* films them with *Cameras: the shots of View → Shots*; always smoothly, so
 also between the outputs, where the output times are in seconds. In a script and without a screen:
@@ -80,7 +87,10 @@ also between the outputs, where the output times are in seconds. In a script and
 ```python
 session.add_shot(420, 520, speed=8, name="Bow", view=bow)      # without view: the camera now
 session.add_shot(520, 700, speed=16, view=above, to=quay, fade=0.5)
+session.add_shot(27, 40, view=low, follow={"item": "moving-1", "mount": "chase"})
 write_movie(session, "film.mp4", style="harbour", smooth=True, shots=True)
+
+session.follow_body("body-1", "side")     # without shots; None: with none any more
 ```
 
 ```bash

@@ -106,19 +106,80 @@ class ViewPart:
         self.scene.set_camera_keys(self.scene.camera_keys, path=bool(on))
 
     def camera_at(self, time: float | None = None) -> dict[str, Any] | None:
-        """The camera on the path at a time (default: now); None when the camera path
-        is off or there are no keys. While a shot of a film is looked at: that shot's."""
+        """The camera on the path at a time (default: now), or that which goes with a body
+        (:meth:`follow_body`); None when the camera path is off or there are no keys. While
+        a shot of a film is looked at: that shot's."""
         if self.previewed_shot is not None and self.previewed_shot < len(self.scene.shots):
             from lagoonviz.core.shots import camera_of
 
             one = self.scene.shots[self.previewed_shot]
-            return camera_of(one, self.scene.time if time is None else float(time))
+            now = self.scene.time if time is None else float(time)
+            return camera_of(one, now, self.follower)
+        follow = self.scene.follow
+        body = self.follower(follow) if follow else None
+        if body is not None:
+            from lagoonviz.core.follow import camera
+
+            now = self.scene.time if time is None else float(time)
+            return camera(body, follow["mount"], now, follow["view"], follow["time"])
         if not self.scene.camera_path or not self.scene.camera_keys:
             return None
         from lagoonviz.core.camera_path import CameraKey, camera_at
 
         keys = [CameraKey.from_dict(k) for k in self.scene.camera_keys]
         return camera_at(keys, self.scene.time if time is None else float(time))
+
+    def follow_body(
+        self, item: str | None, mount: str = "chase", view: dict[str, Any] | None = None
+    ) -> None:
+        """The camera goes with a body (:mod:`lagoonviz.core.follow`): an item with a run's
+        floating bodies, or one moved by a file; None: with none. ``mount``: "chase" (behind
+        and above it), "side", "on board", or "as set": ``view`` (default: the saved view) as
+        it is now, going along. In the 3D view and in films; the camera path is off then.
+        View state: not an undo step."""
+        if item is None:
+            self.scene.set_follow(None)
+            return
+        follow = {"item": item, "mount": mount}
+        self._body_to_follow(follow)  # (what is wrong is said here)
+        view = view if view is not None else self.scene.camera
+        if not view:
+            raise ValueError("no camera to follow with: show the 3D view first")
+        if self.scene.camera_path:
+            self.set_camera_path(False)
+        self.scene.set_follow(follow, view, self.scene.time)
+
+    def bodies_to_follow(self) -> list[str]:
+        """The items a camera can go with: shown bodies that have data."""
+        from lagoonviz.core.follow import KINDS
+
+        return [
+            item.id
+            for item in self.scene
+            if item.kind in KINDS and self.data.shown(item.id) and self.data.dataset(item.id)
+        ]
+
+    def _body_to_follow(self, follow: dict):
+        from lagoonviz.core.follow import Follower
+
+        item, part = follow["item"], int(follow.get("part") or 0)
+        if item not in self.scene:
+            raise ValueError(f"no item {item!r} to follow")
+        dataset = self.data.dataset(item)
+        kept = self._followers.get((item, part))
+        if kept is None or dataset is None or kept.signature() != (id(dataset), len(dataset)):
+            kept = self._followers[item, part] = Follower(self, item, part)
+        return kept
+
+    def follower(self, follow: dict | None):
+        """The body (:class:`~lagoonviz.core.follow.Follower`) that a camera follows; None if
+        there is none, or none any more."""
+        if not follow:
+            return None
+        try:
+            return self._body_to_follow(follow)
+        except (OSError, ValueError, KeyError, IndexError):
+            return None
 
     def add_shot(
         self,
@@ -129,16 +190,20 @@ class ViewPart:
         view: dict[str, Any] | None = None,
         to: dict[str, Any] | None = None,
         fade: float = 0.0,
+        follow: dict[str, Any] | str | None = None,
     ) -> int:
         """A shot of a film (lagoonviz.core.shots): the part of the run from ``start`` to
         ``end`` (times), at ``speed`` times the real speed, seen from the camera state
         ``view`` (default: the saved view), on its way to the state ``to`` (None: standing
-        still); ``fade``: seconds from and to black. ``write_movie(session, path,
+        still); ``fade``: seconds from and to black; ``follow``: the item of a body that the
+        camera goes with, or {"item": it, "mount": "as set", "chase", "side" or "on board"}
+        (:meth:`follow_body`). ``write_movie(session, path,
         shots=True)`` films them one after the other. Returns its number. View state: not an
         undo step."""
         view = view if view is not None else self.scene.camera
         new = {"name": name, "start": start, "end": end, "speed": speed, "view": view, "to": to}
-        self.scene.set_shots([*self.scene.shots, new | {"fade": fade}])
+        follow = {"item": follow} if isinstance(follow, str) else follow
+        self.scene.set_shots([*self.scene.shots, new | {"fade": fade, "follow": follow}])
         return len(self.scene.shots) - 1
 
     def change_shot(self, number: int, **values) -> dict:
@@ -364,3 +429,5 @@ class ViewPart:
     def set_camera(self, state: dict[str, Any] | None) -> None:
         """Remember the 3D view (saved with the session). View state: not an undo step."""
         self.scene.camera = dict(state) if state else None
+        if state and self.scene.follow:  # as it is now, it goes along from here
+            self.scene.follow |= {"view": dict(state), "time": self.scene.time}

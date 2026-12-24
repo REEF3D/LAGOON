@@ -3,7 +3,8 @@
 """View → Shots: the shots of a film, one after the other (lagoonviz.core.shots).
 
 *Add this view* makes a shot from the camera and the time shown; *Ends here* gives it the
-view and time shown as its end, so the camera travels there. Double-click a row, or *Look*,
+view and time shown as its end, so the camera travels there; *Goes with* puts it behind,
+beside or on board a floating body. Double-click a row, or *Look*,
 goes to its start; *Play* plays it in the 3D view with its camera. Kept with the session.
 """
 
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMenu,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -27,7 +29,15 @@ from PySide6.QtWidgets import (
 )
 
 from lagoonviz.core import Session
-from lagoonviz.core.shots import seconds
+from lagoonviz.core.shots import camera_of, seconds
+
+#: how a camera goes with a body (lagoonviz.core.follow.MOUNTS), in words
+MOUNT_TEXTS = {
+    "as set": "As the view is now",
+    "chase": "Behind it",
+    "side": "Beside it",
+    "on board": "On board",
+}
 
 HEADS = ("Name", "From t", "To t", "Speed", "Fade [s]", "Camera", "In the film")
 TIPS = (
@@ -36,7 +46,7 @@ TIPS = (
     "The time of the run at its end",
     "Times the real speed",
     "Seconds from black and to black; 0: a cut",
-    "Stands still, or travels to the view at its end",
+    "Stands still, travels to the view at its end, or goes with a body",
     "How long it is in the film",
 )
 
@@ -73,6 +83,8 @@ class ShotsDialog(QDialog):
                 ("ends", "Ends here", "The camera travels to the view, and the shot to the time, "
                  "shown now"),
                 ("still", "Stand still", "The camera stays where the shot starts"),
+                ("follow", "Goes with", "The camera goes with a floating body of the results, or "
+                 "one moved by a file"),
                 ("retake", "Starts here", "The shot starts with the view and the time shown now"),
             ),
             (
@@ -93,6 +105,9 @@ class ShotsDialog(QDialog):
             line.addStretch(1)
             box.addLayout(line)
         self.buttons["play"].setCheckable(True)
+        self.follow_menu = QMenu(self)
+        self.follow_menu.aboutToShow.connect(self._fill_follow_menu)
+        self.buttons["follow"].setMenu(self.follow_menu)
         self.summary = QLabel()
         box.addWidget(self.summary)
         close = QDialogButtonBox(QDialogButtonBox.Close)
@@ -123,7 +138,7 @@ class ShotsDialog(QDialog):
                 self.table.setCellWidget(k, 0, name)
                 for column, key in ((1, "start"), (2, "end"), (3, "speed"), (4, "fade")):
                     self.table.setCellWidget(k, column, self._number(k, key, one[key]))
-                camera = "travels" if one["to"] else "stands still"
+                camera = self._camera_text(one)
                 for column, text in ((5, camera), (6, f"{seconds(one):.1f} s")):
                     item = QTableWidgetItem(text)
                     item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
@@ -140,6 +155,27 @@ class ShotsDialog(QDialog):
             else "Set the 3D view and the time, then Add this view."
         )
         self._enable()
+
+    def _camera_text(self, one: dict) -> str:
+        follow = one["follow"]
+        if follow:
+            scene = self.session.scene
+            name = scene.get(follow["item"]).name if follow["item"] in scene else "a body gone"
+            how = {"as set": "goes with", "chase": "behind", "side": "beside"}
+            return f"{how.get(follow['mount'], 'on board')} {name}"
+        return "travels" if one["to"] else "stands still"
+
+    def _fill_follow_menu(self) -> None:
+        menu, row = self.follow_menu, self.row
+        menu.clear()
+        menu.addAction("None", lambda: self._change(row, follow=None))
+        for item_id in self.session.bodies_to_follow():
+            sub = menu.addMenu(self.session.scene.get(item_id).name)
+            for mount, text in MOUNT_TEXTS.items():
+                sub.addAction(
+                    text,
+                    lambda i=item_id, m=mount: self._change(row, follow={"item": i, "mount": m}),
+                )
 
     def _number(self, k: int, key: str, value: float) -> QDoubleSpinBox:
         spin = QDoubleSpinBox()
@@ -176,6 +212,8 @@ class ShotsDialog(QDialog):
 
     def _do(self, key: str) -> None:
         row, session, now = self.row, self.session, float(self.session.scene.time)
+        if key == "follow":
+            return  # (its menu does it)
         if key != "play":
             self.stop()
         if key == "add":
@@ -219,7 +257,8 @@ class ShotsDialog(QDialog):
             return
         one = self.session.scene.shots[self.row]
         self.session.set_time(one["end"] if end else one["start"])
-        self._set_view((one["to"] or one["view"]) if end else one["view"])
+        now = one["end"] if end else one["start"]
+        self._set_view(camera_of(one, now, self.session.follower))
 
     def play(self) -> None:
         one = self.session.scene.shots[self.row]

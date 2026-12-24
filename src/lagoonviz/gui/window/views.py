@@ -184,6 +184,43 @@ class ViewsPart:
         self.legend_dialog.raise_()
         return self.legend_dialog
 
+    def _fill_follow_menu(self) -> None:
+        """View → Go with a body: the bodies there are, and how the camera goes with them."""
+        from lagoonviz.core.follow import MOUNTS
+        from lagoonviz.gui.shots_dialog import MOUNT_TEXTS
+
+        menu, scene = self.follow_menu, self.session.scene
+        menu.clear()
+        off = menu.addAction("With none")
+        off.setCheckable(True)
+        off.setChecked(scene.follow is None)
+        off.triggered.connect(lambda _=False: self.follow_body(None))
+        menu.addSeparator()
+        bodies = self.session.bodies_to_follow()
+        if not bodies:
+            menu.addAction("No floating body in the results").setEnabled(False)
+        for item_id in bodies:
+            sub = menu.addMenu(scene.get(item_id).name)
+            for mount in MOUNTS:
+                action = sub.addAction(MOUNT_TEXTS[mount])
+                action.setCheckable(True)
+                now = scene.follow or {}
+                action.setChecked((now.get("item"), now.get("mount")) == (item_id, mount))
+                action.triggered.connect(lambda _=False, i=item_id, m=mount: self.follow_body(i, m))
+
+    def follow_body(self, item_id: str | None, mount: str = "chase") -> bool:
+        """The camera of the 3D view goes with a body from now on (None: with none)."""
+        view = getattr(self.viewport, "view", None)
+        try:
+            self.session.follow_body(
+                item_id, mount, view.camera_state() if view is not None else None
+            )
+        except (OSError, ValueError, KeyError) as error:
+            text = str(error).strip("'\"")
+            self.statusBar().showMessage(f"The camera cannot go with it: {text}", 8000)
+            return False
+        return True
+
     def show_shots_dialog(self):
         """View → Shots for films: a list of views with their part of the run."""
         from lagoonviz.gui.shots_dialog import ShotsDialog

@@ -899,6 +899,41 @@ def test_captions_in_their_window(window, tmp_path):
     dialog.close()
 
 
+def test_the_camera_goes_with_a_body(window, reef3d_run, tmp_path):
+    """View > Go with a body, and Goes with in the shots' window."""
+    session = window.session
+    window.open_case(reef3d_run)
+    first, last = (float(t) for t in session.data.timeline()[0][[0, -1]])
+    window._fill_follow_menu()
+    texts = [a.text() for a in window.follow_menu.actions()]
+    assert texts == ["With none", "", "No floating body in the results"]
+    path = tmp_path / "m.csv"
+    path.write_text(f"t,x,y,z\n{first},0,0,1\n{last},4,0,1\n")
+    item = session.add_moving_body(path, name="Kayak")
+    session.set_camera({"position": [0.0, -9.0, 4.0], "rotation": [0.5, 0.0, 0.0, 0.8660254]})
+    window._fill_follow_menu()
+    sub = window.follow_menu.actions()[-1].menu()
+    assert sub.title() == "Kayak" and len(sub.actions()) == 4
+    assert window.follow_body(item, "side") and session.scene.follow["mount"] == "side"
+    window._fill_follow_menu()
+    marked = [a.text() for a in window.follow_menu.actions()[-1].menu().actions() if a.isChecked()]
+    assert marked == ["Beside it"]
+    session.set_time(last)  # (the view follows)
+    assert window.follow_body(None) and session.scene.follow is None
+    assert not window.follow_body("free_surface-1")
+    dialog = window.show_shots_dialog()
+    dialog.buttons["add"].click()
+    dialog._fill_follow_menu()
+    kayak = dialog.follow_menu.actions()[1].menu()
+    kayak.actions()[1].trigger()
+    assert session.scene.shots[0]["follow"] == {"item": item, "mount": "chase", "part": 0}
+    assert dialog.table.item(0, 5).text() == "behind Kayak"
+    dialog.buttons["look_end"].click()
+    dialog.follow_menu.actions()[0].trigger()
+    assert session.scene.shots[0]["follow"] is None
+    dialog.close()
+
+
 def test_the_shots_window(window, reef3d_run):
     """View > Shots: made from the view and the time shown, changed, played, filmed."""
     from lagoonviz.gui.export_movie import ExportAnimationDialog

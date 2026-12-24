@@ -108,8 +108,11 @@ class FilesPart:
             lines.append(f"session.add_camera_key({key['time']!r}, {key['state']!r})")
         if self.scene.camera_keys and not self.scene.camera_path:
             lines.append("session.set_camera_path(False)")
+        if self.scene.follow:
+            one = self.scene.follow
+            lines.append(f"session.follow_body({one['item']!r}, {one['mount']!r}, {one['view']!r})")
         for one in self.scene.shots:
-            given = {k: v for k, v in one.items() if v or k not in ("name", "to", "fade")}
+            given = {k: v for k, v in one.items() if v or k not in ("name", "to", "fade", "follow")}
             options = ", ".join(f"{k}={v!r}" for k, v in given.items())
             lines.append(f"session.add_shot({options})")
         if self.scene.sun is not None:
