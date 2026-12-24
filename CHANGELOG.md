@@ -6,8 +6,8 @@
 
 - Hardened on runs with outputs every 0.01 - 0.02 s, most of them left out and drawn again:
   - Water that hits a wall or a pile between two outputs, and what is thrown up there, no
-    longer comes out crumpled: the surface was up to seven times as rough as REEF3D's, now
-    it is as smooth, and nearer to it by a tenth to a quarter.
+    longer comes out crumpled: in a 3D dam break the surface was 4.6 times as rough as
+    REEF3D's and is now as smooth (a thin 2D jet: 4.2, now 2.2), and 10 - 20 % nearer to it.
   - The free surface REEF3D writes itself (`P 180`), which runs without refinement open with,
     moves too; it stayed at its outputs (`lagoonviz.core.data.surface_between`).
   - The speed on the surface of waves no longer goes down and up from output to output: the
