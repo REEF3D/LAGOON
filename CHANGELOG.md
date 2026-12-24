@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Results, real surroundings, night, ship waves and shots in the Sea and Harbour looks
+
+- **Results on the realistic water:** a tint by the free surface's variable, contour lines,
+  mooring lines by tension, and arrows with the water's force on floating bodies, from the
+  run's own records (`set_sea_look(results=, lines=, loads=, forces=)`).
+- **Shots:** *View → Shots for films...*, `session.add_shot`, `lagoon-render --shots`: a film cut
+  from several cameras, each with its part of the run, its speed, a move and fades.
+- **Evening and night** in *Sun and sky...*: afterglow, moon and stars, lamps on terminals,
+  cranes, ships and streets, lit windows, their streaks on the water. *Moving clouds* in films.
+- **Ship waves** that the grid is too coarse for, from linear theory
+  (`lagoonviz.core.ship_waves`). Drawn: heights, plots and forces stay as they are.
+- **Yachts, wind turbines and fish cages** in place of small hulls, on piles and floaters, and
+  for floating rings (`lagoonviz.core.craft`; *Drawn as* in Properties).
+- **Surroundings from maps** for a case with a georeference: OpenStreetMap's water, woods, roads
+  and buildings, Copernicus' heights (`lagoonviz.core.surroundings`), kept in the cache.
+- *Sea and Harbour look...* shows its settings in groups.
+
 ### The large files in parts
 
 - `core/session.py`, `gui/main_window.py`, `render/scene3d.py` and `core/data/reef3d.py` (2,200

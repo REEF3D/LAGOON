@@ -944,6 +944,25 @@ def test_the_shots_window(window, reef3d_run):
     dialog.close()
 
 
+def test_the_window_has_every_setting_of_the_looks(window):
+    from lagoonviz.core.looks import SEA_GROUPS, SEA_OPTIONS
+
+    assert sorted(sum(SEA_GROUPS.values(), ())) == sorted(SEA_OPTIONS)
+    window.set_viewport_look("harbour")
+    dialog = window.show_sea_dialog()
+    assert set(dialog.boxes) | set(dialog.amounts) == set(SEA_OPTIONS)
+    assert dialog.boxes["wake"].isChecked() and not dialog.boxes["real"].isChecked()
+    # what came of asking for maps, while they are wanted
+    window.viewport.mapReport.emit("OpenStreetMap not reached")
+    assert dialog.report.isHidden()
+    dialog.boxes["real"].click()
+    assert not dialog.report.isHidden() and "not reached" in dialog.report.text()
+    dialog.boxes["real"].click()
+    assert dialog.report.isHidden()
+    window.set_viewport_look("studio")
+    dialog.close()
+
+
 def test_each_look_has_its_own_sky(window):
     dialog = window.show_sun_dialog()
     dialog.look = lambda: "harbour"  # (no 3D view here to have a look)

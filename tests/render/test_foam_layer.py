@@ -64,6 +64,13 @@ def test_dabs_are_the_most_of_what_is_there_and_what_comes(layer):
     assert area == pytest.approx(np.pi * 9, rel=0.3)
 
 
+def test_an_output_without_water_has_no_white_water(layer, monkeypatch):
+    """One of a run copied in part: its surface is there, without a point on it."""
+    layer._flows = OrderedDict()
+    monkeypatch.setattr(layer, "raw", lambda _time: (object(), np.full((9, 3), np.nan)))
+    assert layer._output(1.0) is None
+
+
 def test_foam_goes_with_the_water_and_fades(layer):
     canvas = layer.canvas
     field = canvas.empty()

@@ -40,7 +40,9 @@ def test_small_hulls_become_yachts():
     frame = with_mast.moved(points) @ craft.scaled(with_mast)
     np.testing.assert_allclose(frame[:3, 3], (3, 4, 2), atol=0.1)
     moved = with_mast.moved(points + (1, 2, 0.5))
-    np.testing.assert_allclose(moved[:3, 3] - with_mast.moved(points)[:3, 3], (1, 2, 0.5), atol=1e-6)
+    np.testing.assert_allclose(
+        moved[:3, 3] - with_mast.moved(points)[:3, 3], (1, 2, 0.5), atol=1e-6
+    )
     for k in range(6):
         solids = craft.yacht(k)
         p = np.concatenate([s.points.reshape(-1, 3) for s in solids.values()])

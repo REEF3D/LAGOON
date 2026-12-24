@@ -301,6 +301,18 @@ def test_the_harbour_look_in_the_window(live, qtbot, tmp_path):
         timeout=60000,
     )
     assert not live.view.scenery.waits
+    # the ship is under way: her waves come from the thread too, and lamps after sunset
+    session = live.window.session
+    session.set_time(1.0)
+    live.wait_for_data()
+    assert len(live.view._under_way) == 1
+    qtbot.waitUntil(lambda: bool(live.view._water._wakes), timeout=60000)
+    session.set_sky("night")
+    qtbot.waitUntil(lambda: live.view.scenery.lit == 1.0, timeout=60000)
+    session.set_sky(None)
+    session.set_sea_look(real=True)  # no georeference here: the window says so
+    qtbot.waitUntil(lambda: "georeference" in dialog.report.text(), timeout=60000)
+    session.set_sea_look(real=False)
     dialog.draw.click()
     assert live.viewport.two_d
     live.settle()

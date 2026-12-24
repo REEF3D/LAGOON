@@ -118,7 +118,10 @@ class Builder:
 
     def solids(self) -> Solids:
         out = Solids(
-            (detail, Solid(*(np.concatenate(v).astype(np.float32) for v in zip(*made, strict=True))))
+            (
+                detail,
+                Solid(*(np.concatenate(v).astype(np.float32) for v in zip(*made, strict=True))),
+            )
             for detail, made in self.parts.items()
         )
         if self.lit:

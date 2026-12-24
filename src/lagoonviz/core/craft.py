@@ -330,7 +330,9 @@ def turbine(rotor: float) -> tuple[Solids, Solids, np.ndarray]:
         b.tube((0, 0, levels[k]), (0, 0, levels[k + 1]), radii[k], grey, 40, radii[k + 1])
         b.tube((0, 0, levels[k] - 0.05 * s), (0, 0, levels[k] + 0.12 * s), 1.012 * radii[k],
                (0.5, 0.51, 0.51), 40)  # fmt: skip
-    b.box(-3.6 * s, 14.5 * s, -4.1 * s, 4.1 * s, high - 3.9 * s, high + 4.4 * s, grey, "plain", True)
+    b.box(
+        -3.6 * s, 14.5 * s, -4.1 * s, 4.1 * s, high - 3.9 * s, high + 4.4 * s, grey, "plain", True
+    )
     b.box(8 * s, 14.2 * s, -3.6 * s, 3.6 * s, high + 4.4 * s, high + 6.0 * s, (0.4, 0.41, 0.42))
     b.lamp((6 * s, 0, high + 7.0 * s), RED, 7.0 * max(s, 0.3))
     b.lamp((0, -5.2 * s, 9.5 * s), FLOOD, 4.0 * max(s, 0.3))
@@ -345,9 +347,9 @@ def _rotor(rotor: float, s: float) -> Solids:
     # the hub's cap
     u = np.linspace(0, np.pi / 2, 7)
     for k in range(6):
-        b.tube((1.6 * s - 5.2 * s * np.cos(u[k]), 0, 0),
-               (1.6 * s - 5.2 * s * np.cos(u[k + 1]), 0, 0),
-               max(3.2 * s * np.sin(u[k]), 0.02), white, 24, 3.2 * s * np.sin(u[k + 1]))  # fmt: skip
+        a, e = ((s * (1.6 - 5.2 * np.cos(v)), 0, 0) for v in (u[k], u[k + 1]))
+        wide = max(3.2 * s * np.sin(u[k]), 0.02)
+        b.tube(a, e, wide, white, 24, 3.2 * s * np.sin(u[k + 1]))
     # one blade along z: chord, thickness and twist over its length
     r = np.array([0.02, 0.05, 0.10, 0.16, 0.22, 0.30, 0.45, 0.60, 0.75, 0.88, 0.96, 0.995, 1.0])
     chord = np.array([5.2, 5.2, 5.4, 6.2, 6.6, 6.1, 4.9, 3.8, 2.9, 2.1, 1.5, 0.6, 0.15]) * s
@@ -458,7 +460,7 @@ def cage(wide: float) -> Solids:
 def _buoy(b: Builder, at, size: float) -> None:
     u = np.linspace(0, np.pi, 8)
     for k in range(7):
-        b.tube(at - np.array([0, 0, size * np.cos(u[k])]), at - np.array([0, 0, size * np.cos(u[k + 1])]),
-               max(size * np.sin(u[k]), 1e-3), (0.62, 0.20, 0.015), 14,
-               max(size * np.sin(u[k + 1]), 1e-3))  # fmt: skip
+        low, high = (at - np.array([0, 0, size * np.cos(v)]) for v in (u[k], u[k + 1]))
+        wide, end = (max(size * np.sin(v), 1e-3) for v in (u[k], u[k + 1]))
+        b.tube(low, high, wide, (0.62, 0.20, 0.015), 14, end)
     b.tube(at + (0, 0, size), at + (0, 0, 1.3 * size), 0.12 * size, WHITE, 6)

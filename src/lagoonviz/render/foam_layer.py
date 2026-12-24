@@ -392,8 +392,8 @@ class FoamLayer(WhiteWater):
             self._flows.move_to_end(key)
             return self._flows[key]
         raw, points = self.raw(time)
-        if raw is None or not len(points):
-            return None
+        if raw is None or not len(points) or not np.isfinite(points).all(axis=1).any():
+            return None  # (an output without water, or one that was never written)
         points = np.asarray(points, np.float64)
         velocity = np.asarray(raw.point_data["velocity"], np.float64).reshape(-1, 3)
         if self.canvas is None:

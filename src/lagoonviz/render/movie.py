@@ -365,9 +365,9 @@ def write_movie(
     legend layout puts them (:meth:`Session.set_legend`); the session's captions
     (:meth:`Session.set_captions`) are always on them. ``shots``: the session's shots
     (:meth:`Session.add_shot`), one after the other, in place of ``times``.
-    ``smooth``: at
-    times between outputs (:func:`smooth_times`) the water and what moves are drawn
-    between them (:mod:`lagoonviz.core.data.between`), not as at the output before."""
+    ``smooth``: at times between outputs (:func:`smooth_times`) the water and what moves
+    are drawn between them (:mod:`lagoonviz.core.data.between`), not as at the output
+    before."""
     path = Path(path).expanduser()
     if legend and overlay is None:
         from lagoonviz.render.legend_overlay import LegendOverlay

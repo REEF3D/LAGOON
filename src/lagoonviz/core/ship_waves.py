@@ -157,6 +157,7 @@ class Ships:
         self.session = session
         self._found: dict = {}  # item -> (triangles, [Hull])
         self._frames: dict = {}  # (item, output) -> [(x, y, ahead x, ahead y)]
+        self._outputs: dict = {}  # item -> (the timeline's size, its own times)
         self._bed: dict = {}
 
     def signature(self) -> tuple:
@@ -183,7 +184,7 @@ class Ships:
         return out
 
     def _of(self, item: str, time: float, level: float) -> list[Moving]:
-        times = np.asarray(self.session.data.timeline()[0], float)
+        times = self._times(item)
         if len(times) < 2:
             return []
         k = int(np.clip(np.searchsorted(times, time, side="right") - 1, 0, len(times) - 2))
@@ -217,6 +218,20 @@ class Ships:
                 )
             )
         return out
+
+    def _times(self, item: str) -> np.ndarray:
+        """When the item has an output of its own: the timeline has those of all cases."""
+        times = np.asarray(self.session.data.timeline()[0], float)
+        size = len(times), float(times[-1]) if len(times) else 0.0
+        kept = self._outputs.get(item)
+        if kept is None or kept[0] != size:
+            index = [self.session.data.frame_index(item, float(t)) for t in times]
+            own = [
+                t for k, t in enumerate(times)
+                if index[k] is not None and (k == 0 or index[k] != index[k - 1])
+            ]  # fmt: skip
+            kept = self._outputs[item] = (size, np.array(own))
+        return kept[1]
 
     def _places(self, item: str, time: float, level: float) -> list[np.ndarray]:
         from lagoonviz.core.scenery import find_ships

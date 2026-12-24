@@ -69,3 +69,16 @@ def test_the_ships_under_way_in_a_run(tmp_path):
     assert ship.depth > ship.draft > 0
     (later,) = ships.at(1.0, 0.0)
     assert later.at[0] - ship.at[0] == pytest.approx(5.0, abs=0.01) and later.key() == ship.key()
+
+
+def test_a_second_case_with_other_times(tmp_path):
+    from reef3d_fixtures import make_run
+
+    session = Session()
+    session.open_case(make(tmp_path / "harbour"))
+    session.open_case(make_run(tmp_path / "run", frames=5, print_interval=0.25))
+    assert len(session.data.timeline()[0]) > 2
+    for time in (0.0, 0.5, 1.0):
+        (ship,) = sw.Ships(session).at(time, 0.0)
+        assert ship.speed == pytest.approx(10.0, abs=0.01)
+        assert ship.gone == pytest.approx(10.0 * time, abs=0.01)

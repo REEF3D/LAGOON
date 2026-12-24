@@ -379,7 +379,9 @@ def planted(found: Map, land, level: float, keep_off=None, seed: int = 4) -> np.
     r = np.random.default_rng(seed)
     ny, nx = land.height.shape
     woods = mask(land.height.shape, land.low, land.cell, found.woods)
-    built = mask(land.height.shape, land.low, land.cell, [([b.outline], []) for b in found.buildings])
+    built = mask(
+        land.height.shape, land.low, land.cell, [([b.outline], []) for b in found.buildings]
+    )
     size = np.array([nx - 1, ny - 1]) * land.cell
     j, i = np.nonzero(land.inside)
     middle = land.low + land.cell * np.array([i.mean(), j.mean()])

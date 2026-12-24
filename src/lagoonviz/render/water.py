@@ -677,7 +677,9 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     let shown = u_material.color;
     $$ endif
     let matt = 0.52 + 0.50 * max(dot(n, sun), 0.0) * lit;
-    body = mix(body, srgb2physical(shown.rgb) * matt, m.tint);
+    // (after sunset a tint is as dark as the water it is on; at 100 % the colours are given)
+    let hour = select(1.0 - 0.72 * m.lamps, 1.0, m.tint > 0.999);
+    body = mix(body, srgb2physical(shown.rgb) * matt * hour, m.tint);
     // its contour lines, a pixel or so wide; none where they would run together
     let along = (varyings.texcoord - m.lines.y) * m.lines.x;
     let step_ = max(fwidth(along), 1e-6);

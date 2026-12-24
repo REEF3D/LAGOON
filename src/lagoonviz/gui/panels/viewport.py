@@ -122,6 +122,8 @@ class ViewportPlaceholder(QWidget):
     lineDrawn = Signal(str, object)
     #: the model turned on the map (degrees, about the model point); never sent here
     modelTurned = Signal(float, object)
+    #: what came of asking for the surroundings from maps; never sent here
+    mapReport = Signal(str)
 
     #: a river corridor's point dragged: (case, side, index, x, y); never sent here
     corridorPointMoved = Signal(str, str, int, float, float)
@@ -202,17 +204,6 @@ class ViewportPlaceholder(QWidget):
 
     def set_2d(self, on: bool, side: str | None = None) -> None:
         self.two_d = on
-
-    def _show_ship_waves(self) -> None:
-        """The ships under way at the time shown, whose waves the look draws."""
-        level = self.view.wants_ship_waves()
-        if level is None:
-            return
-        from lagoonviz.core.ship_waves import Ships
-
-        if self._ships is None or self._ships.signature() != Ships(self.session).signature():
-            self._ships = Ships(self.session)
-        self.view.set_ship_waves(self._ships.at(self.session.scene.time, level))
 
     def reframe(self) -> None:
         pass
@@ -1340,6 +1331,17 @@ class Viewport3D(QWidget):
         if self._loads is None:
             self._loads = loads(self.session)
         self.view.set_forces(arrows(self._loads, self.session.scene.time))
+
+    def _show_ship_waves(self) -> None:
+        """The ships under way at the time shown, whose waves the look draws."""
+        level = self.view.wants_ship_waves()
+        if level is None:
+            return
+        from lagoonviz.core.ship_waves import Ships
+
+        if self._ships is None or self._ships.signature() != Ships(self.session).signature():
+            self._ships = Ships(self.session)
+        self.view.set_ship_waves(self._ships.at(self.session.scene.time, level))
 
     def reframe(self) -> None:
         """Frame everything again once the next meshes arrive (after opening a case)."""

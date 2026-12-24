@@ -367,10 +367,16 @@ def glow_map(lamps: np.ndarray, level: float, cells: int = 700):
     nx, ny = (np.ceil((high - low) / cell).astype(int) + 1).tolist()
     made = np.zeros((ny, nx, 4), np.float32)
     for x, y, _, r, g, b, _, reach in lamps:
-        i0, i1 = (int(v) for v in ((x - low[0] - 2.2 * reach) / cell, (x - low[0] + 2.2 * reach) / cell))
-        j0, j1 = (int(v) for v in ((y - low[1] - 2.2 * reach) / cell, (y - low[1] + 2.2 * reach) / cell))
+        i0, i1 = (
+            int(v) for v in ((x - low[0] - 2.2 * reach) / cell, (x - low[0] + 2.2 * reach) / cell)
+        )
+        j0, j1 = (
+            int(v) for v in ((y - low[1] - 2.2 * reach) / cell, (y - low[1] + 2.2 * reach) / cell)
+        )
         i, j = np.arange(max(i0, 0), min(i1 + 2, nx)), np.arange(max(j0, 0), min(j1 + 2, ny))
-        away = (((i * cell + low[0] - x)[None] ** 2) + ((j * cell + low[1] - y)[:, None] ** 2)) ** 0.5
+        away = (
+            ((i * cell + low[0] - x)[None] ** 2) + ((j * cell + low[1] - y)[:, None] ** 2)
+        ) ** 0.5
         away = away / reach
         light = np.clip(1.0 - (away / 2.2) ** 2, 0.0, 1.0) ** 2 / (1.0 + 4.0 * away**2) ** 1.0
         made[j[0] : j[-1] + 1, i[0] : i[-1] + 1, :3] += light[..., None] * np.array([r, g, b])

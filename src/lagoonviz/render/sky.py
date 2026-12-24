@@ -78,6 +78,7 @@ def _where(sun, kind: Sky) -> np.ndarray:
     c, s = np.cos(kind.height), np.sin(kind.height)
     return np.array([sun[0] / flat * c, sun[1] / flat * c, s])
 
+
 # ======================================================================== the air
 #: scattering of the air [1/m] at the ground for red, green and blue, and how fast it
 #: thins out with height [m]; the same for haze; ozone's absorption around 25 km

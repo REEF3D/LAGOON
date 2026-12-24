@@ -134,7 +134,8 @@ class ShotsDialog(QDialog):
             self.table.selectRow(min(max(row, 0), len(shots) - 1))
         long = sum(seconds(s) for s in shots)
         self.summary.setText(
-            f"{len(shots)} shots, {long:.1f} s. File → Export animation films them."
+            f"{len(shots)} shot{'s' if len(shots) > 1 else ''}, {long:.1f} s. "
+            "File → Export animation films them."
             if shots
             else "Set the 3D view and the time, then Add this view."
         )

@@ -64,6 +64,29 @@ session.set_captions(
 )
 ```
 
+## Shots
+
+*View → Shots for films...* cuts a film from several cameras. A shot is a camera with the part
+of the run it shows. Set the 3D view and the time where a shot begins, and press *Add this
+view*; the table has its start, its end, its **speed** (times the real speed, so one shot can
+be slow motion and the next one fast) and its **fade** in seconds, from and to black. For a
+camera that travels, set the view and the time where the shot ends, and press *Ends here*.
+*Play* shows a shot in the 3D view, with its camera.
+
+Shots follow each other in the order of the table and need not be in the order of time. *File →
+Export animation* films them with *Cameras: the shots of View → Shots*; always smoothly, so
+also between the outputs, where the output times are in seconds. In a script and without a screen:
+
+```python
+session.add_shot(420, 520, speed=8, name="Bow", view=bow)      # without view: the camera now
+session.add_shot(520, 700, speed=16, view=above, to=quay, fade=0.5)
+write_movie(session, "film.mp4", style="harbour", smooth=True, shots=True)
+```
+
+```bash
+lagoon-render passage.lagoon-session film.mp4 --style harbour --shots
+```
+
 ## Without a screen
 
 ```bash

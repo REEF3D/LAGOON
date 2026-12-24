@@ -51,7 +51,9 @@ def tube(a, b, radius, end=None, sides=24) -> np.ndarray:
     n = np.cos(t)[:, None] * u + np.sin(t)[:, None] * np.cross(d, u)
     p, q = a + radius * n, b + (radius if end is None else end) * n
     out = [np.stack([p[:-1], p[1:], q[1:]], 1), np.stack([p[:-1], q[1:], q[:-1]], 1)]
-    out += [np.stack([np.broadcast_to(m, (sides, 3)), r[:-1], r[1:]], 1) for m, r in ((a, p), (b, q))]
+    out += [
+        np.stack([np.broadcast_to(m, (sides, 3)), r[:-1], r[1:]], 1) for m, r in ((a, p), (b, q))
+    ]
     return np.concatenate(out)
 
 
@@ -60,7 +62,10 @@ def semi(at) -> np.ndarray:
     parts = [tube((0, 0, -20), (0, 0, 15), 5.0)]
     for angle in np.radians([60, 180, 300]):
         e = 52 * np.array([np.cos(angle), np.sin(angle), 0])
-        parts += [tube(e + (0, 0, -20), e + (0, 0, 15), 6.25), tube((0, 0, -17), e + (0, 0, -17), 3)]
+        parts += [
+            tube(e + (0, 0, -20), e + (0, 0, 15), 6.25),
+            tube((0, 0, -17), e + (0, 0, -17), 3),
+        ]
         parts.append(tube((0, 0, 13), e + (0, 0, 13), 0.5))
     return np.concatenate(parts) + np.asarray(at, float)
 
@@ -113,7 +118,9 @@ def make(folder: Path, shapes=None, sea: float = 0.0) -> Path:
             z,
             {"elevation": z.ravel(), "depth": (LEVEL - z).ravel()},
         )
-        eta = np.where(wet, 1.2 * np.sin(0.02 * x - 0.5 * k) if sea else 0.05 * np.sin(0.1 * x), 0.0)
+        eta = np.where(
+            wet, 1.2 * np.sin(0.02 * x - 0.5 * k) if sea else 0.05 * np.sin(0.1 * x), 0.0
+        )
         surface(
             "REEF3D_SFLOW_VTP_FSF",
             "FSF",

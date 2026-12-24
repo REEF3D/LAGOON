@@ -226,6 +226,8 @@ class LightPart:
             for i, s in self._shown.items()
             if s.kind in ("structure", "dem", "body") and s.display is not None and s.mesh.visible
         ]
+        maps = bed is not None and bool(self.sea_options["real"])
+        georef = self.place(bed.display.item_id) if maps else None
         view.update_land(
             None if bed is None else bed.display.positions,
             level,
@@ -235,8 +237,10 @@ class LightPart:
             ((tuple(i for i, _ in solid), repr(quays)), lambda: _keep_off(solid, quays)),
             None if bed is None else self._surface("bathymetry", bed.display)[0],
             quays,
-            self.place(bed.display.item_id) if bed is not None and self.sea_options["real"] else None,
+            georef,
         )
+        if maps and georef is None:
+            view.report = "no maps without a georeference (Set-up > Map)"
 
     def map_credits(self) -> list[str]:
         """Whom the map data round the results is from, to be named on the picture."""

@@ -310,9 +310,7 @@ class Scenery:
             self._yachts(name, key, frames, dresses)
         elif kind == "wind turbines":
             self._show(name, key, lambda: [self._turbine(d) for d in dresses])
-            for k, (thing, group) in enumerate(
-                zip(things, self.shown(name).children, strict=True)
-            ):
+            for k, (thing, group) in enumerate(zip(things, self.shown(name).children, strict=True)):
                 group.local.matrix = _upright(frames[k])
                 angle = craft.turned(craft.rotor_of(thing), self.time, 0.9 * k)
                 group.children[-1].local.rotation = (np.sin(angle / 2), 0, 0, np.cos(angle / 2))

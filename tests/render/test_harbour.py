@@ -320,6 +320,7 @@ def test_the_surroundings_from_maps(harbour, monkeypatch, tmp_path):
     view = _view(harbour, "harbour")
     view.render(0.0)  # without a georeference: made up
     assert not asked and view.scene.map_credits() == []
+    assert "georeference" in view.scene.map_report()
     harbour.set_georef("EPSG:25832", origin=(560000.0, 5930000.0))
     picture = view.render(0.0)
     assert len(asked) == 1 and asked[0][1] == pytest.approx((-300, 300, -200, 200))

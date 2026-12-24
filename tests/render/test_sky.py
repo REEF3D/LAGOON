@@ -10,7 +10,6 @@ from lagoonviz.core.looks import DEFAULT_SKY, SKIES
 from lagoonviz.core.session import direction_of
 from lagoonviz.render import cinematic, sky
 
-
 SUN = (-0.88, 0.24, 0.41)
 
 
