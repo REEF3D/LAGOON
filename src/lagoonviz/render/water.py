@@ -460,6 +460,21 @@ fn vs_main(in: VertexInput) -> Varyings {
 """
 
 _FRAGMENT = """
+// the slopes of the waves behind a ship (x, y) and what of them a pixel does not show (z):
+// ``at``: amidships and where she heads, ``box``: of the map in her frame
+fn ship_waves(map: texture_2d<f32>, how: sampler, p: vec2<f32>, at: vec4<f32>, box: vec4<f32>,
+              gone: f32, foot: f32) -> vec3<f32> {
+    let d = p - at.xy;
+    let own = vec2<f32>(dot(d, at.zw), at.z * d.y - at.w * d.x);
+    let uv = (own - box.xy) / box.zw;
+    if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) { return vec3<f32>(0.0); }
+    let texel = box.z / f32(textureDimensions(map).x);
+    let seen = textureSampleLevel(map, how, uv, max(log2(max(foot / texel, 1.0)), 0.0));
+    // since the start they have come half as far as she (their energy goes at half her speed)
+    let there = 1.0 - smoothstep(0.35 * gone, 0.6 * gone, -own.x);
+    let turned = vec2<f32>(at.z * seen.x - at.w * seen.y, at.w * seen.x + at.z * seen.y);
+    return vec3<f32>(turned, max(seen.z - dot(seen.xy, seen.xy), 0.0)) * there;
+}
 fn hash2(p: vec2<f32>) -> f32 {
     let q = fract(p * vec2<f32>(0.1031, 0.1030));
     let r = q + dot(q, q.yx + 33.33);
@@ -512,11 +527,21 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     let r3 = textureSampleLevel(t_ripples, s_ripples, q3, level3);
     let gust = 0.65 + 0.7 * value_noise(p.xy / m.ripple_tile * vec2<f32>(0.51, 0.37));
     let strength = m.ripple_slope * gust;
-    let slope = strength
+    var slope = strength
         * (r1.xy + 0.42 * (transpose(turn) * r2.xy) + 0.34 * (transpose(turn3) * r3.xy));
-    let lost = strength * strength * (max(r1.z - dot(r1.xy, r1.xy), 0.0)
+    var lost = strength * strength * (max(r1.z - dot(r1.xy, r1.xy), 0.0)
         + 0.176 * max(r2.z - dot(r2.xy, r2.xy), 0.0)
         + 0.116 * max(r3.z - dot(r3.xy, r3.xy), 0.0));
+    // the waves of ships under way that the grid does not have
+    var wake = vec3<f32>(0.0);
+    if (m.wake_gone.x > 0.0) {
+        wake += ship_waves(t_wake0, s_wake0, p.xy, m.wake_at0, m.wake_box0, m.wake_gone.x, foot);
+    }
+    if (m.wake_gone.y > 0.0) {
+        wake += ship_waves(t_wake1, s_wake1, p.xy, m.wake_at1, m.wake_box1, m.wake_gone.y, foot);
+    }
+    slope += wake.xy;
+    lost += wake.z;
     let rough = clamp(sqrt(lost) / 0.2, 0.0, 1.0);
 
     let side = select(-1.0, 1.0, n0.z >= 0.0);
@@ -803,6 +828,11 @@ def water_classes():
             foam_tile="f4",
             pixel_angle="f4",
             pixel_size="f4",
+            wake_at0="4xf4",  # two ships under way: amidships and where she heads
+            wake_at1="4xf4",
+            wake_box0="4xf4",  # the maps of their waves in their frames
+            wake_box1="4xf4",
+            wake_gone="2xf4",  # how far they have come (0: none)
             has_mirror="f4",
             has_below="f4",
             tint="f4",  # coloured by a variable: how much of its colour (1: all)
@@ -817,6 +847,7 @@ def water_classes():
             self._store.below_picture = below
             self._store.foam = foam
             self._store.pattern = pattern
+            self._store.wake0 = self._store.wake1 = foam
 
         @property
         def surroundings(self):
@@ -835,6 +866,12 @@ def water_classes():
                 self._store.mirror_picture = mirror
             if self._store.below_picture is not below:
                 self._store.below_picture = below
+
+        def wakes(self, *textures) -> None:
+            """The maps of the waves of two ships."""
+            for name, texture in zip(("wake0", "wake1"), textures, strict=True):
+                if getattr(self._store, name) is not texture:
+                    setattr(self._store, name, texture)
 
         def set(self, **values) -> None:
             data = self.uniform_buffer.data
@@ -855,6 +892,8 @@ def water_classes():
                 ("below", store.below_picture, "2d", "clamp-to-edge"),
                 ("foam", store.foam, "2d", "clamp-to-edge"),
                 ("pattern", store.pattern, "2d", "repeat"),
+                ("wake0", store.wake0, "2d", "clamp-to-edge"),
+                ("wake1", store.wake1, "2d", "clamp-to-edge"),
             ):
                 texture = getattr(texture, "texture", texture)  # a TextureMap's own
                 bindings.append(
@@ -968,6 +1007,7 @@ class WaterView:
         self.pattern = gfx.Texture(
             foam_pattern().astype(np.float16), dim=2, colorspace="physical", generate_mipmaps=True
         )
+        self._wakes: dict = {}  # pattern -> its texture
         self.foam = self.no_picture  # how much lies where (set_foam)
         self.foam_box = (0.0, 0.0, 1.0, 1.0)
         self.has_foam = False
@@ -995,6 +1035,28 @@ class WaterView:
             self.foam.update_full()
         else:
             self.foam = gfx.Texture(density[..., None], dim=2, colorspace="physical")
+
+    def wakes(self, ships: list) -> tuple[tuple, dict]:
+        """(textures, uniforms) of the waves of ``ships``: up to two of (what the map was made
+        for, (box, slopes) of :func:`lagoonviz.core.ship_waves.pattern`, the ship)."""
+        import pygfx as gfx
+
+        textures, values = [self.no_picture, self.no_picture], {"wake_gone": (0.0, 0.0)}
+        used, gone = {}, [0.0, 0.0]
+        for k, (key, (box, slopes), ship) in enumerate(ships[:2]):
+            made = self._wakes.get(key)
+            if made is None:
+                texels = np.zeros((*slopes.shape[:2], 4), np.float16)
+                texels[..., :2] = slopes
+                texels[..., 2] = (slopes**2).sum(-1)
+                made = gfx.Texture(texels, dim=2, colorspace="physical", generate_mipmaps=True)
+            used[key] = textures[k] = made
+            gone[k] = max(ship.gone, 1e-3)
+            values[f"wake_at{k}"] = (*ship.at, *ship.ahead)
+            values[f"wake_box{k}"] = box
+        self._wakes = used
+        values["wake_gone"] = tuple(gone)
+        return tuple(textures), values
 
     def set_ripples(self, time: float, tile: float) -> None:
         """The ripples at ``time`` on a tile of ``tile`` metres."""

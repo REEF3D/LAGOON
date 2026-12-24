@@ -61,7 +61,7 @@ class Scenery:
         self._seen: dict = {}  # name -> (the array last given, the one it was as, a number)
 
     # ------------------------------------------------------------- making
-    def _make(self, name: str, key, work):
+    def made(self, name: str, key, work):
         """What ``work()`` makes, made once for a ``key``; None while it is on its way."""
         have = self._have.get(name)
         if have is not None and _same(have[0], key):
@@ -282,7 +282,7 @@ class Scenery:
                 for k, ship in enumerate(ships)
             ]
 
-        found = self._make(name, key, work)
+        found = self.made(name, key, work)
         if not found or not found[0]:
             self._as_computed(item_id)
             return
@@ -333,7 +333,7 @@ class Scenery:
         if not quays:
             self.drop("quays")
             return
-        dressed = self._make(
+        dressed = self.made(
             "quays",
             key,
             lambda: [
@@ -391,7 +391,7 @@ class Scenery:
                 made.houses(land, level, off) if houses else None,
             )
 
-        parts = self._make("land", key, work)
+        parts = self.made("land", key, work)
         if parts is None:
             if self.waits or "land" not in self._coming:
                 for name in ("land", "trees", "houses"):

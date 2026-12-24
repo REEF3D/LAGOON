@@ -246,9 +246,11 @@ def pieces_of(p: np.ndarray, t: np.ndarray) -> list[np.ndarray]:
     return np.split(order, starts[1:])
 
 
-def find_ships(points: np.ndarray, triangles: np.ndarray, level: float) -> list[Hull]:
-    """The ships among floating bodies: long slender pieces that float in the water at
-    ``level``, with what stands on their decks."""
+def find_ships(
+    points: np.ndarray, triangles: np.ndarray, level: float, shortest: float = SHIP_LENGTH
+) -> list[Hull]:
+    """The ships among floating bodies: long slender pieces, ``shortest`` [m] at least, that
+    float in the water at ``level``, with what stands on their decks."""
     p, t = np.asarray(points, float), np.asarray(triangles)
     pieces = pieces_of(p, t)
     boxes = []
@@ -258,9 +260,9 @@ def find_ships(points: np.ndarray, triangles: np.ndarray, level: float) -> list[
     ships, taken = [], set()
     for k, own in enumerate(pieces):
         low, high = boxes[k]
-        if np.hypot(*(high - low)[:2]) < SHIP_LENGTH or not low[2] < level < high[2]:
+        if np.hypot(*(high - low)[:2]) < shortest or not low[2] < level < high[2]:
             continue
-        ship = _hull(p, t, own, level)
+        ship = _hull(p, t, own, level, shortest)
         if ship is None:
             continue
         taken.add(k)
@@ -276,7 +278,7 @@ def find_ships(points: np.ndarray, triangles: np.ndarray, level: float) -> list[
     return sorted(ships, key=lambda ship: -round(ship.length, 1))
 
 
-def _hull(p, t, own, level) -> Hull | None:
+def _hull(p, t, own, level, shortest: float = SHIP_LENGTH) -> Hull | None:
     index = np.unique(t[own])
     q = p[index]
     middle = 0.5 * (q[:, :2].min(0) + q[:, :2].max(0))
@@ -287,7 +289,7 @@ def _hull(p, t, own, level) -> Hull | None:
     middle = middle + ahead * 0.5 * (along.min() + along.max())
     middle = middle + np.array([-ahead[1], ahead[0]]) * 0.5 * (side.min() + side.max())
     length, beam = float(np.ptp(along)), float(np.ptp(side))
-    if length < SHIP_LENGTH or not SHIP_SLENDER[0] < length / max(beam, 1e-9) < SHIP_SLENDER[1]:
+    if length < shortest or not SHIP_SLENDER[0] < length / max(beam, 1e-9) < SHIP_SLENDER[1]:
         return None
     along -= 0.5 * (along.min() + along.max())
     side -= 0.5 * (side.min() + side.max())

@@ -173,6 +173,7 @@ class OffscreenView:
         #: them in their axes instead)
         self.credit = True
         self.camera: dict | None = None  # a film's shot: its camera, whatever the session's
+        self._ships = None  # the ships under way, whose waves are drawn
         self._loads = None  # the bodies whose force is in the results, found when wanted
         #: the Sea look's white water (lagoonviz.render.foam_layer), made when wanted
         self._foam = None
@@ -271,6 +272,13 @@ class OffscreenView:
             if self._loads is None:
                 self._loads = loads(session)
             self.scene.set_forces(arrows(self._loads, session.scene.time))
+        level = self.scene.wants_ship_waves()
+        if level is not None:
+            from lagoonviz.core.ship_waves import Ships
+
+            if self._ships is None or self._ships.signature() != Ships(session).signature():
+                self._ships = Ships(session)
+            self.scene.set_ship_waves(self._ships.at(session.scene.time, level))
         if session.scene.sun is not None or self.scene.sun_override is not None:
             self.scene.set_sun_direction(session.sun_direction())  # the session's sun
         self.scene.films = True

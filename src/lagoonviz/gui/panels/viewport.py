@@ -203,6 +203,17 @@ class ViewportPlaceholder(QWidget):
     def set_2d(self, on: bool, side: str | None = None) -> None:
         self.two_d = on
 
+    def _show_ship_waves(self) -> None:
+        """The ships under way at the time shown, whose waves the look draws."""
+        level = self.view.wants_ship_waves()
+        if level is None:
+            return
+        from lagoonviz.core.ship_waves import Ships
+
+        if self._ships is None or self._ships.signature() != Ships(self.session).signature():
+            self._ships = Ships(self.session)
+        self.view.set_ship_waves(self._ships.at(self.session.scene.time, level))
+
     def reframe(self) -> None:
         pass
 
@@ -606,6 +617,7 @@ class Viewport3D(QWidget):
         self.view.set_sky(self.session.scene.sky)
         self.view.set_sea_look(self.session.scene.sea_look)
         self.view.quays = self.session.scene.quays
+        self._ships = None  # the ships under way, whose waves are drawn
         self._loads = None  # the bodies whose force is in the results, found when wanted
         self._scenery_made.connect(self.redraw)
         self.view.scenery_ready = self._tell_scenery
@@ -1182,6 +1194,7 @@ class Viewport3D(QWidget):
             self.redraw()
             return
         if event in ("added", "removed", "reset"):
+            self._ships = None
             self._loads = None  # the bodies whose force is in the results: found again
         if event in VIEW_EVENTS:
             return  # e.g. the play range: nothing to draw again
@@ -1296,6 +1309,7 @@ class Viewport3D(QWidget):
             data = self.session.data
             self.view.set_water_time(self.session.scene.time, data.picture_interval())
             self._show_forces()
+            self._show_ship_waves()
 
     def _show_forces(self) -> None:
         """The arrows of the forces on floating bodies at the time shown."""

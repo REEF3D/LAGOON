@@ -191,7 +191,8 @@ class WaterPart:
         positions = lead.display.positions
         z = positions[:: max(len(positions) // 20000, 1), 2]
         z = z[np.isfinite(z)]
-        tile = water.ripple_tile(water.cell_size(positions, lead.display.triangles))
+        cell = water.cell_size(positions, lead.display.triangles)
+        tile = water.ripple_tile(cell)
         if self.preset.river is not None:  # no wind sea there: shorter ones
             tile = min(tile, water.RIVER_TILE_MOST)
         self._water.set_ripples(water.ripple_time(*self._water_time, tile), tile)
@@ -290,9 +291,12 @@ class WaterPart:
             foam_amount=self._foam_amount(lead),
             foam_tile=min(water.FOAM_SHARE * tile, water.FOAM_TILE_MOST),
         )
+        wakes, places = self._wakes(cell)
+        values.update(places)
         around = [mesh.material for _, mesh in self._around.values() if mesh is not None]
         for material in (*(s.mesh.material for _, s in seas), *around):
             material.pictures(*self._water.pictures)
+            material.wakes(*wakes)
             material.set(**values)
         for _, shown in seas:
             shown.mesh.material.set(
@@ -442,6 +446,46 @@ class WaterPart:
 
     def wants_forces(self) -> bool:
         return self.sea and bool(self.sea_options["forces"]) and not self.plan and not self.two_d
+
+    def wants_ship_waves(self) -> float | None:
+        """The still water level where the look draws ships' waves (else None): for
+        :class:`lagoonviz.core.ship_waves.Ships`."""
+        if not self.sea or not self.sea_options["wake"] or self.plan or self.two_d:
+            return None
+        seas = [s for _, s in self._seas() if s.mesh.visible]
+        if not seas:
+            return None
+        return self._water_level(max(seas, key=lambda s: len(s.display.triangles)))
+
+    def set_ship_waves(self, ships) -> None:
+        """The ships under way at the time shown (lagoonviz.core.ship_waves.Moving)."""
+        self._under_way = list(ships)
+
+    def _wakes(self, cell: float) -> tuple[tuple, dict]:
+        """The maps of the waves behind the ships under way, for a grid of ``cell`` metres."""
+        from lagoonviz.core.ship_waves import pattern
+
+        ships = []
+        if self._under_way and self.sea_options["wake"]:
+            scenery = self._surroundings_of()
+            # the largest two (their maps are made once, beside the window)
+            for k, ship in enumerate(sorted(self._under_way, key=lambda s: -s.length)[:2]):
+                key = (*ship.key(), round(cell, 3))
+                made = scenery.made(f"waves {k}", key, lambda ship=ship: pattern(ship, cell))
+                if made is not None:
+                    ships.append((key, made, ship))
+        return self._water.wakes(ships)
+
+    def _surroundings_of(self):
+        """What keeps the surroundings (made on the first use)."""
+        if self.scenery is None:
+            from lagoonviz.render.harbour import Scenery
+
+            self.scenery = Scenery()
+            self.scenery.waits = self.scenery_ready is None
+            if self.scenery_ready is not None:
+                self.scenery.ready = self.scenery_ready
+        return self.scenery
 
     def _draw_forces(self) -> None:
         if self._forces is None:

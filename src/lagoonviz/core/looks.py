@@ -136,7 +136,7 @@ OWN_OPTIONS: dict[str, dict[str, bool | float]] = {
 
 
 #: what each look keeps for itself when it is chosen in one of them; the rest holds for both
-LOOKS_OWN: tuple[str, ...] = ("land", "grass", "trees", "houses", "film")
+LOOKS_OWN: tuple[str, ...] = ("land", "grass", "trees", "houses", "film", "wake")
 
 
 def sea_options(changed: dict | None = None, look: str | None = None) -> dict[str, bool | float]:

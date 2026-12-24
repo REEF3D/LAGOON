@@ -227,3 +227,21 @@ def test_clouds_move_in_films_only(harbour):
     harbour.set_sea_look(clouds=True)
     view.scene.set_sea_look(harbour.scene.sea_look)
     assert view.scene._moving_sky is None
+
+
+@gpu
+def test_ship_waves_are_drawn_on_the_water(harbour):
+    view = _view(harbour, "harbour")
+    with_them = view.render(1.0)[..., :3].astype(int)
+    (ship,) = view.scene._under_way
+    assert ship.speed == pytest.approx(10.0, abs=0.01)
+    material = view.scene._seas()[0][1].mesh.material
+    assert material.uniform_buffer.data["wake_gone"][0] == pytest.approx(10.0, abs=0.1)
+    harbour.set_sea_look(wake=False)
+    without = view.render(1.0)[..., :3].astype(int)
+    assert tuple(material.uniform_buffer.data["wake_gone"]) == (0, 0)
+    assert np.abs(with_them - without).max() > 4
+    z = view.scene._seas()[0][1].display.positions[:, 2].copy()
+    harbour.set_sea_look(wake=True)
+    view.render(1.0)
+    np.testing.assert_array_equal(view.scene._seas()[0][1].display.positions[:, 2], z)

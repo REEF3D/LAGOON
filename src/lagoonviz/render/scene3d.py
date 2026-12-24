@@ -179,7 +179,8 @@ class SceneRenderer(
         #: SFLOW's surfaces with the dents of the ships closed: (as given, as drawn, the
         #: bodies it was made with)
         self._dents: dict[str, tuple] = {}
-        self._forces = None  # the arrows of forces on bodies (lagoonviz.render.forces)
+        self._forces = None
+        self._under_way: list = []  # the arrows of forces on bodies (lagoonviz.render.forces)
         self._water_time: tuple[float, float | None] = (0.0, None)
         #: for films: what takes too long for a picture on screen may be drawn (the clouds
         #: moving over the sky)

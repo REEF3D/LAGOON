@@ -192,13 +192,7 @@ class LightPart:
         if self.scenery is None:
             if not (land or quays or any(ships.values())):
                 return
-            from lagoonviz.render.harbour import Scenery
-
-            self.scenery = Scenery()
-            self.scenery.waits = self.scenery_ready is None
-            if self.scenery_ready is not None:
-                self.scenery.ready = self.scenery_ready
-        view = self.scenery
+        view = self._surroundings_of()
         if view.group.parent is None:
             self.scene.add(view.group)
         view.group.visible = wanted
