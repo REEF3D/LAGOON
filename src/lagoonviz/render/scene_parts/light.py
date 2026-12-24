@@ -145,7 +145,20 @@ class LightPart:
         if corners is None or getattr(self.sun, "shadow", None) is None:
             return
         low, high = corners
-        seen = _seen_on(self.camera, renderer.logical_size, level, low, high)
+        plane = level
+        ground = self.scenery.ground if self.scenery and self.scenery.group.visible else None
+        if ground is not None:  # houses, trees and rocks near the camera throw theirs too
+            size = ground.cell * (np.array(ground.height.shape[::-1]) - 1)
+            low, high = low.copy(), high.copy()
+            low[:2] = np.minimum(low[:2], ground.low)
+            high[:2] = np.maximum(high[:2], ground.low + size)
+            # on the land the camera is over, not on the water behind it
+            eye = np.asarray(self.camera.world.position, float)
+            steps = np.stack(np.meshgrid(*2 * [np.arange(-2, 3)]), -1).reshape(-1, 2)
+            spots = eye[:2] + 25.0 * steps
+            here = float(np.mean(ground.at(spots, ground.height)))
+            plane = level + float(np.clip(here, 0.0, max(eye[2] - level - 2.0, 0.0)))
+        seen = _seen_on(self.camera, renderer.logical_size, plane, low, high)
         if seen is None:
             return
         a, b = seen
@@ -157,6 +170,11 @@ class LightPart:
         box_low, box_high = low.copy(), high.copy()
         box_low[:2] = np.maximum(low[:2], middle - wide)
         box_high[:2] = np.minimum(high[:2], middle + wide)
+        if ground is not None:  # as high as the land is there, with a tree or a house on it
+            i0, j0 = np.floor((box_low[:2] - ground.low) / ground.cell).astype(int)
+            i1, j1 = np.ceil((box_high[:2] - ground.low) / ground.cell).astype(int) + 1
+            top = float(ground.height[max(j0, 0) : j1, max(i0, 0) : i1].max(initial=0.0))
+            box_high[2] = max(float(corners[1][2]), level + top + 20.0)
         if (box_high[:2] - box_low[:2] > 0).all():
             self._fit_shadow((box_low, box_high), (low, high))
 

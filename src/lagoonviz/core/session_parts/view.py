@@ -263,6 +263,7 @@ class ViewPart:
         lines: bool | None = None,
         loads: bool | None = None,
         forces: bool | None = None,
+        cloud_shadows: bool | None = None,
         clouds: bool | None = None,
         wake: bool | None = None,
         real: bool | None = None,
@@ -283,8 +284,9 @@ class ViewPart:
         (the same, at most 5). ``results`` (0 to 1) tints the realistic water by the free
         surface's variable, ``lines`` draws its contour lines and ``loads`` colours the
         mooring lines by their tension; ``forces`` draws the water's force on each
-        floating body as an arrow; ``clouds`` move over the sky in films; ``wake``: the ship
-        waves that the grid is too coarse for, from linear theory; ``real``: the
+        floating body as an arrow; ``cloud_shadows`` lie on land and sea where the sky has
+        clouds; ``clouds`` move over the sky in films; ``wake``: the ship waves that the
+        grid is too coarse for, from linear theory; ``real``: the
         surroundings from map data (:mod:`lagoonviz.core.surroundings`), for a case with a
         georeference; ``mountains``: how high they are behind that land [m], as along the
         Norwegian coast (0: a flat coast, at most 1500); ``skerries``: low rocky islands in
@@ -308,6 +310,7 @@ class ViewPart:
             "lines": lines,
             "loads": loads,
             "forces": forces,
+            "cloud_shadows": cloud_shadows,
             "clouds": clouds,
             "wake": wake,
             "real": real,

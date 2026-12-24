@@ -237,6 +237,7 @@ class WaterPart:
             haze = max(haze, water.MOUNTAIN_HAZE)
             if not self.sea_options["grass"]:
                 alpine = (1.0, alpine[1])  # nothing but rock
+        open_sky = self._open_sky(level)
         box, shore = self._shore_map(lead)
         solid = [(s.mesh, self._grass_from(s, depth, alpine[0] > 0)) for s in others]
         solid += [(mesh, 0.0) for mesh in self._stand.values()]
@@ -244,6 +245,7 @@ class WaterPart:
             material = getattr(mesh, "material", None)
             if hasattr(material, "from_the_sea"):
                 material.shore = shore
+                open_sky.put(material)
                 material.set(
                     has_sea=1.0,
                     shore_box=box,
@@ -258,6 +260,7 @@ class WaterPart:
             green = max((self._grass_from(s, depth, alpine[0] > 0) for s in others), default=0.0)
             for material in scenery.materials:
                 rocky = getattr(material, "is_skerry", False)
+                open_sky.put(material)
                 material.set(
                     has_sea=1.0,
                     sea_level=level,
@@ -310,11 +313,35 @@ class WaterPart:
         for material in (*(s.mesh.material for _, s in seas), *around):
             material.pictures(*self._water.pictures)
             material.wakes(*wakes)
+            open_sky.put(material)
             material.set(**values)
+        if scenery is not None and scenery.ground is not None and river is None:
+            turn = math.fmod(self._water_time[0], 6.3 * 64) / 6.3 * 2 * math.pi
+            for material in around:
+                material.set(wash=(float(np.clip(0.55 * wave_height, 0.25, 1.6)), turn))
         for _, shown in seas:
             shown.mesh.material.set(
                 tint=self._tint(shown.display), lines=self._lines_of(shown.display)
             )
+
+    def _open_sky(self, level: float):
+        """The shadows of the land round the results and of the clouds, for this draw."""
+        from lagoonviz.render.open_sky import OpenSky
+        from lagoonviz.render.sky import SKIES
+
+        if self._open is None:
+            self._open = OpenSky()
+        scenery = self.scenery if self.scenery is not None and self.scenery.group.visible else None
+        kind = SKIES[self.preset.sky]
+        sun = self.sun_direction
+        # (after sunset nothing throws one)
+        by_day = kind.height is None and not kind.moon
+        maps = scenery.light_maps(sun) if scenery is not None and by_day else None
+        self._open.set_land(maps, level)
+        dark = 0.72 * kind.sun * min(kind.thick, 1.0) if self.sea_options["cloud_shadows"] else 0.0
+        drift = self._moving_sky.drift if self._moving_sky is not None else (0.0, 0.0)
+        self._open.set_clouds(self.preset.sky, sun, dark if by_day else 0.0, drift)
+        return self._open
 
     def _light_lamps(self, meshes: list, level: float) -> None:
         """The scenery's lamps, lit after sunset, and what they throw on all that is solid."""

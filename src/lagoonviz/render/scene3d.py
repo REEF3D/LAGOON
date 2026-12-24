@@ -187,6 +187,7 @@ class SceneRenderer(
         #: for films: what takes too long for a picture on screen may be drawn (the clouds
         #: moving over the sky)
         self.films = False
+        self._open = None  # the shadows of land and clouds (lagoonviz.render.open_sky)
         self._moving_sky = None
         self._bed_heights: tuple[np.ndarray, object] | None = None  # bed positions -> heights
         #: background maps: a textured rectangle (or frame round the domain) per item,

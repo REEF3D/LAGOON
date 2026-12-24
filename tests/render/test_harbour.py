@@ -373,3 +373,35 @@ def test_skerries_off_the_coast(harbour):
     harbour.set_sea_look(ocean=False)  # no islands without the sea they are in
     view.render(0.0)
     assert not scenery.shown("skerries").children
+
+
+@gpu
+def test_shadows_of_land_and_clouds(harbour):
+    view = _view(harbour, "harbour")
+    harbour.set_sea_look(mountains=900)
+    harbour.set_sky("fair")
+    harbour.set_sun(200, 12)
+    view.render(0.0)
+    scene = view.scene
+    land = scene.scenery.shown("land").children[0].material
+    water = next(shown.mesh.material for _, shown in scene._seas())
+    for material in (land, water):  # both know of the same shadows
+        data = material.uniform_buffer.data
+        assert data["shade_soft"].min() > 0 and data["clouds"][3] > 0
+        assert material._store.shade0 is scene._open.shades[0]
+    near = scene._open.shades[0].data
+    assert (near[..., 0] > 0).any() and near[..., 1].min() < 0.95
+    before = scene._open.shades[0]
+    harbour.set_sun(20, 40)
+    view.render(0.0)
+    assert scene._open.shades[0] is not before  # they go with the sun
+    harbour.set_sea_look(cloud_shadows=False)
+    view.render(0.0)
+    assert water.uniform_buffer.data["clouds"][3] == 0
+    harbour.set_sky("night")
+    view.render(0.0)
+    assert water.uniform_buffer.data["shade_soft"].max() == 0
+    harbour.set_sky("fair")
+    harbour.set_sea_look(land=False, mountains=0, trees=False, houses=False)
+    view.render(0.0)
+    assert water.uniform_buffer.data["shade_soft"].max() == 0

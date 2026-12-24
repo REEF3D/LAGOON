@@ -35,6 +35,8 @@ from functools import lru_cache
 
 import numpy as np
 
+from lagoonviz.render import open_sky
+
 #: the ripples' tile: texels across, grid cells across, and at most this many metres
 RIPPLE_TEXELS = 256
 RIPPLE_CELLS = 24.0
@@ -579,17 +581,35 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         }
     }
     $$ endif
+    let lit_near = lit;  // (a variable's colours are lit without the shadows of land and clouds)
+    lit *= solid_open(p.xy, p.z).x;
 
     // white water: how much lies here, and its pattern: patches where it is fresh, lace
     // where it is old; finer than a pixel it is an even veil of as much white
     var foam = 0.0;
     var foam_light = 0.0;
     var thick = 0.0;
-    if (m.foam_amount > 0.0 && above) {
+    var washed = 0.0;
+    let bed = textureLoad(t_below, vec2<i32>(varyings.position.xy), 0).a;
+    let down = p.z - m.level - bed;
+    let falls = length(vec2<f32>(dpdx(down), dpdy(down)))
+        / max(length(vec4<f32>(dpdx(p.xy), dpdy(p.xy))), 1e-6);
+    if (m.wash.x > 0.0 && above) {
+        // where the sea beyond the results meets rock: it runs up and drains off
+        if (m.has_below > 0.5 && bed > -2.9e4 && down > -0.5) {
+            let slow = value_noise(p.xy / 19.0);
+            let run = 0.5 + 0.5 * sin(m.wash.y + 9.0 * slow + 2.0 * down);
+            let reach = m.wash.x * (0.10 + 1.3 * value_noise(p.xy / 7.3 + 3.1) * (0.4 + 0.8 * run));
+            // (not on a bank that is as shallow far out)
+            washed = 0.55 * (1.0 - smoothstep(0.15 * reach, reach, down))
+                * (1.0 - smoothstep(4.0, 9.0, down / max(falls, 0.01)));
+        }
+    }
+    if ((m.foam_amount > 0.0 || washed > 0.0) && above) {
         let at = (p.xy - m.foam_box.xy) / m.foam_box.zw;
         let inside = all(at >= vec2<f32>(0.0)) && all(at <= vec2<f32>(1.0));
         let lies = textureSampleLevel(t_foam, s_foam, at, 0.0);
-        thick = select(0.0, lies.r, inside);
+        thick = select(0.0, lies.r, inside && m.foam_amount > 0.0);
         let size = f32(textureDimensions(t_pattern).x);
         let fine = clamp(log2(max(foot * size / m.foam_tile, 1.0)), 0.0, log2(size));
         let coarse = clamp(log2(max(foot * 0.23 * size / m.foam_tile, 1.0)), 0.0, log2(size));
@@ -601,14 +621,15 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
             + sin(0.35 * place.y - 0.23 * place.x + 2.0) + sin(0.19 * place.x + 0.12 * place.y));
         let ways = fract(vec2<f32>(phase, phase + 0.5));
         let turns = floor(vec2<f32>(phase, phase + 0.5));
-        let carried = lies.gb * m.foam_drift.y / m.foam_tile;
+        let carried = select(vec2<f32>(0.0), lies.gb, inside) * m.foam_drift.y / m.foam_tile;
         // (each time from a little further on, or a steady stream would show a loop)
         let from_ = 0.8 * (fract(turns * 0.618) - 0.5);
         let q0 = place - (ways.x - 0.5 + from_.x) * carried;
         let q1 = place - (ways.y - 0.5 + from_.y) * carried;
         let part = abs(2.0 * ways.x - 1.0);
         let broad = foam_two(turn * q0 * 0.23, turn * q1 * 0.23, coarse, part).r;
-        thick = clamp(thick * m.foam_amount * (0.55 + 0.9 * broad), 0.0, 1.0);
+        thick = max(thick * m.foam_amount, washed);
+        thick = clamp(thick * (0.55 + 0.9 * broad), 0.0, 1.0);
         if (thick > 0.01) {
             let one = foam_two(q0, q1, fine, part);
             let fresh = smoothstep(0.30, 0.75, thick);
@@ -702,7 +723,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     $$ else
     let shown = u_material.color;
     $$ endif
-    let matt = 0.52 + 0.50 * max(dot(n, sun), 0.0) * lit;
+    let matt = 0.52 + 0.50 * max(dot(n, sun), 0.0) * lit_near;
     // (after sunset a tint is as dark as the water it is on; at 100 % the colours are given)
     let hour = select(1.0 - 0.72 * m.lamps, 1.0, m.tint > 0.999);
     body = mix(body, srgb2physical(shown.rgb) * matt * hour, m.tint);
@@ -866,6 +887,8 @@ def water_classes():
             has_below="f4",
             tint="f4",  # coloured by a variable: how much of its colour (1: all)
             lines="2xf4",  # its contour lines: how many over the colour range, the first
+            wash="2xf4",  # white where it meets rock: down to this depth [m], its phase
+            **open_sky.UNIFORMS,
         )
 
         def __init__(self, sky, ripples, mirror, below, foam, pattern, **kwargs):
@@ -877,6 +900,8 @@ def water_classes():
             self._store.foam = foam
             self._store.pattern = pattern
             self._store.wake0 = self._store.wake1 = foam
+            open_sky.nothing(self)
+            self.uniform_buffer.data["wash"] = 0.0
 
         @property
         def surroundings(self):
@@ -939,12 +964,13 @@ def water_classes():
                     )
                 )
             bindings = dict(enumerate(bindings))
+            bindings.update(open_sky.bindings(wobject.material, len(bindings)))
             self.define_bindings(2, bindings)
             result[2] = bindings
             return result
 
         def get_code(self):
-            return _VERTEX + _FRAGMENT
+            return _VERTEX + _FRAGMENT.replace("@fragment", open_sky.WGSL + "\n@fragment", 1)
 
     class CapturePass(EffectPass):
         """Puts a picture of the scene into a texture of the water's."""

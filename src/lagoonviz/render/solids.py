@@ -11,6 +11,9 @@ Outdoors by the sea there is more to it, added here to that material's own shade
 - **grass** on land above the beach, where it is wished for (the bed drawn as sand): in
   patches, drier towards the beach, earth where it is too steep;
 - light **from the water** on what faces down to it, in the water's colour;
+- **rock, heath, forest** on a coast with mountains, from tiles of them
+  (:mod:`lagoonviz.core.ground`), and what the sun and the sky's light reach of it
+  (:mod:`lagoonviz.render.open_sky`);
 - the **haze** of the air over a distance, the same as over the water.
 
 :func:`solid_classes` also has a pass over the finished picture that darkens **corners**:
@@ -26,6 +29,8 @@ from __future__ import annotations
 from functools import lru_cache
 
 import numpy as np
+
+from lagoonviz.render import open_sky
 
 #: how much darker wet surfaces are (1: black), by material; others (paint) a little
 WET = {"sand": 0.36, "rock": 0.36, "concrete": 0.34, "wood": 0.34, "steel": 0.10, "plain": 0.2}
@@ -129,6 +134,23 @@ fn solid_detail(kind: i32, base: vec3<f32>, at: vec3<f32>, n: vec3<f32>, pixel: 
             let gate = fract(along / 14.0);
             if (gate > 0.4 && gate < 0.68 && fract(at.z / 9.0) < 0.62) { c *= 0.6; }
         }
+    } else if (kind == 10) {  // a window
+        return vec4<f32>(base, 1.0);
+    } else if (kind == 11) {  // boards, painted some summers ago
+        let along = dot(at.xy, vec2<f32>(-n.y, n.x));
+        c *= 0.86 + 0.26 * solid_fbm(vec2<f32>(along * 0.9, at.z * 0.35), 4);
+        c *= 1.0 - 0.45 * solid_lines(along, 0.17, 0.022, pixel);
+        let board = solid_hash(vec2<f32>(floor(along / 0.17 + 0.5), 3.0));
+        c *= 0.94 + 0.12 * board * (1.0 - smoothstep(0.05, 0.2, pixel));
+    } else if (kind == 12) {  // slates or tiles
+        let along = dot(at.xy, normalize(vec2<f32>(-n.y, n.x) + 1e-5));
+        c *= 0.70 + 0.55 * solid_fbm(vec2<f32>(along * 0.7, at.z * 1.3), 4);
+        c *= 1.0 - 0.40 * max(solid_lines(at.z, 0.19, 0.03, pixel),
+            0.7 * solid_lines(along, 0.31, 0.025, pixel));
+    } else if (kind == 13) {  // walls of stone
+        let along = dot(at.xy, vec2<f32>(-n.y, n.x));
+        c *= 0.55 + 0.85 * solid_fbm(vec2<f32>(along * 2.3 + at.x, at.z * 2.9 + at.y), 4);
+        c *= 1.0 - 0.30 * solid_lines(at.z, 0.32, 0.04, pixel);
     } else {  // paint
         c *= 0.84 + 0.30 * solid_fbm(vec2<f32>(at.x * 0.3 + at.y * 0.2, at.z * 0.3), 3);
     }
@@ -138,6 +160,12 @@ fn solid_detail(kind: i32, base: vec3<f32>, at: vec3<f32>, n: vec3<f32>, pixel: 
 fn solid_shine(kind: i32, base: vec3<f32>, at: vec3<f32>, n: vec3<f32>, pixel: f32)
         -> vec3<f32> {
     if (kind == 9) { return 9.0 * base; }
+    if (kind == 10) {
+        let room = floor(at / vec3<f32>(2.3, 2.3, 2.6));
+        let draw = solid_hash(room.xy + vec2<f32>(room.z * 5.1, room.z * 1.3));
+        let tone = mix(vec3<f32>(1.0, 0.42, 0.12), vec3<f32>(1.0, 0.68, 0.36), fract(draw * 37.0));
+        return f32(draw < 0.45) * tone * (0.5 + 1.1 * fract(draw * 91.0));
+    }
     if (kind != 6 || abs(n.z) >= 0.6) { return vec3<f32>(0.0); }
     let along = select(at.x, at.y, abs(n.x) > 0.7);
     let room = vec2<f32>(along / 2.4, at.z / 2.9);
@@ -155,13 +183,40 @@ fn solid_shine(kind: i32, base: vec3<f32>, at: vec3<f32>, n: vec3<f32>, pixel: f
 }
 // what a mountain side has between the land's points: heights [m]
 fn solid_crags(p: vec2<f32>, pixel: f32) -> f32 {
-    return 34.0 * solid_patches(p, 95.0, pixel) + 13.0 * solid_patches(p, 38.0, pixel)
-        + 4.0 * solid_patches(p, 13.0, pixel) + 1.0 * solid_patches(p, 4.0, pixel);
+    return 34.0 * solid_patches(p, 95.0, pixel) + 13.0 * solid_patches(p, 38.0, pixel);
 }
-// tufts and hummocks: heights of the grass [m]
-fn solid_tufts(p: vec2<f32>, pixel: f32) -> f32 {
-    return 0.55 * solid_patches(p, 3.1, pixel) + 0.22 * solid_patches(p, 0.9, pixel)
-        + 0.07 * solid_patches(p, 0.23, pixel);
+// a tile of lagoonviz.core.ground, ``wide`` metres: its slopes, its light (about 1) and height
+fn solid_tile(kind: i32, at: vec2<f32>, wide: f32, pixel: f32) -> vec4<f32> {
+    let level = log2(max(pixel * f32(textureDimensions(t_ground).x) / wide, 1.0));
+    let t = textureSampleLevel(t_ground, s_ground, at / wide, kind, level);
+    let most = select(1.6, 2.4, kind == 2);
+    return vec4<f32>((t.xy - 0.5) * 2.0 * most, 2.0 * t.z, t.w);
+}
+// laid in two sizes and directions, now the one, now the other: that they repeat does not show
+fn solid_laid(kind: i32, at: vec2<f32>, wide: f32, pixel: f32) -> vec4<f32> {
+    let a = solid_tile(kind, at, wide, pixel);
+    let turn = mat2x2<f32>(0.788, 0.616, -0.616, 0.788);
+    let c = solid_tile(kind, turn * at, 1.37 * wide, pixel);
+    let b = vec4<f32>(transpose(turn) * c.xy, c.zw);
+    let which = solid_noise(at / (1.9 * wide) + 7.7) + 0.35 * (b.w - a.w);
+    return mix(a, b, smoothstep(0.38, 0.62, which));
+}
+// on ground that faces ``n``: from above, on cliffs from the sides; slopes along x, y and z,
+// and the light
+fn solid_on(kind: i32, p: vec3<f32>, n: vec3<f32>, wide: f32, pixel: f32) -> vec4<f32> {
+    var share = pow(abs(n), vec3<f32>(5.0));
+    share = share / (share.x + share.y + share.z);
+    let top = solid_laid(kind, p.xy, wide, pixel);
+    var made = share.z * vec4<f32>(top.xy, 0.0, top.z);
+    if (share.x > 0.04) {
+        let side = solid_tile(kind, p.yz, wide, pixel);
+        made += share.x * vec4<f32>(0.0, side.xy, side.z);
+    }
+    if (share.y > 0.04) {
+        let side = solid_tile(kind, p.xz + 5.3, wide, pixel);
+        made += share.y * vec4<f32>(side.x, 0.0, side.y, side.z);
+    }
+    return made;
 }
 """
 
@@ -182,66 +237,106 @@ _CHANGES = (
     let solid_pixel = max(length(dpdx(solid_xy)), length(dpdy(solid_xy)));
     var solid_green = 0.0;
     var solid_rough = 0.0;  // crags and gullies that the land's triangles do not have
+    var solid_slope = vec3<f32>(0.0);  // of the ground's own small shapes
     var solid_ground = diffuse_color.rgb;
     if (u_material.grass_from > 0.0) {
+        let place = vec3<f32>(solid_xy, varyings.world_pos.z);
+        let up = abs(surface_normal.z);
+        // (a pixel on ground seen flatly is long and narrow: not as blurred as it is long)
+        let pixel_x = length(dpdx(place));
+        let pixel_y = length(dpdy(place));
+        let fine_pixel = max(min(pixel_x, pixel_y), 0.22 * max(pixel_x, pixel_y));
         let large = solid_patches(solid_xy, 71.0, solid_pixel)
             + 0.6 * solid_patches(solid_xy, 23.0, solid_pixel);
         let small = solid_patches(solid_xy, 6.7, solid_pixel)
             + 0.7 * solid_patches(solid_xy, 1.9, solid_pixel);
-        let fine = solid_patches(solid_xy, 0.47, solid_pixel)
-            + 0.8 * solid_patches(solid_xy, 0.11, solid_pixel);
         let above = solid_over / u_material.grass_from - 1.0;
-        solid_green = smoothstep(-0.15, 0.25, above + 0.9 * large + 0.9 * small + 0.5 * fine);
         let dry = clamp(0.32 + 0.9 * large + 0.6 * small + 0.55 * exp(-2.0 * max(above, 0.0)),
             0.0, 1.0);
-        var grass = mix(vec3<f32>(0.070, 0.125, 0.026), vec3<f32>(0.200, 0.190, 0.075), dry);
-        grass *= clamp(1.0 + 0.7 * small + 1.1 * fine, 0.35, 1.8);
+        let tufts = solid_laid(1, solid_xy, 5.0, fine_pixel);
+        let tufts_light = 0.30 + 0.70 * tufts.z;
+        let grass = mix(vec3<f32>(0.070, 0.125, 0.026), vec3<f32>(0.200, 0.190, 0.075), dry)
+            * tufts_light * (1.0 + 0.7 * small);
         // too steep for it: earth
-        let steep = 1.0 - smoothstep(0.55, 0.75, abs(surface_normal.z) + 0.15 * small);
-        grass = mix(grass, vec3<f32>(0.150, 0.110, 0.070) * (1.0 + fine), steep);
-        // banks too steep for sand: stones
-        let bank = vec3<f32>(0.17, 0.155, 0.13) * (0.6 + 0.9 * solid_fbm(solid_xy * 0.8, 3));
+        let steep = 1.0 - smoothstep(0.55, 0.75, up + 0.15 * small);
         if (u_material.alpine.x > 0.0) {
             // a rocky coast: no sand above the water, forest, heather over the tree line,
             // rock where it is steep, snow on the tops
+            let island = u_material.alpine.x < 20.0;
             let broad = solid_patches(solid_xy, 610.0, solid_pixel)
                 + 0.7 * solid_patches(solid_xy, 230.0, solid_pixel);
-            let up = abs(surface_normal.z);
-            let grain = solid_fbm(solid_xy * 0.021 + vec2<f32>(solid_over * 0.03), 5);
+            let near = solid_on(0, place, surface_normal, 11.0, fine_pixel);
+            let far = solid_on(0, place + 40.0, surface_normal, 97.0, fine_pixel);
             let runs = solid_noise(vec2<f32>((solid_xy.x - solid_xy.y) * 0.05, solid_over * 0.012));
-            var rock = mix(vec3<f32>(0.115, 0.115, 0.118), vec3<f32>(0.300, 0.290, 0.270), grain);
-            rock *= 0.72 + 0.5 * runs + 0.5 * small + 0.4 * fine;
-            // dark where the water reaches
-            rock *= mix(0.42, 1.0, smoothstep(0.3, 1.4, above + 1.0 + 0.5 * small));
+            let tone = clamp(0.5 + 0.8 * large + 0.6 * small + 0.5 * (far.w - 1.0), 0.0, 1.0);
+            var rock = mix(vec3<f32>(0.165, 0.160, 0.158), vec3<f32>(0.330, 0.300, 0.270), tone);
+            rock *= near.w * (0.45 + 0.55 * far.w) * (0.78 + 0.44 * runs);
+            // lichen: grey green spots, yellow ones where the spray comes; black where the
+            // water reaches, brown weed at the water itself
+            let spots = smoothstep(1.15, 1.45, near.w);
+            rock = mix(rock, vec3<f32>(0.27, 0.27, 0.20), 0.45 * spots);
+            let wave = solid_over + 1.1 * small + 0.8 * large;
+            let spray = smoothstep(0.9, 1.6, wave) * (1.0 - smoothstep(2.2, 4.4, wave));
+            let yellow = 0.42 * spray * smoothstep(1.02, 1.3, near.w);
+            rock = mix(rock, vec3<f32>(0.34, 0.20, 0.045), yellow);
+            rock *= mix(0.30, 1.0, smoothstep(0.5, 1.7, wave));
+            let weed = vec3<f32>(0.050, 0.040, 0.016) * near.w;
+            rock = mix(weed, rock, smoothstep(-0.2, 0.45, wave));
             let tree_line = u_material.alpine.x * (1.0 + 0.30 * broad);
-            let woods = solid_patches(solid_xy, 11.0, solid_pixel)
-                + 0.6 * solid_patches(solid_xy, 5.0, solid_pixel);
-            var forest = mix(vec3<f32>(0.026, 0.050, 0.022), vec3<f32>(0.060, 0.092, 0.030),
+            let crowns = solid_laid(2, solid_xy, 95.0, fine_pixel);
+            var forest = mix(vec3<f32>(0.022, 0.044, 0.019), vec3<f32>(0.052, 0.082, 0.026),
                 clamp(0.35 + 0.8 * large + 0.5 * broad, 0.0, 1.0));
-            forest *= clamp(1.0 + 1.5 * woods, 0.25, 2.0);
-            var heath = mix(vec3<f32>(0.085, 0.105, 0.038), vec3<f32>(0.150, 0.105, 0.055),
+            forest *= crowns.z * crowns.z;
+            var heath = mix(vec3<f32>(0.080, 0.100, 0.034), vec3<f32>(0.150, 0.098, 0.052),
                 clamp(0.5 + 0.8 * large + 0.6 * broad, 0.0, 1.0));
-            heath *= clamp(1.0 + 0.8 * small + 0.8 * fine, 0.4, 1.7);
-            var cover = mix(grass, forest, smoothstep(12.0, 40.0, solid_over + 25.0 * large));
+            heath *= tufts_light * (1.0 + 0.8 * small);
+            let wooded = smoothstep(12.0, 40.0, solid_over + 25.0 * large)
+                * (1.0 - smoothstep(0.85, 1.10, solid_over / tree_line));
+            var cover = mix(grass, forest, wooded);
             cover = mix(cover, heath, smoothstep(0.85, 1.10, solid_over / tree_line));
             // the higher, the barer; none on cliffs
             let bare = smoothstep(1.0, 2.0, solid_over / tree_line + 0.6 * large);
-            let holds = (1.0 - 0.75 * bare) * smoothstep(0.56 + 0.22 * bare, 0.76 + 0.16 * bare,
+            var holds = (1.0 - 0.75 * bare) * smoothstep(0.56 + 0.22 * bare, 0.76 + 0.16 * bare,
                 up + 0.16 * large + 0.10 * small);
+            if (island) {
+                // heath and grass in the hollows, the backs bare
+                let hollow = 1.5 * solid_patches(solid_xy, 31.0, solid_pixel)
+                    + 0.8 * solid_patches(solid_xy, 11.0, solid_pixel) + 0.6 * small
+                    + 0.35 * (1.0 - far.w) + 0.02 * (solid_over - 6.0);
+                holds = smoothstep(0.10, 0.22, hollow) * smoothstep(0.80, 0.93, up);
+                cover = mix(grass, heath, smoothstep(-0.25, 0.35, large + 0.5 * small));
+            }
             let snow_line = u_material.alpine.y * (1.0 - 0.22 * broad - 0.10 * large);
             let snow = smoothstep(0.94, 1.08, solid_over / snow_line)
                 * smoothstep(0.52, 0.72, up + 0.22 * large + 0.12 * small);
             solid_green = smoothstep(-0.35, 0.15, above + 0.9 * large + 0.9 * small) * holds;
-            solid_ground = mix(solid_ground, rock, smoothstep(-1.5, -1.1, above + 0.15 * small));
+            // (plants fill the joints first and leave the high spots)
+            let edge = 4.0 * solid_green * (1.0 - solid_green);
+            solid_green = clamp(solid_green + 0.8 * edge * (1.0 - near.w), 0.0, 1.0);
+            let rocky = smoothstep(-1.5, -1.1, above + 0.15 * small);
+            solid_ground = mix(solid_ground, rock, rocky);
             solid_ground = mix(solid_ground, cover, solid_green);
             solid_ground = mix(solid_ground, vec3<f32>(0.74, 0.77, 0.82), snow);
+            solid_slope = mix(rocky * (near.xyz + 0.8 * far.xyz),
+                vec3<f32>(mix(tufts.xy, 0.8 * crowns.xy, wooded), 0.0), solid_green)
+                * (1.0 - 0.85 * snow);
             solid_green *= 1.0 - snow;
             solid_rough = (1.0 - 0.85 * snow) * smoothstep(4.0, 60.0, solid_over);
         } else {
+            solid_green = smoothstep(-0.15, 0.25, above + 0.9 * large + 0.9 * small
+                + 0.25 * (tufts.w - 0.5));
+            // banks too steep for sand: stones
+            let near = solid_on(0, place, surface_normal, 5.0, fine_pixel);
+            let bank = vec3<f32>(0.21, 0.19, 0.16) * near.w * near.w;
+            let earth = mix(grass, vec3<f32>(0.150, 0.110, 0.070) * near.w, steep);
             solid_ground = mix(solid_ground, bank, steep);
-            solid_ground = mix(solid_ground, grass, solid_green);
+            solid_ground = mix(solid_ground, earth, solid_green);
+            solid_slope = mix(steep * near.xyz, vec3<f32>(tufts.xy, 0.0),
+                solid_green * (1.0 - steep));
         }
     }
+    // the shadows of mountains and clouds, and how much of the sky is seen from here
+    let solid_sky = solid_open(varyings.world_pos.xy, varyings.world_pos.z);
     var solid_glass = 0.0;
     // after sunset: what lamps throw on it, what shines by itself
     var solid_lamps = vec3<f32>(0.0);
@@ -255,6 +350,15 @@ _CHANGES = (
     if (u_material.detail > -0.5) {
         let own = u_wobject.world_transform_inv * vec4<f32>(varyings.world_pos, 1.0);
         let facing = transpose(u_wobject.world_transform) * vec4<f32>(surface_normal, 0.0);
+        if (i32(u_material.detail + 0.5) == 5 && solid_pixel < 0.35) {
+            // leaves end raggedly
+            let view_way = normalize(u_stdinfo.cam_transform_inv[3].xyz - varyings.world_pos);
+            let edge = abs(dot(normalize(cross(dpdx(varyings.world_pos), dpdy(varyings.world_pos))),
+                view_way));
+            let leaf = solid_noise(vec2<f32>(own.x + 0.7 * own.z, own.y - 0.6 * own.z) * 5.0
+                / max(solid_pixel * 4.0, 0.12));
+            if (edge < 0.75 * leaf * (1.0 - solid_pixel / 0.35)) { discard; }
+        }
         let made = solid_detail(i32(u_material.detail + 0.5), solid_ground, own.xyz / own.w,
             normalize(facing.xyz), solid_pixel);
         solid_ground = made.rgb;
@@ -270,14 +374,10 @@ _CHANGES = (
     (
         "geometry.normal = normal;",
         """
-        if (solid_green > 0.0) {
-            let e = max(solid_pixel, 0.03);
-            let here = solid_tufts(solid_xy, solid_pixel);
-            let slope = vec2<f32>(
-                solid_tufts(solid_xy + vec2<f32>(e, 0.0), solid_pixel) - here,
-                solid_tufts(solid_xy + vec2<f32>(0.0, e), solid_pixel) - here) / e;
-            let up = select(-surface_normal, surface_normal, surface_normal.z > 0.0);
-            normal = normalize(mix(normal, normalize(up - vec3<f32>(slope, 0.0)), solid_green));
+        if (u_material.grass_from > 0.0) {
+            let up = select(-normal, normal, surface_normal.z > 0.0);
+            let across = solid_slope - dot(solid_slope, up) * up;
+            normal = normalize(up - across);
         }
         if (solid_rough > 0.0) {
             let e = max(solid_pixel, 0.5);
@@ -302,6 +402,10 @@ _CHANGES = (
         "// Combine direct and indirect light",
         """
     $$ if lighting
+    reflected_light.direct_diffuse *= solid_sky.x;
+    reflected_light.direct_specular *= solid_sky.x;
+    reflected_light.indirect_diffuse *= solid_sky.y;
+    reflected_light.indirect_specular *= solid_sky.y;
     // light that comes back up from the water, on what looks down to it
     let solid_down = clamp(0.10 - 0.90 * normal.z, 0.0, 1.0);
     reflected_light.indirect_diffuse += u_material.has_sea * physical_albedo * solid_down
@@ -314,13 +418,19 @@ _CHANGES = (
     (
         "// Environment mapping",
         """
+    // bright light runs into white softly, as on the water
+    let solid_soft = 1.0 - exp(-(physical_color - 0.55) / 0.45) * 0.45;
+    physical_color = select(physical_color, solid_soft,
+        (physical_color > vec3<f32>(0.55)) & vec3<bool>(u_material.has_sea > 0.5));
     $$ if USE_IBL is defined
     if (u_material.has_sea > 0.5 && !is_orthographic()) {
         let solid_way = u_stdinfo.cam_transform_inv[3].xyz - varyings.world_pos;
         let solid_haze = 1.0 - exp(-length(solid_way) / u_material.haze);
         let solid_far = normalize(vec3<f32>(solid_way.x, -solid_way.y, 0.03 * length(solid_way)));
         let solid_air = srgb2physical(textureSampleLevel(t_env_map, s_env_map, solid_far, 3.0).rgb);
-        physical_color = mix(physical_color, solid_air * 0.94, solid_haze);
+        // (a little air scatters blue, much of it is white)
+        let solid_blue = mix(vec3<f32>(0.74, 0.92, 1.16), vec3<f32>(0.94), solid_haze);
+        physical_color = mix(physical_color, solid_air * solid_blue, solid_haze);
     }
     $$ endif
     // Environment mapping""",
@@ -447,6 +557,23 @@ def no_glow():
 
 
 @lru_cache(maxsize=1)
+def ground_tiles():
+    """The tiles of rock, heath and forest (:mod:`lagoonviz.core.ground`), as one texture."""
+    import pygfx as gfx
+
+    from lagoonviz.core import ground
+
+    made = ground.tiles()
+    return gfx.Texture(
+        made,
+        dim=2,
+        size=(*made.shape[1:3], len(made)),
+        colorspace="physical",
+        generate_mipmaps=True,
+    )
+
+
+@lru_cache(maxsize=1)
 def _no_shore():
     import pygfx as gfx
 
@@ -485,6 +612,7 @@ def solid_classes():
             glow_box="4xf4",  # the map of the ground that lamps light: x, y, width, height
             glow_top="f4",  # how high over the water they hang
             lamps="f4",  # how strongly they are lit
+            **open_sky.UNIFORMS,
         )
 
         from_the_sea = True  # it wants the settings of the sea it stands in
@@ -493,6 +621,8 @@ def solid_classes():
             super().__init__(*args, **kwargs)
             self._store.shore = _no_shore()
             self._store.glow = no_glow()
+            self._store.ground = ground_tiles()
+            open_sky.nothing(self)
             self.set(wet=wet, has_sea=0.0, haze=1.0, wave_reach=1.0, detail=-1.0, glow_top=1.0)
             self.set(glow_box=(0.0, 0.0, 1.0, 1.0), lamps=0.0)
 
@@ -534,6 +664,11 @@ def solid_classes():
                 bindings[first] = Binding(f"s_{name}", "sampler/filtering", sampler, "FRAGMENT")
                 bindings[first + 1] = Binding(f"t_{name}", "texture/auto", view, "FRAGMENT")
                 first += 2
+            tiles = GfxTextureView(wobject.material._store.ground, view_dim="2d-array")
+            repeat = GfxSampler("linear", "repeat")
+            bindings[first] = Binding("s_ground", "sampler/filtering", repeat, "FRAGMENT")
+            bindings[first + 1] = Binding("t_ground", "texture/auto", tiles, "FRAGMENT")
+            bindings.update(open_sky.bindings(wobject.material, first + 2))
             self.define_bindings(3, bindings)
             result[3] = {**group, **bindings}
             return result
@@ -542,7 +677,7 @@ def solid_classes():
             code = super().get_code()
             for line, instead in _CHANGES:
                 code = code.replace(line, instead, 1)
-            return code.replace("@fragment", _FUNCTIONS + "\n@fragment", 1)
+            return code.replace("@fragment", open_sky.WGSL + _FUNCTIONS + "\n@fragment", 1)
 
     class CornersPass(EffectPass):
         USES_DEPTH = True

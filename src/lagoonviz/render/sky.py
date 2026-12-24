@@ -269,11 +269,168 @@ def _cloud_layers(name: str, sun: tuple[float, float, float]) -> list[np.ndarray
     return layers
 
 
+#: how high the clouds are [m]
+CLOUD_HEIGHT = 1100.0
+
+#: heaped clouds as they stand: how high they rise over their bases (in heights of these),
+#: the levels and the texels across the tile they are kept on, and the steps through them
+HEAP, HEAP_LEVELS, HEAP_TEXELS, HEAP_STEPS = 0.42, 16, 512, 32
+
+
+def _coarser(field: np.ndarray) -> np.ndarray:
+    """A field on the tile (levels, n, n) at half its texels."""
+    k, n = field.shape[0], field.shape[1] // 2
+    return field.reshape(k, n, 2, n, 2).mean(axis=(2, 4))
+
+
+@lru_cache(maxsize=8)
+def _cloud_volume(name: str, sun: tuple[float, float, float]) -> list[tuple]:
+    """The clouds of a sky in space, over their tile: [(how dense, how much of the sun's light
+    comes there, where there are any)], fine to coarse; levels from their bases up, a row and
+    a column more than the tile, so it goes on."""
+    from scipy.fft import irfftn, rfftn
+    from scipy.ndimage import gaussian_filter, maximum_filter, zoom
+
+    kind, n, levels = SKIES[name], HEAP_TEXELS, HEAP_LEVELS
+    heaps, broad = _cloud_noise()
+    k = n / heaps.shape[0]
+    heaps, broad = (zoom(f, k, order=1, mode="grid-wrap", grid_mode=True) for f in (heaps, broad))
+    heaps = gaussian_filter(heaps, 3.0, mode="wrap")  # (what is smaller, the lumps have)
+    # lumps upon lumps, as seamless as the tile
+    f = np.sqrt(
+        (np.fft.fftfreq(2 * levels)[:, None, None] * 2 * levels * 7.0) ** 2
+        + (np.fft.fftfreq(n)[None, :, None] * n) ** 2
+        + (np.fft.rfftfreq(n)[None, None, :] * n) ** 2
+    ).astype(np.float32)
+    f[0, 0, 0] = 1.0
+    white = np.random.default_rng(13).standard_normal((2 * levels, n, n)).astype(np.float32)
+    made = rfftn(white, workers=-1) * f**-2.45 * (1.0 - np.exp(-((f / 24.0) ** 4)))
+    lumps = irfftn(made, s=white.shape, workers=-1)[:levels]
+    lumps /= lumps.std()
+    # flat below, heaped where the noise is high
+    t = np.clip((heaps - (1.0 - kind.cover) + 0.03) / 0.34, 0.0, 1.0)
+    top = t**0.75 * (0.45 + 0.55 * broad)
+    z = ((np.arange(levels) + 0.5) / levels)[:, None, None]
+    body = top - 0.9 * z - 0.05 + 0.17 * lumps * np.minimum(5.0 * t, 1.0) * (0.5 + 0.5 * z)
+    dense = np.clip(body / 0.22, 0.0, 1.0) * np.clip(z / 0.12, 0.0, 1.0)
+    dense = (dense * dense * (3 - 2 * dense) * min(kind.thick, 1.0)).astype(np.float32)
+    # the way of the light down through them, level by level from the top
+    flat = max(float(np.hypot(sun[0], sun[1])), 1e-6)
+    slant = min(flat / max(sun[2], 0.12), 4.0)
+    rise = HEAP / levels
+    shift = np.array([sun[1], sun[0]]) / flat * slant * rise * n / CLOUD_TILE
+    way = rise * np.hypot(1.0, slant)
+    depth = np.zeros_like(dense)
+    for i in range(levels - 2, -1, -1):
+        depth[i] = _moved(depth[i + 1] + way * dense[i + 1], shift)
+    lit = 0.80 * np.exp(-11.0 * depth) + 0.20 * np.exp(-2.5 * depth)
+    lit = (lit * (0.80 + 0.20 * z)).astype(np.float32)
+    out = []
+    for _ in range(5):
+        near = maximum_filter(dense.max(axis=0) > 0.01, size=5, mode="wrap")
+        pads = ((0, 0), (0, 1), (0, 1))
+        # (light where there is no cloud does not count, but blends in at the edges)
+        out.append((*(np.pad(field, pads, mode="wrap") for field in (dense, lit)), near))
+        weight = _coarser(dense)
+        lit = _coarser(lit * (dense + 1e-3)) / (weight + 1e-3)
+        dense = weight
+    return out
+
+
+def _moved(field: np.ndarray, shift: np.ndarray) -> np.ndarray:
+    """A field on the tile (n, n) as it is ``shift`` texels further on."""
+    i, j = (int(np.floor(v)) for v in shift)
+    f, g = shift[0] - i, shift[1] - j
+    a = np.roll(field, (-i, -j), (0, 1))
+    b = np.roll(a, -1, 0)
+    a = a * (1 - g) + np.roll(a, -1, 1) * g
+    b = b * (1 - g) + np.roll(b, -1, 1) * g
+    return a * (1 - f) + b * f
+
+
+def _heaped(
+    d: np.ndarray, sun: np.ndarray, name: str, drift: tuple[float, float]
+) -> tuple[np.ndarray, np.ndarray]:
+    """As :func:`_clouds`, of clouds that stand in space: seen from below, their sides in the
+    light, one behind the other."""
+    from scipy.ndimage import map_coordinates
+
+    volume = _cloud_volume(name, tuple(round(float(v), 3) for v in sun))
+    k = 1.0 / (d[:, 2] + 0.05)
+    foot = 0.0009 * k * k * HEAP_TEXELS / CLOUD_TILE
+    level = np.clip(np.round(np.log2(np.maximum(foot, 1.0))), 0, len(volume) - 1).astype(int)
+    hidden, light = np.zeros(len(d), np.float32), np.zeros(len(d), np.float32)
+    # each way starts a little elsewhere: no steps show
+    start = 0.25 + 0.5 * np.random.default_rng(5).random(len(d), np.float32)
+    step = HEAP / HEAP_STEPS
+    for i, (dense, lit, near) in enumerate(volume):
+        mine = np.flatnonzero(level == i)
+        if not len(mine):
+            continue
+        n = near.shape[0]
+        per = n / CLOUD_TILE
+        ox, oy = 1.3 - drift[0], 4.1 - drift[1]
+        kx, ky = d[mine, 0] * k[mine] * per, d[mine, 1] * k[mine] * per
+        # those that meet a cloud at all
+        meets = np.zeros(len(mine), bool)
+        for z in np.linspace(0.0, 1.0, 9):
+            x = np.floor(kx * (1 + HEAP * z) + ox * per - 0.5).astype(int) % n
+            y = np.floor(ky * (1 + HEAP * z) + oy * per - 0.5).astype(int) % n
+            meets |= near[y, x]
+        mine, kx, ky = mine[meets], kx[meets], ky[meets]
+        if not len(mine):
+            continue
+        passed = np.ones(len(mine), np.float32)
+        seen = np.zeros(len(mine), np.float32)
+        thick = np.minimum(step * k[mine], 0.25) * 30.0
+        for m in range(HEAP_STEPS):
+            z = (m + start[mine]) * step
+            at = [
+                np.clip(z / HEAP * HEAP_LEVELS - 0.5, 0, HEAP_LEVELS - 1),
+                (ky * (1 + z) + oy * per - 0.5) % n,
+                (kx * (1 + z) + ox * per - 0.5) % n,
+            ]
+            there = map_coordinates(dense, at, order=1, mode="nearest")
+            some = np.flatnonzero((there > 1e-3) & (passed > 0.02))
+            if not len(some):
+                continue
+            left = passed[some] * np.exp(-thick[some] * there[some])
+            shine = map_coordinates(lit, [v[some] for v in at], order=1, mode="nearest")
+            seen[some] += (passed[some] - left) * shine
+            passed[some] = left
+        hidden[mine] = 1.0 - passed
+        light[mine] = seen / np.maximum(1.0 - passed, 1e-4)
+    return hidden, light
+
+
+def cloud_shadow(name: str, texels: int = 256) -> np.ndarray:
+    """(n, n, 1) of the clouds' tile: how much of the sun they take from what is under them."""
+    from scipy.ndimage import gaussian_filter
+
+    hidden = _cloud_layers(name, (0.0, 0.0, 1.0))[0][0]
+    n = hidden.shape[0]
+    step = n / texels
+    soft = gaussian_filter(hidden, 0.8 * step, mode="wrap")
+    at = (np.arange(texels) * step).astype(int)
+    return soft[np.ix_(at, at)][..., None].astype(np.float16)
+
+
+def shadow_place(sun, drift: tuple[float, float] = (0.0, 0.0)) -> tuple[float, float, float]:
+    """(x, y, share): a place on the ground, times ``share`` and moved by x and y, is where on
+    the clouds' tile its way to the ``sun`` goes through them (as :func:`_clouds` has them)."""
+    sun = np.asarray(sun, float) / max(float(np.linalg.norm(sun)), 1e-12)
+    k = 1.0 / (max(float(sun[2]), 0.0) + 0.05)
+    x, y = sun[0] * k + 1.3 - drift[0], sun[1] * k + 4.1 - drift[1]
+    return x / CLOUD_TILE % 1.0, y / CLOUD_TILE % 1.0, 1.0 / (CLOUD_HEIGHT * CLOUD_TILE)
+
+
 def _clouds(
     d: np.ndarray, sun: np.ndarray, name: str, drift: tuple[float, float] = (0.0, 0.0)
 ) -> tuple[np.ndarray, np.ndarray]:
     """(how much clouds hide, how lit they are) in directions ``d`` above the horizon, the
     clouds gone by ``drift`` (x, y; in cloud heights)."""
+    if 0 < SKIES[name].cover < 1:
+        return _heaped(d, sun, name, drift)
     from scipy.ndimage import map_coordinates
 
     layers = _cloud_layers(name, tuple(round(float(v), 3) for v in sun))

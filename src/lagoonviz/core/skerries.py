@@ -20,7 +20,8 @@ from lagoonviz.core.scenery import (
     Builder,
     Land,
     Solids,
-    _wooden_house,
+    _house,
+    cabin,
     spruce_places,
 )
 
@@ -108,9 +109,51 @@ def surface(rocks: Land, level: float):
 def pines(rocks: Land, level: float, most: int = 900, seed: int = 14) -> np.ndarray:
     """(n, 5) low trees on the larger islands, as :func:`lagoonviz.core.scenery.trees`."""
     r = np.random.default_rng(seed)
-    xy = _places(rocks, (rocks.height > 5.0) & (rocks.shore > 22.0), r, most)
+    from lagoonviz.core.mountains import noise
+
+    # in groves in the lee, not one by one all over
+    j, i = np.mgrid[0 : rocks.height.shape[0], 0 : rocks.height.shape[1]]
+    x, y = rocks.low[0] + rocks.cell * i, rocks.low[1] + rocks.cell * j
+    grove = noise(x, y, 120.0, 61) + 0.5 * noise(x, y, 45.0, 62) > 0.38
+    xy = _places(rocks, grove & (rocks.height > 4.5) & (rocks.shore > 20.0), r, most)
     height = rocks.at(xy, rocks.height)
-    return spruce_places(xy, level + height - 0.3, r.triangular(2.5, 4.0, 7.5, len(xy)), r)
+    # (all lean the way the wind from the sea has bent them)
+    tall = r.triangular(2.5, 4.5, 8.0, len(xy))
+    out = spruce_places(xy, level + height - 0.3, tall, r)
+    out[:, 4] = 0.7 + r.normal(0, 0.45, len(xy))
+    return out
+
+
+def bushes(rocks: Land, level: float, most: int = 2200, seed: int = 16) -> np.ndarray:
+    """(n, 5) junipers and willows low on the ground, as :func:`pines`."""
+    r = np.random.default_rng(seed)
+    xy = _places(rocks, (rocks.height > 3.5) & (rocks.shore > 14.0), r, most)
+    return spruce_places(
+        xy, level + rocks.at(xy, rocks.height) - 0.1, r.triangular(0.4, 0.8, 1.9, len(xy)), r
+    )
+
+
+def boulders(rocks: Land, level: float, most: int = 2600, seed: int = 17):
+    """(which, frames) of loose stones that the ice and the storms have left: as those of
+    :func:`lagoonviz.core.rubble.stones`."""
+    from lagoonviz.core.rubble import SHAPES
+
+    r = np.random.default_rng(seed)
+    xy = _places(rocks, (rocks.height > -0.6) & (rocks.shore < 45.0), r, most)
+    if not len(xy):
+        return None
+    size = np.exp(r.normal(-0.35, 0.55, len(xy))).clip(0.25, 3.2)
+    frames = np.zeros((len(xy), 4, 4))
+    turn, tip = r.uniform(0, 2 * np.pi, len(xy)), r.normal(0, 0.25, len(xy))
+    c, s, ct, st = np.cos(turn), np.sin(turn), np.cos(tip), np.sin(tip)
+    zero = np.zeros(len(xy))
+    axes = np.stack([np.stack([c * ct, s * ct, -st], 1), np.stack([-s, c, zero], 1),
+                     np.stack([c * st, s * st, ct], 1)], 2)  # fmt: skip
+    frames[:, :3, :3] = axes * size[:, None, None]
+    frames[:, :2, 3] = xy
+    frames[:, 2, 3] = level + rocks.at(xy, rocks.height) + 0.10 * size
+    frames[:, 3, 3] = 1.0
+    return r.integers(0, SHAPES, len(xy)), frames
 
 
 def _places(rocks: Land, where: np.ndarray, r, most: int) -> np.ndarray:
@@ -130,7 +173,7 @@ def built(rocks: Land, land: Land, level: float, seed: int = 15) -> Solids:
     good = (rocks.height > 3.5) & (rocks.shore > 20.0) & (slope < 0.3)
     for x, y in _places(rocks, good, r, 14):
         h, s = (float(rocks.at(np.array([(x, y)]), w)[0]) for w in (rocks.height, slope))
-        _wooden_house(b, x, y, level + h - 0.6 - 5.0 * s, 5.0 * s)
+        cabin(b, x, y, level + h - 0.7 - 3.5 * s, 3.5 * s)
     # on the top of an island, one of the high ones
     summit = maximum_filter(rocks.height, 2 * int(70.0 / rocks.cell) + 1)
     j, i = np.nonzero((rocks.height >= summit) & (summit > 0.6 * rocks.height.max()))
@@ -153,4 +196,6 @@ def _lighthouse(b: Builder, x: float, y: float, z: float) -> None:
     b.tube((x, y, z + 14.4), (x, y, z + 16.8), 1.6, (0.5, 0.5, 0.45), 16)
     b.tube((x, y, z + 16.8), (x, y, z + 18.6), 1.9, red, 16, 0.15)
     b.lamp((x, y, z + 15.7), FLOOD, 14.0)
-    _wooden_house(b, x + 7.0, y - 4.0, z - 1.6, 0.6)
+    # the keeper's house, white
+    with b.turned(x + 13.0, y - 5.0, 0.35):
+        _house(b, -5.5, -3.5, z - 2.2, 1.0, 11.0, 7.0, 2, (0.60, 0.59, 0.55), (0.055, 0.056, 0.06))

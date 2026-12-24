@@ -128,9 +128,10 @@ SEA = Preset(
     ground="#5d7f92",  # the far sea in the haze
     sun_direction=LOOK_SUNS["sea"],
     sun_color="#fff0d8",
-    sun=2.9,
-    ambient=0.45,
-    headlamp=0.3,
+    sun=4.7,
+    ambient=0.20,
+    headlamp=0.08,
+    env_intensity=0.52,
     water_color="#2b7a80",
     water_roughness=0.05,
     contours="#e8eef5",
@@ -486,15 +487,17 @@ class MovingSky:
         d = cube_directions(n).astype(np.float32)
         self._over = [d[k][d[k][..., 2] >= 0] for k in range(6)]
         self._where = [d[k][..., 2] >= 0 for k in range(6)]
-        self._drift = (0.0, 0.0)
+        self.drift = (0.0, 0.0)  # how far they have gone (x, y; in cloud heights)
 
     def at(self, time: float) -> None:
         """The clouds as they are at a time [s] of the run."""
+        from lagoonviz.render.sky import CLOUD_HEIGHT
+
         far = CLOUD_SPEED / CLOUD_HEIGHT * float(time)
         drift = (round(0.94 * far, 5), round(0.34 * far, 5))
-        if drift == self._drift:
+        if drift == self.drift:
             return
-        self._drift = drift
+        self.drift = drift
         from concurrent.futures import ThreadPoolExecutor
 
         def face(k: int) -> None:
@@ -507,8 +510,8 @@ class MovingSky:
         self.texture.update_full()
 
 
-#: how fast the clouds go [m/s], and how high they are [m]
-CLOUD_SPEED, CLOUD_HEIGHT = 10.0, 1100.0
+#: how fast the clouds go [m/s]
+CLOUD_SPEED = 10.0
 
 
 def uses_picture(preset: Preset) -> bool:

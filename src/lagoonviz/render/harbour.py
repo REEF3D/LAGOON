@@ -16,7 +16,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from lagoonviz.core import craft, rubble, skerries, surroundings
+from lagoonviz.core import craft, land_light, rubble, skerries, surroundings
 from lagoonviz.core import scenery as made
 from lagoonviz.core.mountains import lines
 
@@ -36,6 +36,9 @@ _ROUGH = {
     "lamp": 0.5,
     "plain": 0.38,
     "stone": 0.93,
+    "pane": 0.08,
+    "boards": 0.8,
+    "roof": 0.75,
 }
 
 
@@ -63,6 +66,8 @@ class Scenery:
         self._lit = 0.0
         #: the tree line and the snow line over the water [m], where the land has mountains
         self.alpine = (0.0, 0.0)
+        #: the land as heights (lagoonviz.core.scenery.Land), what its shadows are made from
+        self.ground = None
         self.time = 0.0  # of the picture [s]: rotors turn
         self._glow = (None, None)  # which lamps are drawn, and the light on the ground
         #: items whose own mesh stays hidden while ships are drawn for them
@@ -456,7 +461,7 @@ class Scenery:
         if bed is None or not (beyond or trees or houses):
             for name in ("land", "trees", "houses", "skerries"):
                 self.drop(name)
-            self.alpine = (0.0, 0.0)
+            self.alpine, self.ground = (0.0, 0.0), None
             return
         ground = self._as_before("bed", bed, _same_bed)
         key = (
@@ -499,8 +504,14 @@ class Scenery:
             if rocks is not None:
                 off_shore = (
                     skerries.surface(rocks, level),
-                    skerries.pines(rocks, level) if trees else None,
+                    [
+                        (skerries.pines(rocks, level), made.pine, 4),
+                        (skerries.bushes(rocks, level), made.bush, 2),
+                    ]
+                    if trees
+                    else None,
                     skerries.built(rocks, land, level) if houses else None,
+                    skerries.boulders(rocks, level),
                 )
             return (
                 (grounds, lines(land.tops)),
@@ -510,6 +521,7 @@ class Scenery:
                 built,
                 (found.credits, found.report) if found is not None else ([], ""),
                 off_shore,
+                land_light.together(land, rocks) if beyond else None,
             )
 
         parts = self.made("land", key, work)
@@ -518,21 +530,46 @@ class Scenery:
                 for name in ("land", "trees", "houses", "skerries"):
                     self.drop(name)
             return
-        (grounds, self.alpine), planted, built, (self.credits, self.report), off_shore = parts
+        (grounds, self.alpine), planted, built, (self.credits, self.report), *rest = parts
+        off_shore, self.ground = rest
         self._show("land", key, lambda: self._ground(grounds, colour))
         self._show("trees", key, lambda: self._trees(planted))
         self._show("houses", key, lambda: [self._dressed(built)] if built else [])
         self._show("skerries", key, lambda: self._skerries(off_shore, colour))
 
+    def light_maps(self, sun):
+        """Where the ``sun`` comes to the land (:func:`lagoonviz.core.land_light.light_map`):
+        as before while a new one is on its way; None without land."""
+        ground = self.ground
+        if ground is None:
+            return None
+        key = (id(ground), *(round(float(v), 3) for v in sun))
+        made = self.made("light", key, lambda: land_light.light_map(ground, sun))
+        if made is None and "light" in self._have and self._have["light"][0][0] == id(ground):
+            return self._have["light"][1]
+        return made
+
     def _skerries(self, made_of, colour) -> list:
         if made_of is None:
             return []
-        ground, planted, cabins = made_of
+        ground, planted, cabins, boulders = made_of
         rock = self._ground([ground], colour)
         rock[0].material.is_skerry = True
-        if planted is not None and len(planted):
-            rock += self._trees((planted, np.zeros(len(planted), bool), True))
+        for some, make, kinds in planted or ():
+            for kind in range(kinds):
+                if len(own := some[kind::kinds]):
+                    rock += self._instances(make(kind), made.standing(own))
+        if boulders is not None:
+            rock += self._stones(*boulders)
         return rock + ([self._dressed(cabins)] if cabins else [])
+
+    def _instances(self, solids, frames) -> list:
+        """A thing many times: ``frames`` (n, 4, 4)."""
+        out = self._meshes(solids, len(frames))
+        for mesh in out:
+            mesh.instance_buffer.data["matrix"] = frames.transpose(0, 2, 1).astype(np.float32)
+            mesh.instance_buffer.update_full()
+        return out
 
     def update_rubble(self, bed, triangles, lowest_water: float, keep_off) -> None:
         """Loose stones on steep banks of the bed (:mod:`lagoonviz.core.rubble`); None: none.
@@ -553,11 +590,7 @@ class Scenery:
     def _stones(self, which, frames) -> list:
         out = []
         for kind in np.unique(which):
-            own = frames[which == kind].transpose(0, 2, 1).astype(np.float32)
-            for mesh in self._meshes(rubble.stone(int(kind)), len(own)):
-                mesh.instance_buffer.data["matrix"] = own
-                mesh.instance_buffer.update_full()
-                out.append(mesh)
+            out += self._instances(rubble.stone(int(kind)), frames[which == kind])
         return out
 
     def _ground(self, grounds, colour) -> list:
@@ -585,18 +618,9 @@ class Scenery:
                 continue
             if north and kind % 4 == 0:  # birches: fewer, not as high as the spruces
                 own = own[::2] * (1, 1, 1, 0.62, 1)
-            m = np.zeros((len(own), 4, 4), np.float32)
-            c, s = np.cos(own[:, 4]) * own[:, 3], np.sin(own[:, 4]) * own[:, 3]
-            wide = 0.8 + 0.7 * np.modf(own[:, 4] * 7.7)[0]
-            m[:, 0, 0], m[:, 0, 1], m[:, 1, 0], m[:, 1, 1] = c * wide, -s * wide, s * wide, c * wide
-            m[:, 2, 2], m[:, 3, 3] = own[:, 3], 1.0
-            m[:, :3, 3] = own[:, :3]
             # in the mountains most are spruces
             tree = made.spruce if north and kind % 4 else made.crown
-            for mesh in self._meshes(tree(kind % 4, kind < 4), len(own)):
-                mesh.instance_buffer.data["matrix"] = m.transpose(0, 2, 1)
-                mesh.instance_buffer.update_full()
-                out.append(mesh)
+            out += self._instances(tree(kind % 4, kind < 4), made.standing(own))
         return out
 
     def ship_tops(self) -> list:

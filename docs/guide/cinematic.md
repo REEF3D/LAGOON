@@ -104,13 +104,16 @@ gloss. Bodies in their default colour are painted hulls.
   reach (sand and stone more than paint; a height from the waves' own, not a run-up from the
   results), light from the water on what faces down, darker corners, the haze of the air. The
   shadows are aimed at what you see from near, so a boat throws its shadow in a harbour a
-  kilometre long.
+  kilometre long. Mountains shade the land and the water behind them as far as the sun is low.
 - **Sky:** computed from the light the air scatters, so a low sun turns it and the light on
   the scene warm. *View → Sun and sky...* sets the weather (clear, fair, cloudy, overcast,
   hazy, or the hours after sunset, see [Evening and night](#evening-and-night)): the clouds,
   how strong the sun and its shadows are, and what the water mirrors. The weather is a picture
   and changes nothing in the results. Clouds stand still, unless *Moving clouds (films)* is on:
-  then they go over the sky at 10 m/s with the run's time (about a second more per picture).
+  then they go over the sky at 10 m/s with the run's time (some seconds more per picture).
+  They stand in space, with sides in the light and grey bases, and throw their shadows on land
+  and sea where the sky has them (*Cloud shadows*, on by itself). Water coloured by a variable
+  at 100 % keeps its colours: no shadow of a cloud or a mountain lies on them.
 - **Background ocean:** the sea goes on from the domain to the horizon, the waves at the
   domain's edge dying out in it.
 - **Land beyond the domain:** off by itself. On, a coast goes on beyond the domain with grass,
@@ -266,11 +269,11 @@ session.set_sea_look(mountains=1000)
 ### Skerries
 
 *Skerries* puts low rocky islands in front of the coast, the skjærgård: bare rock with heath and a
-few pines, some cabins, and a lighthouse that is lit in the evening. They go with mountains and
-with a flat coast. They keep clear of the domain and leave a wide lane open straight out to sea,
-so the run's waves stay in view. They are drawn only: no wave breaks on them or is sheltered by
-them. They need land at the domain's edge and the background ocean, and with *Surroundings from
-maps* there are only the real islands.
+few pines, some cabins, and a lighthouse that is lit in the evening. They go with mountains and with
+a flat coast. They keep clear of the domain and leave a wide lane open straight out to sea, so the
+run's waves stay in view. They are drawn only: no wave breaks on them or is sheltered by them. Foam
+lies where the sea beyond the domain meets rock. They need land at the domain's edge and the
+background ocean, and with *Surroundings from maps* there are only the real islands.
 
 ```python
 session.set_sea_look(mountains=900, skerries=True)

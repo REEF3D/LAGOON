@@ -19,6 +19,19 @@
   dialog keeps the settings of the last film, and the progress says how long it still takes.
 - Timeline: the button says *Smooth*, with a menu of speeds in words.
 
+### More like nature: the Sea and Harbour looks
+
+- **Clouds with volume:** they stand in space, with lit sides and grey bases, and throw their
+  shadows on land and sea (`set_sea_look(cloud_shadows=False)` for none).
+- **Light on the land:** mountains shade valleys, fjords and what stands there; houses, trees
+  and rocks near the camera throw shadows too (`lagoonviz.core.land_light`). The Sea look's sun
+  is stronger against the light of the sky.
+- **Ground that stays sharp from near:** rock with joints and lichen, heath, grass, and forests
+  of single crowns on slopes far off (`lagoonviz.core.ground`).
+- **Houses** with boards, windows in frames, doors and chimneys, turned any way; on the skerries
+  cabins, wind-bent pines, junipers and boulders; foam where the sea beyond the domain meets
+  rock.
+
 ### More of a run in the LAGOON store (format 0.6)
 
 What REEF3D wrote as VTK files with `P 18 1` all the same now goes into its store, and

@@ -14,6 +14,7 @@ windows) is the renderer's.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -30,6 +31,10 @@ DETAILS = {
     "glass": 7,
     "shed": 8,
     "lamp": 9,
+    "pane": 10,
+    "boards": 11,
+    "roof": 12,
+    "stone": 13,
 }
 #: the light of lamps (linear): sodium on masts and in streets, floodlights, red ones on
 #: what stands high, a ship's side lights
@@ -90,9 +95,28 @@ class Builder:
 
     def __post_init__(self) -> None:
         self.random = np.random.default_rng(self.seed)
+        self._frame = None  # where what is added goes, and which way it is turned
+
+    @contextmanager
+    def turned(self, x: float, y: float, angle: float):
+        """What is added goes to (``x``, ``y``), turned about the vertical."""
+        self._frame = (np.array([x, y, 0.0]), float(np.cos(angle)), float(np.sin(angle)))
+        try:
+            yield self
+        finally:
+            self._frame = None
+
+    def _placed(self, p: np.ndarray, moved: bool = True) -> np.ndarray:
+        if self._frame is None:
+            return p
+        at, c, s = self._frame
+        out = np.array(p, float)
+        out[..., 0] = c * p[..., 0] - s * p[..., 1]
+        out[..., 1] = s * p[..., 0] + c * p[..., 1]
+        return out + at if moved else out
 
     def add(self, points, color, detail: str = "paint", normals=None) -> None:
-        p = np.asarray(points, float).reshape(-1, 3, 3)
+        p = self._placed(np.asarray(points, float).reshape(-1, 3, 3))
         if normals is None:
             n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
             size = np.linalg.norm(n, axis=1)
@@ -103,7 +127,7 @@ class Builder:
             n /= size[:, None]
             normals = np.repeat(n[:, None], 3, 1)
         else:  # corners turned so that they run as the normals say
-            normals = np.array(normals, float).reshape(-1, 3, 3)
+            normals = self._placed(np.array(normals, float).reshape(-1, 3, 3), moved=False)
             turned = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
             turned = np.einsum("ij,ij->i", turned, normals.sum(1)) < 0
             p = p.copy()
@@ -114,6 +138,7 @@ class Builder:
 
     def lamp(self, at, color=SODIUM, shine: float = 6.0, reach: float = 0.0) -> None:
         """A lamp, lit in the evening and at night."""
+        at = self._placed(np.array(at, float))
         self.lit.append((*map(float, at), *color, shine, reach))
 
     def solids(self) -> Solids:
@@ -1021,6 +1046,19 @@ def spruce_places(xy, z, height, r) -> np.ndarray:
     return np.column_stack([xy, z, height, turn]).astype(np.float32)
 
 
+def standing(planted: np.ndarray) -> np.ndarray:
+    """(n, 4, 4) frames of trees (n, 5: x, y, z, height, turn), some wider than others."""
+    m = np.zeros((len(planted), 4, 4), np.float32)
+    turn, high = planted[:, 4], planted[:, 3]
+    wide = (0.8 + 0.7 * np.modf(turn * 7.7)[0]) * high
+    m[:, 0, 0] = m[:, 1, 1] = np.cos(turn) * wide
+    m[:, 1, 0] = np.sin(turn) * wide
+    m[:, 0, 1] = -m[:, 1, 0]
+    m[:, 2, 2], m[:, 3, 3] = high, 1.0
+    m[:, :3, 3] = planted[:, :3]
+    return m
+
+
 def spruce(kind: int = 0, near: bool = False) -> Solids:
     """A spruce of height 1 on the origin: whorls of hanging branches round a trunk."""
     r = np.random.default_rng(60 + kind)
@@ -1048,6 +1086,66 @@ def spruce(kind: int = 0, near: bool = False) -> Solids:
         b.add(faces, green * r.uniform(0.85, 1.15), "leaves", np.stack([n[:-1], n[1:], up], 1))
     b.tube((0, 0, -0.1), (0, 0, 0.3), 0.014, (0.10, 0.075, 0.055), 5)
     return b.solids()
+
+
+def pine(kind: int = 0, near: bool = True) -> Solids:
+    """A pine by the sea, of height 1 on the origin: a bent trunk, and flat tufts of needles
+    that the wind has pushed to one side."""
+    r = np.random.default_rng(80 + kind)
+    b = Builder()
+    lean = r.uniform(0.10, 0.26)
+    height = np.linspace(-0.08, 0.92, 6)
+    bend = lean * np.maximum(height, 0) ** 1.6
+    bark = (0.150, 0.085, 0.050)
+    for k in range(5):
+        p, q = (bend[k], 0, height[k]), (bend[k + 1], 0, height[k + 1])
+        b.tube(p, q, 0.028 * (1 - 0.15 * k), bark, 7, 0.028 * (0.85 - 0.15 * k))
+    green = np.array(
+        [(0.036, 0.062, 0.028), (0.042, 0.068, 0.026), (0.034, 0.056, 0.032)][kind % 3]
+    )
+    tufts = 9 if near else 5
+    for k in range(tufts):
+        up = 0.42 + 0.54 * (k + 0.5) / tufts
+        turn, out = 2.4 * k + r.uniform(-0.4, 0.4), 0.27 * (1.12 - up) + 0.05
+        x = lean * up**1.6 + out * np.cos(turn) + 0.07
+        y = out * np.sin(turn)
+        size = r.uniform(0.12, 0.19) * (1.25 - 0.5 * up)
+        b.tube((lean * up**1.6, 0, up - 0.06), (x, y, up), 0.010, bark, 4, 0.005)
+        _tuft(b, r, (x, y, up), size, 0.42 * size, green * r.uniform(0.85, 1.15), (x, y, up - 0.12))
+    return b.solids()
+
+
+def bush(kind: int = 0) -> Solids:
+    """A juniper or a willow, 1 high and as wide: some tufts on the ground."""
+    r = np.random.default_rng(95 + kind)
+    b = Builder()
+    green = np.array([(0.050, 0.075, 0.032), (0.085, 0.110, 0.040)][kind % 2])
+    for _ in range(5):
+        x, y = r.uniform(-0.35, 0.35, 2)
+        size = r.uniform(0.30, 0.45)
+        _tuft(b, r, (x, y, 0.35), size, 1.2 * size, green * r.uniform(0.85, 1.15), (0, 0, 0))
+    return b.solids()
+
+
+def _tuft(b: Builder, r, at, wide: float, high: float, colour, middle) -> None:
+    """A lump of leaves or needles, lit as the crown round ``middle`` is."""
+    from scipy.ndimage import zoom
+
+    u, v = np.meshgrid(np.linspace(0, np.pi, 6), np.linspace(0, 2 * np.pi, 9), indexing="ij")
+    lumps = zoom(r.normal(size=(4, 5)), (6 / 4, 9 / 5), order=1)
+    lumps[:, -1] = lumps[:, 0]
+    q = 1 + 0.22 * lumps
+    q[0], q[-1] = q[0].mean(), q[-1].mean()
+    way = np.stack([np.sin(u) * np.cos(v), np.sin(u) * np.sin(v), np.cos(u)], 2)
+    s = np.asarray(at) + q[..., None] * way * (wide, wide, high)
+    n = 0.10 * way + (s - np.asarray(middle))
+    n /= np.linalg.norm(n, axis=2, keepdims=True)
+
+    def two(f):
+        a, c, d, e = (m.reshape(-1, 3) for m in (f[:-1, :-1], f[1:, :-1], f[1:, 1:], f[:-1, 1:]))
+        return np.concatenate([np.stack([a, c, d], 1), np.stack([a, d, e], 1)])
+
+    b.add(two(s), colour, "leaves", two(n))
 
 
 def crown(kind: int = 0, near: bool = False) -> dict[str, Solid]:
@@ -1097,27 +1195,94 @@ _PAINTS = ((0.60, 0.59, 0.56), (0.60, 0.59, 0.56), (0.26, 0.045, 0.030), (0.26, 
            (0.52, 0.36, 0.11), (0.20, 0.24, 0.26), (0.15, 0.10, 0.065))  # fmt: skip
 
 
-def _wooden_house(b: Builder, x: float, y: float, z: float, deeper: float) -> None:
-    """A painted wooden house with a steep roof, on a stone cellar ``deeper`` in the slope."""
+def _windows(b: Builder, a, c, low: float, floors: int, door: bool = False) -> None:
+    """Windows in white frames, and a ``door``, in the wall from ``a`` to ``c`` (x, y; its
+    outside on the right), the floors 2.6 m high from ``low``."""
+    a, c = np.array(a, float), np.array(c, float)
+    long = float(np.hypot(*(c - a)))
+    along = (c - a) / long
+    out = np.array([along[1], -along[0]])
+    n = max(int((long - 1.0) / 2.5), 1)
+
+    def pane(middle: float, wide: float, z0: float, z1: float, off: float, colour, detail: str):
+        p, q = (a + along * (middle + s * wide / 2) + out * off for s in (-1, 1))
+        b.quad((*p, z0), (*q, z0), (*q, z1), (*p, z1), colour, detail)
+
+    white = (0.62, 0.61, 0.57)
+    for floor in range(floors):
+        z = low + 2.6 * floor
+        for k in range(n):
+            at = long * (k + 0.5) / n
+            if door and floor == 0 and k == n // 2:
+                pane(at, 1.25, z + 0.05, z + 2.25, 0.04, white, "paint")
+                pane(at, 0.95, z + 0.10, z + 2.10, 0.07, (0.10, 0.13, 0.10), "paint")
+                continue
+            pane(at, 1.30, z + 0.75, z + 2.15, 0.04, white, "paint")
+            for side in (-0.29, 0.29):
+                pane(at + side, 0.48, z + 0.86, z + 2.04, 0.07, (0.02, 0.03, 0.035), "pane")
+
+
+def _house(b: Builder, x: float, y: float, z: float, deeper: float, wide: float, w: float,
+           floors: int, wall, roof, steep: float = 0.62) -> None:  # fmt: skip
+    """A house ``wide`` by ``w`` metres on a stone cellar ``deeper`` in the slope: boards, or
+    plaster, white corners, windows, a door, a roof that stands over, a chimney. It faces
+    where the builder's frame turns it to."""
+    a = z + deeper + 0.9
+    high = 2.6 * floors + 0.15
+    b.box(x, x + wide, y, y + w, z - 1.0, a, (0.22, 0.215, 0.205), "stone")
+    b.box(x, x + wide, y, y + w, a, a + high, wall, "boards")
+    corners = [(x, y), (x + wide, y), (x + wide, y + w), (x, y + w)]
+    for u, v in corners:
+        b.box(u - 0.09, u + 0.09, v - 0.09, v + 0.09, a, a + high, (0.60, 0.59, 0.55))
+    for k in range(4):
+        _windows(b, corners[k], corners[(k + 1) % 4], a, floors, door=k == 0)
+    e = a + high
+    t = e + steep * w
+    # the roof stands over the walls, a hand thick
+    o, down = 0.45, 0.45 * 2 * steep
+    for side in (-1, 1):
+        m, edge = y + w / 2, y + w / 2 + side * (w / 2 + o)
+        p = [(x - o, edge, e - down), (x + wide + o, edge, e - down)]
+        q = [(x + wide + o, m, t), (x - o, m, t)]
+        ring = [*p, *q] if side < 0 else [p[1], p[0], q[1], q[0]]
+        b.quad(*[(u, v, h + 0.16) for u, v, h in ring], roof, "roof")
+        b.quad(*[(u, v, h) for u, v, h in ring[::-1]], np.array(wall) * 0.6)
+        b.quad(ring[0], ring[1], (*ring[1][:2], ring[1][2] + 0.16),
+               (*ring[0][:2], ring[0][2] + 0.16), (0.55, 0.54, 0.50))  # fmt: skip
+        for u in (x - o, x + wide + o):
+            b.quad((u, edge, e - down), (u, m, t), (u, m, t + 0.17), (u, edge, e - down + 0.17),
+                   (0.55, 0.54, 0.50))  # fmt: skip
+    for u in (x, x + wide):
+        b.add([(u, y, e), (u, y + w, e), (u, y + w / 2, t)], wall, "boards")
     r = b.random
-    w, wide, high = r.uniform(7, 9.5), r.uniform(9, 15), r.uniform(4.6, 6.4)
+    u, v = x + wide * r.uniform(0.25, 0.75), y + w * 0.62
+    b.box(u - 0.35, u + 0.35, v - 0.35, v + 0.35, e, t + 0.75, (0.23, 0.12, 0.085), "stone")
+
+
+def _wooden_house(b: Builder, x: float, y: float, z: float, deeper: float) -> None:
+    """A painted wooden house with a steep roof, turned any way."""
+    r = b.random
+    w, wide = r.uniform(6.5, 8.5), r.uniform(8.5, 13.0)
+    floors = 2 if r.random() < 0.6 else 1
     if r.random() < 0.12:  # a boathouse, a barn
-        wide, high = 1.5 * wide, 4.5
+        wide, floors = 1.5 * wide, 1
     wall = np.array(_PAINTS[r.integers(len(_PAINTS))]) * r.uniform(0.85, 1.05)
-    a = z + deeper + 1.4
-    b.box(x, x + wide, y, y + w, z - 1.0, a, (0.24, 0.235, 0.22))
-    b.box(x, x + wide, y, y + w, a, a + high, wall, "windows")
-    a += high
-    t = a + 0.62 * w
     roof = np.array((0.045, 0.045, 0.05) if r.random() < 0.7 else (0.24, 0.09, 0.06))
-    b.quad((x - 0.5, y - 0.5, a - 0.3), (x + wide + 0.5, y - 0.5, a - 0.3),
-           (x + wide + 0.5, y + w / 2, t), (x - 0.5, y + w / 2, t), roof)  # fmt: skip
-    b.quad((x + wide + 0.5, y + w + 0.5, a - 0.3), (x - 0.5, y + w + 0.5, a - 0.3),
-           (x - 0.5, y + w / 2, t), (x + wide + 0.5, y + w / 2, t), roof)  # fmt: skip
-    for e in (x, x + wide):
-        b.add([(e, y, a), (e, y + w, a), (e, y + w / 2, t - 0.1)], wall)
-    if r.random() < 0.5:
-        b.lamp((x - 0.6, y + 0.3 * w, a - 1.5), SODIUM, 3.5)
+    with b.turned(x, y, r.uniform(0, 2 * np.pi)):
+        _house(b, -wide / 2, -w / 2, z, deeper, wide, w, floors, wall, roof)
+        if r.random() < 0.5:
+            b.lamp((0.0, -w / 2 - 0.4, z + deeper + 3.4), SODIUM, 3.5)
+
+
+def cabin(b: Builder, x: float, y: float, z: float, deeper: float) -> None:
+    """A small wooden cabin by the sea: one floor, red, white, ochre or tarred, with a turf or
+    slate roof."""
+    r = b.random
+    w, wide = r.uniform(4.2, 5.4), r.uniform(5.5, 8.5)
+    wall = np.array(_PAINTS[r.integers(len(_PAINTS))]) * r.uniform(0.85, 1.05)
+    roof = [(0.060, 0.062, 0.066), (0.070, 0.085, 0.030), (0.20, 0.080, 0.055)][r.integers(3)]
+    with b.turned(x, y, r.uniform(0, 2 * np.pi)):
+        _house(b, -wide / 2, -w / 2, z, deeper, wide, w, 1, wall, np.array(roof), 0.42)
 
 
 def houses(land: Land, level: float, keep_off=None, seed: int = 5) -> dict[str, Solid]:
@@ -1156,19 +1321,13 @@ def houses(land: Land, level: float, keep_off=None, seed: int = 5) -> dict[str, 
             b.box(x, x + wide, y, y + w, z, z + high, c, "shed" if high < 14 else "windows")
             b.lamp((x - 1.0, y + 0.5 * w, z + high), SODIUM if high < 14 else FLOOD, 6.0)
             continue
-        w, wide, high = r.uniform(9, 14), r.uniform(10, 22), r.uniform(5, 9)
+        w, wide, floors = r.uniform(8, 11), r.uniform(10, 20), int(r.integers(1, 3))
         wall = np.array((0.62, 0.60, 0.55)) * r.uniform(0.75, 1.05)
-        wall = wall if r.random() < 0.7 else np.array((0.38, 0.17, 0.12))
-        b.box(x, x + wide, y, y + w, z, z + high, wall, "windows")
+        wall = wall if r.random() < 0.55 else np.array((0.30, 0.115, 0.075)) * r.uniform(0.7, 1.1)
         roof = np.array((0.30, 0.11, 0.07)) * r.uniform(0.6, 1.1)
         roof = roof if r.random() < 0.6 else np.array((0.10, 0.10, 0.11))
-        a, t = z + high, z + high + 0.42 * w
-        b.quad((x - 0.4, y - 0.4, a), (x + wide + 0.4, y - 0.4, a),
-               (x + wide + 0.4, y + w / 2, t), (x - 0.4, y + w / 2, t), roof)  # fmt: skip
-        b.quad((x + wide + 0.4, y + w + 0.4, a), (x - 0.4, y + w + 0.4, a),
-               (x - 0.4, y + w / 2, t), (x + wide + 0.4, y + w / 2, t), roof)  # fmt: skip
-        for e in (x, x + wide):
-            b.add([(e, y, a), (e, y + w, a), (e, y + w / 2, t)], wall)
+        with b.turned(x, y, r.choice((0.0, np.pi / 2)) + r.normal(0, 0.25)):
+            _house(b, -wide / 2, -w / 2, z, 0.2, wide, w, floors, wall, roof, 0.50)
         if r.random() < 0.45:  # a street lamp
             b.lamp((x - 5.0, y - 5.0, z + 7.5), SODIUM, 5.0)
     return b.solids()
