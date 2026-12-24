@@ -334,3 +334,26 @@ def test_the_surroundings_from_maps(harbour, monkeypatch, tmp_path):
     harbour.set_sea_look(real=False)
     view.render(0.0)
     assert view.scene.map_credits() == [] and view.scene.map_report() == ""
+
+
+@gpu
+def test_a_coast_with_mountains(harbour):
+    view = _view(harbour, "harbour")
+    flat = view.render(0.0)[..., :3].astype(int)
+    scenery = view.scene.scenery
+    assert len(scenery.shown("land").children) == 1 and scenery.alpine == (0, 0)
+    harbour.set_sea_look(mountains=900.0)
+    high = view.render(0.0)[..., :3].astype(int)
+    assert np.abs(high - flat).max() > 30
+    ground = scenery.shown("land").children
+    assert len(ground) == 2  # the nearer land and what lies past it
+    tops = [mesh.geometry.positions.data[:, 2].max() for mesh in ground]
+    assert max(tops) > 700
+    line = ground[0].material.uniform_buffer.data["alpine"]
+    assert 0 < line[0] < line[1]
+    # rock without grass, and back to the flat coast as it was
+    harbour.set_sea_look(grass=False)
+    view.render(0.0)
+    assert ground[0].material.uniform_buffer.data["alpine"][0] == 1
+    harbour.scene.set_sea_look({})
+    assert np.abs(view.render(0.0)[..., :3].astype(int) - flat).max() <= 2

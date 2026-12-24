@@ -957,8 +957,17 @@ def test_the_window_has_every_setting_of_the_looks(window):
     assert dialog.report.isHidden()
     dialog.boxes["real"].click()
     assert not dialog.report.isHidden() and "not reached" in dialog.report.text()
+    assert not dialog.sliders["mountains"].isEnabled()  # the map has the real ones
     dialog.boxes["real"].click()
     assert dialog.report.isHidden()
+    # mountains are set in metres
+    spin = dialog.amounts["mountains"]
+    assert spin.suffix() == " m" and spin.maximum() == 1500
+    dialog.sliders["mountains"].setValue(900)
+    assert window.session.set_sea_look(look="harbour")["mountains"] == 900
+    assert spin.value() == 900
+    spin.setValue(0)
+    assert window.session.set_sea_look(look="harbour")["mountains"] == 0
     window.set_viewport_look("studio")
     dialog.close()
 

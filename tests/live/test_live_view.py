@@ -313,6 +313,13 @@ def test_the_harbour_look_in_the_window(live, qtbot, tmp_path):
     session.set_sea_look(real=True)  # no georeference here: the window says so
     qtbot.waitUntil(lambda: "georeference" in dialog.report.text(), timeout=60000)
     session.set_sea_look(real=False)
+    dialog.boxes["trees"].click()  # (their thousands take long without a graphics card)
+    dialog.sliders["mountains"].setValue(800)  # made in the thread, too, then drawn
+    qtbot.waitUntil(lambda: live.view.scenery.alpine[0] > 0, timeout=60000)
+    qtbot.waitUntil(lambda: len(live.view.scenery.shown("land").children) == 2, timeout=60000)
+    dialog.sliders["mountains"].setValue(0)
+    qtbot.waitUntil(lambda: live.view.scenery.alpine[0] == 0, timeout=60000)
+    qtbot.waitUntil(lambda: len(live.view.scenery.shown("land").children) == 1, timeout=60000)
     dialog.draw.click()
     assert live.viewport.two_d
     live.settle()

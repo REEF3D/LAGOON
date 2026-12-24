@@ -238,6 +238,7 @@ class LightPart:
             None if bed is None else self._surface("bathymetry", bed.display)[0],
             quays,
             georef,
+            float(self.sea_options["mountains"]),
         )
         if maps and georef is None:
             view.report = "no maps without a georeference (Set-up > Map)"

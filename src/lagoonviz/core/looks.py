@@ -66,6 +66,14 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "Drawn, not surveyed",
         False,
     ),
+    "mountains": (
+        "Mountains",
+        "How high the mountains behind the coast are, as along the Norwegian coast: rock, "
+        "spruce up to the tree line, snow on tops over 700 m, wooden houses at the shore. "
+        "0 m: a flat coast. Only where the domain's edge is land; with surroundings from maps "
+        "the land has its real heights. Drawn, not surveyed",
+        0.0,
+    ),
     "real": (
         "Surroundings from maps",
         "Water, woods, roads and buildings around the domain from OpenStreetMap, the land's "
@@ -132,10 +140,17 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
 SEA_GROUPS: dict[str, tuple[str, ...]] = {
     "Water": ("ocean", "spray", "wake", "ripples", "spray_strength"),
     "Results": ("results", "lines", "loads", "forces"),
-    "Surroundings": ("land", "grass", "trees", "houses", "real"),
+    "Surroundings": ("land", "grass", "trees", "houses", "real", "mountains"),
     "Picture": ("film", "clouds"),
 }
-SEA_MOST: dict[str, float] = {"results": 1.0, "ripples": 2.0, "spray_strength": 5.0}
+SEA_MOST: dict[str, float] = {
+    "results": 1.0,
+    "ripples": 2.0,
+    "spray_strength": 5.0,
+    "mountains": 1500.0,
+}
+#: options that are not shares: their unit and the step they are set in
+SEA_UNITS: dict[str, tuple[str, float]] = {"mountains": ("m", 50.0)}
 #: a look's own settings where they are others than the Sea look's
 OWN_OPTIONS: dict[str, dict[str, bool | float]] = {
     "harbour": {
@@ -150,7 +165,7 @@ OWN_OPTIONS: dict[str, dict[str, bool | float]] = {
 
 
 #: what each look keeps for itself when it is chosen in one of them; the rest holds for both
-LOOKS_OWN: tuple[str, ...] = ("land", "grass", "trees", "houses", "film", "wake")
+LOOKS_OWN: tuple[str, ...] = ("land", "grass", "trees", "houses", "film", "wake", "mountains")
 
 
 def sea_options(changed: dict | None = None, look: str | None = None) -> dict[str, bool | float]:
@@ -162,9 +177,9 @@ def sea_options(changed: dict | None = None, look: str | None = None) -> dict[st
     options |= OWN_OPTIONS.get(look or "", {})
     given = {k: v for k, v in (changed or {}).items() if k != "looks"}
     given |= (changed or {}).get("looks", {}).get(look or "sea", {})
-    if given.get("real"):  # the map's land wants to be seen
+    if given.get("real") or given.get("mountains"):  # they want to be seen
         options |= {"land": True}
-    if given.get("land") or given.get("real"):  # not a desert
+    if given.get("land") or given.get("real") or given.get("mountains"):  # not a desert
         options |= {"grass": True, "trees": True, "houses": True}
     unknown = set(given) - set(options)
     if unknown:

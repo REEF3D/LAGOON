@@ -54,6 +54,8 @@ CLEAR_SHARE = 0.35
 CLEAR_MOST = 5.0
 #: the haze over the sea: half thick after this many domain sizes, never nearer [m]
 HAZE_EXTENTS = 25.0
+#: how far one sees at least where the land has mountains: half as clear after 0.7 of it [m]
+MOUNTAIN_HAZE = 15000.0
 #: the sea reaches this many domain sizes out
 REACH = 400.0
 #: how much lighter and darker the slopes of the waves are seen from above: about so much

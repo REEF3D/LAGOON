@@ -368,7 +368,13 @@ def on_land(found: Map, land, level: float, quays=()):
     joined = np.where(rim > 0.3, rim * (1 - edge) + high * edge, high)
     outer = np.where(ground, np.maximum(joined, 0.4), np.minimum(bank, -0.5))
     height = np.where(land.inside, land.height, outer)
-    return replace(land, height=height.astype(np.float32), shore=shore.astype(np.float32))
+    tops = float(np.quantile(height, 0.999)) if heights is not None else 0.0
+    return replace(
+        land,
+        height=height.astype(np.float32),
+        shore=shore.astype(np.float32),
+        tops=tops if tops > 300.0 else 0.0,  # (then with rock and spruce, as mountains are)
+    )
 
 
 def planted(found: Map, land, level: float, keep_off=None, seed: int = 4) -> np.ndarray:

@@ -231,8 +231,13 @@ class WaterPart:
         haze = water.HAZE_EXTENTS * extent
         if self.preset.haze is not None:
             haze = min(haze, max(self.preset.haze, 3.0 * extent))
+        alpine = scenery.alpine if scenery is not None else (0.0, 0.0)
+        if alpine[0] > 0:  # one mountain behind the other, each paler
+            haze = max(haze, water.MOUNTAIN_HAZE)
+            if not self.sea_options["grass"]:
+                alpine = (1.0, alpine[1])  # nothing but rock
         box, shore = self._shore_map(lead)
-        solid = [(s.mesh, self._grass_from(s, depth)) for s in others]
+        solid = [(s.mesh, self._grass_from(s, depth, alpine[0] > 0)) for s in others]
         solid += [(mesh, 0.0) for mesh in self._stand.values()]
         for mesh, grass_from in solid:
             material = getattr(mesh, "material", None)
@@ -246,9 +251,10 @@ class WaterPart:
                     haze=haze,
                     from_water=(*(0.45 * light * daylight), 1.0),
                     grass_from=grass_from,
+                    alpine=alpine if grass_from > 0 else (0.0, 0.0),
                 )
         if scenery is not None:
-            green = max((self._grass_from(s, depth) for s in others), default=0.0)
+            green = max((self._grass_from(s, depth, alpine[0] > 0) for s in others), default=0.0)
             for material in scenery.materials:
                 material.set(
                     has_sea=1.0,
@@ -257,6 +263,7 @@ class WaterPart:
                     haze=haze,
                     from_water=(*(0.45 * light * daylight), 1.0),
                     grass_from=green if getattr(material, "is_land", False) else 0.0,
+                    alpine=alpine if getattr(material, "is_land", False) else (0.0, 0.0),
                 )
             self._light_lamps([m for m, _ in solid], level)
         if self._spray is not None:
@@ -321,15 +328,16 @@ class WaterPart:
                 material.glow = made[1]
                 material.set(lamps=lit, glow_box=made[0], glow_top=made[2])
 
-    def _grass_from(self, shown: _Shown, depth: float) -> float:
+    def _grass_from(self, shown: _Shown, depth: float, rocky: bool = False) -> float:
         """How high over the still water an item gets green (0: never): the bed drawn as
         sand, above a beach whose height goes with the water's depth, so a time has one
-        picture and a flume a small beach."""
+        picture and a flume a small beach. ``rocky``: on a coast with mountains, whether
+        grass is wanted or not."""
         from lagoonviz.render import solids
 
         display = shown.display
         sand = shown.kind == "bathymetry" and display.values is None and not display.solid
-        return solids.BEACH_SHARE * depth if self.sea_options["grass"] and sand else 0.0
+        return solids.BEACH_SHARE * depth if (self.sea_options["grass"] or rocky) and sand else 0.0
 
     def _shore_map(self, lead: _Shown):
         """Where the results have water, for what gets wet (made again when it changes)."""

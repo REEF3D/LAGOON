@@ -32,7 +32,14 @@ from PySide6.QtWidgets import (
 
 from lagoonviz.core import Session
 from lagoonviz.core.kinds import KINDS
-from lagoonviz.core.looks import SEA_GROUPS, SEA_MOST, SEA_OPTIONS, SKY_LOOKS, sea_options
+from lagoonviz.core.looks import (
+    SEA_GROUPS,
+    SEA_MOST,
+    SEA_OPTIONS,
+    SEA_UNITS,
+    SKY_LOOKS,
+    sea_options,
+)
 
 
 class SeaDialog(QDialog):
@@ -149,19 +156,27 @@ class SeaDialog(QDialog):
             self.session.remove_quay(self.quays.currentRow())
 
     def _amount(self, rows: QGridLayout, name: str, label: str, tip: str) -> None:
-        most = round(100 * SEA_MOST[name])
+        unit, step = SEA_UNITS.get(name, ("%", 10.0))
+        share = 100 if unit == "%" else 1  # what the box shows of the value
+        most = round(share * SEA_MOST[name])
         slider = self.sliders[name] = QSlider(Qt.Horizontal)
         slider.setRange(0, most)
         slider.setMinimumWidth(160)
         spin = self.amounts[name] = QSpinBox()
         spin.setRange(0, most)
-        spin.setSingleStep(10)
-        spin.setSuffix(" %")
+        spin.setSingleStep(round(step))
+        spin.setSuffix(f" {unit}")
         for widget in (slider, spin):
             widget.setToolTip(tip)
+        if share == 1:  # takes a while: when the slider is let go, when the number is typed
+            slider.setSingleStep(round(step))
+            slider.setPageStep(4 * round(step))
+            slider.setTracking(False)
+            spin.setKeyboardTracking(False)
+            slider.sliderMoved.connect(lambda v: spin.lineEdit().setText(f"{v}{spin.suffix()}"))
         slider.valueChanged.connect(spin.setValue)
         spin.valueChanged.connect(slider.setValue)
-        spin.valueChanged.connect(lambda v: self._changed(name, v / 100))
+        spin.valueChanged.connect(lambda v: self._changed(name, v / share))
         row = rows.rowCount()
         for column, widget in enumerate((QLabel(label), slider, spin)):
             rows.addWidget(widget, row, column)
@@ -195,9 +210,11 @@ class SeaDialog(QDialog):
         for name, check in self.boxes.items():
             check.setChecked(options[name])
         for name, spin in self.amounts.items():
-            spin.setValue(round(100 * options[name]))
+            spin.setValue(round(options[name] * (1 if name in SEA_UNITS else 100)))
         for widget in (self.amounts["spray_strength"], self.sliders["spray_strength"]):
             widget.setEnabled(options["spray"])
+        for widget in (self.amounts["mountains"], self.sliders["mountains"]):
+            widget.setEnabled(not options["real"])  # the map has the real ones
         self._quiet = False
         self.show_report(self.report.text())
         sea = look in SKY_LOOKS

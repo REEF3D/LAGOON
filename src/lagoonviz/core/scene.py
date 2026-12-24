@@ -103,7 +103,8 @@ def _chosen(options: dict) -> dict:
     for look, given in (options.get("looks") or {}).items():
         if look not in SKY_LOOKS:
             raise ValueError(f"unknown look {look!r}: {', '.join(SKY_LOOKS)}")
-        kept = {k: bool(v) for k, v in given.items() if k in LOOKS_OWN}
+        given = {k: v for k, v in given.items() if k in LOOKS_OWN}
+        kept = {k: v for k, v in sea_options(given).items() if k in given}
         if kept:
             looks[look] = kept
     return out | ({"looks": looks} if looks else {})

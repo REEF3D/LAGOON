@@ -800,6 +800,8 @@ class Land:
     height: np.ndarray  # (ny, nx) over the still water level; under it: water
     inside: np.ndarray  # (ny, nx) in the domain
     shore: np.ndarray  # distance to the water [m], below 0 in it
+    far: Land | None = None  # what lies past it, with mountains only
+    tops: float = 0.0  # how high the mountains are [m]; 0: none
 
     def at(self, xy: np.ndarray, what: np.ndarray) -> np.ndarray:
         from scipy.ndimage import map_coordinates
@@ -820,11 +822,16 @@ BEYOND, BEYOND_MOST = 3.0, 7000.0
 _LAND_CELLS = 1100
 
 
-def survey(bed: np.ndarray, level: float, beyond: bool = True, quays=()) -> Land | None:
+def survey(
+    bed: np.ndarray, level: float, beyond: bool = True, quays=(), mountains: float = 0.0
+) -> Land | None:
     """The land of the ``bed`` (its points), going on beyond the domain as it is at its
-    edge, and as land behind the ``quays``; None for a flume."""
+    edge, and as land behind the ``quays``; with ``mountains`` so high [m] behind the shore
+    (:mod:`lagoonviz.core.mountains`), without them flat with low hills; None for a flume."""
     from scipy.ndimage import distance_transform_edt, gaussian_filter
     from scipy.spatial import cKDTree
+
+    from lagoonviz.core import mountains as rocky
 
     p = np.asarray(bed, float)
     p = p[np.isfinite(p).all(1)]
@@ -848,13 +855,17 @@ def survey(bed: np.ndarray, level: float, beyond: bool = True, quays=()) -> Land
     # outside: as at the nearest edge, seen from a place moved about, so the shore winds
     sway = np.minimum(0.45 * off, 420.0)
     size = 260.0 / cell
-    sx = gx + sway * _noise(gx.shape, size, 1) * 0.7
-    sy = gy + sway * _noise(gx.shape, size, 2) * 0.7
+    if mountains > 0:
+        sx, sy = rocky.winding(gx, gy, off)
+    else:
+        sx = gx + sway * _noise(gx.shape, size, 1) * 0.7
+        sy = gy + sway * _noise(gx.shape, size, 2) * 0.7
     _, near = tree.query(np.column_stack([sx.ravel(), sy.ravel()]), workers=-1)
     height = p[near, 2].reshape(gx.shape) - level
     ground = height > 0.3
     smooth = gaussian_filter(np.where(ground, 1.0, 0.0), 2.0)
     ground = np.where(inside, ground, smooth > 0.5)
+    level_ground = np.zeros(gx.shape, bool)
     terminal = np.full(gx.shape, np.inf)  # as high as a terminal may let the ground be
     for quay in quays:
         a, b = np.asarray(quay["start"], float), np.asarray(quay["end"], float)
@@ -865,6 +876,7 @@ def survey(bed: np.ndarray, level: float, beyond: bool = True, quays=()) -> Land
         ground |= ~inside & (back > 0) & (along > -0.8 * back) & (along < long + 0.8 * back)
         on = (back > -cell) & (back < quay["deep"] + cell) & (along > -cell) & (along < long + cell)
         terminal[on] = quay_top(quay, bed, level) - level - 0.4
+        level_ground |= on
     shore = (distance_transform_edt(ground) - distance_transform_edt(~ground)) * cell
     if not ground.any():
         shore[:] = -1e6
@@ -873,21 +885,28 @@ def survey(bed: np.ndarray, level: float, beyond: bool = True, quays=()) -> Land
     rise = np.clip((off - 60.0) / 900.0, 0.0, 1.0) * np.clip((shore - 80.0) / 500.0, 0.0, 1.0)
     natural = np.interp(shore, [-60, -8, 4, 16, 60], [-9, -3, 0.6, 3.0, 5.0])
     edge = np.clip(off / 90.0, 0.0, 1.0)  # at the domain: its own height
-    outer = np.where(ground, height * (1 - edge) + natural * edge + 14.0 * hills * rise, natural)
+    hills *= 0.0 if mountains > 0 else 14.0
+    outer = np.where(ground, height * (1 - edge) + natural * edge + hills * rise, natural)
     height = np.where(inside, height, np.where(ground, np.maximum(outer, 0.4), outer))
     height = np.where(inside, height, np.minimum(height, terminal))
-    return Land(low, cell, height.astype(np.float32), inside, shore.astype(np.float32))
+    land = Land(low, cell, height.astype(np.float32), inside, shore.astype(np.float32))
+    if not (beyond and mountains > 0):
+        return land
+    flat = np.full(gx.shape, np.inf)
+    if level_ground.any():
+        flat = distance_transform_edt(~level_ground) * cell
+    return rocky.raised(land, tree, p[:, 2], level, mountains, off, flat)
 
 
-def land_beyond(land: Land, level: float, step: int = 2):
-    """(points, triangles, normals) of the land outside the domain."""
+def land_beyond(land: Land, level: float, step: int = 2, under: float = 0.25):
+    """(points, triangles, normals) of the land outside the domain, going on ``under`` it."""
     h, inside = land.height[::step, ::step], land.inside[::step, ::step]
     ny, nx = h.shape
     cell = land.cell * step
     x, y = land.low[0] + cell * np.arange(nx), land.low[1] + cell * np.arange(ny)
     gx, gy = np.meshgrid(x, y)
     # under the domain's own edge, so there is no gap and none shows
-    z = level + np.where(inside, h - 0.25, h)
+    z = level + np.where(inside, h - under, h)
     top = np.maximum.reduce([h[:-1, :-1], h[1:, :-1], h[:-1, 1:], h[1:, 1:]])
     whole = inside[:-1, :-1] & inside[1:, :-1] & inside[:-1, 1:] & inside[1:, 1:]
     j, i = np.nonzero((top > -0.5) & ~whole)
@@ -920,6 +939,16 @@ def _clear_of(xy, keep_off, distance: float) -> np.ndarray:
     return cKDTree(keep_off[:, :2]).query(xy, distance_upper_bound=distance)[0] > distance
 
 
+def _tree_line(tops: float) -> float:
+    from lagoonviz.core.mountains import lines
+
+    return max(lines(tops)[0], 60.0)
+
+
+def _slope(land: Land) -> np.ndarray:
+    return np.hypot(*np.gradient(land.height, land.cell))
+
+
 def trees(land: Land, level: float, keep_off=None, seed: int = 4) -> np.ndarray:
     """(n, 5) trees on the land: x, y, z, height, turn; in woods, rows along the shore
     and single ones, away from ``keep_off`` (points of quays, bodies, structures)."""
@@ -930,7 +959,7 @@ def trees(land: Land, level: float, keep_off=None, seed: int = 4) -> np.ndarray:
     j, i = np.nonzero(land.inside)
     half = 0.5 * land.cell * max(np.ptp(i), np.ptp(j), 1)
     # near the domain more than far from it, where the haze takes them
-    n = 90000
+    n = 90000 if not land.tops else 260000
     reach = half + (0.5 * float(size.max()) - half) * r.random(n) ** 2.2
     reach = np.where(r.random(n) < 0.35, half * np.sqrt(r.random(n)), reach)
     # (on a square, as the domain is)
@@ -943,9 +972,15 @@ def trees(land: Land, level: float, keep_off=None, seed: int = 4) -> np.ndarray:
     likely = np.where(shore < 60, 0.35 + 0.6 * (wood > -0.4), 0.0)  # along the shore
     likely = np.maximum(likely, np.clip((wood - 0.25) * 1.6, 0.0, 0.95))
     likely = np.maximum(likely, 0.03)
+    most = MOST_TREES
+    if land.tops:  # woods up the slopes to the tree line, none on the cliffs
+        most, line = 2 * MOST_TREES, _tree_line(land.tops)
+        likely = np.maximum(likely, 0.75 * (wood > -0.9) * np.clip((height - 4) / 20, 0, 1))
+        likely *= np.clip((line * (1 + 0.18 * wood) - height) / (0.2 * line), 0, 1)
+        likely *= np.clip((1.05 - land.at(xy, _slope(land))) / 0.3, 0, 1)
     keep = (shore > 14) & (height > 1.2) & (r.random(n) < likely)
     keep[keep] &= _clear_of(xy[keep], keep_off, 26.0)
-    xy, height = xy[keep][:MOST_TREES], height[keep][:MOST_TREES]
+    xy, height = xy[keep][:most], height[keep][:most]
     m = len(xy)
     return np.column_stack(
         [xy, level + height - 0.3, r.triangular(5, 10, 20, m), r.uniform(0, 2 * np.pi, m)]
@@ -971,6 +1006,35 @@ def near_ones(planted: np.ndarray, land: Land) -> np.ndarray:
     near = np.zeros(len(planted), bool)
     near[np.argsort(away, kind="stable")[:NEAR_TREES]] = True
     return near
+
+
+def spruce(kind: int = 0, near: bool = False) -> Solids:
+    """A spruce of height 1 on the origin: whorls of hanging branches round a trunk."""
+    r = np.random.default_rng(60 + kind)
+    b = Builder()
+    green = np.array(
+        [(0.030, 0.062, 0.030), (0.036, 0.070, 0.030), (0.027, 0.055, 0.032)][kind % 3]
+    )
+    rows, sides = (11, 11) if near else (4, 6)
+    for k in range(rows):
+        low, high = 0.10 + 0.86 * k / rows, 0.10 + 0.86 * (k + 1.75) / rows
+        wide = 0.215 * (1 - k / rows) ** 0.85 + 0.012
+        a = np.linspace(0, 2 * np.pi, 2 * sides + 1) + r.uniform(0, 6)
+        # the ends of the branches stand out and hang
+        out = np.where(np.arange(2 * sides + 1) % 2, 0.62, 1.0) * wide
+        lumps = r.uniform(0.82, 1.15, 2 * sides + 1)
+        lumps[-1] = lumps[0]
+        out *= lumps
+        z = low - np.where(np.arange(2 * sides + 1) % 2, 0.0, 0.022)
+        rim = np.stack([out * np.cos(a), out * np.sin(a), z], 1)
+        top = np.array([0, 0, min(high, 1.0)])
+        n = np.stack([np.cos(a), np.sin(a), np.full(len(a), 0.55)], 1)
+        n /= np.linalg.norm(n, axis=1, keepdims=True)
+        up = np.broadcast_to((0, 0, 1.0), (2 * sides, 3))
+        faces = np.stack([rim[:-1], rim[1:], np.broadcast_to(top, (2 * sides, 3))], 1)
+        b.add(faces, green * r.uniform(0.85, 1.15), "leaves", np.stack([n[:-1], n[1:], up], 1))
+    b.tube((0, 0, -0.1), (0, 0, 0.3), 0.014, (0.10, 0.075, 0.055), 5)
+    return b.solids()
 
 
 def crown(kind: int = 0, near: bool = False) -> dict[str, Solid]:
@@ -1016,6 +1080,33 @@ def crown(kind: int = 0, near: bool = False) -> dict[str, Solid]:
     return b.solids()
 
 
+_PAINTS = ((0.60, 0.59, 0.56), (0.60, 0.59, 0.56), (0.26, 0.045, 0.030), (0.26, 0.045, 0.030),
+           (0.52, 0.36, 0.11), (0.20, 0.24, 0.26), (0.15, 0.10, 0.065))  # fmt: skip
+
+
+def _wooden_house(b: Builder, x: float, y: float, z: float, deeper: float) -> None:
+    """A painted wooden house with a steep roof, on a stone cellar ``deeper`` in the slope."""
+    r = b.random
+    w, wide, high = r.uniform(7, 9.5), r.uniform(9, 15), r.uniform(4.6, 6.4)
+    if r.random() < 0.12:  # a boathouse, a barn
+        wide, high = 1.5 * wide, 4.5
+    wall = np.array(_PAINTS[r.integers(len(_PAINTS))]) * r.uniform(0.85, 1.05)
+    a = z + deeper + 1.4
+    b.box(x, x + wide, y, y + w, z - 1.0, a, (0.24, 0.235, 0.22))
+    b.box(x, x + wide, y, y + w, a, a + high, wall, "windows")
+    a += high
+    t = a + 0.62 * w
+    roof = np.array((0.045, 0.045, 0.05) if r.random() < 0.7 else (0.24, 0.09, 0.06))
+    b.quad((x - 0.5, y - 0.5, a - 0.3), (x + wide + 0.5, y - 0.5, a - 0.3),
+           (x + wide + 0.5, y + w / 2, t), (x - 0.5, y + w / 2, t), roof)  # fmt: skip
+    b.quad((x + wide + 0.5, y + w + 0.5, a - 0.3), (x - 0.5, y + w + 0.5, a - 0.3),
+           (x - 0.5, y + w / 2, t), (x + wide + 0.5, y + w / 2, t), roof)  # fmt: skip
+    for e in (x, x + wide):
+        b.add([(e, y, a), (e, y + w, a), (e, y + w / 2, t - 0.1)], wall)
+    if r.random() < 0.5:
+        b.lamp((x - 0.6, y + 0.3 * w, a - 1.5), SODIUM, 3.5)
+
+
 def houses(land: Land, level: float, keep_off=None, seed: int = 5) -> dict[str, Solid]:
     """Villages and sheds on the land, a town far behind it."""
     r = np.random.default_rng(seed)
@@ -1028,6 +1119,19 @@ def houses(land: Land, level: float, keep_off=None, seed: int = 5) -> dict[str, 
     town = land.at(xy, _noise(land.height.shape, 260.0 / land.cell, 21))
     keep = (shore > 48) & (height > 1.5) & (r.random(n) < np.clip(0.9 * (town - 0.2), 0.02, 0.9))
     keep[keep] &= _clear_of(xy[keep], keep_off, 60.0)
+    if land.tops:  # wooden houses where it is not steep, low down
+        n = 40000
+        xy = land.low + r.random((n, 2)) * size
+        shore, height, slope = (land.at(xy, w) for w in (land.shore, land.height, _slope(land)))
+        town = land.at(xy, _noise(land.height.shape, 260.0 / land.cell, 21))
+        keep = (shore > 24) & (height > 2.0) & (height < 110) & (slope < 0.34)
+        keep &= r.random(n) < np.clip(0.55 * (town + 0.1), 0.03, 0.6)
+        keep[keep] &= _clear_of(xy[keep], keep_off, 60.0)
+        xy, height, slope = xy[keep], height[keep], slope[keep]
+        some = np.sort(r.permutation(len(xy))[:MOST_HOUSES])
+        for (x, y), h, s in zip(xy[some], height[some], slope[some], strict=True):
+            _wooden_house(b, x, y, level + h - 0.6 - 6.0 * s, 6.0 * s)
+        return b.solids()
     xy, height, shore = xy[keep][:MOST_HOUSES], height[keep], shore[keep]
     for (x, y), h, s in zip(xy, height, shore, strict=False):
         z = level + h - 1.0

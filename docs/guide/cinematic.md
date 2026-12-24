@@ -160,7 +160,7 @@ water, spray, sun and sky work as in the Sea look. It also draws surroundings:
 
 *View → Sea and Harbour look...* switches each on or off, in the Sea look too: there a tick at
 *Land beyond the domain* is enough for a coast: grass, trees and houses come with it. Each of the
-two looks keeps its own land, grass, trees, houses, film tones and ship waves; the rest holds for
+two looks keeps its own land, grass, trees, houses, mountains, film tones and ship waves; the rest holds for
 both. The first time, land and ships appear a moment after the picture. In a script:
 
 ```python
@@ -172,7 +172,7 @@ write_movie(session, "harbour.mp4", times, style="harbour", smooth=True)
 
 !!! warning "Drawn, not computed"
 
-    The land beyond the domain, trees, houses, cargo, deckhouses, cranes and terminals are
+    The land beyond the domain with its mountains, trees, houses, cargo, deckhouses, cranes and terminals are
     drawings, and so are ship waves, lamps, yachts' rigs, wind turbines and fish cages. REEF3D
     does not know of them: no wind shelter, no loads, no mass. Say so where you show such a
     picture.
@@ -231,6 +231,24 @@ real ones are.
   Structures have this choice too, for monopiles.
 - **Fish cages:** every floating ring becomes a collar of two pipes with its rail, bird net and
   buoys. Nets and mooring lines are drawn as the run has them.
+
+### Mountains
+
+The coast that is made up beyond the domain is a flat one, as in the Netherlands or northern
+Germany. *Mountains* in the group *Surroundings* gives it a height, 0 to 1500 m, and it becomes
+one as in Norway: ridges and valleys behind a narrow strip at the shore, bays and fjords, rock
+where it is steep, spruce up to the tree line, heather above it and snow on tops over about
+700 m, with wooden houses near the water. They go on for 15 km, each ridge paler than the one
+before. 300 to 500 m look like the south coast, 1000 m and more like the fjords and the north.
+
+They stand where the domain's edge is land; an open sea stays open. The run's own bed and the
+ground of a terminal are not changed. Each of the two looks keeps its own height. With
+*Surroundings from maps* the land has its real heights instead, and gets rock, spruce and
+snow where these are over 300 m.
+
+```python
+session.set_sea_look(mountains=1000)
+```
 
 ### Surroundings from maps
 

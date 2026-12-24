@@ -203,6 +203,7 @@ class ViewPart:
         real: bool | None = None,
         look: str | None = None,
         houses: bool | None = None,
+        mountains: float | None = None,
     ) -> dict[str, bool | float]:
         """What the Sea and Harbour looks draw besides the results: the ``ocean`` round the domain
         out to the horizon, the ``spray``, ``land`` beyond the domain (with grass, trees
@@ -217,8 +218,10 @@ class ViewPart:
         floating body as an arrow; ``clouds`` move over the sky in films; ``wake``: the ship
         waves that the grid is too coarse for, from linear theory; ``real``: the
         surroundings from map data (:mod:`lagoonviz.core.surroundings`), for a case with a
-        georeference. None: as it is. Returns all as they are then in the
-        ``look`` (None: the Sea look). View state: not an undo step."""
+        georeference; ``mountains``: how high they are behind that land [m], as along the
+        Norwegian coast (0: a flat coast, at most 1500). None: as it is.
+        Returns all as they are then in the ``look`` (None: the Sea look). View state: not an
+        undo step."""
         from lagoonviz.core.looks import LOOKS_OWN, sea_options
 
         given = {
@@ -238,6 +241,7 @@ class ViewPart:
             "clouds": clouds,
             "wake": wake,
             "real": real,
+            "mountains": mountains,
         }
         given = {name: value for name, value in given.items() if value is not None}
         if given:

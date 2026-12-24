@@ -18,6 +18,7 @@ import numpy as np
 
 from lagoonviz.core import craft, surroundings
 from lagoonviz.core import scenery as made
+from lagoonviz.core.mountains import lines
 
 log = logging.getLogger("lagoon.scenery")
 
@@ -59,6 +60,8 @@ class Scenery:
         self.credits: list[str] = []
         self.report = ""
         self._lit = 0.0
+        #: the tree line and the snow line over the water [m], where the land has mountains
+        self.alpine = (0.0, 0.0)
         self.time = 0.0  # of the picture [s]: rotors turn
         self._glow = (None, None)  # which lamps are drawn, and the light on the ground
         #: items whose own mesh stays hidden while ships are drawn for them
@@ -430,30 +433,33 @@ class Scenery:
         colour,
         quays=(),
         georef=None,
+        mountains: float = 0.0,
     ) -> None:
         """The land beyond the domain, and trees or houses on all of it. ``bed``: its
         points; ``keep_off``: gives the points nothing is planted near; ``georef``: where the
-        case lies, for the land as maps have it (:mod:`lagoonviz.core.surroundings`)."""
+        case lies, for the land as maps have it (:mod:`lagoonviz.core.surroundings`);
+        ``mountains``: how high they are behind the coast where no map says [m]."""
         self.credits = self.credits if georef is not None else []
         self.report = self.report if georef is not None else ""
         if bed is None or not (beyond or trees or houses):
             for name in ("land", "trees", "houses"):
                 self.drop(name)
+            self.alpine = (0.0, 0.0)
             return
         ground = self._as_before("bed", bed, _same_bed)
-        key = (ground, round(level, 1), beyond, trees, houses, keep_off[0], repr(georef))
+        key = (ground, round(level, 1), beyond, trees, houses, keep_off[0], repr(georef), mountains)
 
         def work():
-            land = made.survey(bed, level, beyond, quays)
-            if land is None:
-                return None
             off = keep_off[1]()
             found = None
             if georef is not None:
                 low, high = np.nanmin(bed, axis=0), np.nanmax(bed, axis=0)
                 found = surroundings.load(georef, (low[0], high[0], low[1], high[1]))
-                if found:
-                    land = surroundings.on_land(found, land, level, quays)
+            land = made.survey(bed, level, beyond, quays, 0.0 if found else mountains)
+            if land is None:
+                return None
+            if found:
+                land = surroundings.on_land(found, land, level, quays)
             planted = built = None
             if trees and found and (found.woods or len(found.trees)):
                 planted = surroundings.planted(found, land, level, off)
@@ -463,9 +469,14 @@ class Scenery:
                 built = surroundings.built(found, land, level, off)
             elif houses:
                 built = made.houses(land, level, off)
+            grounds = [made.land_beyond(land, level)] if beyond else []
+            if beyond and land.far is not None:
+                grounds.append(made.land_beyond(land.far, level, 1, 12.0))
             return (
-                made.land_beyond(land, level) if beyond else None,
-                None if planted is None else (planted, made.near_ones(planted, land)),
+                (grounds, lines(land.tops)),
+                None
+                if planted is None
+                else (planted, made.near_ones(planted, land), bool(land.tops)),
                 built,
                 (found.credits, found.report) if found is not None else ([], ""),
             )
@@ -476,41 +487,45 @@ class Scenery:
                 for name in ("land", "trees", "houses"):
                     self.drop(name)
             return
-        ground, planted, built, (self.credits, self.report) = parts
-        self._show("land", key, lambda: self._ground(ground, colour))
+        (grounds, self.alpine), planted, built, (self.credits, self.report) = parts
+        self._show("land", key, lambda: self._ground(grounds, colour))
         self._show("trees", key, lambda: self._trees(planted))
         self._show("houses", key, lambda: [self._dressed(built)] if built else [])
 
-    def _ground(self, ground, colour) -> list:
-        if ground is None:
-            return []
+    def _ground(self, grounds, colour) -> list:
         import pygfx as gfx
 
-        points, triangles, normals = ground
-        material = self._material("ground", colour)
-        material.is_land = True
-        mesh = gfx.Mesh(
-            gfx.Geometry(positions=points, indices=triangles, normals=normals), material
-        )
-        mesh.receive_shadow, mesh.cast_shadow = True, False
-        return [mesh]
+        out = []
+        for points, triangles, normals in (ground for ground in grounds if ground is not None):
+            material = self._material("ground", colour)
+            material.is_land = True
+            mesh = gfx.Mesh(
+                gfx.Geometry(positions=points, indices=triangles, normals=normals), material
+            )
+            mesh.receive_shadow, mesh.cast_shadow = True, False
+            out.append(mesh)
+        return out
 
     def _trees(self, planted) -> list:
         if planted is None:
             return []
-        planted, near = planted
+        planted, near, north = planted
         out = []
         for kind in range(8):
             own = planted[near if kind < 4 else ~near][kind % 4 :: 4]
             if not len(own):
                 continue
+            if north and kind % 4 == 0:  # birches: fewer, not as high as the spruces
+                own = own[::2] * (1, 1, 1, 0.62, 1)
             m = np.zeros((len(own), 4, 4), np.float32)
             c, s = np.cos(own[:, 4]) * own[:, 3], np.sin(own[:, 4]) * own[:, 3]
             wide = 0.8 + 0.7 * np.modf(own[:, 4] * 7.7)[0]
             m[:, 0, 0], m[:, 0, 1], m[:, 1, 0], m[:, 1, 1] = c * wide, -s * wide, s * wide, c * wide
             m[:, 2, 2], m[:, 3, 3] = own[:, 3], 1.0
             m[:, :3, 3] = own[:, :3]
-            for mesh in self._meshes(made.crown(kind % 4, kind < 4), len(own)):
+            # in the mountains most are spruces
+            tree = made.spruce if north and kind % 4 else made.crown
+            for mesh in self._meshes(tree(kind % 4, kind < 4), len(own)):
                 mesh.instance_buffer.data["matrix"] = m.transpose(0, 2, 1)
                 mesh.instance_buffer.update_full()
                 out.append(mesh)

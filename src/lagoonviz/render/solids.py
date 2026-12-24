@@ -153,6 +153,11 @@ fn solid_shine(kind: i32, base: vec3<f32>, at: vec3<f32>, n: vec3<f32>, pixel: f
         smoothstep(1.2, 4.0, pixel));
     return tone * share * (0.5 + 1.1 * fract(draw * 91.0));
 }
+// what a mountain side has between the land's points: heights [m]
+fn solid_crags(p: vec2<f32>, pixel: f32) -> f32 {
+    return 34.0 * solid_patches(p, 95.0, pixel) + 13.0 * solid_patches(p, 38.0, pixel)
+        + 4.0 * solid_patches(p, 13.0, pixel) + 1.0 * solid_patches(p, 4.0, pixel);
+}
 // tufts and hummocks: heights of the grass [m]
 fn solid_tufts(p: vec2<f32>, pixel: f32) -> f32 {
     return 0.55 * solid_patches(p, 3.1, pixel) + 0.22 * solid_patches(p, 0.9, pixel)
@@ -176,6 +181,7 @@ _CHANGES = (
     let solid_xy = varyings.world_pos.xy - u_material.shore_box.xy;
     let solid_pixel = max(length(dpdx(solid_xy)), length(dpdy(solid_xy)));
     var solid_green = 0.0;
+    var solid_rough = 0.0;  // crags and gullies that the land's triangles do not have
     var solid_ground = diffuse_color.rgb;
     if (u_material.grass_from > 0.0) {
         let large = solid_patches(solid_xy, 71.0, solid_pixel)
@@ -195,8 +201,46 @@ _CHANGES = (
         grass = mix(grass, vec3<f32>(0.150, 0.110, 0.070) * (1.0 + fine), steep);
         // banks too steep for sand: stones
         let bank = vec3<f32>(0.17, 0.155, 0.13) * (0.6 + 0.9 * solid_fbm(solid_xy * 0.8, 3));
-        solid_ground = mix(solid_ground, bank, steep);
-        solid_ground = mix(solid_ground, grass, solid_green);
+        if (u_material.alpine.x > 0.0) {
+            // a rocky coast: no sand above the water, forest, heather over the tree line,
+            // rock where it is steep, snow on the tops
+            let broad = solid_patches(solid_xy, 610.0, solid_pixel)
+                + 0.7 * solid_patches(solid_xy, 230.0, solid_pixel);
+            let up = abs(surface_normal.z);
+            let grain = solid_fbm(solid_xy * 0.021 + vec2<f32>(solid_over * 0.03), 5);
+            let runs = solid_noise(vec2<f32>((solid_xy.x - solid_xy.y) * 0.05, solid_over * 0.012));
+            var rock = mix(vec3<f32>(0.115, 0.115, 0.118), vec3<f32>(0.300, 0.290, 0.270), grain);
+            rock *= 0.72 + 0.5 * runs + 0.5 * small + 0.4 * fine;
+            // dark where the water reaches
+            rock *= mix(0.42, 1.0, smoothstep(0.3, 1.4, above + 1.0 + 0.5 * small));
+            let tree_line = u_material.alpine.x * (1.0 + 0.30 * broad);
+            let woods = solid_patches(solid_xy, 11.0, solid_pixel)
+                + 0.6 * solid_patches(solid_xy, 5.0, solid_pixel);
+            var forest = mix(vec3<f32>(0.026, 0.050, 0.022), vec3<f32>(0.060, 0.092, 0.030),
+                clamp(0.35 + 0.8 * large + 0.5 * broad, 0.0, 1.0));
+            forest *= clamp(1.0 + 1.5 * woods, 0.25, 2.0);
+            var heath = mix(vec3<f32>(0.085, 0.105, 0.038), vec3<f32>(0.150, 0.105, 0.055),
+                clamp(0.5 + 0.8 * large + 0.6 * broad, 0.0, 1.0));
+            heath *= clamp(1.0 + 0.8 * small + 0.8 * fine, 0.4, 1.7);
+            var cover = mix(grass, forest, smoothstep(12.0, 40.0, solid_over + 25.0 * large));
+            cover = mix(cover, heath, smoothstep(0.85, 1.10, solid_over / tree_line));
+            // the higher, the barer; none on cliffs
+            let bare = smoothstep(1.0, 2.0, solid_over / tree_line + 0.6 * large);
+            let holds = (1.0 - 0.75 * bare) * smoothstep(0.56 + 0.22 * bare, 0.76 + 0.16 * bare,
+                up + 0.16 * large + 0.10 * small);
+            let snow_line = u_material.alpine.y * (1.0 - 0.22 * broad - 0.10 * large);
+            let snow = smoothstep(0.94, 1.08, solid_over / snow_line)
+                * smoothstep(0.52, 0.72, up + 0.22 * large + 0.12 * small);
+            solid_green = smoothstep(-0.35, 0.15, above + 0.9 * large + 0.9 * small) * holds;
+            solid_ground = mix(solid_ground, rock, smoothstep(-1.5, -1.1, above + 0.15 * small));
+            solid_ground = mix(solid_ground, cover, solid_green);
+            solid_ground = mix(solid_ground, vec3<f32>(0.74, 0.77, 0.82), snow);
+            solid_green *= 1.0 - snow;
+            solid_rough = (1.0 - 0.85 * snow) * smoothstep(4.0, 60.0, solid_over);
+        } else {
+            solid_ground = mix(solid_ground, bank, steep);
+            solid_ground = mix(solid_ground, grass, solid_green);
+        }
     }
     var solid_glass = 0.0;
     // after sunset: what lamps throw on it, what shines by itself
@@ -234,6 +278,15 @@ _CHANGES = (
                 solid_tufts(solid_xy + vec2<f32>(0.0, e), solid_pixel) - here) / e;
             let up = select(-surface_normal, surface_normal, surface_normal.z > 0.0);
             normal = normalize(mix(normal, normalize(up - vec3<f32>(slope, 0.0)), solid_green));
+        }
+        if (solid_rough > 0.0) {
+            let e = max(solid_pixel, 0.5);
+            let here = solid_crags(solid_xy, solid_pixel);
+            let slope = vec2<f32>(
+                solid_crags(solid_xy + vec2<f32>(e, 0.0), solid_pixel) - here,
+                solid_crags(solid_xy + vec2<f32>(0.0, e), solid_pixel) - here) / e;
+            let up = select(-normal, normal, surface_normal.z > 0.0);
+            normal = normalize(up - solid_rough * vec3<f32>(slope, 0.0));
         }
         geometry.normal = normal;""",
     ),
@@ -428,6 +481,7 @@ def solid_classes():
             has_sea="f4",
             grass_from="f4",
             detail="f4",  # lagoonviz.core.scenery.DETAILS; -1: none
+            alpine="2xf4",  # tree line and snow line over the water [m] (0: no mountains)
             glow_box="4xf4",  # the map of the ground that lamps light: x, y, width, height
             glow_top="f4",  # how high over the water they hang
             lamps="f4",  # how strongly they are lit
