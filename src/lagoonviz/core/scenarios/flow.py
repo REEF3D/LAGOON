@@ -1035,7 +1035,8 @@ class DamBreak(Scenario):
             ),
             _line("W 22", [-G], "gravity [m/s²]"),
         ]
-        # (not I 12 2: with a block the first step runs away, REEF3D December 2026)
+        # (not I 12 2: the first step finds the same pressure without it, and before 24 December
+        # 2026 REEF3D ran away there with a block)
         lines += _time_lines(self) + _output_lines(self)
         y = 0.5 * grid.domain[3] if self.block <= 0 or self.width <= 0 else 0.15 * grid.domain[3]
         rest = self.length - self.column_length

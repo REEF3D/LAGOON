@@ -17,7 +17,8 @@ empty files:
 - **Irregular waves**: a sea state, JONSWAP or Pierson-Moskowitz, with its Hs, Tp and
   number of waves; FNPF, NHFLOW or CFD.
 - **Solitary wave**: one long wave along a level bed and up a slope (run-up), or along
-  a level flume; SFLOW, NHFLOW or CFD.
+  a level flume; SFLOW, FNPF, NHFLOW or CFD. FNPF needs a REEF3D later than
+  24 December 2026.
 - **Waves on a beach**: regular waves that shoal, break and run up a plane slope; the
   kind of breaker and the run-up expected; FNPF, NHFLOW or CFD.
 - **Waves on a pile**: a vertical cylinder in regular waves, the force on it beside

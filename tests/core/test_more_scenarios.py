@@ -98,6 +98,24 @@ def test_a_solitary_wave():
     assert any(level == "error" for level, _ in SolitaryWave(height=0.45).findings())
 
 
+def test_a_solitary_wave_in_fnpf(tmp_path):
+    """The third-order wave with its own length, the active beach; what REEF3D it needs."""
+    level = SolitaryWave(solver="FNPF", slope=0.0)
+    ctrl = ControlFile("ctrl.txt", level.files()["ctrl.txt"])
+    assert ctrl.int("B 92", 0) == 10 and ctrl.int("B 99", 0) == 4 and ctrl.value("N 47") == 0.5
+    assert any("REEF3D later" in text for _, text in level.findings())
+    assert "A 343 1" in SolitaryWave(solver="FNPF").files()["ctrl.txt"]  # up the slope
+    folder = level.write(tmp_path / "flume")
+    problems = {f.where: f.level for f in check_case(folder).problems if f.level != "error"}
+    assert problems.get("B 92") == "note" and not {"B 99", "B 91"} & set(problems)
+    path = folder / "ctrl.txt"
+    length = f"{ctrl.values('B 91')[1]:g}"
+    text = path.read_text().replace("B 99 4", "B 99 1").replace(length, f"{2 * float(length):g}")
+    path.write_text(text)
+    problems = {f.where: f.level for f in check_case(folder).problems}
+    assert problems.get("B 99") == "warning" and problems.get("B 91") == "warning"
+
+
 def test_waves_on_a_beach():
     beach = WavesOnBeach(depth=0.5, height=0.1, period=2.5, slope=20.0)
     assert beach.iribarren == pytest.approx(0.05 / math.sqrt(0.1 / (G * 2.5**2 / 2 / math.pi)))

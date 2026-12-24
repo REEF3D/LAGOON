@@ -300,7 +300,7 @@ FIELDS: dict[str, list[Field]] = {
             "Level bed before the slope, in lengths of the wave", "wave lengths", "Level bed"
         ),
         _width(),
-        _resolution("Cells over the wave's length (SFLOW, NHFLOW) or its height (CFD)"),
+        _resolution("Cells over the wave's length (SFLOW, FNPF, NHFLOW) or its height (CFD)"),
         _LAYERS,
         _duration("0: until the wave has run up the slope and back"),
         _PROCESSES,

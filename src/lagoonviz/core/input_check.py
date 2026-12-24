@@ -315,6 +315,7 @@ def _waves(report: InputReport, setup) -> None:
     the simulated time against the waves' travel (the rules of
     :mod:`lagoonviz.core.scenarios`)."""
     from lagoonviz.core.scenarios import (
+        FNPF_SOLITARY,
         RULES,
         breaking_height,
         group_velocity,
@@ -325,14 +326,30 @@ def _waves(report: InputReport, setup) -> None:
     ctrl = setup.ctrl
     theory = ctrl.int("B 92", 0)
     if setup.waves and theory in (9, 10) and report.solver == "FNPF":
-        report.problems.append(
-            Finding(
-                "warning",
-                "B 92",
-                "REEF3D's solitary waves (B 92 9, 10) have no velocity potential, which FNPF "
-                "needs: the wave comes out a quarter as high. SFLOW, NHFLOW and CFD make it",
+        report.problems.append(Finding("note", "B 92", f"a solitary wave {FNPF_SOLITARY}"))
+        if ctrl.int("B 99", 0) in (1, 2):
+            report.problems.append(
+                Finding(
+                    "warning",
+                    "B 99",
+                    "this beach draws the water down behind a solitary wave, by a quarter of its "
+                    "height: B 99 4 (active beach) leaves it at rest",
+                )
             )
-        )
+        given = ctrl.values("B 91")
+        depth = ctrl.value("B 94") or _depth(setup)
+        if depth and given and len(given) > 1 and min(given[:2]) > 0:
+            own = 6.0 / math.sqrt(0.75 * given[0] / depth**3)
+            if not 0.67 < given[1] / own < 1.5:
+                report.problems.append(
+                    Finding(
+                        "warning",
+                        "B 91",
+                        f"the length of the solitary wave, {given[1]:g} m, is not that of its "
+                        f"height, about {own:.3g} m: the strength of FNPF's generation zone "
+                        "follows it, and the wave can come out too low",
+                    )
+                )
     if not setup.waves or theory not in REGULAR:  # (solitary waves have no period)
         return
     depth = ctrl.value("B 94") or _depth(setup)

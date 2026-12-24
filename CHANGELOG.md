@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Solitary waves in FNPF
+
+- The *Solitary wave* scenario runs with FNPF too, on a level flume or up a slope. It needs a REEF3D
+  later than 24 December 2026, whose solitary waves (`B 92 9`, `10`) have a velocity potential.
+- The input check says so, and warns of the relaxation beach `B 99 1` behind such a wave and of a
+  length in `B 91` that is not the wave's own: in FNPF both spoil it.
+
 ### Smooth films of CFD, and clearer settings for them
 
 - Hardened on runs with outputs every 0.01 - 0.02 s, most of them left out and drawn again:
@@ -161,7 +168,6 @@ LAGOON reads it there:
   a beach, on a pile and on a breakwater, a channel with a pier, a weir or a groyne, a river
   reach and a dam break, each with the solvers that suit it. All can vary in campaigns.
 - The dialog only asks the values that count with the others.
-- The input check warns of a solitary wave in FNPF, which REEF3D does not make there.
 
 ### Mesh refinement in the set-up
 

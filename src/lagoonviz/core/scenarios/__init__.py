@@ -73,6 +73,7 @@ from lagoonviz.core.scenarios.flow import (
     RiverReach,
 )
 from lagoonviz.core.scenarios.waves import (
+    FNPF_SOLITARY,
     SPECTRA,
     IrregularWaves,
     SolitaryWave,
