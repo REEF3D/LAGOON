@@ -1,0 +1,490 @@
+# The set-up's plain words (Guided view). tools/plain_words.py makes catalog/plain.json of them.
+# code | label | units | names | help | when | when a value counts
+# (C: control.txt; units and names by comma; "when": the setting counts only then,
+#  the last column the same for single values: "2: B 92 1-8; 3: ...")
+## model
+N 45 | Most time steps |  |  | The run stops after so many, or at the simulated time N 41, whichever comes first.
+N 49 | Fixed time step, or the largest one | s |  | With N 48 0 every step is this long; in FNPF and NHFLOW it also limits the adaptive step.
+N 48 | Time step adapts to the flow |  |  | On: from the Courant number N 47. Off: always N 49.
+C: M 11 | Split along x |  |  | Whether the grid is cut across x for several processes.
+C: M 12 | Split along y |  |  | Whether the grid is cut across y for several processes.
+C: M 13 | Split along z |  |  | Usually off: a cut through the water column slows the pressure solver.
+## grid
+C: G 20 | Domain from the bathymetry points |  |  | On: the domain fits around geo.dat instead of B 10. | C: G 10 >0
+C: B 101 | Finer cells along x |  |  | Draws the grid lines together along x: at the middle, at the walls or at a point.
+C: B 102 | Finer cells along y |  |  | Draws the grid lines together along y: at the middle, at the walls or at a point.
+C: B 111 | How strongly, along x |  |  | 1: hardly; 2 - 3 is usual. | C: B 101 1-6
+C: B 112 | How strongly, along y |  |  | 1: hardly; 2 - 3 is usual. | C: B 102 1-6
+C: B 113 | How strongly the layers are drawn together |  |  | 1: evenly spaced; 2 - 3 is usual. | C: B 103 1-6
+C: B 114 | x of the finest cells | m |  |  | C: B 101 5,6
+C: B 115 | y of the finest cells | m |  |  | C: B 102 5,6
+C: B 116 | Height of the finest layers | m |  | With B 103 5: usually the still water level. | C: B 103 5,6
+C: B 123 | Three zones in height | ,m,,m, | cells in zone 1,end of zone 1,cells in zone 2,end of zone 2,cells in zone 3 | Each zone with its own cell size. | C: B 103 8
+C: B 127 | Cell sizes along x | m,m,m,m, | smallest cell,largest cell,x of the fine zone,its length,growth from cell to cell | A fine zone, from which the cells grow to the largest size (growth 1.05: 5 % a cell). | C: B 101 11
+C: B 128 | Cell sizes along y | m,m,m,m, | smallest cell,largest cell,y of the fine zone,its length,growth from cell to cell | As B 127, across. | C: B 102 11
+C: B 129 | Cell sizes along z | m,m,m,m, | smallest cell,largest cell,z of the fine zone,its length,growth from cell to cell | As B 127, in height. | C: B 103 11
+G 1 | Levels of refinement |  |  | How many times the cells are halved: 2 levels make them a quarter as large.
+G 2 | Refined again every … time steps |  |  | For what moves: a body, the free surface, breaking waves. 0: the refinement stays where it starts. | G 1 >0
+G 3 | Cells around what is flagged |  |  | Refined too, so that nothing leaves the fine cells before they follow. | G 1 >0
+G 4 | Tile size |  |  | Refinement comes in tiles of so many fine cells: larger tiles, fewer and larger patches. | G 1 >0
+G 5 | Tiles kept for … rounds |  |  | A tile that is no longer flagged stays refined for so long. | G 1 >0
+G 6 | Layers in z refined too |  |  | On: each level also doubles the layers. | G 1 >0
+G 7 | Smaller time steps on the fine levels only |  |  | On: each level takes twice the steps of the coarser one; the coarse cells take large ones. | G 1 >0
+G 10 | Refined boxes | m,m,m,m | x start,x end,y start,y end | Refined to the finest level over the whole depth. "Add box" and "Draw box" above make them. | G 1 >0
+G 11 | Boxes that stay coarse | m,m,m,m | x start,x end,y start,y end | Nothing is refined in them, whatever else asks for it. | G 1 >0
+G 12 | Refined around the body | m |  | A margin of this width around a floating body or, in NHFLOW, a fixed solid. | G 1 >0
+G 13 | Refined along the wake | m,° | length,half angle | A wedge behind a moving ship. | G 1 >0 and G 12 >0
+G 14 | How tiles become patches |  |  | 2: joined into few large patches (usual); 0: row by row. | G 1 >0
+G 15 | Refined boxes | m,m,m,m,m,m | x start,x end,y start,y end,z start,z end | Refined to the finest level. "Add box" and "Draw box" above make them. | G 1 >0
+G 16 | Refined boxes up to a level | ,m,m,m,m,m,m | level,x start,x end,y start,y end,z start,z end | A box that stops at a coarser level than the finest. | G 1 >0
+G 20 | Refine where the surface jumps | m |  | A cell is refined where the water level differs by more than this from its neighbour's: bores, breaking waves. | G 1 >0
+G 21 | Refine where the surface curves | m |  | A cell is refined where the water level bends by more than this: crests. | G 1 >0
+G 22 | Refine along the shoreline |  |  | Cells around the edge of the water; it moves with the run-up. | G 1 >0
+G 23 | Refine where waves break |  |  |  | G 1 >0
+G 24 | Refine along the free surface |  |  | Within so many interface widths (F 45) of the free surface; 0: off. | G 1 >0
+G 25 | Refine along solids and the bed |  |  | Within so many cells of them; 0: off. | G 1 >0
+G 26 | Refine in eddies | 1/s |  | Where the vorticity is above this value; 0: off. | G 1 >0
+G 30 | Refinement over dry land |  |  | On: the fine cells may cover the shoreline and get wet and dry. | G 1 >0
+C: R 20 | Grid of several blocks |  |  | Blocks of curvilinear grids from blocks.dat (the Multi-block tool makes it).
+G 50 | Grid that follows the river or coast |  |  | A curvilinear grid: from DIVEMesh, or from curvgrid.dat (the River corridor tool makes it).
+G 54 | Open sides of the blocks |  | block,side,value | A discharge in or a water level at a side of a block.
+B 522 | Zone at a side of a block |  | zone,block
+## bed
+C: G 10 | Bed from points (geo.dat) |  |  | DIVEMesh makes the bed from the points x, y, z of geo.dat; the Map tool writes them.
+C: G 15 | How the points become a bed |  |  | Local inverse distance suits most data; kriging for few, uneven points. | C: G 10 >0
+C: G 31 | Smoothing of the bed |  |  | How often the bed is smoothed; 0: as the points give it. | C: G 10 >0
+C: G 41 | Write the bed for SWAN |  |  | Also writes the bed as SWAN's bottom file. | C: G 10 >0
+C: T 10 | Boxes on the bed | m,m,m,m,m,m | x start,x end,y start,y end,z start,z end | Raise the bed: terrain, not a structure (sediment can move over it).
+C: T 61 | Slopes along x | m,m,m,m,m,m | x start,x end,y start,y end,height at x start,height at x end | A bed that rises or falls along x: a beach.
+C: T 62 | Slopes along y | m,m,m,m,m,m | x start,x end,y start,y end,height at y start,height at y end | A bed that rises or falls along y.
+## structures
+C: S 1 | Solid from an STL file |  |  | Reads solid.stl from the case folder.
+C: S 10 | Boxes | m,m,m,m,m,m | x start,x end,y start,y end,z start,z end | Solid boxes: walls, piers, sills.
+C: S 32 | Cylinders across the flume | m,m,m | x centre,z centre,radius | Lying along y, over the whole width.
+C: S 33 | Upright cylinders | m,m,m | x centre,y centre,radius | Piles and piers, over the whole height.
+C: S 51 | Spheres | m,m,m,m | x centre,y centre,z centre,radius
+C: S 53 | Half ellipsoids on a base | m,m,m,m,m,m,m | x centre,y centre,z centre,half length x,half length y,half height,height of the base
+C: S 61 | Slopes along x | m,m,m,m,m,m | x start,x end,y start,y end,height at x start,height at x end | A solid wedge: a beach, a ramp, the face of a sill.
+C: S 62 | Slopes along y | m,m,m,m,m,m | x start,x end,y start,y end,height at y start,height at y end | A solid wedge that rises or falls along y.
+C: S 83 | Wedges from six points | m,m,m,m,m,m,m,m,m,m,m,m,m,m,m,m,m,m | x1,y1,z1,x2,y2,z2,x3,y3,z3,x4,y4,z4,x5,y5,z5,x6,y6,z6
+A 580 | DIVEMesh's solids in NHFLOW |  |  | They raise the bed, or stand in the water as bodies (direct forcing).
+A 581 | Solid boxes | m,m,m,m,m,m | x start,x end,y start,y end,z start,z end | Stand in the water; the force on them comes with P 81.
+A 584 | Solid upright cylinders | m,m,m,m,m | x centre,y centre,z start,z end,radius | Piles and piers; the force on them comes with P 81.
+B 201 | Porous material | ,m,, | porosity,stone size d50,α,β | Of all porous structures in NHFLOW: 0.4, 0.05 m, 500 and 2 for rubble.
+B 210 | Porous boxes | m,m,m,m,m,m | x start,x end,y start,y end,z start,z end | Of the material B 201.
+B 270 | Porous boxes | m,m,m,m,m,m,,m,, | x start,x end,y start,y end,z start,z end,porosity,stone size d50,α,β | Each with its own material.
+## physics
+W 1 | Density of the water | kg/m³ |  | 998 for fresh water, 1025 for sea water.
+W 2 | Viscosity of the water | m²/s |  | Kinematic: about 1e-6 at 20 °C.
+W 3 | Density of the air | kg/m³
+W 4 | Viscosity of the air | m²/s |  | Kinematic.
+W 20 | Gravity along x | m/s² |  | Usually 0; a small value tilts the flume.
+W 29 | Force that drives the flow | m/s²,m/s²,m/s² | along x,along y,along z | Per mass: keeps a flow with periodic sides going.
+W 211 | Rotation of the earth |  |  | The Coriolis force: for tides and storm surges over tens of kilometres.
+W 200 | Wind and air pressure |  |  | A uniform wind (W 201), a file, or a cyclone.
+W 201 | Uniform wind | m/s,° | speed at 10 m,direction it blows to | The angle counts from x towards y. | W 200 1
+W 204 | Wind builds up over | s |  |  | W 200 >0
+W 205 | Where the model lies | °,°,° | longitude,latitude,rotation | For wind files and the Coriolis force. | W 200 >0 or W 211 >0
+W 206 | That point in the model | m,m | x,y | The model's coordinates of the point W 205. | W 200 >0 or W 211 >0
+W 209 | Air pressure at rest | Pa |  | At which the water level is not raised or lowered. | W 200 2-4
+A 260 | Turbulence (SFLOW) |  |  | k-ε for channels and rivers, off for waves.
+A 567 | Turbulence at the free surface |  |  | Keeps the eddies below the surface from growing too large. | A 560 >0
+T 36 | Turbulence at the free surface |  |  | Keeps the eddies below the surface from growing too large: 2 is usual with waves. | T 10 >0
+A 243 | Wetting and drying (SFLOW) |  |  | How cells fall dry and get wet again: 2 keeps the water's volume best.
+A 341 | Waves damped along the shore: cells |  |  | FNPF: over so many cells from the shoreline. | A 343 >0
+A 342 | Waves damped along the shore: width | m |  | FNPF: instead of A 341, in metres. | A 343 >0
+A 343 | Shoreline (FNPF) |  |  | It stays where it is, with the waves damped there, or moves with the run-up.
+A 344 | Dry below a depth of | m |  |  | A 343 >0
+A 346 | Strength of the damping along the shore | m²/s |  |  | A 343 >0
+A 540 | Wetting and drying (NHFLOW) |  |  | How cells fall dry and get wet again.
+A 541 | Walls of dry land next to deep water |  |  | Keeps the wave pressure up to a quay or a cliff; 0: off.
+A 544 | Dry below a depth of (NHFLOW) | m
+W 32 | Air can be compressed |  |  | For trapped air under a breaking wave or a deck.
+A 600 | Salt and temperature |  |  | Carried by the flow (NHFLOW, semi-implicit).
+A 601 | Salinity and temperature to start with | g/kg,°C | salinity,temperature | The same everywhere. | A 600 >0
+A 602 | Salinity from point to point | m,m,g/kg,m,m,g/kg | x,y,salinity there,x of the other point,y,salinity there | Changes linearly between them. | A 600 >0
+A 605 | Vertical mixing of salt and heat | ,m²/s | Schmidt number,background diffusivity |  | A 600 >0
+A 611 | Salinity over the depth | m,g/kg | z,salinity | A line for each height. | A 600 >0
+A 620 | Salt and heat change the density |  |  | On: heavier water sinks and flows below. | A 600 >0
+A 622 | How the density drives the flow |  |  |  | A 620 >0
+A 450 | Two layers: internal waves |  |  | FNPF: a light layer on a heavy one.
+A 451 | Upper layer: thickness | m |  |  | A 450 >0
+A 452 | Density of the upper over the lower layer |  |  |  | A 450 >0
+A 453 | Cells over the upper layer |  |  |  | A 450 >0
+A 454 | Cells over the lower layer |  |  |  | A 450 >0
+A 455 | Cells drawn to the interface |  |  |  | A 450 >0
+A 456 | Internal wave |  |  | 1: regular, 2: solitary, 3: a hump of the interface. | A 450 >0
+A 457 | Internal wave: amplitude | m |  | Of a solitary wave: below 0 is a trough. | A 450 >0 and A 456 >0
+A 458 | Internal wave: period | s |  |  | A 450 >0 and A 456 1
+A 459 | Internal wave: crest starts at x | m |  |  | A 450 >0 and A 456 2,3
+A 460 | Internal wave: which mode |  |  | 0: of the interface, 1: of the surface. | A 450 >0 and A 456 1
+A 462 | Internal wave builds up over | s |  |  | A 450 >0 and A 456 1
+A 464 | Sections written every | s |  | Below 0: none. | A 450 >0
+A 466 | Velocities in the sections |  |  |  | A 450 >0
+A 468 | Hump of the interface: y | m |  |  | A 450 >0 and A 456 3
+A 469 | Hump of the interface: radius | m |  |  | A 450 >0 and A 456 3
+## boundaries
+C: C 21 | Periodic along x |  |  | What leaves at x end comes in again at x start.
+C: C 22 | Periodic along y |  |  | What leaves at y end comes in again at y start.
+C: C 23 | Periodic along z |  |  | For tests without a free surface.
+A 217 | Side walls (SFLOW) |  |  | Slip: the water glides along; no-slip: it sticks.
+A 218 | Bed friction (SFLOW) |  |  | On: Manning's, from the roughness B 50.
+A 518 | Bed (NHFLOW) |  |  | Slip: the water glides over it; no-slip: it sticks.
+B 11 | Walls and turbulence |  |  | On: the turbulence next to walls follows the log law.
+B 20 | Walls (CFD) |  |  | Slip: the water glides along; no-slip: it sticks.
+B 57 | Roughness of the side walls (NHFLOW) | m |  | Equivalent sand roughness ks. | A 519 2 or A 560 >0
+B 62 | Discharge across the inflow |  |  | The same velocity everywhere, or more where it is deep. | B 60 >0
+F 50 | Water level held at |  |  | The inflow, the outflow (usual), both or neither.
+F 61 | Water level at the inflow | m |  | Not given: it adjusts to the discharge.
+B 510 | Tide or current | ,,°,s | number,kind,direction,builds up over | From harmonics (B 511), a constant (B 514) or a file.
+B 511 | Tide: one harmonic | ,m,s,° | of the tide or current,amplitude,period,phase
+B 514 | Constant level and current | ,m,m/s,m/s | of the tide or current,water level,current along x,current along y
+B 515 | Tide that travels through | ,m,m,m | of the tide or current,x,y,water depth | The tide reaches each side in turn.
+B 525 | Discharge at an edge | ,m³/s,s | zone,discharge,builds up over
+B 411 | Discharge of a patch | ,m³/s | patch,discharge | Water in through a part of a wall (the patch: B 440 - B 442).
+C: H 10 | Boundary from another model's run |  |  | Takes the state files of a larger run (SFLOW, FNPF, NHFLOW).
+I 242 | Between the source's outputs |  |  | Linear or cubic in time: cubic is smoother. | B 92 62
+I 243 | Bodies act back on FNPF |  |  | Two-way coupling. | B 92 62
+I 244 | Box where FNPF follows this model | m,m,m,m | x start,x end,y start,y end | Two-way coupling. | B 92 62
+I 245 | Edge of that box | m |  | Over which the two models blend. | B 92 62
+I 246 | Which model the waves come from |  |  | Its place in the mpirun command, from 0. | B 92 62
+## waves
+B 91 | Wave height and wavelength | m,m | height,wavelength | Instead of B 93: the wavelength given, the period follows from the depth. | B 90 >0
+B 92 | Wave theory |  |  | Which theory gives the waves. For regular waves: linear for low waves, Stokes for steeper ones, cnoidal for long waves in shallow water; 31: irregular waves; 9 and 10: a solitary wave. | B 90 >0
+B 93 | Wave height and period | m,s | height,period | Regular waves: the height from trough to crest and the period; the wavelength follows from the depth. Irregular waves: Hs and Tp. | B 90 >0 or solver SEASTATE or A 750 >0 | 2: B 92 0-8,11-70 or solver SEASTATE or A 750 >0
+B 94 | Water depth for the wave theory | m |  | The depth where the waves are made. Not given: the still water level (F 60) above z = 0. | B 90 >0
+B 96 | Generation zone and beach | m,m | generation zone,beach | Lengths of the relaxation zones: the generation zone from x start (about one wavelength), the beach from x end (about two wavelengths). | B 90 >0 or A 450 >0
+B 98 | How the waves are made |  |  | 2: a relaxation zone (B 96), which also takes out waves that come back. | B 90 >0
+B 99 | How the waves are taken out |  |  | A numerical beach at x end: 1 or 2, relaxation zones (B 96), about two wavelengths long. | B 90 >0
+B 95 | Waves made in step with the time step |  |  | So that the zone works alike whatever the time step; 0: off. | B 90 >0 and B 98 2
+B 101 | Waves build up from rest |  |  | Over some wave periods or seconds (B 102). | B 90 >0
+B 102 | How long they build up |  |  | Wave periods (B 101 1) or seconds (B 101 2). | B 90 >0 and B 101 >0
+B 105 | Wave direction | °,m,m | angle,x of the origin,y of the origin | The angle counts from x towards y. | B 90 >0
+B 107 | Beaches of any shape | m,m,m,m,m | x start,x end,y start,y end,length | Along a line; instead of the beach of B 96. | B 90 >0
+B 108 | Generation zones of any shape | m,m,m,m,m | x start,x end,y start,y end,length | Along a line; instead of the zone of B 96. | B 90 >0 and B 98 2,6
+B 84 | How the spectrum is cut up |  |  | Into waves of equal energy (2, no repetition) or of even spacing. | B 90 >0 and B 92 31-59
+B 85 | Spectrum |  |  | JONSWAP for a growing wind sea, Pierson-Moskowitz for a fully developed one, or a file. | B 90 >0 and B 92 31-59 or solver SEASTATE or A 750 >0
+B 86 | Number of waves in the spectrum |  |  | 100 - 500: few of them repeat themselves. | B 90 >0 and B 92 31-59
+B 87 | Frequencies of the spectrum | rad/s,rad/s | from,to | Not given: worked out from Tp. | B 90 >0 and B 92 31-59
+B 88 | Peak enhancement γ |  |  | How sharp the JONSWAP peak is: 3.3 on average. | B 90 >0 and B 92 31-59 and B 85 2,21,22 or solver SEASTATE or A 750 >0
+B 89 | Faster generation |  |  | Splits the waves into space and time: much faster with many components. | B 90 >0 and B 92 5,31,32,41,51
+B 139 | Seed of the random phases |  |  | The same number gives the same sea again (on the same machine); 0: a new one each run. | B 90 >0 and B 92 31-59
+B 130 | Waves from many directions |  |  | Short-crested sea: how the energy spreads around the main direction. | B 90 >0 and B 92 31-59 or solver SEASTATE or A 750 >0
+B 131 | Main direction | ° |  |  | B 90 >0 and B 92 31-59 and B 130 >0 or solver SEASTATE or A 750 >0
+B 132 | Directions | °,° | from,to | Around the main direction. | B 90 >0 and B 92 31-59 and B 130 >0 or solver SEASTATE or A 750 >0
+B 133 | Number of directions |  |  |  | B 90 >0 and B 92 31-59 and B 130 >0 or solver SEASTATE or A 750 >0 or B 92 31-59 and B 85 11-13
+B 136 | How the directions are summed |  |  | Each frequency in all directions, or each wave in one (no fixed pattern of high and low waves). | B 90 >0 and B 92 31-59 and B 130 >0 or B 92 31-59 and B 85 11-13
+B 111 | Flap: hinge and top | m,m | z of the hinge,z of the top |  | B 90 >0 and B 92 22,24
+B 116 | Flap's file gives |  |  | Its stroke in metres or its angle. | B 90 >0 and B 92 22,24
+B 117 | Start the wavemaker's file at | s |  | What comes before is left out. | B 90 >0 and B 92 20-29
+B 500 | More waves on top | ,,m,s | number (2 or more),theory,height,period | Added to the waves of B 92. | B 90 >0
+B 501 | Their direction and time | ,°,°,s,s,s | of the waves,direction,phase,start,end,builds up over |  | B 90 >0
+B 520 | Zones along the sides |  | number,kind,priority | Waves made, a beach, or an open edge for tides and currents.
+B 521 | Where a zone lies | ,,m,m,m | zone,side,from,to,width | Side 1: x start, 2: x end, 3: y start, 4: y end.
+B 523 | Tide or current of a zone |  | zone,tide or current
+B 524 | Waves of a zone |  | zone,waves
+B 529 | Water in and out, logged every … steps |  |  | 0: off.
+B 530 | Waves on the tide or current |  | how,updates | The waves follow the changing depth and, with 2, the current.
+B 531 | Start with the current |  |  | On: the water already moves at the start.
+A 246 | Wave breaking (SFLOW) |  |  | On: a breaking wave becomes a bore.
+A 248 | Breaking goes on |  |  | On: until the front has flattened, not only while it is steepest. | A 246 >0
+A 350 | Wave breaking (FNPF) |  |  | Takes energy out of steep fronts: needed as soon as waves break, else the run stops.
+A 351 | Breaking looked for in |  |  | Shallow water (steep fronts), deep water (steep crests) or both. | A 350 1,2,4,5
+A 352 | Surface smoothed where waves break |  |  | For runs that become unstable there. | A 350 1,4,5
+A 358 | Damping along the shore while breaking |  |  |  | A 350 1,4,5
+A 365 | Strength of the breaking |  |  | m²/s with A 350 1: small flumes need less (0.0025), the sea more (1.86). | A 350 1,2
+A 405 | No breaking in the wave zones |  |  | The share of each zone, from its outer end. | A 350 4,5
+A 550 | Wave breaking (NHFLOW) |  |  | Takes energy out of steep fronts that the layers do not resolve.
+A 551 | Breaking looked for in |  |  | Shallow water (steep fronts), deep water (steep crests) or both. | A 550 1
+A 552 | Surface smoothed where waves break |  |  | For runs that become unstable there. | A 550 1
+A 557 | Strength of the breaking | m²/s |  |  | A 550 1
+## seastate
+A 700 | Spectra over time or settled |  |  | Follow the changing wind, or go straight to the steady sea.
+A 701 | Number of frequencies
+A 702 | Frequencies | Hz,Hz | from,to
+A 703 | Number of directions |  |  | 36: one every 10°.
+A 705 | Land above a depth of | m |  | Shallower water counts as land.
+A 706 | Time step | s
+A 709 | Cells that must have settled | % |  |  | A 700 2
+A 710 | Sea to start with |  |  | Calm, or a spectrum of given Hs and Tp.
+A 711 | Waves at the sides |  |  | None, a spectrum, or a file.
+A 712 | Sides the waves come in |  | x start,x end,y start,y end | 0: open, 1: waves come in, 2: as inside.
+A 713 | Refraction |  |  | Waves turn towards the shore.
+A 714 | Waves change with a current
+A 718 | Diffraction |  |  | Waves bend around breakwaters.
+A 722 | Breakwaters as lines | m,m,m,m,,,m | x start,y start,x end,y end,lets through,sends back,crest height
+A 723 | Coasts that reflect |  | share of the height,spread
+A 729 | Wind's grip on the water |  |  |  | A 730 >0
+A 730 | Wind
+A 731 | Uniform wind | m/s,° | speed at 10 m,direction it blows to |  | A 730 1
+A 733 | Waves exchange energy in deep water |  |  | Quadruplets: shape the growing sea.
+A 740 | Breaking in shallow water
+A 744 | Waves exchange energy in shallow water |  |  | Triads: higher harmonics before the shore.
+A 748 | Rollers of the breakers |  |  |  | A 770 >0
+A 750 | Together with SFLOW or NHFLOW |  |  | The waves drive currents and raise the water level.
+A 751 | What drives the currents |  |  |  | A 750 >0
+A 752 | Wave force builds up over | s |  |  | A 750 >0
+A 753 | The flow acts back on the waves |  |  | Through the water level and the currents. | A 750 >0
+A 760 | Hand the sea over at | m,m | x,y | Writes the spectrum there, for a phase-resolved run.
+A 761 | Directions handed over | ° |  | To each side of the main one.
+A 770 | Long waves of wave groups (surfbeat)
+A 772 | Length of the wave record | s |  | It repeats after that. | A 770 >0
+A 774 | Long waves at the offshore side |  |  |  | A 770 >0
+A 775 | How the groups travel |  |  |  | A 770 >0
+A 790 | Bed from a raster file
+A 794 | Coarse cells along the sides |  |  | So many cells next to the sides with waves are not refined. | G 1 >0
+## initial
+A 251 | Water level falls along x |  |  | A slope (m/m) to start with: a river.
+F 54 | Water up to x = | m |  | A column of water: a dam break.
+F 56 | Water up to z = | m |  | Its height.
+F 57 | Water below a tilted plane |  | a,b,c,d | Where a x + b y + c z < d.
+F 65 | Water level along a river |  |  | Starts with the water level falling with the river.
+F 70 | Boxes of water | m,m,m,m,m,m | x start,x end,y start,y end,z start,z end | Water to start with, besides the still water.
+F 72 | Other water level in an area | m,m,m,m,m | x start,x end,y start,y end,water level | To start with: a dam break, a river's fall.
+I 11 | Start with potential flow |  |  | The flow around the structures from the start: no surge when the run begins.
+I 30 | Start with the waves everywhere |  |  | The whole tank starts with the waves, not at rest. | B 90 >0
+## floating
+X 10 | Floating bodies |  |  | Free to move, or moved as given.
+X 11 | How the body may move |  | along x,along y,along z,roll,pitch,yaw | 0: held, 1: free, 2: as given (X 210 or a file).
+X 15 | How the body acts on the water |  |  | NHFLOW: the sharpness of the hull.
+X 19 | Motions written every … steps
+X 20 | Number of bodies |  |  | Body 1 and on: floating-1.stl ...
+X 21 | Density of the body | kg/m³ |  | The mass follows from its volume; or give the mass, X 22.
+X 22 | Mass of the body | kg |  | Instead of the density.
+X 23 | Centre of gravity | m,m,m | x,y,z | Not given: worked out from the shape.
+X 24 | Moments of inertia | kg m²,kg m²,kg m² | about x,about y,about z | Not given: worked out from the shape.
+X 50 | Body written as
+X 110 | Boxes of the body | m,m,m,m,m,m | x start,x end,y start,y end,z start,z end | Several make one body.
+X 180 | Body from an STL file |  |  | Reads floating.stl from the case folder.
+X 181 | Scale of the STL | ,, | along x,along y,along z |  | X 180 1
+X 182 | Move the STL by | m,m,m | along x,along y,along z |  | X 180 1
+X 183 | Turn the STL | m,m,m,°,°,° | x,y,z of the point,about x,about y,about z |  | X 180 1
+X 185 | Body's triangles refined |  |  | So that they are not larger than the cells; 4 makes the whole surface anew.
+X 101 | Turned to start with | °,°,° | roll,pitch,yaw
+X 102 | Moving to start with | m/s,m/s,m/s | along x,along y,along z
+X 210 | Moved at a speed of | m/s,m/s,m/s | along x,along y,along z | For the motions set to 2 in X 11.
+X 240 | Motion from a file
+X 205 | How the motion builds up |  |  | Straight or smoothly (sine). | X 206
+X 206 | Motion builds up from … to … | s,s | start,end
+X 207 | Draught builds up from … to … | s,s | start,end | For a ship as a moving pressure.
+X 320 | Nets
+X 321 | Net: material | ,m,m,m,kg/m³,, | solidity,twine diameter,twine length,knot diameter,density,meshes around,meshes down |  | X 320 >0
+X 322 | Net: size and place | m,m,m,m,m,°,°,° | diameter or width,depth,x,y,z,about x,about y,about z |  | X 320 >0
+X 330 | Closed cages (membranes) |  |  | From membrane.dat.
+X 350 | Ship with its own model |  |  | From ship.dat.
+X 400 | Ship as a moving pressure |  |  | Makes the ship's waves without its hull.
+## sediment
+S 10 | Sediment moves |  |  | The bed erodes and grows: bed load (S 11) and suspended load (S 12).
+S 20 | Grain size d50 | m |  | 0.0002 fine sand, 0.001 coarse sand, 0.01 gravel.
+S 21 | Bed roughness in grain sizes |  |  | ks = this times d50: 2.5 - 3.
+S 22 | Density of the grains | kg/m³ |  | 2650: quartz.
+S 24 | Porosity of the bed |  |  | 0.4 for sand.
+S 30 | Shields number at which grains move |  |  | 0.03 - 0.06.
+S 57 | Flat sediment bed at z = | m
+S 11 | Bed load formula |  |  | Meyer-Peter Müller and van Rijn are the usual ones.
+S 12 | Suspended load |  |  | On: for fine sand in strong currents and waves.
+S 16 | How the force on the bed is taken
+S 31 | How the bed is updated
+S 33 | Bed load adapts over a length |  |  | It needs some way to reach what the flow can carry; off: at once. | S 11 >0
+S 40 | That length | m |  | In water depths with S 33 4. | S 33 >0
+S 62 | Suspended load and the bed |  |  |  | S 12 >0
+S 64 | Suspended share of the load |  |  | SFLOW: 0 all along the bed, 1 all in suspension. | S 11 >0
+S 13 | Longest sediment time step | s |  |  | S 15 0,2
+S 14 | Courant number of the bed |  |  | Of the bed's own time step. | S 15 0,1
+S 15 | Time step of the bed |  |  | Its own (longer than the flow's), or the flow's.
+S 19 | Simulated time of the bed | s |  | The run stops then.
+S 41 | Sediment starts after |  |  | So many steps (S 43) or seconds (S 45): the flow settles first.
+S 42 | Bed updated every |  |  | So many steps (S 44) or seconds (S 46).
+S 43 | Sediment starts after … steps |  |  |  | S 41 1
+S 44 | Bed updated every … steps |  |  |  | S 42 1
+S 45 | Sediment starts after … seconds | s |  |  | S 41 2
+S 46 | Bed updated every … seconds | s |  |  | S 42 2
+S 50 | Bed held at the open sides
+S 71 | Bed can erode from x = | m
+S 72 | Bed can erode up to x = | m
+S 73 | Bed fades into a fixed level | m,m,°,m,m | bed level,over a length of,direction,x,y | Near the open sides.
+S 80 | Grains move sooner on a slope
+S 81 | Angle at which sand slides | ° |  | 30 - 35 for sand.
+S 82 | Range of that angle | ° |  | It varies by so much with the direction of the slope.
+S 86 | Sand drifts down side slopes |  |  | In river bends.
+S 90 | Steep slopes slide |  |  | On: sand slopes do not get steeper than they can stand.
+S 91 | Most rounds of sliding |  |  |  | S 90 >0
+S 200 | Stresses in the soil
+S 201 | Stiffness of the soil | Pa |  | Young's modulus. | S 200 >0
+S 205 | Porosity of the soil |  |  |  | S 200 >0
+S 206 | Pores filled with water |  |  | 1: all; a little air makes a large difference. | S 200 >0
+S 207 | Stiffness of the pore water | Pa |  |  | S 200 >0
+S 208 | Pressure in the pores | Pa |  | Below 0: from the air and the flow. | S 200 >0
+S 216 | Points in the soil written | m,m,m | x,y,z |  | S 200 >0
+S 217 | Wave pressure on the bed given |  | pressure,wavenumber,frequency | Instead of the flow's: for tests. | S 200 >0
+Q 10 | Sediment as particles (CPM) |  |  | Parcels of grains instead of a bed that rises and falls.
+Q 11 | Forces between water and grains |  |  |  | Q 10 1,2
+Q 12 | Forces between the grains |  |  |  | Q 10 1,2
+Q 24 | Parcels per cell |  |  | 8 or more. | Q 10 1,2
+Q 58 | Bed load below the cell size |  |  | For grains that roll in a layer thinner than a cell. | Q 10 1,2
+Q 64 | Layer of the bed that moves |  |  | In cells. | Q 10 1,2 and Q 58 >0
+Q 67 | Packed bed gives way |  |  |  | Q 10 1,2
+Q 88 | Friction inside the packed bed | 1/s |  | 0: off; 1e-4 as tested. | Q 10 1,2
+Q 89 | Packed bed loosens to |  |  | A share of its packing. | Q 10 1,2 and Q 88 >0
+E 10 | Single stones and particles (DEM)
+E 11 | Water and particles |  |  | Not at all, particles smaller than the cells, larger, or both.
+E 13 | Most rounds for the contacts |  |  |  | E 10 1
+E 15 | Particles written every | s |  |  | E 10 1
+E 18 | Sharpness of large particles |  |  | In cells. | E 10 1 and E 11 2,3
+E 22 | Added mass of small particles |  |  |  | E 10 1 and E 11 1,3
+C 1 | Density per concentration in water | kg/m³ |  | How much heavier the water becomes.
+C 2 | Viscosity per concentration in water | m²/s
+C 3 | Density per concentration in air | kg/m³
+C 4 | Viscosity per concentration in air | m²/s
+C 50 | Concentration to start with |  | in the area,elsewhere | The area: C 51 - C 58.
+Z 30 | Structures that bend (FEM) |  |  | From fem.dat.
+C: W 10 | Catchment from a terrain model |  |  | Makes the hydrology grid from catchment_dem.asc.
+C: W 11 | Cells of the catchment | m |  |  | C: W 10 1
+C: W 12 | Height bands per cell |  |  | For snow: equal areas. | C: W 10 1
+C: W 20 | Outlet of the catchment | m,m | x,y |  | C: W 10 1
+C: W 23 | Outlet moved to the stream within | m |  |  | C: W 10 1
+C: W 30 | Glaciers from a file |  |  |  | C: W 10 1
+R 10 | Rain |  |  | A constant rate, a time series or maps.
+R 11 | Rain rate | mm/h |  |  | R 10 1
+R 12 | Rain between the times of the file |  |  | It holds until the next time, or changes linearly. | R 10 2,3
+R 30 | Water seeps into the ground
+R 40 | Point sources | ,m,m,m³/s | number,x,y,discharge | Springs, drains, outfalls.
+R 90 | Water balance written every | s
+R 100 | Catchment model |  |  | Rain and snow over the catchment, alone or with the river in SFLOW.
+R 101 | Its time step | s |  |  | R 100 >0
+R 102 | Its output every | s |  |  | R 100 >0
+R 104 | Latitude | ° |  | For the evaporation. | R 100 >0
+R 105 | Day of the year at the start |  |  |  | R 100 >0
+R 106 | Water runs down the catchment |  |  | At once, or as a wave. | R 100 >0
+## output
+P 18 | LAGOON store |  |  | One file for all results: smaller than VTU, faster to open.
+P 20 | 3D output every … steps |  |  | Instead of P 30, every … seconds.
+P 23 | Test array in the output |  |  | For developers.
+P 26 | Suspended sediment in the output
+P 35 | 3D output in a time window | s,s,s | from,to,every | A dense film of one event.
+P 182 | Free surface output every | s |  | How often the free surface (and floating bodies) are written; SFLOW's whole output. | P 180 >0 or solver SFLOW,SEASTATE or A 750 >0
+P 185 | Free surface output in a time window | s,s,s | from,to,every | A dense film of one event.
+P 50 | Gauges of the theory's wave | m,m | x,y | The wave of the theory at these points, to compare with the gauges P 51. | B 90 >0
+P 52 | Free surface along x | m | y | The water level along a line at this y.
+P 53 | Theory's wave along the lines |  |  |  | B 90 >0
+P 54 | Lines written every … steps
+P 55 | Lines written every | s |  | Instead of P 54.
+P 56 | Free surface along y | m | x | The water level along a line at this x.
+P 61 | Point probes | m,m,m | x,y,z | Velocity, pressure and turbulence there, every time step.
+P 62 | Line probes | m,m,m,m,m,m | x start,x end,y start,y end,z start,z end | Velocity and pressure along a line.
+P 63 | Depth-averaged probes | m,m | x,y
+P 64 | Pressure probes | m,m,m | x,y,z | Every time step.
+P 65 | Velocity probes | m,m,m | x,y,z | Every time step.
+P 66 | Velocity of the theory's wave | m,m,m | x,y,z | To compare with P 65. | B 90 >0
+P 81 | Force on what is in a box | m,m,m,m,m,m | x start,x end,y start,y end,z start,z end | The force of the water on the solids inside: a pile, a deck.
+P 133 | Run-up along x | m | y | The front of the water on a slope, every time step.
+P 134 | Highest run-up along x | m | y
+P 76 | Bed load in the output
+P 79 | Force on the bed in the output
+P 122 | Largest scour and deposition written
+P 125 | Gauges of the force on the bed | m,m | x,y
+P 40 | State files, to go on from |  |  | A run can start again from them (I 40).
+P 42 | State files every | s |  |  | P 40 >0
+P 12 | Lines in the terminal every … steps
+## numerics
+N 40 | Time scheme (CFD) |  |  | 3, third-order Runge-Kutta, is the default.
+N 44 | Accuracy of the pressure solver |  |  | 1e-8 is usual; smaller costs time.
+N 10 | Pressure solver |  |  | 1: REEF3D's own multigrid.
+D 10 | How the flow carries itself along |  |  | 4, WENO5, is the default.
+D 20 | Viscous terms |  |  | Implicit: no limit on the time step.
+D 30 | Pressure and velocity
+F 30 | Free surface (CFD) |  |  | The level set, and its time scheme; 0: none (F 80, F 300).
+F 40 | Free surface kept sharp |  |  | The level set stays a distance.
+F 42 | First sharpening over | m |  | From the free surface.
+A 210 | Time scheme (SFLOW)
+A 211 | Accuracy in space (SFLOW) |  |  | WENO (4) keeps waves, first order damps them.
+A 220 | Wave pressure (SFLOW) |  |  | Hydrostatic for rivers and tides, non-hydrostatic for waves.
+A 223 | Weight of the new water level |  |  | Not used at present.
+A 240 | Free surface (SFLOW)
+A 310 | Time scheme (FNPF)
+A 311 | Accuracy in space (FNPF) |  |  | 4, 5: WENO5, stable; 6: more accurate for waves that do not break.
+A 510 | Time scheme (NHFLOW)
+A 520 | Wave pressure (NHFLOW) |  |  | Hydrostatic for rivers and tides, non-hydrostatic for waves.
+## a first case
+C: B 1 | Cell size | m |  | The edge of the grid's cells (cubes). B 2 sets the number of cells instead.
+C: B 2 | Number of cells |  | along x,along y,along z | Cells along x and y; in FNPF and NHFLOW the third is the number of layers over the depth. Overrides B 1.
+C: B 10 | Domain | m,m,m,m,m,m | x start,x end,y start,y end,z start,z end | The box the grid fills. x runs along the flume or channel, z up; the bed is at z start unless a bathymetry or solids give it.
+C: C 11 | Side at x start |  |  | Where the waves are made (wave generation) or the water comes in (inflow).
+C: C 12 | Side at y end |  |  | Usually a wall, or a symmetry plane: a wall without friction (a 2D slice, half a symmetric domain).
+C: C 13 | Side at y start |  |  | Usually a wall, or a symmetry plane: a wall without friction (a 2D slice, half a symmetric domain).
+C: C 14 | Side at x end |  |  | Where the waves are taken out (numerical beach) or the water leaves (outflow).
+C: C 15 | Bottom (z start) |  |  | The bed: a wall.
+C: C 16 | Top (z end) |  |  | The top of the domain: open (symmetry plane) for a free surface.
+C: B 103 | Finer layers at a height |  |  | Draws the grid's layers together in z, e.g. at the still water level (5: point focus with B 116).
+C: M 10 | Processes |  |  | How many processes the grid is split for: the same in ctrl.txt (M 10) and for mpirun -np.
+C: M 20 | How the grid is split |  |  | 2 (improved) balances the processes better.
+A 10 | Solver |  |  | FNPF: fast, waves that do not break. NHFLOW: waves and currents with structures, mild breaking. CFD: breaking waves, impacts and flow around structures in detail. SFLOW: depth-averaged, large areas.
+B 90 | Waves |  |  | Turns the numerical wave tank on: the wave (B 92, B 93), how it is made (B 98) and taken out (B 99), and the zones (B 96).
+B 60 | Discharge in |  |  | Open channel flow: the discharge W 10 comes in at the inflow side and stays the same while the water level there adjusts.
+B 61 | Velocity profile coming in |  |  | Logarithmic over the depth (from the roughness B 50), or the same velocity everywhere. | B 60 >0
+W 10 | Discharge | m³/s |  | Through the whole inflow side of the domain; for a 2D slice, through its one cell of width. | B 60 >0
+F 60 | Still water level | m |  | The water level (z) the run starts with; the reference level of the waves.
+F 62 | Water level at the outflow | m |  | Held at the outflow side (z); with a discharge in, it sets the depth of an open channel.
+B 50 | Roughness of the bed and walls | m |  | Equivalent sand roughness ks: about 2.5 times the grain size, 0.0001 for smooth walls.
+B 10 | Wall functions (CFD) |  |  | The log law at the bed and walls, from the roughness B 50: needed unless the cells next to the wall are very small.
+T 10 | Turbulence (CFD) |  |  | k-ω or k-ε for channels and flow around structures; usually off for waves that do not break.
+A 519 | Bed friction (NHFLOW) |  |  | 1: the bed, 2: the bed and the walls, with the roughness B 50.
+A 560 | Turbulence (NHFLOW) |  |  | k-ε or k-ω for channels and currents.
+I 10 | Start from a settled flow |  |  | Sets the velocities, the pressure and the turbulence before the first step (I 11 - I 13), so the run does not start from rest.
+I 12 | Start with the hydrostatic pressure |  |  | 1: the pressure from the depth below the still water level: no jolt at the start.
+N 41 | Simulated time | s |  | How long the run simulates: for waves, until they have crossed the domain plus some periods; for a channel, a few times the time the water takes to pass through.
+N 47 | Courant number |  |  | The time step as a share of the largest stable one: FNPF 1, NHFLOW 0.5, CFD 0.25 - 0.3. | N 48 1
+P 10 | 3D output |  |  | 1: VTU files of the whole volume, which LAGOON and ParaView open.
+P 30 | 3D output every | s |  | How often the 3D files are written: a quarter period for waves is fine for films.
+P 180 | Free surface output |  |  | Writes the free surface on its own (small files, for films).
+P 51 | Wave gauges | m,m | x,y | The free surface over time at these points, every time step.
+M 10 | Processes |  |  | The number of MPI processes: the same as in control.txt and for mpirun -np.
+W 22 | Gravity | m/s² |  | The z-component of gravity: -9.81.
+## what switches a page on, and more objects
+C: D 10 | Another field from points | | | Interpolates a field (such as roughness) from points onto the grid.
+C: R 1 | River corridor | | | A grid along the river, from its banks (the River corridor tool draws them).
+W 30 | Air as an ideal gas | | | Its density follows the pressure and the temperature W 31. W 32 is the simpler way for trapped air.
+W 90 | Mud and other thick fluids | | | A fluid that only flows above a yield stress.
+I 40 | Go on from a state file | | | Restart from a run that wrote state files (P 40).
+I 41 | Number of the state file | | | As in its name. | I 40 >0
+F 150 | Test cases of the free surface | | | For developers: a given flow turns a given shape.
+X 310 | Moorings | | | Lines as catenaries, bars or a dynamic model, or springs.
+X 311 | Mooring lines | m,m,m,m,m,m,kg/m,kg/m³,N,m,m | anchor x,fairlead x,anchor y,fairlead y,anchor z,fairlead z,mass per metre in air,density,stiffness EA,diameter,length,elements,not used,not used | From the anchor on the bed to the body. | X 310 1-3
+X 312 | Springs | m,m,m,m,m,m,N/m,N | anchor x,body x,anchor y,body y,anchor z,body z,stiffness,tension at rest | From a fixed point to the body. | X 310 4
+X 313 | Lines turn with the body at the start | | | With a body turned to start with (X 101). | X 310 >0
+X 500 | Power take-off | | | Takes energy from the body's motion: a wave energy converter.
+A 380 | Ice floes | | | From ice_floes.dat.
+L 10 | Particles carried by the flow | | | Plastic, oil, larvae: they follow the water (NHFLOW).
+Z 10 | Strips that bend | | | Flexible plates in the flow.
+Z 20 | Trees of rods that bend | | | Soft corals and flexible plants, from rodtree.dat.
+X 111 | How one of several bodies may move | | body,along x,along y,along z,roll,pitch,yaw | 0: held, 1: free, 2: as given.
+X 211 | Turned at a speed of | rad/s,rad/s,rad/s | about x,about y,about z | For the motions set to 2 in X 11.
+X 103 | Turning to start with | rad/s,rad/s,rad/s | about x,about y,about z |
+X 170 | Piston as a box | m,m,m,m,m,m | x start,x end,y start,y end,z start,z end | Moved as wavemaker.dat says.
+B 110 | Piston: from the bed to | m,m | z start,z end | | B 90 >0 and B 92 20,21
+B 112 | Double flap: hinges and top | m,m,m | z of the lower hinge,z of the upper hinge,z of the top | | B 90 >0 and B 92 23
+B 440 | Patch along a line | ,,m,m,m,m | patch,side,x start,x end,y start,y end | A part of a wall that becomes an inlet or outlet.
+B 441 | Patch in a box | ,,m,m,m,m,m,m | patch,side,x start,x end,y start,y end,z start,z end | A part of a wall that becomes an inlet or outlet.
+B 442 | Round patch | ,,m,m,m,m | patch,side,x centre,y centre,z centre,radius | A pipe's opening in a wall.
+A 583 | Solid cylinders across the flume | m,m,m,m,m | x centre,z centre,y start,y end,radius | The force on them comes with P 81.
+A 586 | Solid spheres | m,m,m,m | x centre,y centre,z centre,radius | The force on them comes with P 81.
+A 587 | Solid slopes along x | m,m,m,m,m,m | x start,x end,y start,y end,z at x start,z at x end |
+A 588 | Solid slopes along y | m,m,m,m,m,m | x start,x end,y start,y end,z at y start,z at y end |
+A 590 | Solid from an STL file | | | Reads solid.stl (ASCII) from the case folder.
+A 591 | Scale of the STL | ,, | along x,along y,along z |
+B 230 | Porous structure from an STL file | | | Reads solid.stl (ASCII) from the case folder; the material is B 201.
+B 212 | Porous cylinders across the flume | m,m,m,m,m | x centre,z centre,y start,y end,radius | Of the material B 201.
+B 213 | Porous upright cylinders | m,m,m,m,m | x centre,y centre,z start,z end,radius | Of the material B 201.
+B 215 | Porous spheres | m,m,m,m | x centre,y centre,z centre,radius | Of the material B 201.
+B 217 | Porous slopes along x | m,m,m,m,m,m | x start,x end,y start,y end,z at x start,z at x end | Of the material B 201.
+B 218 | Porous slopes along y | m,m,m,m,m,m | x start,x end,y start,y end,z at y start,z at y end | Of the material B 201.
+B 274 | Porous upright cylinders | m,m,m,m,m,,m,, | x centre,y centre,z start,z end,radius,porosity,stone size d50,α,β | Each with its own material.
+B 281 | Porous slopes along x | m,m,m,m,m,m,,m,, | x start,x end,y start,y end,z at x start,z at x end,porosity,stone size d50,α,β | Each with its own material: the faces of a breakwater.
+B 282 | Porous slopes along y | m,m,m,m,m,m,,m,, | x start,x end,y start,y end,z at y start,z at y end,porosity,stone size d50,α,β | Each with its own material.
+B 291 | Porous layers along x | m,m,m,m,m,m,m,,m,, | x start,x end,y start,y end,z at x start,z at x end,thickness,porosity,stone size d50,α,β | An armour layer on a slope.
+P 58 | Theory's wave over time | m,m,s | x,y,up to | Written once at the start. | B 90 >0
+P 67 | Velocity over the depth | m,m | x,y |
+P 85 | Morison force on a pile | m,m,m,, | x centre,y centre,radius,drag coefficient,inertia coefficient | From the waves alone: the pile is not in the grid.
+P 121 | Bed level gauges | m,m | x,y | At every update of the bed.
+P 167 | Discharge through sections | m | x | Every time step.
+S 110 | Waves stir up the sediment | | | From SEASTATE, or the same everywhere.

@@ -164,3 +164,48 @@ def test_the_tools_sit_in_their_nodes(window, guided):
     # a page without a tool: the tool area goes
     guided.select("model.solver")
     assert not guided.tools.isVisible() and panel.current_tool() is None
+
+
+def test_what_does_not_count_is_left_out(qtbot, tmp_path):
+    from lagoonviz.core import Session
+    from lagoonviz.core.scenarios import IrregularWaves
+
+    settings = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
+    window = MainWindow(Session(), settings=settings)
+    window.ask_before_discard = False
+    qtbot.addWidget(window)
+    window.resize(1500, 900)
+    window.show()
+    window.create_scenario_case(IrregularWaves(), tmp_path / "sea")
+    guided = window.setup_panel.guided
+    guided.set_level("Standard")
+    guided.select("waves.irregular")
+    qtbot.wait(20)
+    session = window.session
+
+    def shown():
+        return {code for _, code in guided._rows}
+
+    assert {"B 85", "B 88", "B 130"} <= shown() and "B 131" not in shown()
+    assert "left out" in guided.unused.text() and "B 130" in guided.unused.toolTip()
+    # with spreading its settings come; without a peaked spectrum γ goes (once out of the file)
+    session.set_input("ctrl.txt", "B 130", [1])
+    qtbot.wait(20)
+    assert "B 131" in shown()
+    session.set_input("ctrl.txt", "B 85", [1])
+    qtbot.wait(20)
+    assert "B 88" in shown()  # in the file: shown, dimmed, with why
+    assert "Does not count here" in guided._labels[("ctrl.txt", "B 88")].toolTip()
+    session.remove_input("ctrl.txt", "B 88")
+    qtbot.wait(20)
+    assert "B 88" not in shown()
+    # all of them on demand; the search finds one that does not count too
+    guided._toggle_unused()
+    assert "B 88" in shown() and "hide" in guided.unused.text()
+    guided._toggle_unused()
+    assert "B 88" not in shown()
+    assert guided.go_to_text("Peak enhancement γ · B 88") and "B 88" in shown()
+    assert guided.go_to_text("wave gauges") and "P 51" in shown()
+    # a table's columns in words with their units
+    table = guided._rows[("ctrl.txt", "P 51")].table
+    assert [table.horizontalHeaderItem(i).text() for i in range(2)] == ["x [m]", "y [m]"]

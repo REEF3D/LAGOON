@@ -204,11 +204,17 @@ foot of the page lists the lines the node writes.
 - **Level**: *Basic* shows what a first run needs (the solver, the end time, the
   domain and cell size, the waves, the gauges, ...), *Standard* the physics and
   the options most cases change, *Expert* everything, the numerical details too.
-  The level is remembered.
+  The level is remembered. *Basic* and *Standard* are in plain words throughout, with
+  the units and what each value is; *Expert* adds the user guide's own titles.
+- **What does not count is left out**: the peak enhancement of a spectrum that has
+  none, the directions of a sea without spreading, the settings of the refinement
+  without levels (G 1), the period of a solitary wave. The page's foot says how many
+  (*4 settings that do not count here left out · show*), their tooltip what each waits
+  for. One that is in the file all the same is dimmed, with the reason in its tooltip.
 - **The solver** of the case (A 10, in *Model › Solver*) leaves out what it does
   not use: a NHFLOW case shows no CFD turbulence model.
 - **Modules that are off** show their switch only: *Wave generation* shows
-  *Enable ioWave* (B 90) until it is on, *Floating bodies* X 10, *Sediment
+  *Waves* (B 90) until it is on, *Floating bodies* X 10, *Sediment
   transport* S 10, ...; then their settings follow.
 - **Find a setting** searches by words (`wave height`) or by key (`P 51`) and goes
   to its node, the level raised if it is above the one shown.
@@ -225,8 +231,9 @@ Multi-block and curvilinear grids*, *Porous* and *Solids* in *Structures*, *Sea*
 in *Waves › Sea from hindcasts*, *CORAL* in *Modules › CORAL structure*. Where
 each key goes is LAGOON's
 `catalog/gui_schema.json`, made with `tools/gui_schema.py` (a workbook to review
-every key's node, level and solvers); `ctrl.txt` and `control.txt` stay what
-REEF3D and DIVEMesh read.
+every key's node, level and solvers); its words and when a setting counts are
+`tools/plain_words.txt`, a line for each, made into `catalog/plain.json` by
+`tools/plain_words.py`. `ctrl.txt` and `control.txt` stay what REEF3D and DIVEMesh read.
 
 ## Editing the input files line by line
 

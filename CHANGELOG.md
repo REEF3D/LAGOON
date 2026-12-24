@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Simpler set-up pages
+
+- All settings at the levels *Basic* and *Standard* have plain words, with units and names for
+  their values: 471 instead of 45. 825 that hardly any case uses are at *Expert* now.
+- Settings that do not count with the others are left out (*show* brings them back); one in the
+  file that has no effect is dimmed and says why.
+- *Find a setting* searches the plain words first. Tables have their columns in words.
+
 ### More scenarios
 
 - *File → New case from a scenario…* has ten more: irregular waves, a solitary wave, waves on

@@ -1,52 +1,3825 @@
 {
-  "about": "Plain words for the set-up's Guided view: a label, units and a line of help per command, for the commands a new wave flume or open channel uses first. The user guide's title and text stay in the tooltip. Architect: Hans Bihs.",
-  "control.txt": {
-    "B 1": {"label": "Cell size", "units": ["m"], "help": "The edge of the grid's cells (cubes). B 2 sets the number of cells instead."},
-    "B 2": {"label": "Number of cells", "names": ["along x", "along y", "along z"], "help": "Cells along x and y; in FNPF and NHFLOW the third is the number of layers over the depth. Overrides B 1."},
-    "B 10": {"label": "Domain", "names": ["x start", "x end", "y start", "y end", "z start", "z end"], "units": ["m", "m", "m", "m", "m", "m"], "help": "The box the grid fills. x runs along the flume or channel, z up; the bed is at z start unless a bathymetry or solids give it."},
-    "C 11": {"label": "Side at x start", "help": "Where the waves are made (wave generation) or the water comes in (inflow)."},
-    "C 12": {"label": "Side at y end", "help": "Usually a wall, or a symmetry plane: a wall without friction (a 2D slice, half a symmetric domain)."},
-    "C 13": {"label": "Side at y start", "help": "Usually a wall, or a symmetry plane: a wall without friction (a 2D slice, half a symmetric domain)."},
-    "C 14": {"label": "Side at x end", "help": "Where the waves are taken out (numerical beach) or the water leaves (outflow)."},
-    "C 15": {"label": "Bottom (z start)", "help": "The bed: a wall."},
-    "C 16": {"label": "Top (z end)", "help": "The top of the domain: open (symmetry plane) for a free surface."},
-    "B 103": {"label": "Finer layers at a height", "help": "Draws the grid's layers together in z, e.g. at the still water level (5: point focus with B 116)."},
-    "B 113": {"label": "How strongly the layers are drawn together", "help": "1: evenly spaced; 2 - 3 is usual."},
-    "B 116": {"label": "Height of the finest layers", "units": ["m"], "help": "With B 103 5: usually the still water level."},
-    "M 10": {"label": "Processes", "help": "How many processes the grid is split for: the same in ctrl.txt (M 10) and for mpirun -np."},
-    "M 20": {"label": "How the grid is split", "help": "2 (improved) balances the processes better."}
+ "about": "Plain words for the set-up's Guided view, made from tools/plain_words.txt by tools/plain_words.py: a label, units, names of the values, a line of help and when the setting counts. The user guide's title and text stay in the tooltip. Architect: Hans Bihs.",
+ "control.txt": {
+  "M 11": {
+   "label": "Split along x",
+   "help": "Whether the grid is cut across x for several processes."
   },
-  "ctrl.txt": {
-    "A 10": {"label": "Solver", "help": "FNPF: fast, waves that do not break. NHFLOW: waves and currents with structures, mild breaking. CFD: breaking waves, impacts and flow around structures in detail. SFLOW: depth-averaged, large areas."},
-    "B 90": {"label": "Waves", "help": "Turns the numerical wave tank on: the wave (B 92, B 93), how it is made (B 98) and taken out (B 99), and the zones (B 96)."},
-    "B 92": {"label": "Wave theory", "help": "Which theory gives the waves. For regular waves: linear for low waves, Stokes for steeper ones, cnoidal for long waves in shallow water."},
-    "B 93": {"label": "Wave height and period", "names": ["height", "period"], "units": ["m", "s"], "help": "Regular waves: the height from trough to crest and the period; the wavelength follows from the depth. Irregular waves: Hs and Tp."},
-    "B 91": {"label": "Wave height and wavelength", "names": ["height", "wavelength"], "units": ["m", "m"], "help": "Instead of B 93: the wavelength given, the period follows from the depth."},
-    "B 94": {"label": "Water depth for the wave theory", "units": ["m"], "help": "The depth where the waves are made. Not given: the still water level (F 60) above z = 0."},
-    "B 96": {"label": "Generation zone and beach", "names": ["generation zone", "beach"], "units": ["m", "m"], "help": "Lengths of the relaxation zones: the generation zone from x start (about one wavelength), the beach from x end (about two wavelengths)."},
-    "B 98": {"label": "How the waves are made", "help": "2: a relaxation zone (B 96), which also takes out waves that come back."},
-    "B 99": {"label": "How the waves are taken out", "help": "A numerical beach at x end: 1 or 2, relaxation zones (B 96), about two wavelengths long."},
-    "B 60": {"label": "Discharge in", "help": "Open channel flow: the discharge W 10 comes in at the inflow side and stays the same while the water level there adjusts."},
-    "B 61": {"label": "Velocity profile coming in", "help": "Logarithmic over the depth (from the roughness B 50), or the same velocity everywhere."},
-    "W 10": {"label": "Discharge", "units": ["m³/s"], "help": "Through the whole inflow side of the domain; for a 2D slice, through its one cell of width."},
-    "F 60": {"label": "Still water level", "units": ["m"], "help": "The water level (z) the run starts with; the reference level of the waves."},
-    "F 62": {"label": "Water level at the outflow", "units": ["m"], "help": "Held at the outflow side (z); with a discharge in, it sets the depth of an open channel."},
-    "B 50": {"label": "Roughness of the bed and walls", "units": ["m"], "help": "Equivalent sand roughness ks: about 2.5 times the grain size, 0.0001 for smooth walls."},
-    "B 10": {"label": "Wall functions (CFD)", "help": "The log law at the bed and walls, from the roughness B 50: needed unless the cells next to the wall are very small."},
-    "T 10": {"label": "Turbulence (CFD)", "help": "k-ω or k-ε for channels and flow around structures; usually off for waves that do not break."},
-    "A 519": {"label": "Bed friction (NHFLOW)", "help": "1: the bed, 2: the bed and the walls, with the roughness B 50."},
-    "A 560": {"label": "Turbulence (NHFLOW)", "help": "k-ε or k-ω for channels and currents."},
-    "I 10": {"label": "Start from a settled flow", "help": "Sets the velocities, the pressure and the turbulence before the first step (I 11 - I 13), so the run does not start from rest."},
-    "I 12": {"label": "Start with the hydrostatic pressure", "help": "1: the pressure from the depth below the still water level: no jolt at the start."},
-    "N 41": {"label": "Simulated time", "units": ["s"], "help": "How long the run simulates: for waves, until they have crossed the domain plus some periods; for a channel, a few times the time the water takes to pass through."},
-    "N 47": {"label": "Courant number", "help": "The time step as a share of the largest stable one: FNPF 1, NHFLOW 0.5, CFD 0.25 - 0.3."},
-    "P 10": {"label": "3D output", "help": "1: VTU files of the whole volume, which LAGOON and ParaView open."},
-    "P 30": {"label": "3D output every", "units": ["s"], "help": "How often the 3D files are written: a quarter period for waves is fine for films."},
-    "P 180": {"label": "Free surface output", "help": "Writes the free surface on its own (small files, for films)."},
-    "P 182": {"label": "Free surface output every", "units": ["s"], "help": "How often the free surface (and floating bodies) are written."},
-    "P 50": {"label": "Gauges of the theory's wave", "names": ["x", "y"], "units": ["m", "m"], "help": "The wave of the theory at these points, to compare with the gauges P 51."},
-    "P 51": {"label": "Wave gauges", "names": ["x", "y"], "units": ["m", "m"], "help": "The free surface over time at these points, every time step."},
-    "M 10": {"label": "Processes", "help": "The number of MPI processes: the same as in control.txt and for mpirun -np."},
-    "W 22": {"label": "Gravity", "units": ["m/s²"], "help": "The z-component of gravity: -9.81."}
+  "M 12": {
+   "label": "Split along y",
+   "help": "Whether the grid is cut across y for several processes."
+  },
+  "M 13": {
+   "label": "Split along z",
+   "help": "Usually off: a cut through the water column slows the pressure solver."
+  },
+  "G 20": {
+   "label": "Domain from the bathymetry points",
+   "help": "On: the domain fits around geo.dat instead of B 10.",
+   "when": "C: G 10 >0"
+  },
+  "B 101": {
+   "label": "Finer cells along x",
+   "help": "Draws the grid lines together along x: at the middle, at the walls or at a point."
+  },
+  "B 102": {
+   "label": "Finer cells along y",
+   "help": "Draws the grid lines together along y: at the middle, at the walls or at a point."
+  },
+  "B 111": {
+   "label": "How strongly, along x",
+   "help": "1: hardly; 2 - 3 is usual.",
+   "when": "C: B 101 1-6"
+  },
+  "B 112": {
+   "label": "How strongly, along y",
+   "help": "1: hardly; 2 - 3 is usual.",
+   "when": "C: B 102 1-6"
+  },
+  "B 113": {
+   "label": "How strongly the layers are drawn together",
+   "help": "1: evenly spaced; 2 - 3 is usual.",
+   "when": "C: B 103 1-6"
+  },
+  "B 114": {
+   "label": "x of the finest cells",
+   "units": [
+    "m"
+   ],
+   "when": "C: B 101 5,6"
+  },
+  "B 115": {
+   "label": "y of the finest cells",
+   "units": [
+    "m"
+   ],
+   "when": "C: B 102 5,6"
+  },
+  "B 116": {
+   "label": "Height of the finest layers",
+   "units": [
+    "m"
+   ],
+   "help": "With B 103 5: usually the still water level.",
+   "when": "C: B 103 5,6"
+  },
+  "B 123": {
+   "label": "Three zones in height",
+   "units": [
+    "",
+    "m",
+    "",
+    "m",
+    ""
+   ],
+   "names": [
+    "cells in zone 1",
+    "end of zone 1",
+    "cells in zone 2",
+    "end of zone 2",
+    "cells in zone 3"
+   ],
+   "help": "Each zone with its own cell size.",
+   "when": "C: B 103 8"
+  },
+  "B 127": {
+   "label": "Cell sizes along x",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    ""
+   ],
+   "names": [
+    "smallest cell",
+    "largest cell",
+    "x of the fine zone",
+    "its length",
+    "growth from cell to cell"
+   ],
+   "help": "A fine zone, from which the cells grow to the largest size (growth 1.05: 5 % a cell).",
+   "when": "C: B 101 11"
+  },
+  "B 128": {
+   "label": "Cell sizes along y",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    ""
+   ],
+   "names": [
+    "smallest cell",
+    "largest cell",
+    "y of the fine zone",
+    "its length",
+    "growth from cell to cell"
+   ],
+   "help": "As B 127, across.",
+   "when": "C: B 102 11"
+  },
+  "B 129": {
+   "label": "Cell sizes along z",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    ""
+   ],
+   "names": [
+    "smallest cell",
+    "largest cell",
+    "z of the fine zone",
+    "its length",
+    "growth from cell to cell"
+   ],
+   "help": "As B 127, in height.",
+   "when": "C: B 103 11"
+  },
+  "R 20": {
+   "label": "Grid of several blocks",
+   "help": "Blocks of curvilinear grids from blocks.dat (the Multi-block tool makes it)."
+  },
+  "G 10": {
+   "label": "Bed from points (geo.dat)",
+   "help": "DIVEMesh makes the bed from the points x, y, z of geo.dat; the Map tool writes them."
+  },
+  "G 15": {
+   "label": "How the points become a bed",
+   "help": "Local inverse distance suits most data; kriging for few, uneven points.",
+   "when": "C: G 10 >0"
+  },
+  "G 31": {
+   "label": "Smoothing of the bed",
+   "help": "How often the bed is smoothed; 0: as the points give it.",
+   "when": "C: G 10 >0"
+  },
+  "G 41": {
+   "label": "Write the bed for SWAN",
+   "help": "Also writes the bed as SWAN's bottom file.",
+   "when": "C: G 10 >0"
+  },
+  "T 10": {
+   "label": "Boxes on the bed",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z start",
+    "z end"
+   ],
+   "help": "Raise the bed: terrain, not a structure (sediment can move over it)."
+  },
+  "T 61": {
+   "label": "Slopes along x",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "height at x start",
+    "height at x end"
+   ],
+   "help": "A bed that rises or falls along x: a beach."
+  },
+  "T 62": {
+   "label": "Slopes along y",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "height at y start",
+    "height at y end"
+   ],
+   "help": "A bed that rises or falls along y."
+  },
+  "S 1": {
+   "label": "Solid from an STL file",
+   "help": "Reads solid.stl from the case folder."
+  },
+  "S 10": {
+   "label": "Boxes",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z start",
+    "z end"
+   ],
+   "help": "Solid boxes: walls, piers, sills."
+  },
+  "S 32": {
+   "label": "Cylinders across the flume",
+   "units": [
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x centre",
+    "z centre",
+    "radius"
+   ],
+   "help": "Lying along y, over the whole width."
+  },
+  "S 33": {
+   "label": "Upright cylinders",
+   "units": [
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x centre",
+    "y centre",
+    "radius"
+   ],
+   "help": "Piles and piers, over the whole height."
+  },
+  "S 51": {
+   "label": "Spheres",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x centre",
+    "y centre",
+    "z centre",
+    "radius"
+   ]
+  },
+  "S 53": {
+   "label": "Half ellipsoids on a base",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x centre",
+    "y centre",
+    "z centre",
+    "half length x",
+    "half length y",
+    "half height",
+    "height of the base"
+   ]
+  },
+  "S 61": {
+   "label": "Slopes along x",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "height at x start",
+    "height at x end"
+   ],
+   "help": "A solid wedge: a beach, a ramp, the face of a sill."
+  },
+  "S 62": {
+   "label": "Slopes along y",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "height at y start",
+    "height at y end"
+   ],
+   "help": "A solid wedge that rises or falls along y."
+  },
+  "S 83": {
+   "label": "Wedges from six points",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x1",
+    "y1",
+    "z1",
+    "x2",
+    "y2",
+    "z2",
+    "x3",
+    "y3",
+    "z3",
+    "x4",
+    "y4",
+    "z4",
+    "x5",
+    "y5",
+    "z5",
+    "x6",
+    "y6",
+    "z6"
+   ]
+  },
+  "C 21": {
+   "label": "Periodic along x",
+   "help": "What leaves at x end comes in again at x start."
+  },
+  "C 22": {
+   "label": "Periodic along y",
+   "help": "What leaves at y end comes in again at y start."
+  },
+  "C 23": {
+   "label": "Periodic along z",
+   "help": "For tests without a free surface."
+  },
+  "H 10": {
+   "label": "Boundary from another model's run",
+   "help": "Takes the state files of a larger run (SFLOW, FNPF, NHFLOW)."
+  },
+  "W 10": {
+   "label": "Catchment from a terrain model",
+   "help": "Makes the hydrology grid from catchment_dem.asc."
+  },
+  "W 11": {
+   "label": "Cells of the catchment",
+   "units": [
+    "m"
+   ],
+   "when": "C: W 10 1"
+  },
+  "W 12": {
+   "label": "Height bands per cell",
+   "help": "For snow: equal areas.",
+   "when": "C: W 10 1"
+  },
+  "W 20": {
+   "label": "Outlet of the catchment",
+   "units": [
+    "m",
+    "m"
+   ],
+   "names": [
+    "x",
+    "y"
+   ],
+   "when": "C: W 10 1"
+  },
+  "W 23": {
+   "label": "Outlet moved to the stream within",
+   "units": [
+    "m"
+   ],
+   "when": "C: W 10 1"
+  },
+  "W 30": {
+   "label": "Glaciers from a file",
+   "when": "C: W 10 1"
+  },
+  "B 1": {
+   "label": "Cell size",
+   "units": [
+    "m"
+   ],
+   "help": "The edge of the grid's cells (cubes). B 2 sets the number of cells instead."
+  },
+  "B 2": {
+   "label": "Number of cells",
+   "names": [
+    "along x",
+    "along y",
+    "along z"
+   ],
+   "help": "Cells along x and y; in FNPF and NHFLOW the third is the number of layers over the depth. Overrides B 1."
+  },
+  "B 10": {
+   "label": "Domain",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z start",
+    "z end"
+   ],
+   "help": "The box the grid fills. x runs along the flume or channel, z up; the bed is at z start unless a bathymetry or solids give it."
+  },
+  "C 11": {
+   "label": "Side at x start",
+   "help": "Where the waves are made (wave generation) or the water comes in (inflow)."
+  },
+  "C 12": {
+   "label": "Side at y end",
+   "help": "Usually a wall, or a symmetry plane: a wall without friction (a 2D slice, half a symmetric domain)."
+  },
+  "C 13": {
+   "label": "Side at y start",
+   "help": "Usually a wall, or a symmetry plane: a wall without friction (a 2D slice, half a symmetric domain)."
+  },
+  "C 14": {
+   "label": "Side at x end",
+   "help": "Where the waves are taken out (numerical beach) or the water leaves (outflow)."
+  },
+  "C 15": {
+   "label": "Bottom (z start)",
+   "help": "The bed: a wall."
+  },
+  "C 16": {
+   "label": "Top (z end)",
+   "help": "The top of the domain: open (symmetry plane) for a free surface."
+  },
+  "B 103": {
+   "label": "Finer layers at a height",
+   "help": "Draws the grid's layers together in z, e.g. at the still water level (5: point focus with B 116)."
+  },
+  "M 10": {
+   "label": "Processes",
+   "help": "How many processes the grid is split for: the same in ctrl.txt (M 10) and for mpirun -np."
+  },
+  "M 20": {
+   "label": "How the grid is split",
+   "help": "2 (improved) balances the processes better."
+  },
+  "D 10": {
+   "label": "Another field from points",
+   "help": "Interpolates a field (such as roughness) from points onto the grid."
+  },
+  "R 1": {
+   "label": "River corridor",
+   "help": "A grid along the river, from its banks (the River corridor tool draws them)."
   }
+ },
+ "ctrl.txt": {
+  "N 45": {
+   "label": "Most time steps",
+   "help": "The run stops after so many, or at the simulated time N 41, whichever comes first."
+  },
+  "N 49": {
+   "label": "Fixed time step, or the largest one",
+   "units": [
+    "s"
+   ],
+   "help": "With N 48 0 every step is this long; in FNPF and NHFLOW it also limits the adaptive step."
+  },
+  "N 48": {
+   "label": "Time step adapts to the flow",
+   "help": "On: from the Courant number N 47. Off: always N 49."
+  },
+  "G 1": {
+   "label": "Levels of refinement",
+   "help": "How many times the cells are halved: 2 levels make them a quarter as large."
+  },
+  "G 2": {
+   "label": "Refined again every … time steps",
+   "help": "For what moves: a body, the free surface, breaking waves. 0: the refinement stays where it starts.",
+   "when": "G 1 >0"
+  },
+  "G 3": {
+   "label": "Cells around what is flagged",
+   "help": "Refined too, so that nothing leaves the fine cells before they follow.",
+   "when": "G 1 >0"
+  },
+  "G 4": {
+   "label": "Tile size",
+   "help": "Refinement comes in tiles of so many fine cells: larger tiles, fewer and larger patches.",
+   "when": "G 1 >0"
+  },
+  "G 5": {
+   "label": "Tiles kept for … rounds",
+   "help": "A tile that is no longer flagged stays refined for so long.",
+   "when": "G 1 >0"
+  },
+  "G 6": {
+   "label": "Layers in z refined too",
+   "help": "On: each level also doubles the layers.",
+   "when": "G 1 >0"
+  },
+  "G 7": {
+   "label": "Smaller time steps on the fine levels only",
+   "help": "On: each level takes twice the steps of the coarser one; the coarse cells take large ones.",
+   "when": "G 1 >0"
+  },
+  "G 10": {
+   "label": "Refined boxes",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end"
+   ],
+   "help": "Refined to the finest level over the whole depth. \"Add box\" and \"Draw box\" above make them.",
+   "when": "G 1 >0"
+  },
+  "G 11": {
+   "label": "Boxes that stay coarse",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end"
+   ],
+   "help": "Nothing is refined in them, whatever else asks for it.",
+   "when": "G 1 >0"
+  },
+  "G 12": {
+   "label": "Refined around the body",
+   "units": [
+    "m"
+   ],
+   "help": "A margin of this width around a floating body or, in NHFLOW, a fixed solid.",
+   "when": "G 1 >0"
+  },
+  "G 13": {
+   "label": "Refined along the wake",
+   "units": [
+    "m",
+    "°"
+   ],
+   "names": [
+    "length",
+    "half angle"
+   ],
+   "help": "A wedge behind a moving ship.",
+   "when": "G 1 >0 and G 12 >0"
+  },
+  "G 14": {
+   "label": "How tiles become patches",
+   "help": "2: joined into few large patches (usual); 0: row by row.",
+   "when": "G 1 >0"
+  },
+  "G 15": {
+   "label": "Refined boxes",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z start",
+    "z end"
+   ],
+   "help": "Refined to the finest level. \"Add box\" and \"Draw box\" above make them.",
+   "when": "G 1 >0"
+  },
+  "G 16": {
+   "label": "Refined boxes up to a level",
+   "units": [
+    "",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "level",
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z start",
+    "z end"
+   ],
+   "help": "A box that stops at a coarser level than the finest.",
+   "when": "G 1 >0"
+  },
+  "G 20": {
+   "label": "Refine where the surface jumps",
+   "units": [
+    "m"
+   ],
+   "help": "A cell is refined where the water level differs by more than this from its neighbour's: bores, breaking waves.",
+   "when": "G 1 >0"
+  },
+  "G 21": {
+   "label": "Refine where the surface curves",
+   "units": [
+    "m"
+   ],
+   "help": "A cell is refined where the water level bends by more than this: crests.",
+   "when": "G 1 >0"
+  },
+  "G 22": {
+   "label": "Refine along the shoreline",
+   "help": "Cells around the edge of the water; it moves with the run-up.",
+   "when": "G 1 >0"
+  },
+  "G 23": {
+   "label": "Refine where waves break",
+   "when": "G 1 >0"
+  },
+  "G 24": {
+   "label": "Refine along the free surface",
+   "help": "Within so many interface widths (F 45) of the free surface; 0: off.",
+   "when": "G 1 >0"
+  },
+  "G 25": {
+   "label": "Refine along solids and the bed",
+   "help": "Within so many cells of them; 0: off.",
+   "when": "G 1 >0"
+  },
+  "G 26": {
+   "label": "Refine in eddies",
+   "units": [
+    "1/s"
+   ],
+   "help": "Where the vorticity is above this value; 0: off.",
+   "when": "G 1 >0"
+  },
+  "G 30": {
+   "label": "Refinement over dry land",
+   "help": "On: the fine cells may cover the shoreline and get wet and dry.",
+   "when": "G 1 >0"
+  },
+  "G 50": {
+   "label": "Grid that follows the river or coast",
+   "help": "A curvilinear grid: from DIVEMesh, or from curvgrid.dat (the River corridor tool makes it)."
+  },
+  "G 54": {
+   "label": "Open sides of the blocks",
+   "names": [
+    "block",
+    "side",
+    "value"
+   ],
+   "help": "A discharge in or a water level at a side of a block."
+  },
+  "B 522": {
+   "label": "Zone at a side of a block",
+   "names": [
+    "zone",
+    "block"
+   ]
+  },
+  "A 580": {
+   "label": "DIVEMesh's solids in NHFLOW",
+   "help": "They raise the bed, or stand in the water as bodies (direct forcing)."
+  },
+  "A 581": {
+   "label": "Solid boxes",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z start",
+    "z end"
+   ],
+   "help": "Stand in the water; the force on them comes with P 81."
+  },
+  "A 584": {
+   "label": "Solid upright cylinders",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x centre",
+    "y centre",
+    "z start",
+    "z end",
+    "radius"
+   ],
+   "help": "Piles and piers; the force on them comes with P 81."
+  },
+  "B 201": {
+   "label": "Porous material",
+   "units": [
+    "",
+    "m",
+    "",
+    ""
+   ],
+   "names": [
+    "porosity",
+    "stone size d50",
+    "α",
+    "β"
+   ],
+   "help": "Of all porous structures in NHFLOW: 0.4, 0.05 m, 500 and 2 for rubble."
+  },
+  "B 210": {
+   "label": "Porous boxes",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z start",
+    "z end"
+   ],
+   "help": "Of the material B 201."
+  },
+  "B 270": {
+   "label": "Porous boxes",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "",
+    "m",
+    "",
+    ""
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z start",
+    "z end",
+    "porosity",
+    "stone size d50",
+    "α",
+    "β"
+   ],
+   "help": "Each with its own material."
+  },
+  "W 1": {
+   "label": "Density of the water",
+   "units": [
+    "kg/m³"
+   ],
+   "help": "998 for fresh water, 1025 for sea water."
+  },
+  "W 2": {
+   "label": "Viscosity of the water",
+   "units": [
+    "m²/s"
+   ],
+   "help": "Kinematic: about 1e-6 at 20 °C."
+  },
+  "W 3": {
+   "label": "Density of the air",
+   "units": [
+    "kg/m³"
+   ]
+  },
+  "W 4": {
+   "label": "Viscosity of the air",
+   "units": [
+    "m²/s"
+   ],
+   "help": "Kinematic."
+  },
+  "W 20": {
+   "label": "Gravity along x",
+   "units": [
+    "m/s²"
+   ],
+   "help": "Usually 0; a small value tilts the flume."
+  },
+  "W 29": {
+   "label": "Force that drives the flow",
+   "units": [
+    "m/s²",
+    "m/s²",
+    "m/s²"
+   ],
+   "names": [
+    "along x",
+    "along y",
+    "along z"
+   ],
+   "help": "Per mass: keeps a flow with periodic sides going."
+  },
+  "W 211": {
+   "label": "Rotation of the earth",
+   "help": "The Coriolis force: for tides and storm surges over tens of kilometres."
+  },
+  "W 200": {
+   "label": "Wind and air pressure",
+   "help": "A uniform wind (W 201), a file, or a cyclone."
+  },
+  "W 201": {
+   "label": "Uniform wind",
+   "units": [
+    "m/s",
+    "°"
+   ],
+   "names": [
+    "speed at 10 m",
+    "direction it blows to"
+   ],
+   "help": "The angle counts from x towards y.",
+   "when": "W 200 1"
+  },
+  "W 204": {
+   "label": "Wind builds up over",
+   "units": [
+    "s"
+   ],
+   "when": "W 200 >0"
+  },
+  "W 205": {
+   "label": "Where the model lies",
+   "units": [
+    "°",
+    "°",
+    "°"
+   ],
+   "names": [
+    "longitude",
+    "latitude",
+    "rotation"
+   ],
+   "help": "For wind files and the Coriolis force.",
+   "when": "W 200 >0 or W 211 >0"
+  },
+  "W 206": {
+   "label": "That point in the model",
+   "units": [
+    "m",
+    "m"
+   ],
+   "names": [
+    "x",
+    "y"
+   ],
+   "help": "The model's coordinates of the point W 205.",
+   "when": "W 200 >0 or W 211 >0"
+  },
+  "W 209": {
+   "label": "Air pressure at rest",
+   "units": [
+    "Pa"
+   ],
+   "help": "At which the water level is not raised or lowered.",
+   "when": "W 200 2-4"
+  },
+  "A 260": {
+   "label": "Turbulence (SFLOW)",
+   "help": "k-ε for channels and rivers, off for waves."
+  },
+  "A 567": {
+   "label": "Turbulence at the free surface",
+   "help": "Keeps the eddies below the surface from growing too large.",
+   "when": "A 560 >0"
+  },
+  "T 36": {
+   "label": "Turbulence at the free surface",
+   "help": "Keeps the eddies below the surface from growing too large: 2 is usual with waves.",
+   "when": "T 10 >0"
+  },
+  "A 243": {
+   "label": "Wetting and drying (SFLOW)",
+   "help": "How cells fall dry and get wet again: 2 keeps the water's volume best."
+  },
+  "A 341": {
+   "label": "Waves damped along the shore: cells",
+   "help": "FNPF: over so many cells from the shoreline.",
+   "when": "A 343 >0"
+  },
+  "A 342": {
+   "label": "Waves damped along the shore: width",
+   "units": [
+    "m"
+   ],
+   "help": "FNPF: instead of A 341, in metres.",
+   "when": "A 343 >0"
+  },
+  "A 343": {
+   "label": "Shoreline (FNPF)",
+   "help": "It stays where it is, with the waves damped there, or moves with the run-up."
+  },
+  "A 344": {
+   "label": "Dry below a depth of",
+   "units": [
+    "m"
+   ],
+   "when": "A 343 >0"
+  },
+  "A 346": {
+   "label": "Strength of the damping along the shore",
+   "units": [
+    "m²/s"
+   ],
+   "when": "A 343 >0"
+  },
+  "A 540": {
+   "label": "Wetting and drying (NHFLOW)",
+   "help": "How cells fall dry and get wet again."
+  },
+  "A 541": {
+   "label": "Walls of dry land next to deep water",
+   "help": "Keeps the wave pressure up to a quay or a cliff; 0: off."
+  },
+  "A 544": {
+   "label": "Dry below a depth of (NHFLOW)",
+   "units": [
+    "m"
+   ]
+  },
+  "W 32": {
+   "label": "Air can be compressed",
+   "help": "For trapped air under a breaking wave or a deck."
+  },
+  "A 600": {
+   "label": "Salt and temperature",
+   "help": "Carried by the flow (NHFLOW, semi-implicit)."
+  },
+  "A 601": {
+   "label": "Salinity and temperature to start with",
+   "units": [
+    "g/kg",
+    "°C"
+   ],
+   "names": [
+    "salinity",
+    "temperature"
+   ],
+   "help": "The same everywhere.",
+   "when": "A 600 >0"
+  },
+  "A 602": {
+   "label": "Salinity from point to point",
+   "units": [
+    "m",
+    "m",
+    "g/kg",
+    "m",
+    "m",
+    "g/kg"
+   ],
+   "names": [
+    "x",
+    "y",
+    "salinity there",
+    "x of the other point",
+    "y",
+    "salinity there"
+   ],
+   "help": "Changes linearly between them.",
+   "when": "A 600 >0"
+  },
+  "A 605": {
+   "label": "Vertical mixing of salt and heat",
+   "units": [
+    "",
+    "m²/s"
+   ],
+   "names": [
+    "Schmidt number",
+    "background diffusivity"
+   ],
+   "when": "A 600 >0"
+  },
+  "A 611": {
+   "label": "Salinity over the depth",
+   "units": [
+    "m",
+    "g/kg"
+   ],
+   "names": [
+    "z",
+    "salinity"
+   ],
+   "help": "A line for each height.",
+   "when": "A 600 >0"
+  },
+  "A 620": {
+   "label": "Salt and heat change the density",
+   "help": "On: heavier water sinks and flows below.",
+   "when": "A 600 >0"
+  },
+  "A 622": {
+   "label": "How the density drives the flow",
+   "when": "A 620 >0"
+  },
+  "A 450": {
+   "label": "Two layers: internal waves",
+   "help": "FNPF: a light layer on a heavy one."
+  },
+  "A 451": {
+   "label": "Upper layer: thickness",
+   "units": [
+    "m"
+   ],
+   "when": "A 450 >0"
+  },
+  "A 452": {
+   "label": "Density of the upper over the lower layer",
+   "when": "A 450 >0"
+  },
+  "A 453": {
+   "label": "Cells over the upper layer",
+   "when": "A 450 >0"
+  },
+  "A 454": {
+   "label": "Cells over the lower layer",
+   "when": "A 450 >0"
+  },
+  "A 455": {
+   "label": "Cells drawn to the interface",
+   "when": "A 450 >0"
+  },
+  "A 456": {
+   "label": "Internal wave",
+   "help": "1: regular, 2: solitary, 3: a hump of the interface.",
+   "when": "A 450 >0"
+  },
+  "A 457": {
+   "label": "Internal wave: amplitude",
+   "units": [
+    "m"
+   ],
+   "help": "Of a solitary wave: below 0 is a trough.",
+   "when": "A 450 >0 and A 456 >0"
+  },
+  "A 458": {
+   "label": "Internal wave: period",
+   "units": [
+    "s"
+   ],
+   "when": "A 450 >0 and A 456 1"
+  },
+  "A 459": {
+   "label": "Internal wave: crest starts at x",
+   "units": [
+    "m"
+   ],
+   "when": "A 450 >0 and A 456 2,3"
+  },
+  "A 460": {
+   "label": "Internal wave: which mode",
+   "help": "0: of the interface, 1: of the surface.",
+   "when": "A 450 >0 and A 456 1"
+  },
+  "A 462": {
+   "label": "Internal wave builds up over",
+   "units": [
+    "s"
+   ],
+   "when": "A 450 >0 and A 456 1"
+  },
+  "A 464": {
+   "label": "Sections written every",
+   "units": [
+    "s"
+   ],
+   "help": "Below 0: none.",
+   "when": "A 450 >0"
+  },
+  "A 466": {
+   "label": "Velocities in the sections",
+   "when": "A 450 >0"
+  },
+  "A 468": {
+   "label": "Hump of the interface: y",
+   "units": [
+    "m"
+   ],
+   "when": "A 450 >0 and A 456 3"
+  },
+  "A 469": {
+   "label": "Hump of the interface: radius",
+   "units": [
+    "m"
+   ],
+   "when": "A 450 >0 and A 456 3"
+  },
+  "A 217": {
+   "label": "Side walls (SFLOW)",
+   "help": "Slip: the water glides along; no-slip: it sticks."
+  },
+  "A 218": {
+   "label": "Bed friction (SFLOW)",
+   "help": "On: Manning's, from the roughness B 50."
+  },
+  "A 518": {
+   "label": "Bed (NHFLOW)",
+   "help": "Slip: the water glides over it; no-slip: it sticks."
+  },
+  "B 11": {
+   "label": "Walls and turbulence",
+   "help": "On: the turbulence next to walls follows the log law."
+  },
+  "B 20": {
+   "label": "Walls (CFD)",
+   "help": "Slip: the water glides along; no-slip: it sticks."
+  },
+  "B 57": {
+   "label": "Roughness of the side walls (NHFLOW)",
+   "units": [
+    "m"
+   ],
+   "help": "Equivalent sand roughness ks.",
+   "when": "A 519 2 or A 560 >0"
+  },
+  "B 62": {
+   "label": "Discharge across the inflow",
+   "help": "The same velocity everywhere, or more where it is deep.",
+   "when": "B 60 >0"
+  },
+  "F 50": {
+   "label": "Water level held at",
+   "help": "The inflow, the outflow (usual), both or neither."
+  },
+  "F 61": {
+   "label": "Water level at the inflow",
+   "units": [
+    "m"
+   ],
+   "help": "Not given: it adjusts to the discharge."
+  },
+  "B 510": {
+   "label": "Tide or current",
+   "units": [
+    "",
+    "",
+    "°",
+    "s"
+   ],
+   "names": [
+    "number",
+    "kind",
+    "direction",
+    "builds up over"
+   ],
+   "help": "From harmonics (B 511), a constant (B 514) or a file."
+  },
+  "B 511": {
+   "label": "Tide: one harmonic",
+   "units": [
+    "",
+    "m",
+    "s",
+    "°"
+   ],
+   "names": [
+    "of the tide or current",
+    "amplitude",
+    "period",
+    "phase"
+   ]
+  },
+  "B 514": {
+   "label": "Constant level and current",
+   "units": [
+    "",
+    "m",
+    "m/s",
+    "m/s"
+   ],
+   "names": [
+    "of the tide or current",
+    "water level",
+    "current along x",
+    "current along y"
+   ]
+  },
+  "B 515": {
+   "label": "Tide that travels through",
+   "units": [
+    "",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "of the tide or current",
+    "x",
+    "y",
+    "water depth"
+   ],
+   "help": "The tide reaches each side in turn."
+  },
+  "B 525": {
+   "label": "Discharge at an edge",
+   "units": [
+    "",
+    "m³/s",
+    "s"
+   ],
+   "names": [
+    "zone",
+    "discharge",
+    "builds up over"
+   ]
+  },
+  "B 411": {
+   "label": "Discharge of a patch",
+   "units": [
+    "",
+    "m³/s"
+   ],
+   "names": [
+    "patch",
+    "discharge"
+   ],
+   "help": "Water in through a part of a wall (the patch: B 440 - B 442)."
+  },
+  "I 242": {
+   "label": "Between the source's outputs",
+   "help": "Linear or cubic in time: cubic is smoother.",
+   "when": "B 92 62"
+  },
+  "I 243": {
+   "label": "Bodies act back on FNPF",
+   "help": "Two-way coupling.",
+   "when": "B 92 62"
+  },
+  "I 244": {
+   "label": "Box where FNPF follows this model",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end"
+   ],
+   "help": "Two-way coupling.",
+   "when": "B 92 62"
+  },
+  "I 245": {
+   "label": "Edge of that box",
+   "units": [
+    "m"
+   ],
+   "help": "Over which the two models blend.",
+   "when": "B 92 62"
+  },
+  "I 246": {
+   "label": "Which model the waves come from",
+   "help": "Its place in the mpirun command, from 0.",
+   "when": "B 92 62"
+  },
+  "B 91": {
+   "label": "Wave height and wavelength",
+   "units": [
+    "m",
+    "m"
+   ],
+   "names": [
+    "height",
+    "wavelength"
+   ],
+   "help": "Instead of B 93: the wavelength given, the period follows from the depth.",
+   "when": "B 90 >0"
+  },
+  "B 92": {
+   "label": "Wave theory",
+   "help": "Which theory gives the waves. For regular waves: linear for low waves, Stokes for steeper ones, cnoidal for long waves in shallow water; 31: irregular waves; 9 and 10: a solitary wave.",
+   "when": "B 90 >0"
+  },
+  "B 93": {
+   "label": "Wave height and period",
+   "units": [
+    "m",
+    "s"
+   ],
+   "names": [
+    "height",
+    "period"
+   ],
+   "help": "Regular waves: the height from trough to crest and the period; the wavelength follows from the depth. Irregular waves: Hs and Tp.",
+   "when": "B 90 >0 or solver SEASTATE or A 750 >0",
+   "value_when": {
+    "1": "B 92 0-8,11-70 or solver SEASTATE or A 750 >0"
+   }
+  },
+  "B 94": {
+   "label": "Water depth for the wave theory",
+   "units": [
+    "m"
+   ],
+   "help": "The depth where the waves are made. Not given: the still water level (F 60) above z = 0.",
+   "when": "B 90 >0"
+  },
+  "B 96": {
+   "label": "Generation zone and beach",
+   "units": [
+    "m",
+    "m"
+   ],
+   "names": [
+    "generation zone",
+    "beach"
+   ],
+   "help": "Lengths of the relaxation zones: the generation zone from x start (about one wavelength), the beach from x end (about two wavelengths).",
+   "when": "B 90 >0 or A 450 >0"
+  },
+  "B 98": {
+   "label": "How the waves are made",
+   "help": "2: a relaxation zone (B 96), which also takes out waves that come back.",
+   "when": "B 90 >0"
+  },
+  "B 99": {
+   "label": "How the waves are taken out",
+   "help": "A numerical beach at x end: 1 or 2, relaxation zones (B 96), about two wavelengths long.",
+   "when": "B 90 >0"
+  },
+  "B 95": {
+   "label": "Waves made in step with the time step",
+   "help": "So that the zone works alike whatever the time step; 0: off.",
+   "when": "B 90 >0 and B 98 2"
+  },
+  "B 101": {
+   "label": "Waves build up from rest",
+   "help": "Over some wave periods or seconds (B 102).",
+   "when": "B 90 >0"
+  },
+  "B 102": {
+   "label": "How long they build up",
+   "help": "Wave periods (B 101 1) or seconds (B 101 2).",
+   "when": "B 90 >0 and B 101 >0"
+  },
+  "B 105": {
+   "label": "Wave direction",
+   "units": [
+    "°",
+    "m",
+    "m"
+   ],
+   "names": [
+    "angle",
+    "x of the origin",
+    "y of the origin"
+   ],
+   "help": "The angle counts from x towards y.",
+   "when": "B 90 >0"
+  },
+  "B 107": {
+   "label": "Beaches of any shape",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "length"
+   ],
+   "help": "Along a line; instead of the beach of B 96.",
+   "when": "B 90 >0"
+  },
+  "B 108": {
+   "label": "Generation zones of any shape",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "length"
+   ],
+   "help": "Along a line; instead of the zone of B 96.",
+   "when": "B 90 >0 and B 98 2,6"
+  },
+  "B 84": {
+   "label": "How the spectrum is cut up",
+   "help": "Into waves of equal energy (2, no repetition) or of even spacing.",
+   "when": "B 90 >0 and B 92 31-59"
+  },
+  "B 85": {
+   "label": "Spectrum",
+   "help": "JONSWAP for a growing wind sea, Pierson-Moskowitz for a fully developed one, or a file.",
+   "when": "B 90 >0 and B 92 31-59 or solver SEASTATE or A 750 >0"
+  },
+  "B 86": {
+   "label": "Number of waves in the spectrum",
+   "help": "100 - 500: few of them repeat themselves.",
+   "when": "B 90 >0 and B 92 31-59"
+  },
+  "B 87": {
+   "label": "Frequencies of the spectrum",
+   "units": [
+    "rad/s",
+    "rad/s"
+   ],
+   "names": [
+    "from",
+    "to"
+   ],
+   "help": "Not given: worked out from Tp.",
+   "when": "B 90 >0 and B 92 31-59"
+  },
+  "B 88": {
+   "label": "Peak enhancement γ",
+   "help": "How sharp the JONSWAP peak is: 3.3 on average.",
+   "when": "B 90 >0 and B 92 31-59 and B 85 2,21,22 or solver SEASTATE or A 750 >0"
+  },
+  "B 89": {
+   "label": "Faster generation",
+   "help": "Splits the waves into space and time: much faster with many components.",
+   "when": "B 90 >0 and B 92 5,31,32,41,51"
+  },
+  "B 139": {
+   "label": "Seed of the random phases",
+   "help": "The same number gives the same sea again (on the same machine); 0: a new one each run.",
+   "when": "B 90 >0 and B 92 31-59"
+  },
+  "B 130": {
+   "label": "Waves from many directions",
+   "help": "Short-crested sea: how the energy spreads around the main direction.",
+   "when": "B 90 >0 and B 92 31-59 or solver SEASTATE or A 750 >0"
+  },
+  "B 131": {
+   "label": "Main direction",
+   "units": [
+    "°"
+   ],
+   "when": "B 90 >0 and B 92 31-59 and B 130 >0 or solver SEASTATE or A 750 >0"
+  },
+  "B 132": {
+   "label": "Directions",
+   "units": [
+    "°",
+    "°"
+   ],
+   "names": [
+    "from",
+    "to"
+   ],
+   "help": "Around the main direction.",
+   "when": "B 90 >0 and B 92 31-59 and B 130 >0 or solver SEASTATE or A 750 >0"
+  },
+  "B 133": {
+   "label": "Number of directions",
+   "when": "B 90 >0 and B 92 31-59 and B 130 >0 or solver SEASTATE or A 750 >0 or B 92 31-59 and B 85 11-13"
+  },
+  "B 136": {
+   "label": "How the directions are summed",
+   "help": "Each frequency in all directions, or each wave in one (no fixed pattern of high and low waves).",
+   "when": "B 90 >0 and B 92 31-59 and B 130 >0 or B 92 31-59 and B 85 11-13"
+  },
+  "B 111": {
+   "label": "Flap: hinge and top",
+   "units": [
+    "m",
+    "m"
+   ],
+   "names": [
+    "z of the hinge",
+    "z of the top"
+   ],
+   "when": "B 90 >0 and B 92 22,24"
+  },
+  "B 116": {
+   "label": "Flap's file gives",
+   "help": "Its stroke in metres or its angle.",
+   "when": "B 90 >0 and B 92 22,24"
+  },
+  "B 117": {
+   "label": "Start the wavemaker's file at",
+   "units": [
+    "s"
+   ],
+   "help": "What comes before is left out.",
+   "when": "B 90 >0 and B 92 20-29"
+  },
+  "B 500": {
+   "label": "More waves on top",
+   "units": [
+    "",
+    "",
+    "m",
+    "s"
+   ],
+   "names": [
+    "number (2 or more)",
+    "theory",
+    "height",
+    "period"
+   ],
+   "help": "Added to the waves of B 92.",
+   "when": "B 90 >0"
+  },
+  "B 501": {
+   "label": "Their direction and time",
+   "units": [
+    "",
+    "°",
+    "°",
+    "s",
+    "s",
+    "s"
+   ],
+   "names": [
+    "of the waves",
+    "direction",
+    "phase",
+    "start",
+    "end",
+    "builds up over"
+   ],
+   "when": "B 90 >0"
+  },
+  "B 520": {
+   "label": "Zones along the sides",
+   "names": [
+    "number",
+    "kind",
+    "priority"
+   ],
+   "help": "Waves made, a beach, or an open edge for tides and currents."
+  },
+  "B 521": {
+   "label": "Where a zone lies",
+   "units": [
+    "",
+    "",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "zone",
+    "side",
+    "from",
+    "to",
+    "width"
+   ],
+   "help": "Side 1: x start, 2: x end, 3: y start, 4: y end."
+  },
+  "B 523": {
+   "label": "Tide or current of a zone",
+   "names": [
+    "zone",
+    "tide or current"
+   ]
+  },
+  "B 524": {
+   "label": "Waves of a zone",
+   "names": [
+    "zone",
+    "waves"
+   ]
+  },
+  "B 529": {
+   "label": "Water in and out, logged every … steps",
+   "help": "0: off."
+  },
+  "B 530": {
+   "label": "Waves on the tide or current",
+   "names": [
+    "how",
+    "updates"
+   ],
+   "help": "The waves follow the changing depth and, with 2, the current."
+  },
+  "B 531": {
+   "label": "Start with the current",
+   "help": "On: the water already moves at the start."
+  },
+  "A 246": {
+   "label": "Wave breaking (SFLOW)",
+   "help": "On: a breaking wave becomes a bore."
+  },
+  "A 248": {
+   "label": "Breaking goes on",
+   "help": "On: until the front has flattened, not only while it is steepest.",
+   "when": "A 246 >0"
+  },
+  "A 350": {
+   "label": "Wave breaking (FNPF)",
+   "help": "Takes energy out of steep fronts: needed as soon as waves break, else the run stops."
+  },
+  "A 351": {
+   "label": "Breaking looked for in",
+   "help": "Shallow water (steep fronts), deep water (steep crests) or both.",
+   "when": "A 350 1,2,4,5"
+  },
+  "A 352": {
+   "label": "Surface smoothed where waves break",
+   "help": "For runs that become unstable there.",
+   "when": "A 350 1,4,5"
+  },
+  "A 358": {
+   "label": "Damping along the shore while breaking",
+   "when": "A 350 1,4,5"
+  },
+  "A 365": {
+   "label": "Strength of the breaking",
+   "help": "m²/s with A 350 1: small flumes need less (0.0025), the sea more (1.86).",
+   "when": "A 350 1,2"
+  },
+  "A 405": {
+   "label": "No breaking in the wave zones",
+   "help": "The share of each zone, from its outer end.",
+   "when": "A 350 4,5"
+  },
+  "A 550": {
+   "label": "Wave breaking (NHFLOW)",
+   "help": "Takes energy out of steep fronts that the layers do not resolve."
+  },
+  "A 551": {
+   "label": "Breaking looked for in",
+   "help": "Shallow water (steep fronts), deep water (steep crests) or both.",
+   "when": "A 550 1"
+  },
+  "A 552": {
+   "label": "Surface smoothed where waves break",
+   "help": "For runs that become unstable there.",
+   "when": "A 550 1"
+  },
+  "A 557": {
+   "label": "Strength of the breaking",
+   "units": [
+    "m²/s"
+   ],
+   "when": "A 550 1"
+  },
+  "A 700": {
+   "label": "Spectra over time or settled",
+   "help": "Follow the changing wind, or go straight to the steady sea."
+  },
+  "A 701": {
+   "label": "Number of frequencies"
+  },
+  "A 702": {
+   "label": "Frequencies",
+   "units": [
+    "Hz",
+    "Hz"
+   ],
+   "names": [
+    "from",
+    "to"
+   ]
+  },
+  "A 703": {
+   "label": "Number of directions",
+   "help": "36: one every 10°."
+  },
+  "A 705": {
+   "label": "Land above a depth of",
+   "units": [
+    "m"
+   ],
+   "help": "Shallower water counts as land."
+  },
+  "A 706": {
+   "label": "Time step",
+   "units": [
+    "s"
+   ]
+  },
+  "A 709": {
+   "label": "Cells that must have settled",
+   "units": [
+    "%"
+   ],
+   "when": "A 700 2"
+  },
+  "A 710": {
+   "label": "Sea to start with",
+   "help": "Calm, or a spectrum of given Hs and Tp."
+  },
+  "A 711": {
+   "label": "Waves at the sides",
+   "help": "None, a spectrum, or a file."
+  },
+  "A 712": {
+   "label": "Sides the waves come in",
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end"
+   ],
+   "help": "0: open, 1: waves come in, 2: as inside."
+  },
+  "A 713": {
+   "label": "Refraction",
+   "help": "Waves turn towards the shore."
+  },
+  "A 714": {
+   "label": "Waves change with a current"
+  },
+  "A 718": {
+   "label": "Diffraction",
+   "help": "Waves bend around breakwaters."
+  },
+  "A 722": {
+   "label": "Breakwaters as lines",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "",
+    "",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "y start",
+    "x end",
+    "y end",
+    "lets through",
+    "sends back",
+    "crest height"
+   ]
+  },
+  "A 723": {
+   "label": "Coasts that reflect",
+   "names": [
+    "share of the height",
+    "spread"
+   ]
+  },
+  "A 729": {
+   "label": "Wind's grip on the water",
+   "when": "A 730 >0"
+  },
+  "A 730": {
+   "label": "Wind"
+  },
+  "A 731": {
+   "label": "Uniform wind",
+   "units": [
+    "m/s",
+    "°"
+   ],
+   "names": [
+    "speed at 10 m",
+    "direction it blows to"
+   ],
+   "when": "A 730 1"
+  },
+  "A 733": {
+   "label": "Waves exchange energy in deep water",
+   "help": "Quadruplets: shape the growing sea."
+  },
+  "A 740": {
+   "label": "Breaking in shallow water"
+  },
+  "A 744": {
+   "label": "Waves exchange energy in shallow water",
+   "help": "Triads: higher harmonics before the shore."
+  },
+  "A 748": {
+   "label": "Rollers of the breakers",
+   "when": "A 770 >0"
+  },
+  "A 750": {
+   "label": "Together with SFLOW or NHFLOW",
+   "help": "The waves drive currents and raise the water level."
+  },
+  "A 751": {
+   "label": "What drives the currents",
+   "when": "A 750 >0"
+  },
+  "A 752": {
+   "label": "Wave force builds up over",
+   "units": [
+    "s"
+   ],
+   "when": "A 750 >0"
+  },
+  "A 753": {
+   "label": "The flow acts back on the waves",
+   "help": "Through the water level and the currents.",
+   "when": "A 750 >0"
+  },
+  "A 760": {
+   "label": "Hand the sea over at",
+   "units": [
+    "m",
+    "m"
+   ],
+   "names": [
+    "x",
+    "y"
+   ],
+   "help": "Writes the spectrum there, for a phase-resolved run."
+  },
+  "A 761": {
+   "label": "Directions handed over",
+   "units": [
+    "°"
+   ],
+   "help": "To each side of the main one."
+  },
+  "A 770": {
+   "label": "Long waves of wave groups (surfbeat)"
+  },
+  "A 772": {
+   "label": "Length of the wave record",
+   "units": [
+    "s"
+   ],
+   "help": "It repeats after that.",
+   "when": "A 770 >0"
+  },
+  "A 774": {
+   "label": "Long waves at the offshore side",
+   "when": "A 770 >0"
+  },
+  "A 775": {
+   "label": "How the groups travel",
+   "when": "A 770 >0"
+  },
+  "A 790": {
+   "label": "Bed from a raster file"
+  },
+  "A 794": {
+   "label": "Coarse cells along the sides",
+   "help": "So many cells next to the sides with waves are not refined.",
+   "when": "G 1 >0"
+  },
+  "A 251": {
+   "label": "Water level falls along x",
+   "help": "A slope (m/m) to start with: a river."
+  },
+  "F 54": {
+   "label": "Water up to x =",
+   "units": [
+    "m"
+   ],
+   "help": "A column of water: a dam break."
+  },
+  "F 56": {
+   "label": "Water up to z =",
+   "units": [
+    "m"
+   ],
+   "help": "Its height."
+  },
+  "F 57": {
+   "label": "Water below a tilted plane",
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "help": "Where a x + b y + c z < d."
+  },
+  "F 65": {
+   "label": "Water level along a river",
+   "help": "Starts with the water level falling with the river."
+  },
+  "F 70": {
+   "label": "Boxes of water",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z start",
+    "z end"
+   ],
+   "help": "Water to start with, besides the still water."
+  },
+  "F 72": {
+   "label": "Other water level in an area",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "water level"
+   ],
+   "help": "To start with: a dam break, a river's fall."
+  },
+  "I 11": {
+   "label": "Start with potential flow",
+   "help": "The flow around the structures from the start: no surge when the run begins."
+  },
+  "I 30": {
+   "label": "Start with the waves everywhere",
+   "help": "The whole tank starts with the waves, not at rest.",
+   "when": "B 90 >0"
+  },
+  "X 10": {
+   "label": "Floating bodies",
+   "help": "Free to move, or moved as given."
+  },
+  "X 11": {
+   "label": "How the body may move",
+   "names": [
+    "along x",
+    "along y",
+    "along z",
+    "roll",
+    "pitch",
+    "yaw"
+   ],
+   "help": "0: held, 1: free, 2: as given (X 210 or a file)."
+  },
+  "X 15": {
+   "label": "How the body acts on the water",
+   "help": "NHFLOW: the sharpness of the hull."
+  },
+  "X 19": {
+   "label": "Motions written every … steps"
+  },
+  "X 20": {
+   "label": "Number of bodies",
+   "help": "Body 1 and on: floating-1.stl ..."
+  },
+  "X 21": {
+   "label": "Density of the body",
+   "units": [
+    "kg/m³"
+   ],
+   "help": "The mass follows from its volume; or give the mass, X 22."
+  },
+  "X 22": {
+   "label": "Mass of the body",
+   "units": [
+    "kg"
+   ],
+   "help": "Instead of the density."
+  },
+  "X 23": {
+   "label": "Centre of gravity",
+   "units": [
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x",
+    "y",
+    "z"
+   ],
+   "help": "Not given: worked out from the shape."
+  },
+  "X 24": {
+   "label": "Moments of inertia",
+   "units": [
+    "kg m²",
+    "kg m²",
+    "kg m²"
+   ],
+   "names": [
+    "about x",
+    "about y",
+    "about z"
+   ],
+   "help": "Not given: worked out from the shape."
+  },
+  "X 50": {
+   "label": "Body written as"
+  },
+  "X 110": {
+   "label": "Boxes of the body",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z start",
+    "z end"
+   ],
+   "help": "Several make one body."
+  },
+  "X 180": {
+   "label": "Body from an STL file",
+   "help": "Reads floating.stl from the case folder."
+  },
+  "X 181": {
+   "label": "Scale of the STL",
+   "units": [
+    "",
+    "",
+    ""
+   ],
+   "names": [
+    "along x",
+    "along y",
+    "along z"
+   ],
+   "when": "X 180 1"
+  },
+  "X 182": {
+   "label": "Move the STL by",
+   "units": [
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "along x",
+    "along y",
+    "along z"
+   ],
+   "when": "X 180 1"
+  },
+  "X 183": {
+   "label": "Turn the STL",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "°",
+    "°",
+    "°"
+   ],
+   "names": [
+    "x",
+    "y",
+    "z of the point",
+    "about x",
+    "about y",
+    "about z"
+   ],
+   "when": "X 180 1"
+  },
+  "X 185": {
+   "label": "Body's triangles refined",
+   "help": "So that they are not larger than the cells; 4 makes the whole surface anew."
+  },
+  "X 101": {
+   "label": "Turned to start with",
+   "units": [
+    "°",
+    "°",
+    "°"
+   ],
+   "names": [
+    "roll",
+    "pitch",
+    "yaw"
+   ]
+  },
+  "X 102": {
+   "label": "Moving to start with",
+   "units": [
+    "m/s",
+    "m/s",
+    "m/s"
+   ],
+   "names": [
+    "along x",
+    "along y",
+    "along z"
+   ]
+  },
+  "X 210": {
+   "label": "Moved at a speed of",
+   "units": [
+    "m/s",
+    "m/s",
+    "m/s"
+   ],
+   "names": [
+    "along x",
+    "along y",
+    "along z"
+   ],
+   "help": "For the motions set to 2 in X 11."
+  },
+  "X 240": {
+   "label": "Motion from a file"
+  },
+  "X 205": {
+   "label": "How the motion builds up",
+   "help": "Straight or smoothly (sine).",
+   "when": "X 206"
+  },
+  "X 206": {
+   "label": "Motion builds up from … to …",
+   "units": [
+    "s",
+    "s"
+   ],
+   "names": [
+    "start",
+    "end"
+   ]
+  },
+  "X 207": {
+   "label": "Draught builds up from … to …",
+   "units": [
+    "s",
+    "s"
+   ],
+   "names": [
+    "start",
+    "end"
+   ],
+   "help": "For a ship as a moving pressure."
+  },
+  "X 320": {
+   "label": "Nets"
+  },
+  "X 321": {
+   "label": "Net: material",
+   "units": [
+    "",
+    "m",
+    "m",
+    "m",
+    "kg/m³",
+    "",
+    ""
+   ],
+   "names": [
+    "solidity",
+    "twine diameter",
+    "twine length",
+    "knot diameter",
+    "density",
+    "meshes around",
+    "meshes down"
+   ],
+   "when": "X 320 >0"
+  },
+  "X 322": {
+   "label": "Net: size and place",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "°",
+    "°",
+    "°"
+   ],
+   "names": [
+    "diameter or width",
+    "depth",
+    "x",
+    "y",
+    "z",
+    "about x",
+    "about y",
+    "about z"
+   ],
+   "when": "X 320 >0"
+  },
+  "X 330": {
+   "label": "Closed cages (membranes)",
+   "help": "From membrane.dat."
+  },
+  "X 350": {
+   "label": "Ship with its own model",
+   "help": "From ship.dat."
+  },
+  "X 400": {
+   "label": "Ship as a moving pressure",
+   "help": "Makes the ship's waves without its hull."
+  },
+  "S 10": {
+   "label": "Sediment moves",
+   "help": "The bed erodes and grows: bed load (S 11) and suspended load (S 12)."
+  },
+  "S 20": {
+   "label": "Grain size d50",
+   "units": [
+    "m"
+   ],
+   "help": "0.0002 fine sand, 0.001 coarse sand, 0.01 gravel."
+  },
+  "S 21": {
+   "label": "Bed roughness in grain sizes",
+   "help": "ks = this times d50: 2.5 - 3."
+  },
+  "S 22": {
+   "label": "Density of the grains",
+   "units": [
+    "kg/m³"
+   ],
+   "help": "2650: quartz."
+  },
+  "S 24": {
+   "label": "Porosity of the bed",
+   "help": "0.4 for sand."
+  },
+  "S 30": {
+   "label": "Shields number at which grains move",
+   "help": "0.03 - 0.06."
+  },
+  "S 57": {
+   "label": "Flat sediment bed at z =",
+   "units": [
+    "m"
+   ]
+  },
+  "S 11": {
+   "label": "Bed load formula",
+   "help": "Meyer-Peter Müller and van Rijn are the usual ones."
+  },
+  "S 12": {
+   "label": "Suspended load",
+   "help": "On: for fine sand in strong currents and waves."
+  },
+  "S 16": {
+   "label": "How the force on the bed is taken"
+  },
+  "S 31": {
+   "label": "How the bed is updated"
+  },
+  "S 33": {
+   "label": "Bed load adapts over a length",
+   "help": "It needs some way to reach what the flow can carry; off: at once.",
+   "when": "S 11 >0"
+  },
+  "S 40": {
+   "label": "That length",
+   "units": [
+    "m"
+   ],
+   "help": "In water depths with S 33 4.",
+   "when": "S 33 >0"
+  },
+  "S 62": {
+   "label": "Suspended load and the bed",
+   "when": "S 12 >0"
+  },
+  "S 64": {
+   "label": "Suspended share of the load",
+   "help": "SFLOW: 0 all along the bed, 1 all in suspension.",
+   "when": "S 11 >0"
+  },
+  "S 13": {
+   "label": "Longest sediment time step",
+   "units": [
+    "s"
+   ],
+   "when": "S 15 0,2"
+  },
+  "S 14": {
+   "label": "Courant number of the bed",
+   "help": "Of the bed's own time step.",
+   "when": "S 15 0,1"
+  },
+  "S 15": {
+   "label": "Time step of the bed",
+   "help": "Its own (longer than the flow's), or the flow's."
+  },
+  "S 19": {
+   "label": "Simulated time of the bed",
+   "units": [
+    "s"
+   ],
+   "help": "The run stops then."
+  },
+  "S 41": {
+   "label": "Sediment starts after",
+   "help": "So many steps (S 43) or seconds (S 45): the flow settles first."
+  },
+  "S 42": {
+   "label": "Bed updated every",
+   "help": "So many steps (S 44) or seconds (S 46)."
+  },
+  "S 43": {
+   "label": "Sediment starts after … steps",
+   "when": "S 41 1"
+  },
+  "S 44": {
+   "label": "Bed updated every … steps",
+   "when": "S 42 1"
+  },
+  "S 45": {
+   "label": "Sediment starts after … seconds",
+   "units": [
+    "s"
+   ],
+   "when": "S 41 2"
+  },
+  "S 46": {
+   "label": "Bed updated every … seconds",
+   "units": [
+    "s"
+   ],
+   "when": "S 42 2"
+  },
+  "S 50": {
+   "label": "Bed held at the open sides"
+  },
+  "S 71": {
+   "label": "Bed can erode from x =",
+   "units": [
+    "m"
+   ]
+  },
+  "S 72": {
+   "label": "Bed can erode up to x =",
+   "units": [
+    "m"
+   ]
+  },
+  "S 73": {
+   "label": "Bed fades into a fixed level",
+   "units": [
+    "m",
+    "m",
+    "°",
+    "m",
+    "m"
+   ],
+   "names": [
+    "bed level",
+    "over a length of",
+    "direction",
+    "x",
+    "y"
+   ],
+   "help": "Near the open sides."
+  },
+  "S 80": {
+   "label": "Grains move sooner on a slope"
+  },
+  "S 81": {
+   "label": "Angle at which sand slides",
+   "units": [
+    "°"
+   ],
+   "help": "30 - 35 for sand."
+  },
+  "S 82": {
+   "label": "Range of that angle",
+   "units": [
+    "°"
+   ],
+   "help": "It varies by so much with the direction of the slope."
+  },
+  "S 86": {
+   "label": "Sand drifts down side slopes",
+   "help": "In river bends."
+  },
+  "S 90": {
+   "label": "Steep slopes slide",
+   "help": "On: sand slopes do not get steeper than they can stand."
+  },
+  "S 91": {
+   "label": "Most rounds of sliding",
+   "when": "S 90 >0"
+  },
+  "S 200": {
+   "label": "Stresses in the soil"
+  },
+  "S 201": {
+   "label": "Stiffness of the soil",
+   "units": [
+    "Pa"
+   ],
+   "help": "Young's modulus.",
+   "when": "S 200 >0"
+  },
+  "S 205": {
+   "label": "Porosity of the soil",
+   "when": "S 200 >0"
+  },
+  "S 206": {
+   "label": "Pores filled with water",
+   "help": "1: all; a little air makes a large difference.",
+   "when": "S 200 >0"
+  },
+  "S 207": {
+   "label": "Stiffness of the pore water",
+   "units": [
+    "Pa"
+   ],
+   "when": "S 200 >0"
+  },
+  "S 208": {
+   "label": "Pressure in the pores",
+   "units": [
+    "Pa"
+   ],
+   "help": "Below 0: from the air and the flow.",
+   "when": "S 200 >0"
+  },
+  "S 216": {
+   "label": "Points in the soil written",
+   "units": [
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x",
+    "y",
+    "z"
+   ],
+   "when": "S 200 >0"
+  },
+  "S 217": {
+   "label": "Wave pressure on the bed given",
+   "names": [
+    "pressure",
+    "wavenumber",
+    "frequency"
+   ],
+   "help": "Instead of the flow's: for tests.",
+   "when": "S 200 >0"
+  },
+  "Q 10": {
+   "label": "Sediment as particles (CPM)",
+   "help": "Parcels of grains instead of a bed that rises and falls."
+  },
+  "Q 11": {
+   "label": "Forces between water and grains",
+   "when": "Q 10 1,2"
+  },
+  "Q 12": {
+   "label": "Forces between the grains",
+   "when": "Q 10 1,2"
+  },
+  "Q 24": {
+   "label": "Parcels per cell",
+   "help": "8 or more.",
+   "when": "Q 10 1,2"
+  },
+  "Q 58": {
+   "label": "Bed load below the cell size",
+   "help": "For grains that roll in a layer thinner than a cell.",
+   "when": "Q 10 1,2"
+  },
+  "Q 64": {
+   "label": "Layer of the bed that moves",
+   "help": "In cells.",
+   "when": "Q 10 1,2 and Q 58 >0"
+  },
+  "Q 67": {
+   "label": "Packed bed gives way",
+   "when": "Q 10 1,2"
+  },
+  "Q 88": {
+   "label": "Friction inside the packed bed",
+   "units": [
+    "1/s"
+   ],
+   "help": "0: off; 1e-4 as tested.",
+   "when": "Q 10 1,2"
+  },
+  "Q 89": {
+   "label": "Packed bed loosens to",
+   "help": "A share of its packing.",
+   "when": "Q 10 1,2 and Q 88 >0"
+  },
+  "E 10": {
+   "label": "Single stones and particles (DEM)"
+  },
+  "E 11": {
+   "label": "Water and particles",
+   "help": "Not at all, particles smaller than the cells, larger, or both."
+  },
+  "E 13": {
+   "label": "Most rounds for the contacts",
+   "when": "E 10 1"
+  },
+  "E 15": {
+   "label": "Particles written every",
+   "units": [
+    "s"
+   ],
+   "when": "E 10 1"
+  },
+  "E 18": {
+   "label": "Sharpness of large particles",
+   "help": "In cells.",
+   "when": "E 10 1 and E 11 2,3"
+  },
+  "E 22": {
+   "label": "Added mass of small particles",
+   "when": "E 10 1 and E 11 1,3"
+  },
+  "C 1": {
+   "label": "Density per concentration in water",
+   "units": [
+    "kg/m³"
+   ],
+   "help": "How much heavier the water becomes."
+  },
+  "C 2": {
+   "label": "Viscosity per concentration in water",
+   "units": [
+    "m²/s"
+   ]
+  },
+  "C 3": {
+   "label": "Density per concentration in air",
+   "units": [
+    "kg/m³"
+   ]
+  },
+  "C 4": {
+   "label": "Viscosity per concentration in air",
+   "units": [
+    "m²/s"
+   ]
+  },
+  "C 50": {
+   "label": "Concentration to start with",
+   "names": [
+    "in the area",
+    "elsewhere"
+   ],
+   "help": "The area: C 51 - C 58."
+  },
+  "Z 30": {
+   "label": "Structures that bend (FEM)",
+   "help": "From fem.dat."
+  },
+  "R 10": {
+   "label": "Rain",
+   "help": "A constant rate, a time series or maps."
+  },
+  "R 11": {
+   "label": "Rain rate",
+   "units": [
+    "mm/h"
+   ],
+   "when": "R 10 1"
+  },
+  "R 12": {
+   "label": "Rain between the times of the file",
+   "help": "It holds until the next time, or changes linearly.",
+   "when": "R 10 2,3"
+  },
+  "R 30": {
+   "label": "Water seeps into the ground"
+  },
+  "R 40": {
+   "label": "Point sources",
+   "units": [
+    "",
+    "m",
+    "m",
+    "m³/s"
+   ],
+   "names": [
+    "number",
+    "x",
+    "y",
+    "discharge"
+   ],
+   "help": "Springs, drains, outfalls."
+  },
+  "R 90": {
+   "label": "Water balance written every",
+   "units": [
+    "s"
+   ]
+  },
+  "R 100": {
+   "label": "Catchment model",
+   "help": "Rain and snow over the catchment, alone or with the river in SFLOW."
+  },
+  "R 101": {
+   "label": "Its time step",
+   "units": [
+    "s"
+   ],
+   "when": "R 100 >0"
+  },
+  "R 102": {
+   "label": "Its output every",
+   "units": [
+    "s"
+   ],
+   "when": "R 100 >0"
+  },
+  "R 104": {
+   "label": "Latitude",
+   "units": [
+    "°"
+   ],
+   "help": "For the evaporation.",
+   "when": "R 100 >0"
+  },
+  "R 105": {
+   "label": "Day of the year at the start",
+   "when": "R 100 >0"
+  },
+  "R 106": {
+   "label": "Water runs down the catchment",
+   "help": "At once, or as a wave.",
+   "when": "R 100 >0"
+  },
+  "P 18": {
+   "label": "LAGOON store",
+   "help": "One file for all results: smaller than VTU, faster to open."
+  },
+  "P 20": {
+   "label": "3D output every … steps",
+   "help": "Instead of P 30, every … seconds."
+  },
+  "P 23": {
+   "label": "Test array in the output",
+   "help": "For developers."
+  },
+  "P 26": {
+   "label": "Suspended sediment in the output"
+  },
+  "P 35": {
+   "label": "3D output in a time window",
+   "units": [
+    "s",
+    "s",
+    "s"
+   ],
+   "names": [
+    "from",
+    "to",
+    "every"
+   ],
+   "help": "A dense film of one event."
+  },
+  "P 182": {
+   "label": "Free surface output every",
+   "units": [
+    "s"
+   ],
+   "help": "How often the free surface (and floating bodies) are written; SFLOW's whole output.",
+   "when": "P 180 >0 or solver SFLOW,SEASTATE or A 750 >0"
+  },
+  "P 185": {
+   "label": "Free surface output in a time window",
+   "units": [
+    "s",
+    "s",
+    "s"
+   ],
+   "names": [
+    "from",
+    "to",
+    "every"
+   ],
+   "help": "A dense film of one event."
+  },
+  "P 50": {
+   "label": "Gauges of the theory's wave",
+   "units": [
+    "m",
+    "m"
+   ],
+   "names": [
+    "x",
+    "y"
+   ],
+   "help": "The wave of the theory at these points, to compare with the gauges P 51.",
+   "when": "B 90 >0"
+  },
+  "P 52": {
+   "label": "Free surface along x",
+   "units": [
+    "m"
+   ],
+   "names": [
+    "y"
+   ],
+   "help": "The water level along a line at this y."
+  },
+  "P 53": {
+   "label": "Theory's wave along the lines",
+   "when": "B 90 >0"
+  },
+  "P 54": {
+   "label": "Lines written every … steps"
+  },
+  "P 55": {
+   "label": "Lines written every",
+   "units": [
+    "s"
+   ],
+   "help": "Instead of P 54."
+  },
+  "P 56": {
+   "label": "Free surface along y",
+   "units": [
+    "m"
+   ],
+   "names": [
+    "x"
+   ],
+   "help": "The water level along a line at this x."
+  },
+  "P 61": {
+   "label": "Point probes",
+   "units": [
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x",
+    "y",
+    "z"
+   ],
+   "help": "Velocity, pressure and turbulence there, every time step."
+  },
+  "P 62": {
+   "label": "Line probes",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z start",
+    "z end"
+   ],
+   "help": "Velocity and pressure along a line."
+  },
+  "P 63": {
+   "label": "Depth-averaged probes",
+   "units": [
+    "m",
+    "m"
+   ],
+   "names": [
+    "x",
+    "y"
+   ]
+  },
+  "P 64": {
+   "label": "Pressure probes",
+   "units": [
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x",
+    "y",
+    "z"
+   ],
+   "help": "Every time step."
+  },
+  "P 65": {
+   "label": "Velocity probes",
+   "units": [
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x",
+    "y",
+    "z"
+   ],
+   "help": "Every time step."
+  },
+  "P 66": {
+   "label": "Velocity of the theory's wave",
+   "units": [
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x",
+    "y",
+    "z"
+   ],
+   "help": "To compare with P 65.",
+   "when": "B 90 >0"
+  },
+  "P 81": {
+   "label": "Force on what is in a box",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z start",
+    "z end"
+   ],
+   "help": "The force of the water on the solids inside: a pile, a deck."
+  },
+  "P 133": {
+   "label": "Run-up along x",
+   "units": [
+    "m"
+   ],
+   "names": [
+    "y"
+   ],
+   "help": "The front of the water on a slope, every time step."
+  },
+  "P 134": {
+   "label": "Highest run-up along x",
+   "units": [
+    "m"
+   ],
+   "names": [
+    "y"
+   ]
+  },
+  "P 76": {
+   "label": "Bed load in the output"
+  },
+  "P 79": {
+   "label": "Force on the bed in the output"
+  },
+  "P 122": {
+   "label": "Largest scour and deposition written"
+  },
+  "P 125": {
+   "label": "Gauges of the force on the bed",
+   "units": [
+    "m",
+    "m"
+   ],
+   "names": [
+    "x",
+    "y"
+   ]
+  },
+  "P 40": {
+   "label": "State files, to go on from",
+   "help": "A run can start again from them (I 40)."
+  },
+  "P 42": {
+   "label": "State files every",
+   "units": [
+    "s"
+   ],
+   "when": "P 40 >0"
+  },
+  "P 12": {
+   "label": "Lines in the terminal every … steps"
+  },
+  "N 40": {
+   "label": "Time scheme (CFD)",
+   "help": "3, third-order Runge-Kutta, is the default."
+  },
+  "N 44": {
+   "label": "Accuracy of the pressure solver",
+   "help": "1e-8 is usual; smaller costs time."
+  },
+  "N 10": {
+   "label": "Pressure solver",
+   "help": "1: REEF3D's own multigrid."
+  },
+  "D 10": {
+   "label": "How the flow carries itself along",
+   "help": "4, WENO5, is the default."
+  },
+  "D 20": {
+   "label": "Viscous terms",
+   "help": "Implicit: no limit on the time step."
+  },
+  "D 30": {
+   "label": "Pressure and velocity"
+  },
+  "F 30": {
+   "label": "Free surface (CFD)",
+   "help": "The level set, and its time scheme; 0: none (F 80, F 300)."
+  },
+  "F 40": {
+   "label": "Free surface kept sharp",
+   "help": "The level set stays a distance."
+  },
+  "F 42": {
+   "label": "First sharpening over",
+   "units": [
+    "m"
+   ],
+   "help": "From the free surface."
+  },
+  "A 210": {
+   "label": "Time scheme (SFLOW)"
+  },
+  "A 211": {
+   "label": "Accuracy in space (SFLOW)",
+   "help": "WENO (4) keeps waves, first order damps them."
+  },
+  "A 220": {
+   "label": "Wave pressure (SFLOW)",
+   "help": "Hydrostatic for rivers and tides, non-hydrostatic for waves."
+  },
+  "A 223": {
+   "label": "Weight of the new water level",
+   "help": "Not used at present."
+  },
+  "A 240": {
+   "label": "Free surface (SFLOW)"
+  },
+  "A 310": {
+   "label": "Time scheme (FNPF)"
+  },
+  "A 311": {
+   "label": "Accuracy in space (FNPF)",
+   "help": "4, 5: WENO5, stable; 6: more accurate for waves that do not break."
+  },
+  "A 510": {
+   "label": "Time scheme (NHFLOW)"
+  },
+  "A 520": {
+   "label": "Wave pressure (NHFLOW)",
+   "help": "Hydrostatic for rivers and tides, non-hydrostatic for waves."
+  },
+  "A 10": {
+   "label": "Solver",
+   "help": "FNPF: fast, waves that do not break. NHFLOW: waves and currents with structures, mild breaking. CFD: breaking waves, impacts and flow around structures in detail. SFLOW: depth-averaged, large areas."
+  },
+  "B 90": {
+   "label": "Waves",
+   "help": "Turns the numerical wave tank on: the wave (B 92, B 93), how it is made (B 98) and taken out (B 99), and the zones (B 96)."
+  },
+  "B 60": {
+   "label": "Discharge in",
+   "help": "Open channel flow: the discharge W 10 comes in at the inflow side and stays the same while the water level there adjusts."
+  },
+  "B 61": {
+   "label": "Velocity profile coming in",
+   "help": "Logarithmic over the depth (from the roughness B 50), or the same velocity everywhere.",
+   "when": "B 60 >0"
+  },
+  "W 10": {
+   "label": "Discharge",
+   "units": [
+    "m³/s"
+   ],
+   "help": "Through the whole inflow side of the domain; for a 2D slice, through its one cell of width.",
+   "when": "B 60 >0"
+  },
+  "F 60": {
+   "label": "Still water level",
+   "units": [
+    "m"
+   ],
+   "help": "The water level (z) the run starts with; the reference level of the waves."
+  },
+  "F 62": {
+   "label": "Water level at the outflow",
+   "units": [
+    "m"
+   ],
+   "help": "Held at the outflow side (z); with a discharge in, it sets the depth of an open channel."
+  },
+  "B 50": {
+   "label": "Roughness of the bed and walls",
+   "units": [
+    "m"
+   ],
+   "help": "Equivalent sand roughness ks: about 2.5 times the grain size, 0.0001 for smooth walls."
+  },
+  "B 10": {
+   "label": "Wall functions (CFD)",
+   "help": "The log law at the bed and walls, from the roughness B 50: needed unless the cells next to the wall are very small."
+  },
+  "T 10": {
+   "label": "Turbulence (CFD)",
+   "help": "k-ω or k-ε for channels and flow around structures; usually off for waves that do not break."
+  },
+  "A 519": {
+   "label": "Bed friction (NHFLOW)",
+   "help": "1: the bed, 2: the bed and the walls, with the roughness B 50."
+  },
+  "A 560": {
+   "label": "Turbulence (NHFLOW)",
+   "help": "k-ε or k-ω for channels and currents."
+  },
+  "I 10": {
+   "label": "Start from a settled flow",
+   "help": "Sets the velocities, the pressure and the turbulence before the first step (I 11 - I 13), so the run does not start from rest."
+  },
+  "I 12": {
+   "label": "Start with the hydrostatic pressure",
+   "help": "1: the pressure from the depth below the still water level: no jolt at the start."
+  },
+  "N 41": {
+   "label": "Simulated time",
+   "units": [
+    "s"
+   ],
+   "help": "How long the run simulates: for waves, until they have crossed the domain plus some periods; for a channel, a few times the time the water takes to pass through."
+  },
+  "N 47": {
+   "label": "Courant number",
+   "help": "The time step as a share of the largest stable one: FNPF 1, NHFLOW 0.5, CFD 0.25 - 0.3.",
+   "when": "N 48 1"
+  },
+  "P 10": {
+   "label": "3D output",
+   "help": "1: VTU files of the whole volume, which LAGOON and ParaView open."
+  },
+  "P 30": {
+   "label": "3D output every",
+   "units": [
+    "s"
+   ],
+   "help": "How often the 3D files are written: a quarter period for waves is fine for films."
+  },
+  "P 180": {
+   "label": "Free surface output",
+   "help": "Writes the free surface on its own (small files, for films)."
+  },
+  "P 51": {
+   "label": "Wave gauges",
+   "units": [
+    "m",
+    "m"
+   ],
+   "names": [
+    "x",
+    "y"
+   ],
+   "help": "The free surface over time at these points, every time step."
+  },
+  "M 10": {
+   "label": "Processes",
+   "help": "The number of MPI processes: the same as in control.txt and for mpirun -np."
+  },
+  "W 22": {
+   "label": "Gravity",
+   "units": [
+    "m/s²"
+   ],
+   "help": "The z-component of gravity: -9.81."
+  },
+  "W 30": {
+   "label": "Air as an ideal gas",
+   "help": "Its density follows the pressure and the temperature W 31. W 32 is the simpler way for trapped air."
+  },
+  "W 90": {
+   "label": "Mud and other thick fluids",
+   "help": "A fluid that only flows above a yield stress."
+  },
+  "I 40": {
+   "label": "Go on from a state file",
+   "help": "Restart from a run that wrote state files (P 40)."
+  },
+  "I 41": {
+   "label": "Number of the state file",
+   "help": "As in its name.",
+   "when": "I 40 >0"
+  },
+  "F 150": {
+   "label": "Test cases of the free surface",
+   "help": "For developers: a given flow turns a given shape."
+  },
+  "X 310": {
+   "label": "Moorings",
+   "help": "Lines as catenaries, bars or a dynamic model, or springs."
+  },
+  "X 311": {
+   "label": "Mooring lines",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "kg/m",
+    "kg/m³",
+    "N",
+    "m",
+    "m"
+   ],
+   "names": [
+    "anchor x",
+    "fairlead x",
+    "anchor y",
+    "fairlead y",
+    "anchor z",
+    "fairlead z",
+    "mass per metre in air",
+    "density",
+    "stiffness EA",
+    "diameter",
+    "length",
+    "elements",
+    "not used",
+    "not used"
+   ],
+   "help": "From the anchor on the bed to the body.",
+   "when": "X 310 1-3"
+  },
+  "X 312": {
+   "label": "Springs",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "N/m",
+    "N"
+   ],
+   "names": [
+    "anchor x",
+    "body x",
+    "anchor y",
+    "body y",
+    "anchor z",
+    "body z",
+    "stiffness",
+    "tension at rest"
+   ],
+   "help": "From a fixed point to the body.",
+   "when": "X 310 4"
+  },
+  "X 313": {
+   "label": "Lines turn with the body at the start",
+   "help": "With a body turned to start with (X 101).",
+   "when": "X 310 >0"
+  },
+  "X 500": {
+   "label": "Power take-off",
+   "help": "Takes energy from the body's motion: a wave energy converter."
+  },
+  "A 380": {
+   "label": "Ice floes",
+   "help": "From ice_floes.dat."
+  },
+  "L 10": {
+   "label": "Particles carried by the flow",
+   "help": "Plastic, oil, larvae: they follow the water (NHFLOW)."
+  },
+  "Z 10": {
+   "label": "Strips that bend",
+   "help": "Flexible plates in the flow."
+  },
+  "Z 20": {
+   "label": "Trees of rods that bend",
+   "help": "Soft corals and flexible plants, from rodtree.dat."
+  },
+  "X 111": {
+   "label": "How one of several bodies may move",
+   "names": [
+    "body",
+    "along x",
+    "along y",
+    "along z",
+    "roll",
+    "pitch",
+    "yaw"
+   ],
+   "help": "0: held, 1: free, 2: as given."
+  },
+  "X 211": {
+   "label": "Turned at a speed of",
+   "units": [
+    "rad/s",
+    "rad/s",
+    "rad/s"
+   ],
+   "names": [
+    "about x",
+    "about y",
+    "about z"
+   ],
+   "help": "For the motions set to 2 in X 11."
+  },
+  "X 103": {
+   "label": "Turning to start with",
+   "units": [
+    "rad/s",
+    "rad/s",
+    "rad/s"
+   ],
+   "names": [
+    "about x",
+    "about y",
+    "about z"
+   ]
+  },
+  "X 170": {
+   "label": "Piston as a box",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z start",
+    "z end"
+   ],
+   "help": "Moved as wavemaker.dat says."
+  },
+  "B 110": {
+   "label": "Piston: from the bed to",
+   "units": [
+    "m",
+    "m"
+   ],
+   "names": [
+    "z start",
+    "z end"
+   ],
+   "when": "B 90 >0 and B 92 20,21"
+  },
+  "B 112": {
+   "label": "Double flap: hinges and top",
+   "units": [
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "z of the lower hinge",
+    "z of the upper hinge",
+    "z of the top"
+   ],
+   "when": "B 90 >0 and B 92 23"
+  },
+  "B 440": {
+   "label": "Patch along a line",
+   "units": [
+    "",
+    "",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "patch",
+    "side",
+    "x start",
+    "x end",
+    "y start",
+    "y end"
+   ],
+   "help": "A part of a wall that becomes an inlet or outlet."
+  },
+  "B 441": {
+   "label": "Patch in a box",
+   "units": [
+    "",
+    "",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "patch",
+    "side",
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z start",
+    "z end"
+   ],
+   "help": "A part of a wall that becomes an inlet or outlet."
+  },
+  "B 442": {
+   "label": "Round patch",
+   "units": [
+    "",
+    "",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "patch",
+    "side",
+    "x centre",
+    "y centre",
+    "z centre",
+    "radius"
+   ],
+   "help": "A pipe's opening in a wall."
+  },
+  "A 583": {
+   "label": "Solid cylinders across the flume",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x centre",
+    "z centre",
+    "y start",
+    "y end",
+    "radius"
+   ],
+   "help": "The force on them comes with P 81."
+  },
+  "A 586": {
+   "label": "Solid spheres",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x centre",
+    "y centre",
+    "z centre",
+    "radius"
+   ],
+   "help": "The force on them comes with P 81."
+  },
+  "A 587": {
+   "label": "Solid slopes along x",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z at x start",
+    "z at x end"
+   ]
+  },
+  "A 588": {
+   "label": "Solid slopes along y",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z at y start",
+    "z at y end"
+   ]
+  },
+  "A 590": {
+   "label": "Solid from an STL file",
+   "help": "Reads solid.stl (ASCII) from the case folder."
+  },
+  "A 591": {
+   "label": "Scale of the STL",
+   "units": [
+    "",
+    "",
+    ""
+   ],
+   "names": [
+    "along x",
+    "along y",
+    "along z"
+   ]
+  },
+  "B 230": {
+   "label": "Porous structure from an STL file",
+   "help": "Reads solid.stl (ASCII) from the case folder; the material is B 201."
+  },
+  "B 212": {
+   "label": "Porous cylinders across the flume",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x centre",
+    "z centre",
+    "y start",
+    "y end",
+    "radius"
+   ],
+   "help": "Of the material B 201."
+  },
+  "B 213": {
+   "label": "Porous upright cylinders",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x centre",
+    "y centre",
+    "z start",
+    "z end",
+    "radius"
+   ],
+   "help": "Of the material B 201."
+  },
+  "B 215": {
+   "label": "Porous spheres",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x centre",
+    "y centre",
+    "z centre",
+    "radius"
+   ],
+   "help": "Of the material B 201."
+  },
+  "B 217": {
+   "label": "Porous slopes along x",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z at x start",
+    "z at x end"
+   ],
+   "help": "Of the material B 201."
+  },
+  "B 218": {
+   "label": "Porous slopes along y",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m"
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z at y start",
+    "z at y end"
+   ],
+   "help": "Of the material B 201."
+  },
+  "B 274": {
+   "label": "Porous upright cylinders",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "",
+    "m",
+    "",
+    ""
+   ],
+   "names": [
+    "x centre",
+    "y centre",
+    "z start",
+    "z end",
+    "radius",
+    "porosity",
+    "stone size d50",
+    "α",
+    "β"
+   ],
+   "help": "Each with its own material."
+  },
+  "B 281": {
+   "label": "Porous slopes along x",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "",
+    "m",
+    "",
+    ""
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z at x start",
+    "z at x end",
+    "porosity",
+    "stone size d50",
+    "α",
+    "β"
+   ],
+   "help": "Each with its own material: the faces of a breakwater."
+  },
+  "B 282": {
+   "label": "Porous slopes along y",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "",
+    "m",
+    "",
+    ""
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z at y start",
+    "z at y end",
+    "porosity",
+    "stone size d50",
+    "α",
+    "β"
+   ],
+   "help": "Each with its own material."
+  },
+  "B 291": {
+   "label": "Porous layers along x",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "m",
+    "",
+    "m",
+    "",
+    ""
+   ],
+   "names": [
+    "x start",
+    "x end",
+    "y start",
+    "y end",
+    "z at x start",
+    "z at x end",
+    "thickness",
+    "porosity",
+    "stone size d50",
+    "α",
+    "β"
+   ],
+   "help": "An armour layer on a slope."
+  },
+  "P 58": {
+   "label": "Theory's wave over time",
+   "units": [
+    "m",
+    "m",
+    "s"
+   ],
+   "names": [
+    "x",
+    "y",
+    "up to"
+   ],
+   "help": "Written once at the start.",
+   "when": "B 90 >0"
+  },
+  "P 67": {
+   "label": "Velocity over the depth",
+   "units": [
+    "m",
+    "m"
+   ],
+   "names": [
+    "x",
+    "y"
+   ]
+  },
+  "P 85": {
+   "label": "Morison force on a pile",
+   "units": [
+    "m",
+    "m",
+    "m",
+    "",
+    ""
+   ],
+   "names": [
+    "x centre",
+    "y centre",
+    "radius",
+    "drag coefficient",
+    "inertia coefficient"
+   ],
+   "help": "From the waves alone: the pile is not in the grid."
+  },
+  "P 121": {
+   "label": "Bed level gauges",
+   "units": [
+    "m",
+    "m"
+   ],
+   "names": [
+    "x",
+    "y"
+   ],
+   "help": "At every update of the bed."
+  },
+  "P 167": {
+   "label": "Discharge through sections",
+   "units": [
+    "m"
+   ],
+   "names": [
+    "x"
+   ],
+   "help": "Every time step."
+  },
+  "S 110": {
+   "label": "Waves stir up the sediment",
+   "help": "From SEASTATE, or the same everywhere."
+  }
+ }
 }
