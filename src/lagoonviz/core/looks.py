@@ -66,6 +66,13 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "Drawn, not surveyed",
         False,
     ),
+    "real": (
+        "Surroundings from maps",
+        "Water, woods, roads and buildings around the domain from OpenStreetMap, the land's "
+        "heights from Copernicus, for a case with a georeference. Downloaded once, then kept. "
+        "Off, or where nothing is to be had: made up",
+        False,
+    ),
     "film": (
         "Film tones",
         "The picture graded like a film: softer colours, deeper shadows, darker corners. "
@@ -121,6 +128,13 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         1.0,
     ),
 }
+#: the same in groups, as the settings' window shows them
+SEA_GROUPS: dict[str, tuple[str, ...]] = {
+    "Water": ("ocean", "spray", "wake", "ripples", "spray_strength"),
+    "Results": ("results", "lines", "loads", "forces"),
+    "Surroundings": ("land", "grass", "trees", "houses", "real"),
+    "Picture": ("film", "clouds"),
+}
 SEA_MOST: dict[str, float] = {"results": 1.0, "ripples": 2.0, "spray_strength": 5.0}
 #: a look's own settings where they are others than the Sea look's
 OWN_OPTIONS: dict[str, dict[str, bool | float]] = {
@@ -148,7 +162,9 @@ def sea_options(changed: dict | None = None, look: str | None = None) -> dict[st
     options |= OWN_OPTIONS.get(look or "", {})
     given = {k: v for k, v in (changed or {}).items() if k != "looks"}
     given |= (changed or {}).get("looks", {}).get(look or "sea", {})
-    if given.get("land"):  # not a desert
+    if given.get("real"):  # the map's land wants to be seen
+        options |= {"land": True}
+    if given.get("land") or given.get("real"):  # not a desert
         options |= {"grass": True, "trees": True, "houses": True}
     unknown = set(given) - set(options)
     if unknown:

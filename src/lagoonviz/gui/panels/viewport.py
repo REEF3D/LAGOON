@@ -338,6 +338,8 @@ class Viewport3D(QWidget):
     #: (item, texture or None, error) of a flow texture made in its thread
     _lic_made = Signal(object, object, object)
     _foam_made = Signal(object, object, object)
+    #: what came of asking for the surroundings from maps
+    mapReport = Signal(str)
     #: what is drawn round the results is made (from its thread)
     _scenery_made = Signal()
     #: the same for the frame a probe reads (every array)
@@ -572,6 +574,8 @@ class Viewport3D(QWidget):
         self.attribution.setWordWrap(True)
         self.attribution.setContentsMargins(6, 0, 6, 0)
         self.attribution.hide()
+        self._map_credits: list[str] = []
+        self._map_report = ""
         self.apply_theme_colors()
         layout.addWidget(self.attribution)
         layout.addWidget(self.colorbars)
@@ -621,6 +625,7 @@ class Viewport3D(QWidget):
         self._loads = None  # the bodies whose force is in the results, found when wanted
         self._scenery_made.connect(self.redraw)
         self.view.scenery_ready = self._tell_scenery
+        self.view.place = self.session.data.georef
         self.refresh()
 
     def _tell_scenery(self) -> None:
@@ -649,6 +654,16 @@ class Viewport3D(QWidget):
         self._follow_camera()
         with PERF.track("render"):
             self.view.render(self.renderer)
+        report = self.view.map_report()
+        if report != self._map_report:  # the surroundings from maps came, or did not
+            self._map_report = report
+            QTimer.singleShot(0, self._map_told)
+
+    def _map_told(self) -> None:
+        self._show_credits()
+        if self._map_report:
+            self.statusMessage.emit(f"Surroundings: {self._map_report}")
+        self.mapReport.emit(self._map_report)
 
     def _follow_camera(self) -> None:
         """Compare mode: when this camera moved, move the partner's the same way."""
@@ -822,7 +837,12 @@ class Viewport3D(QWidget):
                     self._background_told[item_id] = error
             elif not error:
                 self._background_told.pop(item_id, None)
-        text = " · ".join(dict.fromkeys(credits))
+        self._map_credits = credits
+        self._show_credits()
+
+    def _show_credits(self) -> None:
+        """Whom the background maps and the surroundings drawn from maps are from."""
+        text = " · ".join(dict.fromkeys([*self._map_credits, *self.view.map_credits()]))
         self.attribution.setText(text)
         self.attribution.setVisible(bool(text))
 

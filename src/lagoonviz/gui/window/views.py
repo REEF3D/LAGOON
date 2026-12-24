@@ -238,6 +238,7 @@ class ViewsPart:
             self.bridge.sceneChanged.connect(self.sea_dialog.on_scene)
             self.sea_dialog.drawLine.connect(self._draw_quay)
             self.viewport.lineDrawn.connect(self._quay_drawn)
+            self.viewport.mapReport.connect(self.sea_dialog.show_report)
         self.sea_dialog.show_options()
         self.sea_dialog.show()
         self.sea_dialog.raise_()

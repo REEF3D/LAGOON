@@ -282,6 +282,7 @@ class OffscreenView:
         if session.scene.sun is not None or self.scene.sun_override is not None:
             self.scene.set_sun_direction(session.sun_direction())  # the session's sun
         self.scene.films = True
+        self.scene.place = session.data.georef
         self.scene.set_sky(session.scene.sky)
         # the camera path through the keyframes, when it is on: the camera of this time
         state = session.camera_at() if self.camera is None else self.camera
@@ -307,7 +308,8 @@ class OffscreenView:
         image = np.asarray(self.canvas.draw())
         image = image[..., :4].astype(np.uint8) if image.dtype != np.uint8 else image
         if self.credit:
-            image = credit(image, self.session.data.backgrounds.attributions())
+            names = [*self.session.data.backgrounds.attributions(), *self.scene.map_credits()]
+            image = credit(image, list(dict.fromkeys(names)))
         return image
 
 

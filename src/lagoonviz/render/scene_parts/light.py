@@ -235,7 +235,17 @@ class LightPart:
             ((tuple(i for i, _ in solid), repr(quays)), lambda: _keep_off(solid, quays)),
             None if bed is None else self._surface("bathymetry", bed.display)[0],
             quays,
+            self.place(bed.display.item_id) if bed is not None and self.sea_options["real"] else None,
         )
+
+    def map_credits(self) -> list[str]:
+        """Whom the map data round the results is from, to be named on the picture."""
+        shown = self.scenery is not None and self.scenery.group.visible and self.sea
+        return list(self.scenery.credits) if shown else []
+
+    def map_report(self) -> str:
+        """What came of asking for map data (empty: not asked, or on its way)."""
+        return self.scenery.report if self.scenery is not None else ""
 
     def _set_fog(self, fog: tuple[str, float]) -> None:
         """The fog for the camera as it is now: clear up to the scene, half thick

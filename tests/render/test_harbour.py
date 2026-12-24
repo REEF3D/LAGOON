@@ -295,3 +295,41 @@ def test_turbines_yachts_and_cages_in_place_of_bodies(tmp_path):
     now = groups[0].children[0].instance_buffer.data["matrix"][:, 3, 2]
     np.testing.assert_allclose(now - z, 0.2, atol=1e-3)
     assert 20 < view.scene.scenery.measure() < 25
+
+
+@gpu
+def test_the_surroundings_from_maps(harbour, monkeypatch, tmp_path):
+    from lagoon_format.geo import Georef
+
+    from lagoonviz.core import surroundings
+
+    monkeypatch.setenv("LAGOON_CACHE", str(tmp_path / "cache"))
+    town = surroundings.Map(
+        water=[([np.array([(-3000, 300), (3000, 300), (3000, 900), (-3000, 900)], float)], [])],
+        buildings=[
+            surroundings.Building(
+                np.array([(400, -100), (420, -100), (420, -80), (400, -80)], float), 40.0, "office"
+            )
+        ],
+        credits=[surroundings.OSM_CREDIT],
+        report="one building",
+    )
+    asked = []
+    monkeypatch.setattr(surroundings, "load", lambda g, box: asked.append((g, box)) or town)
+    harbour.set_sea_look(real=True)
+    view = _view(harbour, "harbour")
+    view.render(0.0)  # without a georeference: made up
+    assert not asked and view.scene.map_credits() == []
+    harbour.set_georef("EPSG:25832", origin=(560000.0, 5930000.0))
+    picture = view.render(0.0)
+    assert len(asked) == 1 and asked[0][1] == pytest.approx((-300, 300, -200, 200))
+    assert isinstance(asked[0][0], Georef)
+    scenery = view.scene.scenery
+    walls = scenery.shown("houses").children[0].children[0].geometry.positions.data
+    assert walls[:, 0].min() > 399 and view.scene.map_credits() == [surroundings.OSM_CREDIT]
+    assert view.scene.map_report() == "one building"
+    view.credit = False
+    assert (view.render(0.0) != picture).any()  # named on the picture
+    harbour.set_sea_look(real=False)
+    view.render(0.0)
+    assert view.scene.map_credits() == [] and view.scene.map_report() == ""

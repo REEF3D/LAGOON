@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QGridLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -31,7 +32,7 @@ from PySide6.QtWidgets import (
 
 from lagoonviz.core import Session
 from lagoonviz.core.kinds import KINDS
-from lagoonviz.core.looks import SEA_MOST, SEA_OPTIONS, SKY_LOOKS, sea_options
+from lagoonviz.core.looks import SEA_GROUPS, SEA_MOST, SEA_OPTIONS, SKY_LOOKS, sea_options
 
 
 class SeaDialog(QDialog):
@@ -61,17 +62,34 @@ class SeaDialog(QDialog):
         self.boxes: dict[str, QCheckBox] = {}
         self.amounts: dict[str, QSpinBox] = {}
         self.sliders: dict[str, QSlider] = {}
-        rows = QGridLayout()
-        rows.setColumnStretch(1, 1)
-        for name, (label, tip, own) in SEA_OPTIONS.items():
-            if isinstance(own, bool):
-                check = self.boxes[name] = QCheckBox(label)
-                check.setToolTip(tip)
-                check.toggled.connect(lambda on, n=name: self._changed(n, on))
-                inner.addWidget(check)
-            else:
-                self._amount(rows, name, label, tip)
-        inner.addLayout(rows)
+        columns = QHBoxLayout()
+        sides = [QVBoxLayout(), QVBoxLayout()]
+        for k, (title, names) in enumerate(SEA_GROUPS.items()):
+            group = QGroupBox(title)
+            column = QVBoxLayout(group)
+            rows = QGridLayout()
+            rows.setColumnStretch(1, 1)
+            for name in names:
+                label, tip, own = SEA_OPTIONS[name]
+                if isinstance(own, bool):
+                    check = self.boxes[name] = QCheckBox(label)
+                    check.setToolTip(tip)
+                    check.toggled.connect(lambda on, n=name: self._changed(n, on))
+                    column.addWidget(check)
+                else:
+                    self._amount(rows, name, label, tip)
+            column.addLayout(rows)
+            if "real" in names:
+                self.report = QLabel()
+                self.report.setWordWrap(True)
+                self.report.setEnabled(False)
+                self.report.hide()
+                column.addWidget(self.report)
+            sides[k // 2].addWidget(group)
+        for side in sides:
+            side.addStretch(1)
+            columns.addLayout(side, 1)
+        inner.addLayout(columns)
         self._ships_and_quays(inner)
         box.addWidget(self.settings)
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
@@ -85,7 +103,7 @@ class SeaDialog(QDialog):
 
     def _ships_and_quays(self, box: QVBoxLayout) -> None:
         row = QHBoxLayout()
-        self.ships_label = QLabel("Ships drawn as")
+        self.ships_label = QLabel("Bodies drawn as")
         row.addWidget(self.ships_label)
         self.ships = QComboBox()
         spec = KINDS["body"].properties["ship"]
@@ -148,6 +166,11 @@ class SeaDialog(QDialog):
         for column, widget in enumerate((QLabel(label), slider, spin)):
             rows.addWidget(widget, row, column)
 
+    def show_report(self, text: str) -> None:
+        """What came of asking for map data."""
+        self.report.setText(text)
+        self.report.setVisible(bool(text) and self.boxes["real"].isChecked())
+
     def on_scene(self, event: str, _item: str = "") -> None:
         if event in ("sea_look", "reset", "added", "removed", "changed"):
             self.show_options()
@@ -176,6 +199,7 @@ class SeaDialog(QDialog):
         for widget in (self.amounts["spray_strength"], self.sliders["spray_strength"]):
             widget.setEnabled(options["spray"])
         self._quiet = False
+        self.show_report(self.report.text())
         sea = look in SKY_LOOKS
         self.settings.setEnabled(sea)
         self.other.setVisible(not sea)
