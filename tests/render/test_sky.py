@@ -11,6 +11,9 @@ from lagoonviz.core.session import direction_of
 from lagoonviz.render import cinematic, sky
 
 
+SUN = (-0.88, 0.24, 0.41)
+
+
 def _at(azimuth, elevation):
     return np.array([direction_of(azimuth, elevation)])
 
@@ -75,3 +78,29 @@ def test_the_session_keeps_its_sky(tmp_path):
     assert Session.from_script(session.to_script()).scene.sky == "overcast"
     session.set_sky()
     assert session.scene.sky is None and "set_sky" not in session.to_script()
+
+
+def test_after_sunset():
+    up = np.array([[0.0, 0.6, 0.8], [0.0, -0.6, 0.8]])
+    day, evening, night = (
+        float(np.clip(sky.sky_picture(up, SUN, name, 0.0), 0, 1).mean())
+        for name in ("fair", "evening", "night")
+    )
+    assert day > 1.5 * evening > 3 * night > 0
+    assert [sky.lamps(name) for name in ("fair", "hazy")] == [0, 0]
+    assert 0 < sky.lamps("evening") < sky.lamps("night") == 1
+    # in the evening the sun is gone wherever it is set to: a glow low over that side
+    low = np.array([[-0.99, 0.0, 0.05], [0.99, 0.0, 0.05]])
+    glow = sky.sky_picture(low, (-0.9, 0.0, 0.6), "evening")
+    assert glow[0, 0] > 1.15 * glow[1, 0] and glow[0, 0] > glow[0, 2]
+    bright = [cinematic.scene_light(cinematic.with_sun(cinematic.SEA, sky=n))[3] for n in sky.SKIES]
+    assert min(bright) == bright[-1]
+
+
+def test_clouds_move():
+    d = cinematic.cube_directions(32)[2].reshape(-1, 3)
+    d = d[d[:, 2] > 0.2]
+    here, there = (sky.sky_picture(d, SUN, "cloudy", drift=at) for at in ((0, 0), (0.4, 0.1)))
+    assert np.abs(here - there).max() > 0.05
+    clear = [sky.sky_picture(d, SUN, "clear", drift=at) for at in ((0, 0), (0.4, 0.1))]
+    np.testing.assert_array_equal(*clear)

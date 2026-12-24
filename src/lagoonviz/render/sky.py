@@ -15,6 +15,10 @@ the sun's light at its height. How much of the sky they cover is the sky's own s
 
 NumPy and SciPy only; colours are sRGB values as a picture shows them (exposed as a
 camera would: a low sun's sky is darker, but not by as much as in nature).
+
+After sunset there are two more skies: **evening**, with the sun just gone where it is set
+to be, its glow over the horizon there; and **night**, with the moon in the sun's place,
+stars, and the glow of a town on the haze. :attr:`Sky.lamps` says how strongly lamps are lit.
 """
 
 from __future__ import annotations
@@ -28,12 +32,19 @@ import numpy as np
 @dataclass(frozen=True)
 class Sky:
     """A kind of sky: how much of it clouds cover, how thick they are, the haze in the
-    air (1: clean) and the share of the sun's direct light that reaches the sea."""
+    air (1: clean) and the share of the sun's direct light that reaches the sea; after
+    sunset the sun's height [radians] whatever it is set to, how bright the picture of the
+    sky and its light are then, and how strongly lamps are lit (0: day)."""
 
     cover: float
     thick: float
     haze: float
     sun: float
+    height: float | None = None
+    dark: float = 1.0
+    light: float = 1.0
+    lamps: float = 0.0
+    moon: bool = False
 
 
 #: by the names of :data:`lagoonviz.core.looks.SKIES`
@@ -43,7 +54,29 @@ SKIES = {
     "cloudy": Sky(cover=0.62, thick=1.5, haze=1.3, sun=0.75),
     "overcast": Sky(cover=1.0, thick=2.2, haze=2.0, sun=0.06),
     "hazy": Sky(cover=0.12, thick=0.5, haze=5.0, sun=0.7),
+    "evening": Sky(0.30, 0.55, 1.6, 0.0, height=-0.035, dark=0.70, light=2.2, lamps=0.75),
+    "night": Sky(0.22, 0.6, 1.4, 0.10, dark=0.042, light=0.34, lamps=1.0, moon=True),
 }
+#: the moon's light and that of a town on the haze and on the clouds from below, against
+#: the sky's own colour at night (linear); and the colour of the sky away from the glow when
+#: the sun is gone, against that of the light the air scatters once
+MOONLIGHT, TOWN = np.array([0.70, 0.86, 1.18]), np.array([1.0, 0.56, 0.24])
+AFTERGLOW = np.array([0.62, 0.92, 1.34])
+
+
+def lamps(name: str) -> float:
+    """How strongly lamps are lit under a sky: 0 by day, 1 at night."""
+    return SKIES[name].lamps
+
+
+def _where(sun, kind: Sky) -> np.ndarray:
+    """The unit vector towards the sun: as set, but as high as the hour says."""
+    sun = np.asarray(sun, float) / max(float(np.linalg.norm(sun)), 1e-12)
+    if kind.height is None:
+        return sun
+    flat = max(float(np.hypot(sun[0], sun[1])), 1e-9)
+    c, s = np.cos(kind.height), np.sin(kind.height)
+    return np.array([sun[0] / flat * c, sun[1] / flat * c, s])
 
 # ======================================================================== the air
 #: scattering of the air [1/m] at the ground for red, green and blue, and how fast it
@@ -235,15 +268,18 @@ def _cloud_layers(name: str, sun: tuple[float, float, float]) -> list[np.ndarray
     return layers
 
 
-def _clouds(d: np.ndarray, sun: np.ndarray, name: str) -> tuple[np.ndarray, np.ndarray]:
-    """(how much clouds hide, how lit they are) in directions ``d`` above the horizon."""
+def _clouds(
+    d: np.ndarray, sun: np.ndarray, name: str, drift: tuple[float, float] = (0.0, 0.0)
+) -> tuple[np.ndarray, np.ndarray]:
+    """(how much clouds hide, how lit they are) in directions ``d`` above the horizon, the
+    clouds gone by ``drift`` (x, y; in cloud heights)."""
     from scipy.ndimage import map_coordinates
 
     layers = _cloud_layers(name, tuple(round(float(v), 3) for v in sun))
     n = layers[0].shape[1]
     k = 1.0 / (d[:, 2] + 0.05)  # a layer that bends down with the earth
-    x = (d[:, 0] * k + 1.3) * (n / CLOUD_TILE)
-    y = (d[:, 1] * k + 4.1) * (n / CLOUD_TILE)
+    x = (d[:, 0] * k + 1.3 - drift[0]) * (n / CLOUD_TILE)
+    y = (d[:, 1] * k + 4.1 - drift[1]) * (n / CLOUD_TILE)
     # as fine as the picture of the sky resolves them (a tenth of a degree)
     foot = 0.0011 * k * k * n / CLOUD_TILE
     level = np.interp(foot, np.maximum(_BLURS, 0.5), np.arange(len(_BLURS)))
@@ -275,20 +311,42 @@ def exposure(sun_z: float, haze: float) -> float:
     return 25.0 * (noon / max(mean, 1e-5)) ** 0.72
 
 
-def sky_picture(d: np.ndarray, sun, name: str = "fair", light: float = 1.0) -> np.ndarray:
+def _stars(d: np.ndarray) -> np.ndarray:
+    """How bright a star is in each direction ``d`` (n, 3): mostly 0."""
+    # cells of a sixth of a degree on a cube around: a few of them have one
+    side = np.argmax(np.abs(d), axis=1)
+    along = np.take_along_axis(d, side[:, None], 1)[:, 0]
+    rest = np.array([[1, 2], [0, 2], [0, 1]])[side]
+    uv = np.take_along_axis(d, rest, 1) / np.abs(along)[:, None]
+    cell = np.floor((uv + 1.0) * 340.0).astype(np.int64)
+    seed = cell[:, 0] * 73856093 ^ cell[:, 1] * 19349663 ^ (side * 2 + (along > 0)) * 83492791
+    draw = ((seed * 2654435761) % 4294967296) / 4294967296.0
+    return np.where(draw > 0.9985, ((draw - 0.9985) / 0.0015) ** 5, 0.0).astype(np.float32)
+
+
+def sky_picture(
+    d: np.ndarray,
+    sun,
+    name: str = "fair",
+    light: float = 1.0,
+    drift: tuple[float, float] = (0.0, 0.0),
+) -> np.ndarray:
     """The sky in directions ``d`` (..., 3), z >= 0 (below it: as at the horizon), as sRGB
-    values; the glow around the sun ``light`` times as bright and past 1 if it is."""
+    values; the glow around the sun ``light`` times as bright and past 1 if it is; the
+    clouds gone by ``drift`` (x, y; in cloud heights)."""
     d = np.asarray(d, np.float32)
     shape = d.shape
     d = d.reshape(-1, 3)
-    sun = np.asarray(sun, float) / max(float(np.linalg.norm(sun)), 1e-12)
     kind = SKIES[name]
+    sun = _where(sun, kind)
     gain = exposure(float(sun[2]), kind.haze)
     rgb = _air(d, sun, kind.haze)
+    if kind.height is not None:  # (away from the glow: light scattered many times)
+        rgb = rgb * (1.0 + (AFTERGLOW - 1.0) * np.clip(d[:, 2] / 0.30, 0.0, 1.0)[:, None])
     direct = sunlight(float(np.arcsin(np.clip(sun[2], -1, 1))), kind.haze)
     facing = np.clip(d @ sun, 0.0, 1.0)
     if kind.cover > 0:
-        hidden, lit = _clouds(d, sun, name)
+        hidden, lit = _clouds(d, sun, name, drift)
         # lit by the sun, and by the sky all around: what is not lit takes its colour
         around = _air_table(round(float(np.arcsin(np.clip(sun[2], -1, 1))), 4), kind.haze)
         around = around[12:].mean(axis=(0, 1))
@@ -296,6 +354,9 @@ def sky_picture(d: np.ndarray, sun, name: str = "fair", light: float = 1.0) -> n
         around = 0.45 * around + 0.55 * grey
         ahead = 1.0 + 1.6 * facing**12  # bright edges around the sun
         strong = 0.115 * max(float(sun[2]), 0.12) ** 0.35 * (0.8 if kind.cover >= 1 else 1.0)
+        if kind.height is not None:  # the sun is gone: only those above its glow catch it
+            strong = strong * (0.06 + 0.60 * facing**5)
+            around = around * AFTERGLOW * 0.62
         cloud = direct * (strong * lit * ahead)[:, None] + around * (0.55 + 0.75 * lit)[:, None]
         # far clouds go under in the haze at the horizon
         near = np.clip((d[:, 2] - 0.004) / 0.10, 0.0, 1.0)
@@ -309,12 +370,23 @@ def sky_picture(d: np.ndarray, sun, name: str = "fair", light: float = 1.0) -> n
     grey = rgb @ np.array([0.30, 0.40, 0.30], np.float32)
     white = grey[:, None] * np.array([0.93, 1.0, 1.09], np.float32)
     rgb += (white - rgb) * pale[:, None]
+    gain *= kind.dark
+    if kind.lamps:
+        # a town's glow on the haze low over the horizon, and a little of it on the clouds
+        glow = 0.020 * np.exp(-d[:, 2] / 0.055) + 0.0022 * (hidden if kind.cover else 0.0)
+        rgb = rgb * (MOONLIGHT if kind.moon else 1.0)
+        rgb = rgb + (kind.lamps**3 / gain * glow)[:, None] * TOWN
+    if kind.moon:
+        clear = (1.0 - hidden) ** 3 * np.clip(d[:, 2] / 0.25, 0.0, 1.0)
+        rgb = rgb + (0.75 / gain * clear * _stars(d))[:, None]
     seen = _srgb(1.0 - np.exp(-gain * rgb))
     # the sun itself and its glow in the lens
     glow = 0.16 * facing**24 + 0.45 * facing**400
     t = np.clip((facing - 0.99985) / 0.0001, 0.0, 1.0)
     colour = _srgb(direct / direct.max())
     share = kind.sun if kind.cover < 1 else 0.0
+    if kind.moon:  # (as wide as the sun, but not a fire: no glow to speak of)
+        glow, share, colour = 0.10 * facing**24 + 0.25 * facing**400, 0.8, np.array([0.9, 0.97, 1])
     seen = seen + (light * share * (glow + 1.2 * t))[:, None] * colour
     return seen.reshape(shape)
 
@@ -328,11 +400,17 @@ def daylight(sun_z: float, name: str = "fair") -> tuple[np.ndarray, np.ndarray]:
 
 def _light(sun_z: float, name: str) -> tuple[np.ndarray, np.ndarray]:
     kind = SKIES[name]
+    if kind.height is not None:
+        sun_z = float(np.sin(kind.height))
     elevation = round(float(np.arcsin(np.clip(sun_z, -1.0, 1.0))), 4)
-    gain = exposure(sun_z, kind.haze)
+    gain = exposure(sun_z, kind.haze) * kind.light
     direct = gain * kind.sun * sunlight(elevation, kind.haze)
     sky = gain * _air_table(elevation, kind.haze)[12:].mean(axis=(0, 1))
     if kind.cover:
         grey = np.full(3, sky.mean() * (1.0 + 0.5 * kind.cover))
         sky = sky * (1 - 0.8 * kind.cover) + grey * 0.8 * kind.cover
+    if kind.moon:
+        direct, sky = direct.mean() * MOONLIGHT, sky * MOONLIGHT
+    elif kind.height is not None:  # the glow where the sun went down
+        direct, sky = 0.20 * sky.mean() * np.array([1.0, 0.70, 0.52]), sky * AFTERGLOW
     return direct, sky

@@ -11,6 +11,7 @@ from harbour_case import make
 from test_water import _view, gpu
 
 from lagoonviz.core import Session
+from lagoonviz.render.harbour import _things as harbour_things
 
 
 @pytest.fixture
@@ -188,3 +189,41 @@ def test_force_arrows_stand_over_their_bodies(harbour):
     harbour.set_sea_look(forces=False)
     view.render(0.0)
     assert not view.scene._forces.group.visible
+
+
+@gpu
+def test_lamps_are_lit_after_sunset(harbour):
+    view = _view(harbour, "harbour")
+    day = view.render(0.0)[..., :3].astype(int)
+    scenery = view.scene.scenery
+    lamps = [t for t in harbour_things(scenery.group) if getattr(t, "is_lamp", False)]
+    assert lamps and not any(t.visible for t in lamps) and scenery.glow(0.0) is None
+    harbour.set_sky("night")
+    night = view.render(0.0)[..., :3].astype(int)
+    assert all(t.visible for t in lamps) and night.mean() < 0.5 * day.mean()
+    box, texture, height = scenery.glow(0.0)
+    # the apron is lit, the water away from it is not; lamps hang over the quay
+    assert box[1] < 150 < box[1] + box[3] and height > 10 and texture.data.max() > 0.5
+    material = scenery.materials[0]
+    assert material.glow is texture and material.uniform_buffer.data["lamps"] == 1
+    harbour.set_sky(None)
+    assert np.abs(view.render(0.0)[..., :3].astype(int) - day).max() <= 2
+
+
+@gpu
+def test_clouds_move_in_films_only(harbour):
+    view = _view(harbour, "harbour")
+    harbour.set_sky("cloudy")
+    harbour.set_sea_look(clouds=True)
+    view.render(0.0)
+    moving = view.scene._moving_sky
+    before = moving.texture.data.copy()
+    view.render(1.0)
+    assert view.scene._moving_sky is moving and (moving.texture.data != before).any()
+    harbour.set_sea_look(clouds=False)
+    view.render(1.0)
+    assert view.scene._moving_sky is None
+    view.scene.films = False
+    harbour.set_sea_look(clouds=True)
+    view.scene.set_sea_look(harbour.scene.sea_look)
+    assert view.scene._moving_sky is None

@@ -134,6 +134,25 @@ fn solid_detail(kind: i32, base: vec3<f32>, at: vec3<f32>, n: vec3<f32>, pixel: 
     }
     return vec4<f32>(c, 0.0);
 }
+// the light that shines out of a surface after sunset: lamps, lit rooms
+fn solid_shine(kind: i32, base: vec3<f32>, at: vec3<f32>, n: vec3<f32>, pixel: f32)
+        -> vec3<f32> {
+    if (kind == 9) { return 9.0 * base; }
+    if (kind != 6 || abs(n.z) >= 0.6) { return vec3<f32>(0.0); }
+    let along = select(at.x, at.y, abs(n.x) > 0.7);
+    let room = vec2<f32>(along / 2.4, at.z / 2.9);
+    let cell = floor(room);
+    // (each wall has rooms of its own)
+    let wall = floor(select(at.y, at.x, abs(n.x) > 0.7) * 0.31);
+    let draw = solid_hash(cell + vec2<f32>(wall * 7.3, wall * 1.7));
+    let on = f32(draw < 0.42);
+    let tone = mix(vec3<f32>(1.0, 0.42, 0.12), vec3<f32>(1.0, 0.68, 0.36), fract(draw * 37.0));
+    let inner = fract(room);
+    let pane = f32(inner.y > 0.44 && inner.y < 0.72 && inner.x > 0.33 && inner.x < 0.67);
+    let share = mix(mix(pane, 0.095, smoothstep(0.22, 0.7, pixel)) * on, 0.095 * 0.42,
+        smoothstep(1.2, 4.0, pixel));
+    return tone * share * (0.5 + 1.1 * fract(draw * 91.0));
+}
 // tufts and hummocks: heights of the grass [m]
 fn solid_tufts(p: vec2<f32>, pixel: f32) -> f32 {
     return 0.55 * solid_patches(p, 3.1, pixel) + 0.22 * solid_patches(p, 0.9, pixel)
@@ -180,6 +199,15 @@ _CHANGES = (
         solid_ground = mix(solid_ground, grass, solid_green);
     }
     var solid_glass = 0.0;
+    // after sunset: what lamps throw on it, what shines by itself
+    var solid_lamps = vec3<f32>(0.0);
+    if (u_material.lamps > 0.0) {
+        let there = (varyings.world_pos.xy - u_material.glow_box.xy) / u_material.glow_box.zw;
+        let faces = 0.45 + 0.55 * clamp(surface_normal.z, 0.0, 1.0);
+        solid_lamps = textureSampleLevel(t_glow, s_glow, there, 0.0).rgb * faces
+            * (1.0 - smoothstep(0.75, 1.1, solid_over / u_material.glow_top));
+    }
+    var solid_light = vec3<f32>(0.0);
     if (u_material.detail > -0.5) {
         let own = u_wobject.world_transform_inv * vec4<f32>(varyings.world_pos, 1.0);
         let facing = transpose(u_wobject.world_transform) * vec4<f32>(surface_normal, 0.0);
@@ -187,6 +215,10 @@ _CHANGES = (
             normalize(facing.xyz), solid_pixel);
         solid_ground = made.rgb;
         solid_glass = made.w;
+        if (u_material.lamps > 0.0) {
+            solid_light = solid_shine(i32(u_material.detail + 0.5), diffuse_color.rgb,
+                own.xyz / own.w, normalize(facing.xyz), solid_pixel);
+        }
     }
     let physical_albedo = solid_ground * (1.0 - u_material.wet * solid_wet);
 """,
@@ -221,6 +253,8 @@ _CHANGES = (
     let solid_down = clamp(0.10 - 0.90 * normal.z, 0.0, 1.0);
     reflected_light.indirect_diffuse += u_material.has_sea * physical_albedo * solid_down
         * u_material.from_water.rgb * exp(-max(solid_over, 0.0) / (12.0 * solid_reach));
+    reflected_light.indirect_diffuse += u_material.lamps * (physical_albedo * solid_lamps
+        + solid_light);
     $$ endif
     // Combine direct and indirect light""",
     ),
@@ -319,6 +353,40 @@ def shore(positions, triangles) -> tuple[tuple[float, float, float, float], np.n
     return box, near[..., None].astype(np.float16)
 
 
+def glow_map(lamps: np.ndarray, level: float, cells: int = 700):
+    """(box, map, height) of the light that ``lamps`` (n, 8: lagoonviz.core.scenery.Solids)
+    throw on the ground: the box as x, y, width and height, the map as float16 (rows along y;
+    red, green, blue), and how high over the water the highest hangs; None without any."""
+    lamps = np.asarray(lamps, float).reshape(-1, 8)
+    lamps = lamps[lamps[:, 7] > 0]
+    if not len(lamps):
+        return None
+    far = 2.2 * lamps[:, 7:]
+    low, high = (lamps[:, :2] - far).min(0), (lamps[:, :2] + far).max(0)
+    cell = max(float((high - low).max()) / cells, 0.5)
+    nx, ny = (np.ceil((high - low) / cell).astype(int) + 1).tolist()
+    made = np.zeros((ny, nx, 4), np.float32)
+    for x, y, _, r, g, b, _, reach in lamps:
+        i0, i1 = (int(v) for v in ((x - low[0] - 2.2 * reach) / cell, (x - low[0] + 2.2 * reach) / cell))
+        j0, j1 = (int(v) for v in ((y - low[1] - 2.2 * reach) / cell, (y - low[1] + 2.2 * reach) / cell))
+        i, j = np.arange(max(i0, 0), min(i1 + 2, nx)), np.arange(max(j0, 0), min(j1 + 2, ny))
+        away = (((i * cell + low[0] - x)[None] ** 2) + ((j * cell + low[1] - y)[:, None] ** 2)) ** 0.5
+        away = away / reach
+        light = np.clip(1.0 - (away / 2.2) ** 2, 0.0, 1.0) ** 2 / (1.0 + 4.0 * away**2) ** 1.0
+        made[j[0] : j[-1] + 1, i[0] : i[-1] + 1, :3] += light[..., None] * np.array([r, g, b])
+    made[[0, -1]] = made[:, [0, -1]] = 0.0
+    box = (*map(float, low), (nx - 1) * cell, (ny - 1) * cell)
+    return box, made.astype(np.float16), float(lamps[:, 2].max() - level)
+
+
+@lru_cache(maxsize=1)
+def no_glow():
+    """Lamps that light nothing."""
+    import pygfx as gfx
+
+    return gfx.Texture(np.zeros((1, 1, 4), np.float16), dim=2, colorspace="physical")
+
+
 @lru_cache(maxsize=1)
 def _no_shore():
     import pygfx as gfx
@@ -354,6 +422,9 @@ def solid_classes():
             has_sea="f4",
             grass_from="f4",
             detail="f4",  # lagoonviz.core.scenery.DETAILS; -1: none
+            glow_box="4xf4",  # the map of the ground that lamps light: x, y, width, height
+            glow_top="f4",  # how high over the water they hang
+            lamps="f4",  # how strongly they are lit
         )
 
         from_the_sea = True  # it wants the settings of the sea it stands in
@@ -361,7 +432,9 @@ def solid_classes():
         def __init__(self, *args, wet: float = WET_ELSE, **kwargs):
             super().__init__(*args, **kwargs)
             self._store.shore = _no_shore()
-            self.set(wet=wet, has_sea=0.0, haze=1.0, wave_reach=1.0, detail=-1.0)
+            self._store.glow = no_glow()
+            self.set(wet=wet, has_sea=0.0, haze=1.0, wave_reach=1.0, detail=-1.0, glow_top=1.0)
+            self.set(glow_box=(0.0, 0.0, 1.0, 1.0), lamps=0.0)
 
         @property
         def shore(self):
@@ -373,6 +446,16 @@ def solid_classes():
             if self._store.shore is not texture:
                 self._store.shore = texture
 
+        @property
+        def glow(self):
+            """What lamps throw on the ground (a texture over ``glow_box``)."""
+            return self._store.glow
+
+        @glow.setter
+        def glow(self, texture) -> None:
+            if self._store.glow is not texture:
+                self._store.glow = texture
+
         def set(self, **values) -> None:
             for name, value in values.items():
                 self.uniform_buffer.data[name] = value
@@ -382,14 +465,15 @@ def solid_classes():
     class SolidShader(MeshPhysicalShader):
         def get_bindings(self, wobject, shared, scene):
             result = super().get_bindings(wobject, shared, scene)
-            view = GfxTextureView(wobject.material._store.shore, view_dim="2d")
             sampler = GfxSampler("linear", "clamp-to-edge")
             group = dict(result.get(3, {}))  # (after the physical material's own)
             first = max(group, default=-1) + 1
-            bindings = {
-                first: Binding("s_shore", "sampler/filtering", sampler, "FRAGMENT"),
-                first + 1: Binding("t_shore", "texture/auto", view, "FRAGMENT"),
-            }
+            bindings = {}
+            for name in ("shore", "glow"):
+                view = GfxTextureView(getattr(wobject.material._store, name), view_dim="2d")
+                bindings[first] = Binding(f"s_{name}", "sampler/filtering", sampler, "FRAGMENT")
+                bindings[first + 1] = Binding(f"t_{name}", "texture/auto", view, "FRAGMENT")
+                first += 2
             self.define_bindings(3, bindings)
             result[3] = {**group, **bindings}
             return result

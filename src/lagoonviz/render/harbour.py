@@ -31,6 +31,7 @@ _ROUGH = {
     "windows": 0.7,
     "glass": 0.08,
     "shed": 0.7,
+    "lamp": 0.5,
 }
 
 
@@ -52,6 +53,8 @@ class Scenery:
         self._materials: list = []
         self._surroundings = None
         self.light = 1.0  # how strongly the surfaces mirror the surroundings
+        self._lit = 0.0
+        self._glow = (None, None)  # which lamps are drawn, and the light on the ground
         #: items whose own mesh stays hidden while ships are drawn for them
         self.hides: set[str] = set()
         self._rest: dict = {}
@@ -186,6 +189,80 @@ class Scenery:
             out.append(mesh)
         return out
 
+    def _dressed(self, solids):
+        """A group of a thing's meshes and the shine of its lamps, in its own frame."""
+        return _group([*self._meshes(solids), *self._lamps(solids.lamps)], solids.lamps)
+
+    # ------------------------------------------------------------- lamps
+    def _lamps(self, lamps: np.ndarray) -> list:
+        """The shine of lamps (n, 8: lagoonviz.core.scenery.Solids), as points of light."""
+        if not len(lamps):
+            return []
+        import pygfx as gfx
+
+        # a bright middle in a wide faint shine, as a lens makes it
+        n = len(lamps)
+        size = np.concatenate([lamps[:, 6] * 0.9, lamps[:, 6] * 4.2]).astype(np.float32)
+        color = np.ones((2 * n, 4), np.float32)
+        color[:, :3] = np.tile(lamps[:, 3:6], (2, 1))
+        color[:n, :3] = 0.35 + 0.65 * color[:n, :3]
+        color[n:, 3] = 0.10
+        geometry = gfx.Geometry(
+            positions=np.tile(lamps[:, :3], (2, 1)).astype(np.float32), sizes=size, colors=color
+        )
+        points = gfx.Points(
+            geometry,
+            gfx.PointsGaussianBlobMaterial(
+                size_space="world",
+                size_mode="vertex",
+                color_mode="vertex",
+                alpha_mode="add",
+                depth_write=False,
+                opacity=max(self._lit, 1e-3),
+            ),
+        )
+        points.is_lamp = True
+        points.visible = self._lit > 0
+        points.cast_shadow = points.receive_shadow = False
+        return [points]
+
+    def set_lamps(self, lit: float) -> None:
+        """How strongly the lamps are lit (0: day)."""
+        if lit == self._lit:
+            return
+        self._lit = float(lit)
+        for thing in _things(self.group):
+            if getattr(thing, "is_lamp", False):
+                thing.visible = lit > 0
+                thing.material.opacity = max(self._lit, 1e-3)
+
+    @property
+    def lit(self) -> float:
+        return self._lit
+
+    def glow(self, level: float):
+        """(box, texture, height) of the light that the lamps of what stands on land throw
+        on it (:func:`lagoonviz.render.solids.glow_map`), or None."""
+        if not self._lit:
+            return None
+        import pygfx as gfx
+
+        from lagoonviz.render.solids import glow_map
+
+        group = self.shown("quays")
+        if self._glow[0] is not group:
+            lamps = [
+                _placed(part.lamps, part.local.matrix)
+                for part in (group.children if group is not None else ())
+                if len(getattr(part, "lamps", ()))
+            ]
+            made = glow_map(np.concatenate(lamps), level) if lamps else None
+            if made is not None:
+                texture = gfx.Texture(made[1], dim=2, colorspace="physical")
+                made = (made[0], texture, max(made[2], 1.0))
+            self._glow = (group, made)
+        return self._glow[1]
+
     # ------------------------------------------------------------- the parts
     def update_ships(self, item_id: str, mesh, display, level: float, kind: str) -> None:
         """Ships among a bodies item, drawn as ``kind``, moving as the results say; none
@@ -210,7 +287,7 @@ class Scenery:
             self._as_computed(item_id)
             return
         ships, dresses = found
-        self._show(name, key, lambda: [_group(self._meshes(d)) for d in dresses])
+        self._show(name, key, lambda: [self._dressed(d) for d in dresses])
         for ship, group in zip(ships, self.shown(name).children, strict=True):
             group.local.matrix = ship.moved(display.positions)
         self._leftovers(item_id, mesh, ships)
@@ -275,7 +352,7 @@ class Scenery:
         def build():
             groups = []
             for solids, frame in dressed:
-                group = _group(self._meshes(solids))
+                group = self._dressed(solids)
                 group.local.matrix = frame
                 groups.append(group)
             return groups
@@ -323,7 +400,7 @@ class Scenery:
         ground, planted, built = parts
         self._show("land", key, lambda: self._ground(ground, colour))
         self._show("trees", key, lambda: self._trees(planted))
-        self._show("houses", key, lambda: self._meshes(built) if built else [])
+        self._show("houses", key, lambda: [self._dressed(built)] if built else [])
 
     def _ground(self, ground, colour) -> list:
         if ground is None:
@@ -365,7 +442,8 @@ class Scenery:
         out = []
         for name in [n for n in self._drawn if n.startswith("ships")]:
             for ship in self.shown(name).children:
-                z = [m.geometry.positions.data[::7, 2] for m in ship.children]
+                meshes = [m for m in ship.children if not getattr(m, "is_lamp", False)]
+                z = [m.geometry.positions.data[::7, 2] for m in meshes]
                 matrix = ship.local.matrix
                 out.append(
                     (matrix[:3, 3], float(np.quantile(np.concatenate(z), 0.97) + matrix[2, 3]))
@@ -384,13 +462,27 @@ class Scenery:
         return top
 
 
-def _group(meshes):
+def _group(meshes, lamps=()):
     import pygfx as gfx
 
     group = gfx.Group()
     for mesh in meshes:
         group.add(mesh)
+    group.lamps = lamps
     return group
+
+
+def _placed(lamps: np.ndarray, frame: np.ndarray) -> np.ndarray:
+    out = np.array(lamps)
+    out[:, :3] = lamps[:, :3] @ frame[:3, :3].T + frame[:3, 3]
+    return out
+
+
+def _things(group) -> list:
+    out = []
+    for child in group.children:
+        out += [child, *_things(child)]
+    return out
 
 
 def _same(a, b) -> bool:

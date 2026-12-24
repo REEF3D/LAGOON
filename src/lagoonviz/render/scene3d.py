@@ -181,6 +181,10 @@ class SceneRenderer(
         self._dents: dict[str, tuple] = {}
         self._forces = None  # the arrows of forces on bodies (lagoonviz.render.forces)
         self._water_time: tuple[float, float | None] = (0.0, None)
+        #: for films: what takes too long for a picture on screen may be drawn (the clouds
+        #: moving over the sky)
+        self.films = False
+        self._moving_sky = None
         self._bed_heights: tuple[np.ndarray, object] | None = None  # bed positions -> heights
         #: background maps: a textured rectangle (or frame round the domain) per item,
         #: outside ``content`` so they do not change the framed bounds

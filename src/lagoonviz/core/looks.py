@@ -18,8 +18,9 @@ LOOK_SUNS: dict[str, tuple[float, float, float]] = {
     "diorama_classic": (-0.5, -0.6, 1.0),
 }
 
-#: the skies a look with a made sky can have (the Sea look), and its own
-SKIES: tuple[str, ...] = ("clear", "fair", "cloudy", "overcast", "hazy")
+#: the skies a look with a made sky can have (the Sea look), and its own. In the evening the
+#: sun is just gone where it is set to be, at night the moon stands there: lamps are lit
+SKIES: tuple[str, ...] = ("clear", "fair", "cloudy", "overcast", "hazy", "evening", "night")
 DEFAULT_SKY = "fair"
 #: the looks whose sky it is
 SKY_LOOKS: tuple[str, ...] = ("sea", "harbour")
@@ -71,6 +72,19 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "Not while something is coloured by values: its colours stay those of the colour bar",
         False,
     ),
+    "clouds": (
+        "Moving clouds (films)",
+        "In a film the clouds go over the sky with the run's time, at 10 m/s; the picture on "
+        "screen keeps them still. Takes longer to render",
+        False,
+    ),
+    "wake": (
+        "Ship waves",
+        "The short waves that follow a moving ship, where the grid is too coarse to have them "
+        "in the results: from linear theory for her speed and the depth. Drawn, not computed: "
+        "they only tilt the light",
+        False,
+    ),
     "lines": (
         "Contour lines of the results",
         "Lines on the water where the free surface's variable (its elevation, by default) has "
@@ -110,7 +124,14 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
 SEA_MOST: dict[str, float] = {"results": 1.0, "ripples": 2.0, "spray_strength": 5.0}
 #: a look's own settings where they are others than the Sea look's
 OWN_OPTIONS: dict[str, dict[str, bool | float]] = {
-    "harbour": {"grass": True, "land": True, "trees": True, "houses": True, "film": True}
+    "harbour": {
+        "grass": True,
+        "land": True,
+        "trees": True,
+        "houses": True,
+        "film": True,
+        "wake": True,
+    }
 }
 
 

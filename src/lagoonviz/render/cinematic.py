@@ -362,10 +362,13 @@ def sky_colours(d: np.ndarray, preset: Preset, light: float = 1.0) -> np.ndarray
     return rgb + light * glow * _rgb(preset.sun_color) * (z >= -0.02)
 
 
-def clouded_colours(d: np.ndarray, preset: Preset, light: float = 1.0) -> np.ndarray:
+def clouded_colours(
+    d: np.ndarray, preset: Preset, light: float = 1.0, drift: tuple[float, float] = (0.0, 0.0)
+) -> np.ndarray:
     """The Sea look's sky (:mod:`lagoonviz.render.sky`): the air's light by the sun's
     height, and the clouds of the preset's ``sky``; below the horizon the far sea in the
-    haze. ``light``: how bright the sun's glow is."""
+    haze. ``light``: how bright the sun's glow is; ``drift``: how far the clouds have moved
+    (x, y; in cloud heights)."""
     from lagoonviz.render.sky import daylight, sky_picture
 
     d = np.asarray(d, np.float32)
@@ -375,7 +378,7 @@ def clouded_colours(d: np.ndarray, preset: Preset, light: float = 1.0) -> np.nda
     out = np.empty(flat.shape, np.float32)
     over = flat[:, 2] >= 0.0
     if over.any():
-        out[over] = sky_picture(flat[over], sun, preset.sky, light)
+        out[over] = sky_picture(flat[over], sun, preset.sky, light, drift)
     under = ~over
     if under.any():
         # the haze over the horizon all around, darker down into the sea's own colour
@@ -466,6 +469,45 @@ def environment_faces(preset: Preset, size: int = 256) -> np.ndarray:
     colours(d[:, :1, :1], preset)  # the clouds' tile, made once for all faces
     with ThreadPoolExecutor(6) as pool:
         return np.stack(list(pool.map(lambda face: _to_uint8(colours(face, preset)), d)))
+
+
+class MovingSky:
+    """The surroundings of a look with clouds, drawn anew as these move over: a cube texture
+    whose faces :meth:`at` a time are computed above the horizon only."""
+
+    def __init__(self, preset: Preset) -> None:
+        import pygfx as gfx
+
+        self.preset, n = preset, preset.sky_size
+        self.texture = gfx.Texture(
+            environment_faces(preset, n), dim=2, size=(n, n, 6), generate_mipmaps=True
+        )
+        d = cube_directions(n).astype(np.float32)
+        self._over = [d[k][d[k][..., 2] >= 0] for k in range(6)]
+        self._where = [d[k][..., 2] >= 0 for k in range(6)]
+        self._drift = (0.0, 0.0)
+
+    def at(self, time: float) -> None:
+        """The clouds as they are at a time [s] of the run."""
+        far = CLOUD_SPEED / CLOUD_HEIGHT * float(time)
+        drift = (round(0.94 * far, 5), round(0.34 * far, 5))
+        if drift == self._drift:
+            return
+        self._drift = drift
+        from concurrent.futures import ThreadPoolExecutor
+
+        def face(k: int) -> None:
+            if len(self._over[k]):
+                seen = clouded_colours(self._over[k], self.preset, drift=drift)
+                self.texture.data[k][self._where[k]] = _to_uint8(seen)
+
+        with ThreadPoolExecutor(6) as pool:
+            list(pool.map(face, range(6)))
+        self.texture.update_full()
+
+
+#: how fast the clouds go [m/s], and how high they are [m]
+CLOUD_SPEED, CLOUD_HEIGHT = 10.0, 1100.0
 
 
 def uses_picture(preset: Preset) -> bool:

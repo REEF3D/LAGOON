@@ -29,7 +29,11 @@ DETAILS = {
     "windows": 6,
     "glass": 7,
     "shed": 8,
+    "lamp": 9,
 }
+#: the light of lamps (linear): sodium on masts and in streets, floodlights, red ones on
+#: what stands high, a ship's side lights
+SODIUM, FLOOD, RED, GREEN = (1.0, 0.60, 0.24), (1.0, 0.88, 0.68), (1.0, 0.05, 0.03), (0.05, 1, 0.25)
 #: a container of 40 feet [m]
 LONG, WIDE, HIGH = 12.19, 2.44, 2.75
 #: the containers' colours and how often each is met: weathered, no lettering
@@ -69,12 +73,20 @@ class Solid:
     colors: np.ndarray
 
 
+class Solids(dict):
+    """The solids of a thing by their detail, and its lamps: (n, 8) place, colour, how wide
+    their shine is and how far they light the ground [m] (0: not worth it)."""
+
+    lamps: np.ndarray = np.zeros((0, 8), np.float32)
+
+
 @dataclass
 class Builder:
     """Collects triangles by what they are made of (:data:`DETAILS`)."""
 
     seed: int = 7
     parts: dict[str, list] = field(default_factory=dict)
+    lit: list = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.random = np.random.default_rng(self.seed)
@@ -100,11 +112,18 @@ class Builder:
         colors = np.broadcast_to(np.asarray(color, float), (len(p), 3))
         self.parts.setdefault(detail, []).append((p, normals, colors))
 
-    def solids(self) -> dict[str, Solid]:
-        return {
-            detail: Solid(*(np.concatenate(v).astype(np.float32) for v in zip(*made, strict=True)))
+    def lamp(self, at, color=SODIUM, shine: float = 6.0, reach: float = 0.0) -> None:
+        """A lamp, lit in the evening and at night."""
+        self.lit.append((*map(float, at), *color, shine, reach))
+
+    def solids(self) -> Solids:
+        out = Solids(
+            (detail, Solid(*(np.concatenate(v).astype(np.float32) for v in zip(*made, strict=True))))
             for detail, made in self.parts.items()
-        }
+        )
+        if self.lit:
+            out.lamps = np.array(self.lit, np.float32)
+        return out
 
     # ------------------------------------------------------------- shapes
     def boxes(self, low, high, colors, detail: str = "paint", bottom: bool = False) -> None:
@@ -348,6 +367,8 @@ def dress_ship(hull: Hull, points, triangles, normals, kind: str, number: int = 
         _container_ship(b, hull, size, big, paint)
     else:
         _tanker(b, hull, size, big, paint, bulk=kind == "bulk carrier")
+    b.lamp((0.44 * hull.length, 0, hull.deck + 15 * big**0.5), FLOOD, 4.5)
+    b.lamp((-0.495 * hull.length, 0, hull.deck + 1.5), FLOOD, 3.5)
     # mooring gear on the forecastle and at the stern, inside the bulwark
     for x, y in ((0.455, 0.35), (0.455, -0.35), (-0.475, 0.45), (-0.475, -0.45)):
         x0, z0 = x * hull.length, hull.deck + (_FORE * big if x > 0 else 0.0)
@@ -448,6 +469,11 @@ def _deckhouse(b: Builder, x: float, deep: float, w: float, h: float, hull: Hull
     b.tube((x, 0, z + h), (x, 0, z + h + 9 * big**0.5), 0.35, WHITE, end=0.18)
     b.box(x - 0.2, x + 0.2, -2.2, 2.2, z + h + 4, z + h + 4.35, WHITE, bottom=True)
     b.box(x + 0.5, x + 0.9, -1.6, 1.6, z + h + 5.6, z + h + 5.9, (0.5, 0.5, 0.5), bottom=True)
+    b.lamp((x, 0, z + h + 9 * big**0.5), FLOOD, 4.5)
+    for side, color in ((1, RED), (-1, GREEN)):  # (port is to the left of the bow)
+        b.lamp((x + deep / 2 - 0.3, side * (wing + 0.1), z + h - 1.6), color, 3.5)
+    for s in (-1, 1):  # the deck around the house
+        b.lamp((x - s * (deep / 2 + 0.6), 0.32 * w * s, z + h - 3.6), FLOOD, 4.0)
     for s in (-1, 1):
         y = s * (w / 2 + 1.3)
         b.beam((x + deep / 2 - 2.2, s * wing * 0.93, z + h - 3.3),
@@ -615,6 +641,10 @@ def dress_quay(start, end, top: float, water: float, deep: float = 150.0, seed: 
             b.tube((x, y, z), (x, y, z + 38), 0.42, (0.5, 0.51, 0.51), 8, 0.2)
             at = (x - 1.8, x + 1.8, y - 1.8, y + 1.8, z + 37.4, z + 38.2)
             b.box(*at, (0.42, 0.42, 0.42), bottom=True)
+            for u, w in ((-1.2, -1.2), (1.2, -1.2), (1.2, 1.2), (-1.2, 1.2)):
+                low, high = (x + u - 0.45, y + w - 0.45), (x + u + 0.45, y + w + 0.45)
+                b.box(low[0], high[0], low[1], high[1], z + 37.1, z + 37.45, FLOOD, "lamp", True)
+            b.lamp((x, y, z + 36.6), SODIUM, 15.0, 62.0)
     if rails:
         for x in np.arange(35.0, long - 10, 90.0):
             _carrier(b, x + r.uniform(-20, 20), r.uniform(-28, -14), z, bool(r.random() < 0.6))
@@ -712,6 +742,18 @@ def _gantry(b: Builder, x: float, z: float, down: bool, trolley: float) -> None:
             b.tube((x + u, y + v, grab + 0.7), (x + 0.8 * u, y + v, boom - 1.9), 0.05, DARK, 5)
     if down:
         b.containers([(x - LONG / 2, y - WIDE / 2, grab - HIGH)])
+    for y in (y0 - 2.0, y1 + 2.0):  # floodlights under the portal, red lights on top
+        for u in (-5.5, 5.5):
+            b.box(x + u - 0.5, x + u + 0.5, y - 0.4, y + 0.4, portal - 1.5, portal - 1.1, FLOOD,
+                  "lamp", True)  # fmt: skip
+        b.lamp((x, y, portal - 1.6), FLOOD, 8.0, 34.0)
+    if down:
+        for r in (12.0, 34.0):
+            at = tip(r, -1.4)
+            b.box(*(v for c in at for v in (c - 0.4, c + 0.4)), FLOOD, "lamp", True)
+            b.lamp(at, FLOOD, 8.0, 46.0)
+    b.lamp((x, *top), RED, 5.0)
+    b.lamp(tip(reach), RED, 4.0)
 
 
 def _carrier(b: Builder, x: float, y: float, z: float, loaded: bool) -> None:
@@ -727,6 +769,8 @@ def _carrier(b: Builder, x: float, y: float, z: float, loaded: bool) -> None:
     for u in (-4, 4):
         b.beam((x + u, y - 2.1, z + 13), (x + u, y + 2.1, z + 13), 0.5, 0.7, c)
     b.box(x - 2, x + 2, y - 2.1, y + 2.1, z + 13.2, z + 14.8, c)
+    for u in (-4.6, 4.6):
+        b.lamp((x + u, y, z + 12.4), FLOOD, 3.5, 13.0)
     if loaded:
         b.containers([(x - LONG / 2, y - WIDE / 2, z + 4)])
 
@@ -978,6 +1022,7 @@ def houses(land: Land, level: float, keep_off=None, seed: int = 5) -> dict[str, 
             c = np.array((0.42, 0.41, 0.39)) * r.uniform(0.55, 1.15)
             c = c if r.random() < 0.75 else np.array((0.27, 0.14, 0.10))
             b.box(x, x + wide, y, y + w, z, z + high, c, "shed" if high < 14 else "windows")
+            b.lamp((x - 1.0, y + 0.5 * w, z + high), SODIUM if high < 14 else FLOOD, 6.0)
             continue
         w, wide, high = r.uniform(9, 14), r.uniform(10, 22), r.uniform(5, 9)
         wall = np.array((0.62, 0.60, 0.55)) * r.uniform(0.75, 1.05)
@@ -992,4 +1037,6 @@ def houses(land: Land, level: float, keep_off=None, seed: int = 5) -> dict[str, 
                (x - 0.4, y + w / 2, t), (x + wide + 0.4, y + w / 2, t), roof)  # fmt: skip
         for e in (x, x + wide):
             b.add([(e, y, a), (e, y + w, a), (e, y + w / 2, t)], wall)
+        if r.random() < 0.45:  # a street lamp
+            b.lamp((x - 5.0, y - 5.0, z + 7.5), SODIUM, 5.0)
     return b.solids()

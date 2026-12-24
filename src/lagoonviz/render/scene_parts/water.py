@@ -47,6 +47,8 @@ class WaterPart:
         """The time of the data shown and that between its outputs: the Sea look's
         ripples move with it."""
         self._water_time = (float(time), interval)
+        if self._moving_sky is not None:
+            self._moving_sky.at(self._water_time[0])
 
     def set_foam(self, picture) -> None:
         """The white water on the Sea look's water and the spray over it (a FoamPicture,
@@ -82,14 +84,27 @@ class WaterPart:
         return None
 
     def _sea_material(self):
-        from lagoonviz.render.cinematic import environment_texture, sun_key
         from lagoonviz.render.water import WaterView
 
         if self._water is None:
             self._water = WaterView()
-        preset = self.preset
-        sky = environment_texture(preset.name, sun=sun_key(preset.sun_direction), sky=preset.sky)
-        return self._water.material(sky)
+        return self._water.material(self._surroundings())
+
+    def _surroundings(self):
+        """The cube map of what is around in the look: the background, and what the
+        materials mirror."""
+        from lagoonviz.render.cinematic import MovingSky, environment_texture, sun_key, with_sun
+
+        preset, sun = self.preset, sun_key(self.sun_direction)
+        moves = self.films and self.sea_options["clouds"]
+        if not moves or preset.environment != "clouds":
+            self._moving_sky = None
+            return environment_texture(preset.name, sun=sun, sky=preset.sky)
+        preset = with_sun(preset, sun)
+        if self._moving_sky is None or self._moving_sky.preset != preset:
+            self._moving_sky = MovingSky(preset)
+            self._moving_sky.at(self._water_time[0])
+        return self._moving_sky.texture
 
     def _seas(self) -> list[tuple[str, _Shown]]:
         """The items drawn as the sea."""
@@ -168,6 +183,7 @@ class WaterPart:
         if not seas or not self.sea or self._water is None:
             return
         from lagoonviz.render import water
+        from lagoonviz.render.sky import lamps as sky_lamps
 
         # the largest surface leads: its level, waves and grid are the water's
         lead = max((s for _, s in seas), key=lambda s: len(s.display.triangles))
@@ -241,6 +257,7 @@ class WaterPart:
                     from_water=(*(0.45 * light * daylight), 1.0),
                     grass_from=green if getattr(material, "is_land", False) else 0.0,
                 )
+            self._light_lamps([m for m, _ in solid], level)
         if self._spray is not None:
             self._spray.light(self.sun_direction, 0.55 * sun, 0.42 * sky_light)
         hidden = self._hide_for_pictures()
@@ -265,6 +282,7 @@ class WaterPart:
             * water.ripple_slope(tile)
             * (river[2] if river is not None else 1.0),
             still=0.0 if river is None else 1.0,
+            lamps=sky_lamps(self.preset.sky) if scenery is not None else 0.0,
             haze=haze,
             mirror_height=max([s.high[2] - level for s in others] + [top - level]),
             relief=water.relief_gain(lead.display.normals),
@@ -280,6 +298,24 @@ class WaterPart:
             shown.mesh.material.set(
                 tint=self._tint(shown.display), lines=self._lines_of(shown.display)
             )
+
+    def _light_lamps(self, meshes: list, level: float) -> None:
+        """The scenery's lamps, lit after sunset, and what they throw on all that is solid."""
+        from lagoonviz.render import solids
+        from lagoonviz.render.sky import lamps as sky_lamps
+
+        lit = sky_lamps(self.preset.sky)
+        self.scenery.set_lamps(lit)
+        made = self.scenery.glow(level)
+        materials = [getattr(mesh, "material", None) for mesh in meshes]
+        materials = [m for m in materials if hasattr(m, "from_the_sea")]
+        for material in (*self.scenery.materials, *materials):
+            if made is None:
+                material.glow = solids.no_glow()
+                material.set(lamps=lit)
+            else:
+                material.glow = made[1]
+                material.set(lamps=lit, glow_box=made[0], glow_top=made[2])
 
     def _grass_from(self, shown: _Shown, depth: float) -> float:
         """How high over the still water an item gets green (0: never): the bed drawn as

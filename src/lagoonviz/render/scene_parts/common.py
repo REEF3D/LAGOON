@@ -105,16 +105,19 @@ def _background(colors: tuple[str, str]) -> gfx.Background:
     return gfx.Background(None, gfx.BackgroundMaterial(*colors))
 
 
-def _look_background(look: dict, sun=None, weather: str | None = None) -> gfx.Background:
+def _look_background(
+    look: dict, sun=None, weather: str | None = None, texture=None
+) -> gfx.Background:
     """A look's background: its colour gradient, or a cinematic look's surroundings
-    (with the sun's glow towards ``sun`` and its ``weather``, None: the look's own)."""
+    (with the sun's glow towards ``sun`` and its ``weather``, None: the look's own), or a
+    ``texture`` of them."""
     name = look.get("cinematic")
     preset = PRESETS.get(name) if name else None
     if preset is not None and preset.background is None:
         from lagoonviz.render.cinematic import environment_texture, sun_key
 
         key = sun_key(sun if sun is not None else preset.sun_direction)
-        texture = environment_texture(name, sun=key, sky=weather or preset.sky)
+        texture = texture or environment_texture(name, sun=key, sky=weather or preset.sky)
         return gfx.Background(None, gfx.BackgroundSkyboxMaterial(map=texture))
     return _background(look["background"])
 

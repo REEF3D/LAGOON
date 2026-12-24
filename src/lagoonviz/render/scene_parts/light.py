@@ -61,6 +61,8 @@ class LightPart:
         before, self.sea_options = self.sea_options, options
         if before["ocean"] != options["ocean"]:
             self._refresh_around()
+        if self.films and before["clouds"] != options["clouds"]:
+            self.refresh_surroundings()
         if any(before[k] != options[k] for k in ("results", "lines", "loads")):
             self._look_again()
         if self._spray is not None and not options["spray"]:
@@ -72,13 +74,11 @@ class LightPart:
         preset = self.preset
         if preset is None or preset.background is not None and not self._shown:
             return
-        from lagoonviz.render.cinematic import environment_texture, sun_key
-
-        texture = environment_texture(preset.name, sun=sun_key(self.sun_direction), sky=preset.sky)
+        texture = self._surroundings()
         if preset.background is None:
             self.scene.remove(self.background)
             self.background = _look_background(
-                STYLES[self.style_name], self.sun_direction, preset.sky
+                STYLES[self.style_name], self.sun_direction, preset.sky, texture
             )
             self.scene.add(self.background)
         for shown in self._shown.values():
@@ -205,13 +205,9 @@ class LightPart:
         if not wanted:
             view.hides.clear()
             return
-        from lagoonviz.render.cinematic import environment_texture, sun_key
-
         preset = self.preset
         view.light = preset.env_intensity
-        view.set_surroundings(
-            environment_texture(preset.name, sun=sun_key(preset.sun_direction), sky=preset.sky)
-        )
+        view.set_surroundings(self._surroundings())
 
         def extent(s) -> float:  # of several cases the largest one counts
             return 0.0 if s.low is None else float(np.ptp([s.low[:2], s.high[:2]], axis=0).max())

@@ -604,6 +604,20 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         }
         // thrown far, what the picture shows there is another place's: the sky instead
         seen *= 1.0 - smoothstep(0.02, 0.08, length(shift));
+        if (m.lamps > 0.0) {
+            // lamps draw long streaks: a slope towards or away from the eye mirrors what
+            // stands higher or lower, by twice its angle
+            var bright = vec3<f32>(0.0);
+            let slant = clamp(dot(n.xy - n0.xy, ahead) * 2.0 * m.mirror_view, -0.3, 0.3);
+            let across = clamp(dot(n.xy - n0.xy, right) * 0.25 * m.mirror_view, -0.02, 0.02);
+            for (var k = -3; k <= 3; k++) {
+                let a = uv + vec2<f32>(across, slant + f32(k) * (0.006 + 0.03 * rough));
+                let c = textureSampleLevel(t_mirror, s_mirror, a, 0.0).rgb;
+                bright = max(bright, c * (1.0 - 0.2 * abs(f32(k))));
+            }
+            let much = max(bright.r, max(bright.g, bright.b));
+            seen += vec4<f32>(bright * smoothstep(0.12, 0.7, much) * 1.6 * m.lamps, 0.0);
+        }
         mirrored = mirrored * (1.0 - seen.a) + seen.rgb;
     }
 
@@ -779,6 +793,8 @@ def water_classes():
             ripple_tile="f4",
             ripple_slope="f4",
             haze="f4",
+            mirror_view="f4",  # the mirror picture's height over a radian of the view
+            lamps="f4",  # how strongly lamps are lit: after sunset
             still="f4",  # 1: a river's water: mirror images long and clear
             mirror_height="f4",
             relief="f4",
@@ -1019,6 +1035,7 @@ class WaterView:
             self._mirror_camera.place(world, oblique)
             self.mirror.take(scene, self._mirror_camera)
             values["has_mirror"] = 1.0
+            values["mirror_view"] = 0.5 * abs(projection[1, 1])
             values["mirror"] = (oblique @ np.linalg.inv(world)).T
         return values
 
