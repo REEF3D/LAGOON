@@ -18,6 +18,18 @@ LAGOON reads it there:
   long and when flooded) of all blocks, and *Tidal statistics*: NHFLOW's `P 160`. In the
   scene, switched off. Drawn cell by cell in the cell's own value.
 
+### White water, rivers and cameras that go along
+
+- **White water in rapids:** standing waves and hydraulic jumps, which REEF3D does not flag as
+  breaking, get foam and a little spray, estimated from the surface flow
+  (`lagoonviz.core.rapids`). On by itself in the Sea and Harbour looks;
+  `set_sea_look(rapids=False)` for the picture as before.
+- **The foam's pattern drifts with the water** instead of staying where it is while the water
+  runs through it.
+- **Breakers that stand stay where they are:** they were drawn along with the water's speed
+  between two outputs, a metre to and fro with outputs every half second. How a crest moves is
+  now read from the two surfaces.
+
 ### Fixed
 
 - Fetching sea data in the *Sea* tab and making `geo.dat` could, rarely, freeze the window for

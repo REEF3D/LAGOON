@@ -302,6 +302,7 @@ class WaterPart:
             foam_box=self._water.foam_box,
             foam_amount=self._foam_amount(lead),
             foam_tile=min(water.FOAM_SHARE * tile, water.FOAM_TILE_MOST),
+            foam_drift=self._water.foam_drift,
         )
         wakes, places = self._wakes(cell)
         values.update(places)

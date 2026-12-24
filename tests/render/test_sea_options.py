@@ -107,3 +107,59 @@ def test_the_spray_can_be_switched_off(reef3d_run):
     assert view.scene._spray.shown == 0
     view.scene.set_foam(foam)
     assert view.scene._spray.shown == 0
+
+
+@gpu
+def test_the_foam_pattern_drifts_with_the_water():
+    """A stream along x under a sheet of foam: a moment later its pattern is further on; in
+    water at rest it stays."""
+    import pygfx as gfx
+
+    from lagoonviz.render import water
+    from lagoonviz.render.foam_layer import FoamPicture
+
+    if not water.available():
+        pytest.skip("this pygfx has another shader")
+    view = water.WaterView()
+    sky = gfx.Texture(np.full((6, 4, 4, 4), 0.5, np.float32), dim=2, size=(4, 4, 6))
+    sheet = view.material(sky)
+    mesh = gfx.Mesh(gfx.plane_geometry(8, 8), sheet)
+    scene = gfx.Scene()
+    scene.add(mesh)
+    camera = gfx.OrthographicCamera(8, 8)
+    camera.local.position = (0, 0, 5)
+    target = gfx.Texture(dim=2, size=(256, 256, 1), format="rgba8unorm")
+    renderer = gfx.WgpuRenderer(target)
+
+    def drawn(speed, time):
+        flow = np.zeros((32, 32, 2), np.float32)
+        flow[..., 0] = speed
+        density = np.full((32, 32), 0.5, np.float32)
+        view.set_foam(FoamPicture((-4, -4), (8, 8), density, None, None, flow, time / 2.0, 2.0))
+        sheet.pictures(*view.pictures)
+        sheet.set(
+            foam_box=view.foam_box,
+            foam_amount=1.0,
+            foam_tile=6.0,
+            foam_drift=view.foam_drift,
+            daylight=(1, 1, 1, 1),
+            sun_direction=(0, 0, 1, 0),
+            ripple_tile=5.0,
+            haze=1e6,
+        )
+        renderer.render(scene, camera)
+        return renderer.snapshot()[..., 1].astype(float)
+
+    def shift(a, b):
+        """How far along x the picture moved [pixels], and how alike it is then."""
+        a, b = a - a.mean(), b - b.mean()
+        cross = np.fft.ifft(np.fft.fft(b, axis=1) * np.conj(np.fft.fft(a, axis=1)), axis=1).real
+        along = cross.sum(axis=0) / (np.linalg.norm(a) * np.linalg.norm(b))
+        k = int(np.argmax(along))
+        return (k if k < len(along) // 2 else k - len(along)), float(along[k])
+
+    still, later = drawn(0.0, 10.0), drawn(0.0, 10.2)
+    assert still.std() > 10 and np.abs(still - later).max() <= 3
+    one, two = drawn(1.5, 10.0), drawn(1.5, 10.2)
+    moved, alike = shift(one, two)
+    assert moved == pytest.approx(0.3 / 8 * one.shape[1], rel=0.15) and alike > 0.6

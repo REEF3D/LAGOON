@@ -43,6 +43,12 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "Off: the foam on the water stays",
         True,
     ),
+    "rapids": (
+        "White water in rapids",
+        "Foam on standing waves and hydraulic jumps in fast, shallow flow, which the results do "
+        "not mark as breaking. Estimated from the surface velocity, not computed",
+        True,
+    ),
     "land": (
         "Land beyond the domain",
         "Land at the domain's edge goes on beyond it, with hills, grass, trees and houses (these "
@@ -145,7 +151,7 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
 }
 #: the same in groups, as the settings' window shows them
 SEA_GROUPS: dict[str, tuple[str, ...]] = {
-    "Water": ("ocean", "spray", "wake", "ripples", "spray_strength"),
+    "Water": ("ocean", "spray", "rapids", "wake", "ripples", "spray_strength"),
     "Results": ("results", "lines", "loads", "forces"),
     "Surroundings": ("land", "grass", "trees", "houses", "skerries", "real", "mountains"),
     "Picture": ("film", "clouds"),

@@ -8,6 +8,8 @@ Foam comes only from what the results show:
 * **breaking**: where REEF3D flags it (the free surface's ``breaking``: FNPF, NHFLOW,
   SFLOW). CFD writes no flag; there it is where its water breaks by the criterion of the
   path traced white water (:func:`lagoonviz.core.foam.potentials`);
+* **rapids**: standing waves and hydraulic jumps, which no flag marks, estimated from the
+  surface flow (:mod:`lagoonviz.core.rapids`; the option ``rapids`` of the look);
 * **hulls and structures**: along the waterline where the water and the body pass each
   other fast enough, most at the bow, and the water a hull leaves behind it: its wake.
   Slow against what a body of its size needs to throw white water, there is none.
@@ -15,7 +17,10 @@ Foam comes only from what the results show:
 It is then carried along by the water's surface velocity and fades. How much there is
 does not depend on how often REEF3D writes output: foam is painted (the most of what is
 there and what comes), and between two outputs the breaking crests and the hulls are
-followed along their way.
+followed along their way. A breaker that stands in the stream stays where it is, however
+fast the water runs through it (:func:`lagoonviz.core.rapids.pattern_speed`).
+
+With the picture goes the water's velocity: the shader lets the foam's pattern drift with it.
 
 A time has one picture, however it is reached: time runs in **ticks** (a fraction of the
 foam's life). The foam at a tick follows from the tick before, or, after a jump, from
@@ -33,6 +38,7 @@ import numpy as np
 
 from lagoonviz.core.data.manager import GAP
 from lagoonviz.core.looks import sea_options
+from lagoonviz.core.rapids import pattern_speed, white_water
 from lagoonviz.render.pathtrace import WhiteWater
 from lagoonviz.render.spray import Sources, Spray, fly, longest, shade, slowest, throw
 
@@ -67,6 +73,15 @@ KEPT = 400_000_000
 ROUGH_ROLES = ("porous", "rocks", "dem")
 #: how high a breaking crest and a wave at a wall throw water, in their own heights
 CREST_THROW, WALL_THROW, ROUGH_THROW = 1.7, 2.5, 6.0
+#: how high a standing breaker throws water over itself, in its height, and at which share
+#: of the water's speed it is flung on
+JUMP_THROW, JUMP_FLING = 1.3, 0.35
+#: white water of rapids from this strength on throws spray
+JUMP_SPRAY = 0.75
+#: the foam's pattern is carried for this share of the foam's life before it is taken anew
+DRIFT = 0.8
+#: and by a velocity smoothed over so many cells of the flow's grid
+DRIFT_CELLS = 2.0
 #: item kinds that stand or float in the water
 BODIES = ("body", "structure", "dem")
 
@@ -82,6 +97,12 @@ class FoamPicture:
     spray: Spray | None = None
     #: the light in the spray for a sun's direction (spray.shade): (direction, (sun, sky))
     shaded: tuple | None = None
+    #: the water's velocity (rows, columns, 2) [m/s] where the density is, None: at rest
+    flow: np.ndarray | None = None
+    #: the time in periods, and the period [s], after which the pattern carried along by
+    #: the water is taken anew
+    phase: float = 0.0
+    period: float = 1.0
 
     @property
     def cell(self) -> float:
@@ -89,7 +110,8 @@ class FoamPicture:
 
     @property
     def bytes(self) -> int:
-        return self.density.nbytes + (150 * len(self.spray) if self.spray is not None else 0)
+        size = self.density.nbytes + (self.flow.nbytes if self.flow is not None else 0)
+        return size + (150 * len(self.spray) if self.spray is not None else 0)
 
 
 def _smooth(a: float, b: float, x):
@@ -207,6 +229,8 @@ class Flow:
             self.fields.append(mean[nearest].astype(np.float32) if nearest is not None else mean)
         self._on: tuple | None = None
         self._over: np.ndarray | None = None
+        self._moves: tuple | None = None
+        self._drift: tuple | None = None
 
     def over(self, xy: np.ndarray) -> np.ndarray:
         """How high the water stands at points over that around them (a crest's height)."""
@@ -217,6 +241,31 @@ class Flow:
             self._over = z - gaussian_filter(z, 0.05 * max(self.shape), mode="nearest")
         at = ((np.asarray(xy, float)[:, :2] - self.low) / self.cell - 0.5).T[::-1]
         return np.maximum(map_coordinates(self._over, at, order=1, mode="nearest"), 0.0)
+
+    def moves(self, other: Flow, dt: float) -> tuple:
+        """How the water's shape moves on from here to ``other``, ``dt`` later
+        (:func:`~lagoonviz.core.rapids.pattern_speed`; the last pair is kept)."""
+        kept = self._moves
+        if kept is None or kept[0] is not other or kept[1] != dt:
+            made = pattern_speed(self.fields[0], other.fields[0], dt, self.cell)
+            kept = self._moves = (other, dt, made)
+        return kept[2]
+
+    def followed(self, other: Flow, dt: float, xy: np.ndarray, crest: np.ndarray):
+        """The velocity of breaking crests at points, ``crest`` where two outputs cannot
+        tell: a standing breaker has none, however fast its water. With it, how sure."""
+        from scipy.ndimage import map_coordinates
+
+        if not len(xy) or dt <= 0 or self.fields[0].shape != other.fields[0].shape:
+            return crest, np.zeros(len(xy))
+        at = ((np.asarray(xy, float)[:, :2] - self.low) / self.cell - 0.5).T[::-1]
+        sure, x, y = (
+            map_coordinates(f, at, order=1, mode="nearest") for f in self.moves(other, dt)
+        )
+        found = np.stack([x, y], 1)
+        most = 1.5 * np.linalg.norm(crest, axis=1) + 1e-9  # (no faster than it could be)
+        found *= np.minimum(1.0, most / np.maximum(np.linalg.norm(found, axis=1), 1e-9))[:, None]
+        return crest + sure[:, None] * (found - crest), sure
 
     def sample(self, xy: np.ndarray) -> np.ndarray:
         """(n, 3): height, velocity in x and y at points."""
@@ -244,16 +293,28 @@ class Flow:
     def on(self, canvas: Canvas) -> tuple[np.ndarray, np.ndarray]:
         """The velocity in every cell of the canvas."""
         if self._on is None:
-            from scipy.ndimage import map_coordinates
-
-            y = (canvas.cell * (np.arange(canvas.shape[0]) + 0.5)) / self.cell - 0.5
-            x = (canvas.cell * (np.arange(canvas.shape[1]) + 0.5)) / self.cell - 0.5
-            at = np.meshgrid(y, x, indexing="ij")
-            self._on = tuple(
-                map_coordinates(f, at, order=1, mode="nearest", output=np.float32)
-                for f in self.fields[1:]
-            )
+            self._on = self._spread(canvas, self.fields[1:])
         return self._on
+
+    def _spread(self, canvas: Canvas, fields) -> tuple:
+        from scipy.ndimage import map_coordinates
+
+        y = (canvas.cell * (np.arange(canvas.shape[0]) + 0.5)) / self.cell - 0.5
+        x = (canvas.cell * (np.arange(canvas.shape[1]) + 0.5)) / self.cell - 0.5
+        at = np.meshgrid(y, x, indexing="ij")
+        return tuple(
+            map_coordinates(f, at, order=1, mode="nearest", output=np.float32) for f in fields
+        )
+
+    def drift(self, canvas: Canvas) -> tuple[np.ndarray, np.ndarray]:
+        """The velocity that carries the foam's pattern: without its sharp changes, which
+        would tear the pattern."""
+        if self._drift is None:
+            from scipy.ndimage import gaussian_filter
+
+            smoothed = [gaussian_filter(f, DRIFT_CELLS, mode="nearest") for f in self.fields[1:]]
+            self._drift = self._spread(canvas, smoothed)
+        return self._drift
 
 
 class _Plan:
@@ -367,6 +428,7 @@ class FoamLayer(WhiteWater):
             float(self.outputs[-1]) if len(self.outputs) else 0.0,
             data.exaggeration(self.item) if self.item else 1.0,
             tuple(items),
+            self._look()["rapids"],
         )
 
     def _body_items(self) -> list[str]:
@@ -385,8 +447,9 @@ class FoamLayer(WhiteWater):
         return ROUGH if rough else STANDING
 
     def _output(self, time: float):
-        """(flow, dabs) of the output at a time: the water, and where it breaks: points,
-        the crest's velocity there; None without a surface."""
+        """(flow, dabs, rapids) of the output at a time: the water; where it breaks: points,
+        the crest's velocity there; and the white water of rapids: points, how white. None
+        without a surface."""
         key = round(float(time), 9)
         if key in self._flows:
             self._flows.move_to_end(key)
@@ -401,7 +464,7 @@ class FoamLayer(WhiteWater):
         if self._plan is None or not self._plan.fits(points):
             self._plan = _Plan(self.canvas, points, self.finest)
         flow = Flow(self.canvas, points, velocity, self._plan)
-        made = (flow, self._breaking(raw, points, velocity))
+        made = (flow, self._breaking(raw, points, velocity), self._rapids(raw, points, velocity))
         self._flows[key] = made
         while len(self._flows) > 8:
             self._flows.popitem(last=False)
@@ -456,13 +519,33 @@ class FoamLayer(WhiteWater):
         p = np.stack([grid.xs[i], grid.ys[j]], 1)
         return p, 1.2 * np.nan_to_num(np.stack([grid.u[i, j], grid.v[i, j]], 1))
 
+    def _rapids(self, raw, points, velocity) -> tuple[np.ndarray, np.ndarray]:
+        """The white water of rapids: points (x, y) and how white it is there. Nothing where
+        the results say no depth (CFD, whose jumps break by :meth:`_breaking`)."""
+        nothing = np.zeros((0, 2)), np.zeros(0)
+        depth = next((raw.point_data[n] for n in ("WL", "depth") if n in raw.point_data), None)
+        if depth is None or not self._look()["rapids"]:
+            return nothing
+        stretched = self.session.data.exaggeration(self.item)
+        if stretched not in (0, 1):  # heights drawn exaggerated: slopes as they are
+            points = points / np.array([1.0, 1.0, float(stretched)])
+        white = white_water(points, raw.triangles, velocity, depth)
+        at = np.flatnonzero(white > 0.03)
+        return points[at, :2], white[at]
+
     # ------------------------------------------------------------- painting
     def _paint_breaking(self, field, start, end, dt: float) -> None:
-        """The breaking crests between two outputs, followed half way from each."""
+        """The breaking crests between two outputs, followed half way from each; those that
+        stand, and the white water of rapids, where they are."""
         radius = 0.8 * self.finest  # (points a cell apart: no gaps between)
+        for output in (start, end):
+            points, white = output[2] if len(output) > 2 else ((), ())
+            if len(points):
+                self.canvas.paint(field, points, white, 0.7 * radius)
         for (points, crest), sign in ((start[1], 1.0), (end[1], -1.0)):
             if not len(points):
                 continue
+            crest, _ = start[0].followed(end[0], dt, points, crest)
             way = 0.5 * dt * float(np.quantile(np.linalg.norm(crest, axis=1), 0.95))
             steps = int(min(math.ceil(way / max(self.finest, 1e-9)), 12))
             for k in range(steps + 1):
@@ -670,25 +753,58 @@ class FoamLayer(WhiteWater):
             start, end = self._output(last), self._output(now)
             parts = []
             if start is not None and end is not None:
-                parts = [self._crest_sources(end), *self._body_sources(start, end, last, now)]
+                parts = [
+                    self._crest_sources(end, start, now - last),
+                    self._jump_sources(end),
+                    *self._body_sources(start, end, last, now),
+                ]
             self._places[now] = Sources.together(parts)
             while len(self._places) > 64:
                 self._places.popitem(last=False)
         return self._places[now]
 
-    def _crest_sources(self, output) -> Sources:
+    def _crest_sources(self, output, before=None, dt: float = 0.0) -> Sources:
         """A breaking crest throws water ahead by its own speed, and up about as high
-        again as it stands over the water around it."""
-        flow, (points, crest) = output
+        again as it stands over the water around it. ``before``: the output ``dt`` earlier,
+        to tell a crest that stands from one that moves on."""
+        flow, (points, crest) = output[:2]
         if not len(points):
             return Sources.none()
         speed = np.linalg.norm(crest, axis=1)
+        fling = 0.0
+        if before is not None:  # (from one that stands the stream flings it on)
+            water = crest
+            crest, sure = before[0].followed(flow, dt, points, crest)
+            fling = JUMP_FLING * sure[:, None] * (water - crest)
         at = np.column_stack([points, flow.sample(points)[:, 0]])
         long = np.full(len(points), 0.8 * self.finest)
         up = np.sqrt(2 * G * CREST_THROW * flow.over(points) + (0.3 * speed) ** 2)
         up *= np.sqrt(self.strength)
         up[up < slowest(self.finest)] = 0.0
-        return Sources(at, up, 0.85 * crest, long, crest)
+        return Sources(at, up, 0.85 * crest + fling, long, crest)
+
+    def _jump_sources(self, output) -> Sources:
+        """The whitest of a rapid's water is thrown up a little: less than by a breaking
+        crest, and flung on by the stream."""
+        flow, (points, white) = output[0], (output[2] if len(output) > 2 else ((), ()))
+        most = white > JUMP_SPRAY if len(points) else np.zeros(0, bool)
+        if not most.any():
+            return Sources.none()
+        points, white = points[most], white[most]
+        water = flow.sample(points)
+        high = JUMP_THROW * flow.over(points)
+        speed = np.linalg.norm(water[:, 1:], axis=1)
+        up = np.sqrt(2 * G * high + (0.12 * speed) ** 2) * _smooth(JUMP_SPRAY, 1.0, white)
+        up *= np.sqrt(self.strength)
+        up[up < slowest(self.finest)] = 0.0
+        places = Sources(
+            np.column_stack([points, water[:, 0]]),
+            up,
+            JUMP_FLING * water[:, 1:],
+            np.full(len(points), 0.8 * self.finest),
+            np.zeros_like(points),
+        )
+        return self._one_a_cell(places)
 
     def _body_sources(self, start, end, t0: float, t1: float) -> list[Sources]:
         """Water that runs into something goes up it: the faster and the higher the wave,
@@ -882,7 +998,28 @@ class FoamLayer(WhiteWater):
             np.clip(field, 0, 1),
             spray,
             shaded,
+            self._drift(time),
+            time / (DRIFT * self.life),
+            DRIFT * self.life,
         )
+
+    def _drift(self, time: float) -> np.ndarray | None:
+        """The water's velocity over the canvas at a time, between two outputs where these
+        are drawn between."""
+        last = self._before(time)
+        now = self._output(last)
+        if now is None:
+            return None
+        u, v = now[0].drift(self.canvas)
+        k = int(np.searchsorted(self.outputs, last + 1e-9))
+        if self.session.data.smooth and time - last > 1e-6 and k < len(self.outputs):
+            after = float(self.outputs[k])
+            then = self._output(after) if after - last <= GAP * self._output_step() else None
+            if then is not None:
+                s = (time - last) / (after - last)
+                u1, v1 = then[0].drift(self.canvas)
+                u, v = (1 - s) * u + s * u1, (1 - s) * v + s * v1
+        return np.stack([u, v], -1).astype(np.float16)
 
     def _field_between(self, time: float, status) -> np.ndarray | None:
         """Between two outputs, when these are drawn between: the foam of the one before

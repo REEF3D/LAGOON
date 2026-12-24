@@ -477,6 +477,16 @@ fn ship_waves(map: texture_2d<f32>, how: sampler, p: vec2<f32>, at: vec4<f32>, b
     let turned = vec2<f32>(at.z * seen.x - at.w * seen.y, at.w * seen.x + at.z * seen.y);
     return vec3<f32>(turned, max(seen.z - dot(seen.xy, seen.xy), 0.0)) * there;
 }
+// the foam's pattern at two places, the second counting for ``part``: as even as at one of
+// them, or its white would come and go as the two take turns
+fn foam_two(a: vec2<f32>, b: vec2<f32>, level: f32, part: f32) -> vec2<f32> {
+    let one = textureSampleLevel(t_pattern, s_pattern, a, level).rg - 0.5;
+    let two = textureSampleLevel(t_pattern, s_pattern, b, level).rg - 0.5;
+    let same = exp(-150.0 * dot(b - a, b - a));
+    let whole = sqrt(1.0 - 2.0 * (1.0 - same) * part * (1.0 - part));
+    return clamp(0.5 + mix(one, two, part) / whole, vec2<f32>(0.0), vec2<f32>(1.0));
+}
+
 fn hash2(p: vec2<f32>) -> f32 {
     let q = fract(p * vec2<f32>(0.1031, 0.1030));
     let r = q + dot(q, q.yx + 33.33);
@@ -578,15 +588,29 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     if (m.foam_amount > 0.0 && above) {
         let at = (p.xy - m.foam_box.xy) / m.foam_box.zw;
         let inside = all(at >= vec2<f32>(0.0)) && all(at <= vec2<f32>(1.0));
-        thick = select(0.0, textureSampleLevel(t_foam, s_foam, at, 0.0).r, inside);
+        let lies = textureSampleLevel(t_foam, s_foam, at, 0.0);
+        thick = select(0.0, lies.r, inside);
         let size = f32(textureDimensions(t_pattern).x);
-        let q = p.xy / m.foam_tile;
         let fine = clamp(log2(max(foot * size / m.foam_tile, 1.0)), 0.0, log2(size));
         let coarse = clamp(log2(max(foot * 0.23 * size / m.foam_tile, 1.0)), 0.0, log2(size));
-        let broad = textureSampleLevel(t_pattern, s_pattern, turn * q * 0.23, coarse).r;
+        // the pattern drifts with the water: two of it, each carried for a period and then
+        // taken anew while the other one shows, not everywhere at the same time
+        let place = p.xy / m.foam_tile;
+        // (slowly from place to place: where it changes the pattern runs faster or slower)
+        let phase = m.foam_drift.x + 0.16 * (sin(0.42 * place.x + 0.27 * place.y)
+            + sin(0.35 * place.y - 0.23 * place.x + 2.0) + sin(0.19 * place.x + 0.12 * place.y));
+        let ways = fract(vec2<f32>(phase, phase + 0.5));
+        let turns = floor(vec2<f32>(phase, phase + 0.5));
+        let carried = lies.gb * m.foam_drift.y / m.foam_tile;
+        // (each time from a little further on, or a steady stream would show a loop)
+        let from_ = 0.8 * (fract(turns * 0.618) - 0.5);
+        let q0 = place - (ways.x - 0.5 + from_.x) * carried;
+        let q1 = place - (ways.y - 0.5 + from_.y) * carried;
+        let part = abs(2.0 * ways.x - 1.0);
+        let broad = foam_two(turn * q0 * 0.23, turn * q1 * 0.23, coarse, part).r;
         thick = clamp(thick * m.foam_amount * (0.55 + 0.9 * broad), 0.0, 1.0);
         if (thick > 0.01) {
-            let one = textureSampleLevel(t_pattern, s_pattern, q, fine).rg;
+            let one = foam_two(q0, q1, fine, part);
             let fresh = smoothstep(0.30, 0.75, thick);
             let value = mix(one.g, one.r, fresh);
             let soft = 0.13 + 0.40 * clamp((fine - 1.0) / 5.0, 0.0, 1.0);
@@ -594,12 +618,12 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
                 * smoothstep(0.02, 0.12, thick);
             // old foam is a thin film, full of holes from near: the water shows through
             let small = clamp(fine + 2.1, 0.0, log2(size));
-            let holes = textureSampleLevel(t_pattern, s_pattern, q * 4.3, small).r;
+            let holes = foam_two(q0 * 4.3, q1 * 4.3, small, part).r;
             foam *= mix(0.45 + 0.5 * holes, 1.0, fresh * fresh);
             // its relief: bubbles heaped up, lit from the side
             let e = 1.5 / size;
-            let dx = textureSampleLevel(t_pattern, s_pattern, q + vec2<f32>(e, 0.0), fine).r;
-            let dy = textureSampleLevel(t_pattern, s_pattern, q + vec2<f32>(0.0, e), fine).r;
+            let dx = foam_two(q0 + vec2<f32>(e, 0.0), q1 + vec2<f32>(e, 0.0), fine, part).r;
+            let dy = foam_two(q0 + vec2<f32>(0.0, e), q1 + vec2<f32>(0.0, e), fine, part).r;
             let tilt = vec3<f32>(one.r - dx, one.r - dy, 0.0) * 2.2 * (1.0 - soft);
             let turned = dot(normalize(n0 + tilt), sun) / max(sun.z, 0.25);
             foam_light = 0.50 + 0.44 * lit * clamp(turned, 0.0, 1.35);
@@ -830,6 +854,7 @@ def water_classes():
             foam_box="4xf4",
             foam_amount="f4",
             foam_tile="f4",
+            foam_drift="2xf4",  # the pattern's phase, and how long it is carried along [s]
             pixel_angle="f4",
             pixel_size="f4",
             wake_at0="4xf4",  # two ships under way: amidships and where she heads
@@ -1014,6 +1039,7 @@ class WaterView:
         self._wakes: dict = {}  # pattern -> its texture
         self.foam = self.no_picture  # how much lies where (set_foam)
         self.foam_box = (0.0, 0.0, 1.0, 1.0)
+        self.foam_drift = (0.0, 0.0)
         self.has_foam = False
         self.below: _Picture | None = None
         self.mirror: _Picture | None = None
@@ -1033,12 +1059,16 @@ class WaterView:
         if not self.has_foam:
             return
         self.foam_box = (*picture.low, *picture.size)
-        density = np.ascontiguousarray(picture.density, np.float16)
-        if self.foam is not self.no_picture and self.foam.data.shape[:2] == density.shape:
-            self.foam.data[..., 0] = density
-            self.foam.update_full()
+        self.foam_drift = (math.fmod(picture.phase, 1024.0), picture.period)
+        density, flow = picture.density, picture.flow
+        new = self.foam is self.no_picture or self.foam.data.shape[:2] != density.shape
+        texels = np.zeros((*density.shape, 4), np.float16) if new else self.foam.data
+        texels[..., 0] = density
+        texels[..., 1:3] = 0.0 if flow is None else flow
+        if new:
+            self.foam = gfx.Texture(texels, dim=2, colorspace="physical")
         else:
-            self.foam = gfx.Texture(density[..., None], dim=2, colorspace="physical")
+            self.foam.update_full()
 
     def wakes(self, ships: list) -> tuple[tuple, dict]:
         """(textures, uniforms) of the waves of ``ships``: up to two of (what the map was made

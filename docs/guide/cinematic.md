@@ -90,9 +90,16 @@ gloss. Bodies in their default colour are painted hulls.
 - **White water** where the results have it: at the crests REEF3D flags as breaking (in
   CFD, where the surface is steep, fast and churned), along the waterline of bodies, structures and
   stones that move past the water or are washed by it, and in the wake of a moving hull.
-  It is carried along by the surface's velocity and fades in some seconds. *White water*
-  (none, light, medium, heavy) of the free surface sets how much; no breaking in the
-  results, no whitecaps in the picture.
+  It is carried along by the surface's velocity and fades in some seconds, and its pattern
+  drifts with the water. Between two outputs a breaking crest is followed on its way; one
+  that stands in a stream stays where it is. *White water* (none, light, medium, heavy) of the
+  free surface sets how much; no breaking in the results, no whitecaps in the picture.
+- **White water in rapids:** REEF3D flags waves that break on their way, not the standing waves
+  and hydraulic jumps of a fast river. There it is estimated from the surface flow: where water
+  runs together, shears, runs uphill or is supercritical, near water about as fast as its own
+  waves. Seas, tides and quiet rivers have none by it. An estimate for the eye, made with NHFLOW
+  and compared with photographs of the canoe course at Hohenlimburg: do not read air content or
+  dissipation from it. CFD has its own criterion (above).
 - **Light on bodies, structures, stones and land:** wet and darker up to where the waves
   reach (sand and stone more than paint; a height from the waves' own, not a run-up from the
   results), light from the water on what faces down, darker corners, the haze of the air. The
@@ -120,6 +127,7 @@ The settings are saved with the session and films use them too. In a script:
 
 ```python
 session.set_sea_look(ocean=False, grass=True, ripples=0.5, spray_strength=1.5)
+session.set_sea_look(rapids=False)   # no estimated white water
 ```
 
 What is REEF3D's and what is drawn: the surface's shape and its waves inside the domain
