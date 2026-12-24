@@ -83,7 +83,7 @@ DRIFT = 0.8
 #: and by a velocity smoothed over so many cells of the flow's grid
 DRIFT_CELLS = 2.0
 #: item kinds that stand or float in the water
-BODIES = ("body", "structure", "dem")
+BODIES = ("body", "moving", "structure", "dem")
 
 
 @dataclass

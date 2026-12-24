@@ -275,6 +275,7 @@ KIND_SURFACES = {
     "membrane": "plain",
     "dem": "rock",
     "body": "steel",
+    "moving": "hull",
     "structure": "concrete",
 }
 

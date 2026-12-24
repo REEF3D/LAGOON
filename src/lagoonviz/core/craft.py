@@ -22,7 +22,7 @@ import numpy as np
 
 from lagoonviz.core.scenery import FLOOD, RED, WHITE, Builder, Solids, find_ships, pieces_of, rigid
 
-#: what bodies can be drawn as here
+#: what bodies can be drawn as here (and LAGOON's kayak, moved by a file, as itself)
 KINDS = ("sailing yachts", "wind turbines", "fish cages")
 #: yachts are so long [m]
 YACHT_LENGTH = (4.0, 45.0)
@@ -464,3 +464,104 @@ def _buoy(b: Builder, at, size: float) -> None:
         wide, end = (max(size * np.sin(v), 1e-3) for v in (u[k], u[k + 1]))
         b.tube(low, high, wide, (0.62, 0.20, 0.015), 14, end)
     b.tube(at + (0, 0, size), at + (0, 0, 1.3 * size), 0.12 * size, WHITE, 6)
+
+
+# ======================================================================== a kayak
+#: a slalom kayak: half its length and breadth [m]
+KAYAK = (1.75, 0.30)
+
+
+def _kayak_lines(x):
+    """Half the breadth, the bottom and the deck of the kayak along x."""
+    q = np.clip(np.abs(np.asarray(x, float)) / KAYAK[0], 0.0, 1.0)
+    half = KAYAK[1] * (1 - q**2.1) + 0.006
+    return half, -0.105 + 0.125 * q**2.4, 0.125 - 0.10 * q**1.15 + 0.02 * (x > 0) * q**3
+
+
+def kayak() -> Solids:
+    """A slalom kayak with its paddler: x to the bow, y to port, z up from the water line.
+    The paddler sits still, the paddle held level."""
+    b = Builder(11)
+    hull, seam, skin = (0.72, 0.045, 0.03), (0.82, 0.82, 0.80), (0.42, 0.22, 0.14)
+    vest, dark, helmet = (0.80, 0.33, 0.02), (0.02, 0.022, 0.028), (0.80, 0.80, 0.78)
+    x = KAYAK[0] * np.sin(np.linspace(-np.pi / 2, np.pi / 2, 41))
+    half, low, high = _kayak_lines(x)
+    # round the section, from the keel over the edge to the middle of the deck
+    y = np.array([0.0, 0.45, 0.80, 0.97, 1.0, 0.86, 0.50, 0.0])
+    z = np.array([0.0, 0.05, 0.22, 0.50, 0.62, 0.84, 0.97, 1.0])
+    for side in (1, -1):
+        p = np.stack(
+            [
+                np.repeat(x[:, None], len(y), 1),
+                side * half[:, None] * y,
+                low[:, None] + (high - low)[:, None] * z,
+            ],
+            -1,
+        )
+        n = np.cross(np.gradient(p, axis=0), np.gradient(p, axis=1))
+        outward = np.stack([0 * p[..., 0], p[..., 1], p[..., 2] - 0.02], -1)
+        n *= np.where((n * outward).sum(-1, keepdims=True) < 0, -1, 1)
+        n /= np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-9)
+        corners = [(0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)]
+        for k in range(len(y) - 1):
+            q, m = p[:, k : k + 2], n[:, k : k + 2]
+            points = np.stack([q[i : len(x) - 1 + i, j] for i, j in corners], 1)
+            normals = np.stack([m[i : len(x) - 1 + i, j] for i, j in corners], 1)
+            b.add(points, seam if k in (3, 4) else hull, "plain", normals)
+    # spray deck, trunk, shoulders, head
+    _round(b, (-0.12, 0, 0.13), (0.36, 0.22, 0.05), dark)
+    _round(b, (-0.14, 0, 0.35), (0.14, 0.20, 0.27), vest)
+    _round(b, (-0.13, 0, 0.55), (0.105, 0.225, 0.10), dark)
+    b.tube((-0.12, 0, 0.58), (-0.10, 0, 0.68), 0.055, skin)
+    _round(b, (-0.075, 0, 0.745), (0.095, 0.075, 0.115), skin)
+    _round(b, (-0.092, 0, 0.785), (0.125, 0.105, 0.105), helmet)
+    # arms to the paddle, held before the chest
+    shaft = np.array([0.36, 0.0, 0.43])
+    for side in (1, -1):
+        shoulder, elbow = np.array([-0.12, side * 0.20, 0.57]), np.array([0.04, side * 0.36, 0.38])
+        hand = shaft + (0, side * 0.33, 0)
+        b.tube(shoulder, elbow, 0.055, dark, end=0.042)
+        _round(b, elbow, (0.045, 0.045, 0.045), dark)
+        b.tube(elbow, hand, 0.042, skin, end=0.030)
+        _round(b, hand, (0.045, 0.045, 0.042), skin)
+        blade = shaft + (0, side * 0.82, 0)
+        _round(b, blade, (0.10, 0.22, 0.012), seam)
+    b.tube(shaft - (0, 0.80, 0), shaft + (0, 0.80, 0), 0.015, dark)
+    return b.solids()
+
+
+def _round(b: Builder, at, radii, color, around: int = 14, up: int = 9) -> None:
+    """An ellipsoid."""
+    s = np.linspace(0, 2 * np.pi, around + 1)
+    t = np.linspace(-np.pi / 2, np.pi / 2, up)
+    unit = np.stack(
+        [
+            np.cos(t)[:, None] * np.cos(s),
+            np.cos(t)[:, None] * np.sin(s),
+            np.sin(t)[:, None] + 0 * s,
+        ],
+        -1,
+    )
+    radii = np.asarray(radii, float)
+    p, n = np.asarray(at, float) + unit * radii, unit / radii
+    n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    corners = [(0, 0), (0, 1), (1, 1), (0, 0), (1, 1), (1, 0)]
+    points, normals = (
+        np.stack([v[i : up - 1 + i, j : around + j] for i, j in corners], 2).reshape(-1, 3, 3)
+        for v in (p, n)
+    )
+    b.add(points, color, "plain", normals)
+
+
+def kayak_shape() -> tuple[np.ndarray, np.ndarray]:
+    """The kayak as a plain mesh (points, triangles), for the looks that draw it so."""
+    points = np.concatenate([solid.points for solid in kayak().values()]).reshape(-1, 3)
+    return points.astype(np.float64), np.arange(len(points)).reshape(-1, 3)
+
+
+def whole(rest: np.ndarray, triangles: np.ndarray) -> list[Thing]:
+    """All of a mesh as one thing, its points known at rest in its own frame."""
+    some = np.unique(np.linspace(0, len(rest) - 1, 60).astype(int))
+    size = np.ptp(rest, axis=0)
+    none = np.zeros(0, np.int64)
+    return [Thing(np.arange(len(triangles)), none, np.eye(4), some, np.asarray(rest)[some], size)]

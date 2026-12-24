@@ -168,7 +168,7 @@ class Ships:
         return [
             i
             for i in self.session.data.data_items()
-            if self.session.scene.get(i).kind == "body" and self.session.data.shown(i)
+            if self.session.scene.get(i).kind in ("body", "moving") and self.session.data.shown(i)
         ]
 
     def at(self, time: float, level: float) -> list[Moving]:

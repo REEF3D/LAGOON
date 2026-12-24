@@ -79,6 +79,7 @@ PLAN_LAYERS = {
     "streamlines": 2.5,
     "structure": 1.0,
     "body": 1.5,
+    "moving": 1.5,
     "dem": 1.5,
     "ice": 1.5,
     "rods": 1.5,
@@ -143,7 +144,7 @@ WIDTH_2D = ("as the 3D cases", "own", "given")
 CLOCKS = ("automatic", "own", "shifted")
 #: datasets a 2D case does not stretch across y: its own geometry, with its own extent
 UNWIDENED_ROLES = frozenset(
-    {"solid", "topo", "forcing", "porous", "geodat", "rocks", "boats", "marina"}
+    {"solid", "topo", "forcing", "porous", "geodat", "rocks", "boats", "marina", "moving"}
 )
 #: variables that are heights (a hinged colour map meets at the still water level)
 HEIGHT_VARIABLES = frozenset({"elevation", "z", "bed", "topo", "bedlevel", "zb"})
@@ -808,6 +809,26 @@ class DataManager:
         case.datasets[key] = found
         return found
 
+    def _moving_dataset(self, case, properties: dict):
+        """The body of a "Moving body from a file" item; None without its files."""
+        from lagoonviz.core.data.moving import MovingDataset, recipe_of
+
+        path = Path(case.path)
+        recipe = recipe_of(properties, path.parent if path.is_file() else path)
+        if recipe is None:
+            return None
+        told = self.__dict__.setdefault("_moving_told", set())
+        try:
+            key = recipe.key()
+            if key not in case.datasets:
+                case.datasets[key] = MovingDataset(key, recipe)
+        except (OSError, ValueError) as error:
+            if str(error) not in told:  # (once, not with every picture)
+                told.add(str(error))
+                log.warning("moving body: %s", error)
+            return None
+        return case.datasets[key]
+
     def dataset_times(self, dataset) -> np.ndarray:
         """The simulation time of every frame of a dataset (its own, else the output
         number times the output interval, else the output number)."""
@@ -893,6 +914,8 @@ class DataManager:
         self._set_clock(case_item, case)
         if kind == "statistics":
             return self._statistics_dataset(case_item, case, properties)
+        if kind == "moving":
+            return self._moving_dataset(case, properties)
         on_surface = kind == "streamlines" and properties.get("lines_in") == "free surface"
         key = properties.get("dataset", "")
         if key and key in case.datasets:
@@ -934,7 +957,7 @@ class DataManager:
             return [k for k, d in case.datasets.items() if d.role in SOURCE_ROLES]
         if kind in ("slice", "streamlines", "volume", "iso_surface", "iso_volume"):
             return [k for k, d in case.datasets.items() if shows(kind, d)]
-        return list(case.datasets)
+        return [k for k, d in case.datasets.items() if d.role != "moving"]
 
     def addable(self, kind: str) -> list[tuple[str, str, str]]:
         """The data a new item of this kind can show, in every open case: (case item,
@@ -1132,6 +1155,8 @@ class DataManager:
         if dataset.role == "statistics":
             return 0  # a map over a window: the same at any time
         time = self.scene.time if time is None else time
+        if dataset.role == "moving":  # (before it starts where it will)
+            return dataset.index_at_time(time) or 0
         index = self._index_at(dataset, time)
         if index is None and dataset.time_offset:
             # a run started later on the session's clock (a coupled run's CFD, I 241):
@@ -2780,7 +2805,7 @@ class DataManager:
             level=self.still_water_level(item_id, mesh) if item.kind in WATER_KINDS else None,
             foam=str(props.get("foam", "medium")),
             pressed=item.kind == "free_surface" and self._solver_of(item_id) == "SFLOW",
-            ship="" if props.get("ship", "as computed") == "as computed" else str(props["ship"]),
+            ship=_drawn_as(props),
         )
 
     def _solver_of(self, item_id: str) -> str:
@@ -3740,6 +3765,14 @@ def _results_span(case: Case, axis: int) -> tuple[float, float] | None:
                 highs.append(float(high[axis]))
                 break
     return (min(lows), max(highs)) if lows else None
+
+
+def _drawn_as(properties: dict) -> str:
+    """What bodies are drawn as in the Harbour and Sea looks, empty: as they are."""
+    kind = str(properties.get("ship", "as computed"))
+    if kind == "with its paddler":  # LAGOON's kayak, not another shape
+        return "kayak" if properties.get("shape", "kayak") == "kayak" else ""
+    return "" if kind == "as computed" else kind
 
 
 def shows(kind: str, dataset) -> bool:

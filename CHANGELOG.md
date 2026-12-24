@@ -29,6 +29,8 @@ LAGOON reads it there:
 - **Breakers that stand stay where they are:** they were drawn along with the water's speed
   between two outputs, a metre to and fro with outputs every half second. How a crest moves is
   now read from the two surfaces.
+- **Bodies moved by a file:** *Add → Moving body from a file*, a table of time, place and angles
+  with LAGOON's kayak or your own STL (`session.add_moving_body`). Not part of the simulation.
 
 ### Fixed
 

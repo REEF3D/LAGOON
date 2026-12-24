@@ -161,7 +161,7 @@ class Dataset:
         }.get(self.role, ())
         if self.role in ("bed", "topo"):
             return "depth"  # a chart's colours ("seabed"); made where the output has none
-        if self.role in ("body", "structure", "dem", "ice", "rods", "membrane"):
+        if self.role in ("body", "moving", "structure", "dem", "ice", "rods", "membrane"):
             return "none"  # drawn in their material colour, like steel
         for name in preferred:
             if name in self.components:

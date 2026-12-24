@@ -242,6 +242,7 @@ PLAIN_COLORS = {
     "membrane": "#56636d",  # grey tarpaulin of a closed cage, its collar pipe
     "amr_blocks": "#ffd84a",
     "body": "#8f9aa6",
+    "moving": "#c0392b",
     "structure": "#a7a39b",
     "dem": "#6f6a64",  # rock
     "ice": "#e3f1fa",

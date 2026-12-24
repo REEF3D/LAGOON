@@ -763,6 +763,58 @@ KINDS: dict[str, KindSpec] = {
             **_colouring("none", "viridis"),
         },
     ),
+    "moving": KindSpec(
+        "Moving body from a file",
+        {
+            "case": PropertySpec("", "Case", provider="cases", tip="Case item (empty: first case)"),
+            "motion": PropertySpec(
+                "",
+                "Motion file",
+                file="Tables (*.csv *.txt *.dat *.tsv);;All files (*)",
+                tip="Where the body is over time: a table with the columns t, x, y, z [m], roll, "
+                "pitch, yaw, named in its first line; what is missing is 0. Not part of the "
+                "simulation: the water does not feel the body",
+            ),
+            "angles": PropertySpec(
+                "as the file says",
+                "Angles in",
+                choices=("as the file says", "degrees", "radians"),
+                tip="As the file says: by the units in its header, e.g. pitch [rad]; degrees "
+                "without. A positive pitch puts the bow down",
+            ),
+            "shape": PropertySpec(
+                "kayak", "Shape", choices=("kayak", "STL file"), tip="LAGOON's kayak, or your own"
+            ),
+            "shape_file": PropertySpec(
+                "",
+                "STL file",
+                file="STL (*.stl);;All files (*)",
+                tip="Its origin is the point the motion file gives, x ahead, z up",
+            ),
+            "scale": PropertySpec(1.0, "Size", minimum=1e-6, tip="Times the shape's own size"),
+            "time_shift": PropertySpec(0.0, "Time shift [s]", tip="Added to the file's times"),
+            "move_x": PropertySpec(0.0, "Moved in x [m]", tip="Added to the file's places"),
+            "move_y": PropertySpec(0.0, "Moved in y [m]"),
+            "move_z": PropertySpec(0.0, "Moved in z [m]"),
+            "material": PropertySpec("hull", "Material", choices=MATERIALS),
+            "ship": PropertySpec(
+                "with its paddler",
+                "Drawn as",
+                choices=(
+                    "as computed",
+                    "with its paddler",
+                    "container ship",
+                    "tanker",
+                    "bulk carrier",
+                    "sailing yachts",
+                ),
+                tip="In the Harbour and Sea looks: LAGOON's kayak in its colours; long hulls of an "
+                "STL file as ships, small ones as yachts",
+            ),
+            **_SHADOW,
+            **_colouring("none", "viridis"),
+        },
+    ),
     "amr_blocks": KindSpec(
         "AMR blocks",
         {

@@ -34,12 +34,13 @@ ROLES = {
     "cpm_bed": "bathymetry",  # the bed of CFD's CPM sediment model (its bedload layer)
     "rocks": "dem",  # rocks for the eye on porous (VRANS) structures: LAGOON_rocks.npz
     "boats": "dem",  # boats for the eye in a harbour: LAGOON_boats.npz (as the rocks)
+    "moving": "moving",  # a body from a file of its motion (lagoonviz.core.data.moving)
     "marina": "dem",  # pontoons, jetties and piles for the eye: LAGOON_marina.npz (as the rocks)
 }
 #: maps of a run's cells over all its time (in a store alone), there but switched off
 RUN_MAPS = ("maxima", "tidal")
 #: roles of the case, not of a run: DIVEMesh's solids and bed, geo.dat's points
-CASE_ROLES = ("solid", "topo", "geodat", "forcing", "porous", "rocks", "boats", "marina")
+CASE_ROLES = ("solid", "topo", "geodat", "forcing", "porous", "rocks", "boats", "marina", "moving")
 _FOLDER = re.compile(r"^REEF3D_(?P<solver>[A-Z0-9]+)_(?P<what>VTU|VTP(?:_(?P<tag>[A-Z0-9_]+))?)$")
 _SUFFIXES = (".pvtu", ".pvtp", ".vtu", ".vtp", ".vtk")
 #: folders of objects in the flow: floating bodies, mooring lines, porous or forced
@@ -130,4 +131,5 @@ ROLE_LABELS = {
     "rocks": "rocks (static)",
     "boats": "boats (static)",
     "marina": "marina (static)",
+    "moving": "moving body",
 }

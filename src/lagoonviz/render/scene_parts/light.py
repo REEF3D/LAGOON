@@ -184,7 +184,9 @@ class LightPart:
         bodies = [
             (i, s)
             for i, s in self._shown.items()
-            if s.kind in ("body", "structure") and s.display is not None and s.mesh.visible
+            if s.kind in ("body", "moving", "structure")
+            and s.display is not None
+            and s.mesh.visible
         ]
         ships = {i: getattr(s.display, "ship", "") if wanted else "" for i, s in bodies}
         land = wanted and any(self.sea_options[k] for k in ("land", "trees", "houses"))

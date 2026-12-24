@@ -163,3 +163,23 @@ def test_the_foam_pattern_drifts_with_the_water():
     one, two = drawn(1.5, 10.0), drawn(1.5, 10.2)
     moved, alike = shift(one, two)
     assert moved == pytest.approx(0.3 / 8 * one.shape[1], rel=0.15) and alike > 0.6
+
+
+@gpu
+def test_a_kayak_in_a_small_case(reef3d_run, tmp_path):
+    from lagoonviz.render import solids
+
+    if not solids.available():
+        pytest.skip("this pygfx has another shader")
+    session = Session()
+    session.open_case(reef3d_run)
+    path = tmp_path / "m.csv"
+    path.write_text("t,x,y,z\n0,2,1,0.6\n1,3,1,0.6\n")
+    item = session.add_moving_body(path, scale=0.3)
+    view = _view(session)
+    view.render(0.0)
+    drawn = view.scene.scenery.shown(f"ships {item}")
+    assert item in view.scene.scenery.hides and len(drawn.children) == 1
+    assert drawn.children[0].local.position == pytest.approx((2, 1, 0.6), abs=1e-3)
+    view.render(1.0)
+    assert view.scene.scenery.shown(f"ships {item}").children[0].local.position[0] > 2.1

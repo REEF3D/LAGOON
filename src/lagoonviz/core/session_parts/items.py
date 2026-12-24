@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +66,34 @@ class ItemsPart:
         if spec is not None and variable != spec.default and variable in found.variables():
             properties["variable"] = variable
         return self.add_item(kind, **properties)
+
+    def add_moving_body(
+        self,
+        motion: str | Path,
+        shape: str | Path = "kayak",
+        time_shift: float = 0.0,
+        case: str | None = None,
+        name: str | None = None,
+        **properties: Any,
+    ) -> str:
+        """A body that moves as a file says (:mod:`lagoonviz.core.data.moving`): a table with
+        the columns t, x, y, z, roll, pitch, yaw. ``shape``: "kayak", or an STL file whose
+        origin is that point. Other properties: ``angles`` ("degrees", "radians"), ``scale``,
+        ``move_x`` ... It is not part of the simulation. Returns the item."""
+        from lagoonviz.core.data.moving import MovingDataset, recipe_of
+
+        props: dict[str, Any] = {"motion": os.fspath(motion), "time_shift": float(time_shift)}
+        if os.fspath(shape) != "kayak":
+            props |= {"shape": "STL file", "shape_file": os.fspath(shape)}
+        props |= properties
+        if case:
+            props["case"] = case
+        case_item = self.data._case_item_for(case or "")
+        if case_item is None:
+            raise ValueError("no case to put a moving body in")
+        folder = Path(case_item.properties["path"])
+        MovingDataset("", recipe_of(props, folder.parent if folder.is_file() else folder))
+        return self.add_item("moving", name, **props)
 
     def _case_datasets(self, case: str | None) -> dict:
         case_item = self.data._case_item_for(case or "")

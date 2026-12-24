@@ -41,6 +41,34 @@ otherwise.
 | DEM elements, Ice floes, Rod trees, Particles | the objects of those modules, with trails for DEM and particles (CPM parcels need REEF3D's parcel numbers, `id`); particles of a fixed size on screen or, *Size* radius, as large as they are in the model (times *Radius scale*); *Draw as* spheres: round, lit balls in the model, of *Sphere radius* (box and slider) or, with *Size* radius, each its own |
 | CPM bed | the bed of CFD's CPM sediment model (Q 58, `REEF3D-CFD-CPM-Bed-*.dat` of the ranks as one surface): its level, the bed shear stress `tau` and its change since the first output, `bed_change` (the default colour) |
 
+### A body moved by a file
+
+*Add → Moving body from a file* puts a body into the results that did not float in the run: a
+kayak whose way was worked out afterwards, a drifting container, a measured vessel. Its
+**Motion file** is a table (CSV, or columns of numbers) with a line of names:
+
+```
+t [s], x [m], y [m], z [m], roll [rad], pitch [rad], yaw [rad]
+27.00, 245.64, -111.29, 4.774, 0.000, 0.000, 2.496
+```
+
+The names may come in any order; `surge`, `sway`, `heave`, `phi`, `theta`, `psi` and `heading` are
+known too, and what is missing is 0. The times are the run's, the places are in its coordinates.
+The turns are right-handed about x (ahead), y (to port) and z (up), so a positive pitch puts the
+bow down; they are in degrees unless the header or *Angles in* says radians. The **Shape** is
+LAGOON's slalom kayak with its paddler, or an STL file whose origin is the point in the table.
+In the Sea and Harbour looks the body throws white water where it passes the water fast enough,
+like a hull of the run.
+
+```python
+kayak = session.add_moving_body("kayak.csv")                 # in the case folder
+boat = session.add_moving_body("boat.csv", "hull.stl", time_shift=12.0, angles="radians")
+```
+
+!!! warning "Not part of the simulation"
+
+    The water does not feel the body, and LAGOON does not check whether its motion is possible.
+
 ## Colours
 
 Surfaces, slices and objects share these properties:

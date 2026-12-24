@@ -275,7 +275,7 @@ class Scenery:
     # ------------------------------------------------------------- the parts
     def update_ships(self, item_id: str, mesh, display, level: float, kind: str) -> None:
         """Ships among a bodies item, drawn as ``kind``, moving as the results say (or yachts,
-        wind turbines, fish cages: :mod:`lagoonviz.core.craft`); none with "" or where none
+        wind turbines, fish cages, a kayak: :mod:`lagoonviz.core.craft`); none with "" or where none
         are found."""
         name = f"ships {item_id}"
         if not kind:
@@ -296,6 +296,15 @@ class Scenery:
             if kind == "fish cages":
                 found = craft.find_cages(points, triangles, level)
                 return found, [craft.cage(float(thing.size[:2].max())) for thing in found]
+            if kind == "kayak":
+                rest, own = craft.kayak_shape()
+                # (its size by the mesh's: the distance of two of its points)
+                far = [0, int(np.argmax(np.linalg.norm(rest - rest[0], axis=1)))]
+                now, then = np.ptp(np.asarray(points, float)[far], 0), np.ptp(rest[far], 0)
+                if len(points) != len(rest) or not np.linalg.norm(now) > 0:
+                    return [], []  # another shape than LAGOON's kayak
+                scale = float(np.linalg.norm(now) / np.linalg.norm(then))
+                return craft.whole(scale * rest, own), [_scaled(craft.kayak(), scale)]
             ships = made.find_ships(points, triangles, level)
             return ships, [
                 made.dress_ship(ship, points, triangles, normals, kind, k)
@@ -596,6 +605,12 @@ class Scenery:
                     z = float(mesh.geometry.positions.data[:, 2].max())
                     top = max(top, z + float(mesh.world.matrix[2, 3]))
         return top
+
+
+def _scaled(solids, scale: float):
+    for solid in solids.values():
+        solid.points = solid.points * np.float32(scale)
+    return solids
 
 
 def _group(meshes, lamps=()):
