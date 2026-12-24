@@ -64,6 +64,9 @@ LAGOON reads it there:
   for floating rings (`lagoonviz.core.craft`; *Drawn as* in Properties).
 - **Mountains** behind the coast, 0 to 1500 m, as in Norway: rock, spruce, snow and wooden houses,
   with fjords and ridges out to 15 km (`lagoonviz.core.mountains`, `set_sea_look(mountains=)`).
+- **Skerries** in front of the coast, with a lighthouse, clear of the domain and its waves
+  (`lagoonviz.core.skerries`, `set_sea_look(skerries=True)`). The land beyond the domain now goes
+  on under water, so its shore has no steps when seen from above.
 - **Surroundings from maps** for a case with a georeference: OpenStreetMap's water, woods, roads
   and buildings, Copernicus' heights (`lagoonviz.core.surroundings`), kept in the cache.
 - *Sea and Harbour look...* shows its settings in groups.

@@ -215,6 +215,7 @@ class SeaDialog(QDialog):
             widget.setEnabled(options["spray"])
         for widget in (self.amounts["mountains"], self.sliders["mountains"]):
             widget.setEnabled(not options["real"])  # the map has the real ones
+        self.boxes["skerries"].setEnabled(bool(options["ocean"]) and not options["real"])
         self._quiet = False
         self.show_report(self.report.text())
         sea = look in SKY_LOOKS

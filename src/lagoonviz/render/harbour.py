@@ -16,7 +16,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from lagoonviz.core import craft, surroundings
+from lagoonviz.core import craft, skerries, surroundings
 from lagoonviz.core import scenery as made
 from lagoonviz.core.mountains import lines
 
@@ -434,20 +434,32 @@ class Scenery:
         quays=(),
         georef=None,
         mountains: float = 0.0,
+        islands: bool = False,
     ) -> None:
         """The land beyond the domain, and trees or houses on all of it. ``bed``: its
         points; ``keep_off``: gives the points nothing is planted near; ``georef``: where the
         case lies, for the land as maps have it (:mod:`lagoonviz.core.surroundings`);
-        ``mountains``: how high they are behind the coast where no map says [m]."""
+        ``mountains``: how high they are behind the coast where no map says [m];
+        ``islands``: skerries in front of it (:mod:`lagoonviz.core.skerries`)."""
         self.credits = self.credits if georef is not None else []
         self.report = self.report if georef is not None else ""
         if bed is None or not (beyond or trees or houses):
-            for name in ("land", "trees", "houses"):
+            for name in ("land", "trees", "houses", "skerries"):
                 self.drop(name)
             self.alpine = (0.0, 0.0)
             return
         ground = self._as_before("bed", bed, _same_bed)
-        key = (ground, round(level, 1), beyond, trees, houses, keep_off[0], repr(georef), mountains)
+        key = (
+            ground,
+            round(level, 1),
+            beyond,
+            trees,
+            houses,
+            keep_off[0],
+            repr(georef),
+            mountains,
+            islands,
+        )
 
         def work():
             off = keep_off[1]()
@@ -472,6 +484,14 @@ class Scenery:
             grounds = [made.land_beyond(land, level)] if beyond else []
             if beyond and land.far is not None:
                 grounds.append(made.land_beyond(land.far, level, 1, 12.0))
+            rocks = skerries.rocks(land) if islands and beyond and not found else None
+            off_shore = None
+            if rocks is not None:
+                off_shore = (
+                    skerries.surface(rocks, level),
+                    skerries.pines(rocks, level) if trees else None,
+                    skerries.built(rocks, land, level) if houses else None,
+                )
             return (
                 (grounds, lines(land.tops)),
                 None
@@ -479,18 +499,30 @@ class Scenery:
                 else (planted, made.near_ones(planted, land), bool(land.tops)),
                 built,
                 (found.credits, found.report) if found is not None else ([], ""),
+                off_shore,
             )
 
         parts = self.made("land", key, work)
         if parts is None:
             if self.waits or "land" not in self._coming:
-                for name in ("land", "trees", "houses"):
+                for name in ("land", "trees", "houses", "skerries"):
                     self.drop(name)
             return
-        (grounds, self.alpine), planted, built, (self.credits, self.report) = parts
+        (grounds, self.alpine), planted, built, (self.credits, self.report), off_shore = parts
         self._show("land", key, lambda: self._ground(grounds, colour))
         self._show("trees", key, lambda: self._trees(planted))
         self._show("houses", key, lambda: [self._dressed(built)] if built else [])
+        self._show("skerries", key, lambda: self._skerries(off_shore, colour))
+
+    def _skerries(self, made_of, colour) -> list:
+        if made_of is None:
+            return []
+        ground, planted, cabins = made_of
+        rock = self._ground([ground], colour)
+        rock[0].material.is_skerry = True
+        if planted is not None and len(planted):
+            rock += self._trees((planted, np.zeros(len(planted), bool), True))
+        return rock + ([self._dressed(cabins)] if cabins else [])
 
     def _ground(self, grounds, colour) -> list:
         import pygfx as gfx

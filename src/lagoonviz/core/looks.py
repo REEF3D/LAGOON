@@ -74,6 +74,13 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "the land has its real heights. Drawn, not surveyed",
         0.0,
     ),
+    "skerries": (
+        "Skerries",
+        "Low rocky islands in front of the coast, as along the Norwegian one, with a lighthouse. "
+        "They keep clear of the domain and of the water straight out from it. Drawn only: the "
+        "waves do not know of them. With surroundings from maps there are only the real islands",
+        False,
+    ),
     "real": (
         "Surroundings from maps",
         "Water, woods, roads and buildings around the domain from OpenStreetMap, the land's "
@@ -140,7 +147,7 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
 SEA_GROUPS: dict[str, tuple[str, ...]] = {
     "Water": ("ocean", "spray", "wake", "ripples", "spray_strength"),
     "Results": ("results", "lines", "loads", "forces"),
-    "Surroundings": ("land", "grass", "trees", "houses", "real", "mountains"),
+    "Surroundings": ("land", "grass", "trees", "houses", "skerries", "real", "mountains"),
     "Picture": ("film", "clouds"),
 }
 SEA_MOST: dict[str, float] = {
@@ -165,7 +172,16 @@ OWN_OPTIONS: dict[str, dict[str, bool | float]] = {
 
 
 #: what each look keeps for itself when it is chosen in one of them; the rest holds for both
-LOOKS_OWN: tuple[str, ...] = ("land", "grass", "trees", "houses", "film", "wake", "mountains")
+LOOKS_OWN: tuple[str, ...] = (
+    "land",
+    "grass",
+    "trees",
+    "houses",
+    "skerries",
+    "film",
+    "wake",
+    "mountains",
+)
 
 
 def sea_options(changed: dict | None = None, look: str | None = None) -> dict[str, bool | float]:
@@ -177,9 +193,10 @@ def sea_options(changed: dict | None = None, look: str | None = None) -> dict[st
     options |= OWN_OPTIONS.get(look or "", {})
     given = {k: v for k, v in (changed or {}).items() if k != "looks"}
     given |= (changed or {}).get("looks", {}).get(look or "sea", {})
-    if given.get("real") or given.get("mountains"):  # they want to be seen
+    wanted = any(given.get(name) for name in ("real", "mountains", "skerries"))
+    if wanted:  # they want to be seen
         options |= {"land": True}
-    if given.get("land") or given.get("real") or given.get("mountains"):  # not a desert
+    if given.get("land") or wanted:  # not a desert
         options |= {"grass": True, "trees": True, "houses": True}
     unknown = set(given) - set(options)
     if unknown:

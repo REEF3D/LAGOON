@@ -10,6 +10,7 @@ from dataclasses import replace
 import numpy as np
 import pygfx as gfx
 
+from lagoonviz.core import skerries
 from lagoonviz.core.data.manager import DisplaySurface
 from lagoonviz.render.cinematic import scene_light
 from lagoonviz.render.scene_parts.common import (
@@ -256,6 +257,7 @@ class WaterPart:
         if scenery is not None:
             green = max((self._grass_from(s, depth, alpine[0] > 0) for s in others), default=0.0)
             for material in scenery.materials:
+                rocky = getattr(material, "is_skerry", False)
                 material.set(
                     has_sea=1.0,
                     sea_level=level,
@@ -265,6 +267,9 @@ class WaterPart:
                     grass_from=green if getattr(material, "is_land", False) else 0.0,
                     alpine=alpine if getattr(material, "is_land", False) else (0.0, 0.0),
                 )
+                if rocky:
+                    tufts = skerries.TREE_LINE if self.sea_options["grass"] else 1.0
+                    material.set(grass_from=skerries.GRASS_FROM, alpine=(tufts, skerries.SNOW_LINE))
             self._light_lamps([m for m, _ in solid], level)
         if self._spray is not None:
             self._spray.light(self.sun_direction, 0.55 * sun, 0.42 * sky_light)

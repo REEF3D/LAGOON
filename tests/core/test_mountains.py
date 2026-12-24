@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Architect: Hans Bihs
-"""Mountains behind the coast (lagoonviz.core.mountains)."""
+"""Mountains behind the coast (lagoonviz.core.mountains) and skerries in front of it
+(lagoonviz.core.skerries)."""
 
 import numpy as np
 import pytest
 
-from lagoonviz.core import Session, mountains, scenery
+from lagoonviz.core import Session, mountains, scenery, skerries
 from lagoonviz.core.looks import sea_options
 
 
@@ -81,3 +82,37 @@ def test_the_setting_is_a_height_of_each_look():
     again = Session()
     again.scene.set_sea_look(session.scene.sea_look)
     assert sea_options(again.scene.sea_look, "harbour")["mountains"] == 800
+
+
+@pytest.mark.parametrize("high", [0.0, 900.0])
+def test_skerries_keep_clear_of_the_domain_and_its_waves(high):
+    land = scenery.survey(_bed(), 0.0, mountains=high)
+    rocks = skerries.rocks(land)
+    j, i = np.nonzero(rocks.height > 0)
+    xy = rocks.low + rocks.cell * np.column_stack([i, j])
+    assert len(xy) > 200 and rocks.height.max() <= skerries.HIGHEST
+    # in the water, off the shore, away from the domain
+    assert land.at(xy, land.shore).max() < -skerries.NEAREST
+    away = np.maximum(np.maximum(-xy, xy - 1000), 0)
+    assert np.hypot(*away.T).min() > 150
+    # nothing straight out from it: the sea is to the north
+    ahead = (np.abs(xy[:, 0] - 500) < 0.5 * (xy[:, 1] - 500)) & (xy[:, 1] > 1000)
+    assert not ahead.any()
+    points, triangles, normals = skerries.surface(rocks, 2.0)
+    assert points[:, 2].max() == pytest.approx(2.0 + rocks.height.max(), abs=1e-3)
+    assert triangles.max() < len(points) and (normals[:, 2] > 0).all()
+    pines = skerries.pines(rocks, 2.0)
+    assert len(pines) and rocks.at(pines[:, :2], rocks.height).min() > 2
+    solids = skerries.built(rocks, land, 2.0)
+    assert solids.lamps[:, 2].max() > 2.0 + 15.7  # the lighthouse
+    again = skerries.rocks(land)
+    np.testing.assert_array_equal(again.height, rocks.height)
+
+
+def test_no_skerries_without_a_shore():
+    sea, dry = _bed(), _bed()
+    sea[:, 2], dry[:, 2] = -8.0, 3.0
+    for bed in (sea, dry):
+        assert skerries.rocks(scenery.survey(bed, 0.0)) is None
+    given = sea_options({"skerries": True}, "sea")
+    assert given["land"] and given["mountains"] == 0

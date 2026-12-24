@@ -160,7 +160,7 @@ water, spray, sun and sky work as in the Sea look. It also draws surroundings:
 
 *View → Sea and Harbour look...* switches each on or off, in the Sea look too: there a tick at
 *Land beyond the domain* is enough for a coast: grass, trees and houses come with it. Each of the
-two looks keeps its own land, grass, trees, houses, mountains, film tones and ship waves; the rest holds for
+two looks keeps its own land, grass, trees, houses, mountains, skerries, film tones and ship waves; the rest holds for
 both. The first time, land and ships appear a moment after the picture. In a script:
 
 ```python
@@ -172,7 +172,7 @@ write_movie(session, "harbour.mp4", times, style="harbour", smooth=True)
 
 !!! warning "Drawn, not computed"
 
-    The land beyond the domain with its mountains, trees, houses, cargo, deckhouses, cranes and terminals are
+    The land beyond the domain with its mountains and skerries, trees, houses, cargo, deckhouses, cranes and terminals are
     drawings, and so are ship waves, lamps, yachts' rigs, wind turbines and fish cages. REEF3D
     does not know of them: no wind shelter, no loads, no mass. Say so where you show such a
     picture.
@@ -248,6 +248,19 @@ snow where these are over 300 m.
 
 ```python
 session.set_sea_look(mountains=1000)
+```
+
+### Skerries
+
+*Skerries* puts low rocky islands in front of the coast, the skjærgård: bare rock with heath and a
+few pines, some cabins, and a lighthouse that is lit in the evening. They go with mountains and
+with a flat coast. They keep clear of the domain and leave a wide lane open straight out to sea,
+so the run's waves stay in view. They are drawn only: no wave breaks on them or is sheltered by
+them. They need land at the domain's edge and the background ocean, and with *Surroundings from
+maps* there are only the real islands.
+
+```python
+session.set_sea_look(mountains=900, skerries=True)
 ```
 
 ### Surroundings from maps

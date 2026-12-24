@@ -239,6 +239,7 @@ class LightPart:
             quays,
             georef,
             float(self.sea_options["mountains"]),
+            bool(self.sea_options["skerries"] and self.sea_options["ocean"]),
         )
         if maps and georef is None:
             view.report = "no maps without a georeference (Set-up > Map)"

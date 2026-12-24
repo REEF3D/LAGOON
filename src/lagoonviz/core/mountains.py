@@ -76,7 +76,7 @@ def raised(land, bed_tree, bed_z, level: float, highest: float, off, flat):
     points from the domain, ``flat``: from ground that stays level (inf: none)."""
     from dataclasses import replace
 
-    from scipy.ndimage import distance_transform_edt, map_coordinates
+    from scipy.ndimage import distance_transform_edt, gaussian_filter, map_coordinates
 
     ny, nx = land.height.shape
     size = land.cell * np.array([nx - 1, ny - 1])
@@ -103,6 +103,8 @@ def raised(land, bed_tree, bed_z, level: float, highest: float, off, flat):
         shore = np.full(gx.shape, 1e4)
     else:
         shore = (distance_transform_edt(ground) - distance_transform_edt(~ground)) * cell
+        shore = gaussian_filter(shore, 1.0)
+        ground = shore > 0
     high = ridges(gx, gy, shore)
     scale = highest / max(float(np.quantile(high[ground], 0.9995)), 1e-6)
     foot = np.interp(shore, [-120, -10, 10, 90], [-9, -3, 1.0, 5.0])

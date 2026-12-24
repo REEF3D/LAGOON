@@ -958,7 +958,14 @@ def test_the_window_has_every_setting_of_the_looks(window):
     dialog.boxes["real"].click()
     assert not dialog.report.isHidden() and "not reached" in dialog.report.text()
     assert not dialog.sliders["mountains"].isEnabled()  # the map has the real ones
+    assert not dialog.boxes["skerries"].isEnabled()
     dialog.boxes["real"].click()
+    skerries = dialog.boxes["skerries"]
+    assert skerries.isEnabled() and not skerries.isChecked()
+    dialog.boxes["ocean"].click()
+    assert not skerries.isEnabled()  # no islands without the sea they are in
+    dialog.boxes["ocean"].click()
+    assert skerries.isEnabled()
     assert dialog.report.isHidden()
     # mountains are set in metres
     spin = dialog.amounts["mountains"]

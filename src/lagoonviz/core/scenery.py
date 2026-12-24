@@ -878,6 +878,9 @@ def survey(
         terminal[on] = quay_top(quay, bed, level) - level - 0.4
         level_ground |= on
     shore = (distance_transform_edt(ground) - distance_transform_edt(~ground)) * cell
+    if mountains > 0:  # without the steps of the squares: its water is seen from above
+        shore = np.where(inside, shore, gaussian_filter(shore, 1.4))
+        ground = np.where(inside, ground, shore > 0)
     if not ground.any():
         shore[:] = -1e6
     # a slope up from the shore, hills behind it
@@ -898,6 +901,10 @@ def survey(
     return rocky.raised(land, tree, p[:, 2], level, mountains, off, flat)
 
 
+#: the land goes on so deep under the water [m], where its end does not show any more
+UNDER_WATER = -8.5
+
+
 def land_beyond(land: Land, level: float, step: int = 2, under: float = 0.25):
     """(points, triangles, normals) of the land outside the domain, going on ``under`` it."""
     h, inside = land.height[::step, ::step], land.inside[::step, ::step]
@@ -909,7 +916,7 @@ def land_beyond(land: Land, level: float, step: int = 2, under: float = 0.25):
     z = level + np.where(inside, h - under, h)
     top = np.maximum.reduce([h[:-1, :-1], h[1:, :-1], h[:-1, 1:], h[1:, 1:]])
     whole = inside[:-1, :-1] & inside[1:, :-1] & inside[:-1, 1:] & inside[1:, 1:]
-    j, i = np.nonzero((top > -0.5) & ~whole)
+    j, i = np.nonzero((top > UNDER_WATER) & ~whole)
     q = np.arange(nx * ny).reshape(ny, nx)
     a, b, c, d = q[j, i], q[j, i + 1], q[j + 1, i + 1], q[j + 1, i]
     triangles = np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)])
@@ -1006,6 +1013,12 @@ def near_ones(planted: np.ndarray, land: Land) -> np.ndarray:
     near = np.zeros(len(planted), bool)
     near[np.argsort(away, kind="stable")[:NEAR_TREES]] = True
     return near
+
+
+def spruce_places(xy, z, height, r) -> np.ndarray:
+    """(n, 5) trees at places: x, y, z, height, turn."""
+    turn = r.uniform(0, 2 * np.pi, len(xy))
+    return np.column_stack([xy, z, height, turn]).astype(np.float32)
 
 
 def spruce(kind: int = 0, near: bool = False) -> Solids:

@@ -357,3 +357,19 @@ def test_a_coast_with_mountains(harbour):
     assert ground[0].material.uniform_buffer.data["alpine"][0] == 1
     harbour.scene.set_sea_look({})
     assert np.abs(view.render(0.0)[..., :3].astype(int) - flat).max() <= 2
+
+
+@gpu
+def test_skerries_off_the_coast(harbour):
+    view = _view(harbour, "harbour")
+    view.render(0.0)
+    scenery = view.scene.scenery
+    assert not scenery.shown("skerries").children
+    harbour.set_sea_look(skerries=True)
+    view.render(0.0)
+    rock = scenery.shown("skerries").children[0].material.uniform_buffer.data
+    assert rock["alpine"][0] > 0 and rock["grass_from"] > 0  # rock, whatever the land is
+    assert scenery.shown("land").children[0].material.uniform_buffer.data["alpine"][0] == 0
+    harbour.set_sea_look(ocean=False)  # no islands without the sea they are in
+    view.render(0.0)
+    assert not scenery.shown("skerries").children
