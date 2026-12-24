@@ -206,13 +206,11 @@ class Hull:
 SHIP_LENGTH, SHIP_SLENDER = 45.0, (3.2, 13.0)
 
 
-def find_ships(points: np.ndarray, triangles: np.ndarray, level: float) -> list[Hull]:
-    """The ships among floating bodies: long slender pieces that float in the water at
-    ``level``, with what stands on their decks."""
+def pieces_of(p: np.ndarray, t: np.ndarray) -> list[np.ndarray]:
+    """The connected pieces of a mesh: the triangles of each."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
-    p, t = np.asarray(points, float), np.asarray(triangles)
     if not len(t):
         return []
     size = max(float(np.ptp(p, axis=0).max()), 1e-9)
@@ -226,7 +224,14 @@ def find_ships(points: np.ndarray, triangles: np.ndarray, level: float) -> list[
     piece = piece[corner[:, 0]]
     order = np.argsort(piece, kind="stable")
     starts = np.flatnonzero(np.r_[True, np.diff(piece[order]) > 0])
-    pieces = np.split(order, starts[1:])
+    return np.split(order, starts[1:])
+
+
+def find_ships(points: np.ndarray, triangles: np.ndarray, level: float) -> list[Hull]:
+    """The ships among floating bodies: long slender pieces that float in the water at
+    ``level``, with what stands on their decks."""
+    p, t = np.asarray(points, float), np.asarray(triangles)
+    pieces = pieces_of(p, t)
     boxes = []
     for own in pieces:
         q = p[np.unique(t[own])]

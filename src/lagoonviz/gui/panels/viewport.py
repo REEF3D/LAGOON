@@ -606,6 +606,7 @@ class Viewport3D(QWidget):
         self.view.set_sky(self.session.scene.sky)
         self.view.set_sea_look(self.session.scene.sea_look)
         self.view.quays = self.session.scene.quays
+        self._loads = None  # the bodies whose force is in the results, found when wanted
         self._scenery_made.connect(self.redraw)
         self.view.scenery_ready = self._tell_scenery
         self.refresh()
@@ -1166,6 +1167,8 @@ class Viewport3D(QWidget):
             before = self.view.sea_options
             self.view.set_sea_look(self.session.scene.sea_look)
             self.view.quays = self.session.scene.quays
+            self._time_the_water()
+            self._update_overlays()  # what the look colours now has a bar
             if any(self.view.sea_options[k] != before[k] for k in ("spray", "spray_strength")):
                 self._update_foam()
             self.redraw()
@@ -1178,6 +1181,8 @@ class Viewport3D(QWidget):
             self._apply_north()
             self.redraw()
             return
+        if event in ("added", "removed", "reset"):
+            self._loads = None  # the bodies whose force is in the results: found again
         if event in VIEW_EVENTS:
             return  # e.g. the play range: nothing to draw again
         if self.comparing:
@@ -1290,6 +1295,17 @@ class Viewport3D(QWidget):
         if self.view.sea:
             data = self.session.data
             self.view.set_water_time(self.session.scene.time, data.picture_interval())
+            self._show_forces()
+
+    def _show_forces(self) -> None:
+        """The arrows of the forces on floating bodies at the time shown."""
+        if not self.view.wants_forces():
+            return
+        from lagoonviz.core.force_arrows import arrows, loads
+
+        if self._loads is None:
+            self._loads = loads(self.session)
+        self.view.set_forces(arrows(self._loads, self.session.scene.time))
 
     def reframe(self) -> None:
         """Frame everything again once the next meshes arrive (after opening a case)."""

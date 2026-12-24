@@ -145,3 +145,46 @@ def test_what_cannot_be_drawn_does_not_stop_the_picture(harbour, monkeypatch):
     view = _view(harbour, "harbour")
     assert view.render(0.0).any()
     assert "land" not in view.scene.scenery._drawn
+
+
+@gpu
+def test_results_show_on_the_realistic_water(harbour):
+    """Tinted by the results, more with the slider, and contour lines; film tones stay."""
+    view = _view(harbour, "harbour", size=(480, 270))
+    water = view.render(0.0)[..., :3].astype(int)
+    shown = view.scene._shown["free_surface-1"]
+    assert shown.display.values is None
+    pictures = {}
+    for amount in (0.3, 1.0):
+        harbour.set_sea_look(results=amount)
+        pictures[amount] = view.render(0.0)[..., :3].astype(int)
+        shown = view.scene._shown["free_surface-1"]
+        assert shown.display.values is not None and view.scene._tint(shown.display) == amount
+        assert (view.scene._film in view.renderer.effect_passes) == (amount < 1)
+    far = [np.abs(p - water).mean() for p in pictures.values()]
+    assert 0.5 < far[0] < far[1]
+    harbour.set_sea_look(results=0, lines=True)
+    lined = view.render(0.0)[..., :3].astype(int)
+    changed = np.abs(lined - water).max(axis=2) > 12
+    assert 0.001 < changed.mean() < 0.3  # lines, and between them the water as it was
+    harbour.set_sea_look(lines=False)
+    assert np.abs(view.render(0.0)[..., :3].astype(int) - water).max() <= 3
+
+
+@gpu
+def test_force_arrows_stand_over_their_bodies(harbour):
+    from lagoonviz.core.force_arrows import Arrow
+
+    view = _view(harbour, "harbour")
+    harbour.set_sea_look(forces=True)
+    view.render(0.0)
+    assert view.scene.wants_forces() and view._loads == []  # none in this run's files
+    view._loads = []
+    view.scene.set_forces([Arrow("ship", (0, 60, 5), (1.0, 0.0), 1.0, "1 MN")])
+    view.scene.render(view.renderer)
+    arrow = view.scene._forces.group.children[0].geometry.positions.data
+    assert arrow[:, 0].max() == pytest.approx(0.45 * np.hypot(120, 18), rel=0.02)
+    assert arrow[:, 2].min() > 5 + 6 and abs(arrow[:, 1].mean() - 60) < 1  # over the deck
+    harbour.set_sea_look(forces=False)
+    view.render(0.0)
+    assert not view.scene._forces.group.visible

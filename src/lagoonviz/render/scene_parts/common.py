@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import numpy as np
 import pygfx as gfx
 
+from lagoonviz.core.colormaps import lut, normalize
 from lagoonviz.core.data.manager import DisplaySurface
 from lagoonviz.core.looks import DEFAULT_SUN
 from lagoonviz.render.cinematic import PRESETS, uses_picture
@@ -251,6 +252,25 @@ def _corners(positions: np.ndarray) -> tuple[np.ndarray | None, np.ndarray | Non
             return None, None
         low, high = finite.min(axis=0), finite.max(axis=0)
     return low.astype(float), high.astype(float)
+
+
+#: texels of a colour map in steps (colour bands): their edges within a thousandth
+BAND_TEXELS = 1024
+
+
+def _texel_coords(unit: np.ndarray, colormap: str, n: int | None = None) -> np.ndarray:
+    """[0, 1] values to texture coordinates between the first and last texel centre
+    (of a texture of ``n`` texels; default the colour map's)."""
+    n = n or len(lut(colormap))
+    coords = (0.5 + np.nan_to_num(unit) * (n - 1)) / n
+    return np.ascontiguousarray(coords, dtype=np.float32)
+
+
+def _surface_texcoords(shown: DisplaySurface) -> np.ndarray:
+    if shown.values is None:
+        return np.zeros(shown.positions.shape[0], np.float32)
+    unit = normalize(shown.values, shown.vmin, shown.vmax)
+    return _texel_coords(unit, shown.colormap, BAND_TEXELS if shown.bands else None)
 
 
 #: a slice's iso-line [px] (contour lines: 1.2)

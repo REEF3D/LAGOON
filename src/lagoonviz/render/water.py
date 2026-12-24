@@ -629,6 +629,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     let pale = m.scatter.rgb * (0.55 + 0.75 * lit) + air * m.daylight.rgb;
     body = mix(body, pale, 0.6 * thick);
 
+    var line = 0.0;
     $$ if use_map
     // coloured by a variable: its colours, lit as a matt surface under a thin gloss
     $$ if use_colormap is defined
@@ -637,7 +638,13 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     let shown = u_material.color;
     $$ endif
     let matt = 0.52 + 0.50 * max(dot(n, sun), 0.0) * lit;
-    body = srgb2physical(shown.rgb) * matt;
+    body = mix(body, srgb2physical(shown.rgb) * matt, m.tint);
+    // its contour lines, a pixel or so wide; none where they would run together
+    let along = (varyings.texcoord - m.lines.y) * m.lines.x;
+    let step_ = max(fwidth(along), 1e-6);
+    let off = abs(fract(along - 0.5) - 0.5) / step_;
+    line = select(0.0, 1.0 - smoothstep(0.5, 1.5, off), m.lines.x > 0.0)
+        * (1.0 - smoothstep(0.22, 0.45, step_));
     $$ endif
 
     // what lies under it, seen through it
@@ -659,7 +666,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         let path = down / max(-inside.z, 0.35);
         var clear = exp(-m.absorb.rgb * (path + 0.6 * down));
         $$ if use_map
-        clear = vec3<f32>(0.0);
+        clear *= 1.0 - m.tint;
         $$ endif
         // the item's opacity: how clear the water is (it never becomes a film in the air)
         clear = pow(clear, vec3<f32>(max(u_material.opacity, 0.05)));
@@ -667,7 +674,11 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         body = body * (1.0 - clear) + under.rgb * clear;
     }
 
-    let fresnel = (0.03 + 0.97 * pow(1.0 - nv, 5.0)) * (1.0 - 0.35 * rough);
+    var fresnel = (0.03 + 0.97 * pow(1.0 - nv, 5.0)) * (1.0 - 0.35 * rough);
+    $$ if use_map
+    // softly coloured: the colours show through the mirror images too
+    fresnel *= select(1.0 - 0.5 * m.tint, 1.0, m.tint > 0.999);
+    $$ endif
     var color = vec3<f32>(0.0);
     if (above) {
         color = body * (1.0 - fresnel) + mirrored * fresnel;
@@ -682,11 +693,12 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
             * max(dot(n, sun), 0.0) / max(sun.z, 0.1);
         var shine = lit * min(glint * 1.5, 5.0) * (1.0 - 0.45 * rough);
         $$ if use_map
-        shine *= 0.3;  // its colours stay readable
+        shine *= 1.0 - 0.7 * m.tint;  // its colours stay readable
         $$ endif
         shine *= 1.0 - foam;
         color = mix(color, vec3<f32>(0.93, 0.955, 0.97) * m.daylight.rgb * foam_light, 0.94 * foam);
         color += m.sun_color.rgb * shine;
+        color = mix(color, vec3<f32>(0.92, 0.94, 0.95) * m.daylight.rgb, 0.8 * line);
         // bright light runs into white softly
         let soft = 1.0 - exp(-(color - 0.55) / 0.45) * 0.45;
         color = select(color, soft, color > vec3<f32>(0.55));
@@ -777,6 +789,8 @@ def water_classes():
             pixel_size="f4",
             has_mirror="f4",
             has_below="f4",
+            tint="f4",  # coloured by a variable: how much of its colour (1: all)
+            lines="2xf4",  # its contour lines: how many over the colour range, the first
         )
 
         def __init__(self, sky, ripples, mirror, below, foam, pattern, **kwargs):

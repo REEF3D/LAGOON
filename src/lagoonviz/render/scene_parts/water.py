@@ -10,8 +10,17 @@ from dataclasses import replace
 import numpy as np
 import pygfx as gfx
 
+from lagoonviz.core.data.manager import DisplaySurface
 from lagoonviz.render.cinematic import scene_light
-from lagoonviz.render.scene_parts.common import WATER_KINDS, _corners, _Shown, _update_buffer
+from lagoonviz.render.scene_parts.common import (
+    BAND_TEXELS,
+    WATER_KINDS,
+    _corners,
+    _Shown,
+    _surface_texcoords,
+    _texel_coords,
+    _update_buffer,
+)
 
 
 class WaterPart:
@@ -68,7 +77,7 @@ class WaterPart:
 
         for item_id, shown in self._seas():
             display = shown.display
-            if shown.mesh.visible and display.values is None and FOAM_AMOUNTS.get(display.foam):
+            if shown.mesh.visible and self._tint(display) < 1 and FOAM_AMOUNTS.get(display.foam):
                 return item_id
         return None
 
@@ -267,6 +276,10 @@ class WaterPart:
         for material in (*(s.mesh.material for _, s in seas), *around):
             material.pictures(*self._water.pictures)
             material.set(**values)
+        for _, shown in seas:
+            shown.mesh.material.set(
+                tint=self._tint(shown.display), lines=self._lines_of(shown.display)
+            )
 
     def _grass_from(self, shown: _Shown, depth: float) -> float:
         """How high over the still water an item gets green (0: never): the bed drawn as
@@ -292,9 +305,32 @@ class WaterPart:
     def _foam_amount(self, lead: _Shown) -> float:
         from lagoonviz.render.foam_layer import FOAM_AMOUNTS
 
-        if not self._water.has_foam or lead.display.values is not None:
+        if not self._water.has_foam or self._tint(lead.display) >= 1:
             return 0.0
         return FOAM_AMOUNTS.get(getattr(lead.display, "foam", ""), 0.0)
+
+    def _tint(self, display: DisplaySurface) -> float:
+        """How much of its variable's colour the realistic water has: none (0) to all (1)."""
+        if display.values is None:
+            return 0.0
+        amount = float(self.sea_options["results"])
+        return amount if amount > 0 or display.default_colours else 1.0
+
+    def _lines_of(self, display: DisplaySurface) -> tuple[float, float]:
+        """The contour lines on the realistic water: how many over the colour texture, and
+        where on it the first is; (0, 0) for none."""
+        from lagoonviz.core.plotting import nice_step
+
+        span = float(display.vmax) - float(display.vmin)
+        if display.values is None or not self.sea_options["lines"] or not span > 0:
+            return 0.0, 0.0
+        step = nice_step(span, 10)
+        first = math.ceil(display.vmin / step) * step
+        ends = _texel_coords(
+            np.array([0.0, 1.0]), display.colormap, BAND_TEXELS if display.bands else None
+        )
+        long = float(ends[1] - ends[0])
+        return span / step / long, float(ends[0]) + (first - display.vmin) / span * long
 
     def _hide_for_pictures(self) -> list:
         """Hide all but the solid things of the scene (the water, the background, lines
@@ -341,13 +377,45 @@ class WaterPart:
                 [(b.positions, b.triangles) for b in bodies],
                 level,
                 cell_size(raw.positions, raw.triangles),
+                raw.values,
             )
-            now = raw if made is None else replace(raw, positions=made[0], normals=made[1])
+            now = raw
+            if made is not None:
+                now = replace(raw, positions=made[0], normals=made[1], values=made[2])
             if now is not shown.display:
                 geometry = shown.mesh.geometry
                 _update_buffer(geometry, "positions", now.positions)
                 _update_buffer(geometry, "normals", now.normals)
+                if now.values is not None:
+                    _update_buffer(geometry, "texcoords", _surface_texcoords(now))
                 shown.low, shown.high = _corners(now.positions)
                 shown.display = now
                 self._update_around(item_id)
             self._dents[item_id] = (raw, now, tuple(bodies))
+
+    def set_forces(self, arrows) -> None:
+        """The forces on floating bodies at the time shown (lagoonviz.core.force_arrows)."""
+        if self._forces is None:
+            if not arrows:
+                return
+            from lagoonviz.render.forces import ForceArrows
+
+            self._forces = ForceArrows()
+            self.scene.add(self._forces.group)
+        self._forces.wanted = list(arrows)
+
+    def wants_forces(self) -> bool:
+        return self.sea and bool(self.sea_options["forces"]) and not self.plan and not self.two_d
+
+    def _draw_forces(self) -> None:
+        if self._forces is None:
+            return
+        self._forces.group.visible = self.wants_forces()
+        if self._forces.group.visible:
+            bodies = [
+                s.display
+                for s in self._shown.values()
+                if s.kind == "body" and s.display is not None and len(s.display.triangles)
+            ]
+            tops = self.scenery.ship_tops() if self.scenery is not None else []
+            self._forces.update(bodies, tops)

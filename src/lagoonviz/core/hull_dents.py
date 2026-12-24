@@ -37,9 +37,9 @@ def hull_points(points: np.ndarray, triangles: np.ndarray, level: float, spacing
     return np.concatenate(out)
 
 
-def filled(points: np.ndarray, normals: np.ndarray, bodies, level: float, cell: float):
-    """(points, normals) of a free surface with the dents of ``bodies``, a list of (points,
-    triangles), closed; None where there are none. ``cell``: the size of its cells."""
+def filled(points, normals, bodies, level: float, cell: float, values=None):
+    """(points, normals, values) of a free surface with the dents of ``bodies``, a list of
+    (points, triangles), closed; None where there are none. ``cell``: the size of its cells."""
     from scipy.spatial import cKDTree
 
     hulls, lowest = [], np.inf
@@ -75,4 +75,7 @@ def filled(points: np.ndarray, normals: np.ndarray, bodies, level: float, cell: 
     points[inside, 2] = (points[outside, 2][which] * weight).sum(1)
     n = (normals[outside][which] * weight[..., None]).sum(1)
     normals[inside] = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
-    return points, normals
+    if values is not None:
+        values = np.array(values)
+        values[inside] = (values[outside][which] * weight).sum(1)
+    return points, normals, values

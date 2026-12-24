@@ -61,6 +61,8 @@ class LightPart:
         before, self.sea_options = self.sea_options, options
         if before["ocean"] != options["ocean"]:
             self._refresh_around()
+        if any(before[k] != options[k] for k in ("results", "lines", "loads")):
+            self._look_again()
         if self._spray is not None and not options["spray"]:
             self._spray.set(None)
 
@@ -282,7 +284,13 @@ class LightPart:
     def _grade(self, renderer, passes: tuple) -> tuple:
         """The film tones: last but the renderer's own passes, and only while no item is
         coloured by values (its colours are the colour bar's)."""
-        coloured = any(s.has_values and s.mesh.visible for s in self._shown.values())
+        coloured = any(
+            s.has_values
+            and s.mesh.visible
+            and not (s.kind == "mooring" and self.sea_options["loads"])
+            and not (self._is_sea(s.mesh.material) and self._tint(s.display) < 1)
+            for s in self._shown.values()
+        )
         wanted = self.sea and self.sea_options["film"] and not coloured
         wanted = wanted and not self.plan and not self.two_d
         kept = tuple(p for p in passes if p is not self._film)

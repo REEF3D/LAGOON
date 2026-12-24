@@ -71,6 +71,29 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "Not while something is coloured by values: its colours stay those of the colour bar",
         False,
     ),
+    "lines": (
+        "Contour lines of the results",
+        "Lines on the water where the free surface's variable (its elevation, by default) has "
+        "round values over its colour range",
+        False,
+    ),
+    "loads": (
+        "Mooring lines coloured by tension",
+        "Off: drawn as ropes in the Harbour look",
+        False,
+    ),
+    "forces": (
+        "Forces on floating bodies",
+        "The water's horizontal force on each body as an arrow over it, with its size, from the "
+        "run's time series. Each body has its own scale: its largest force the longest arrow",
+        False,
+    ),
+    "results": (
+        "Colours of the results",
+        "The free surface's variable (its elevation, by default) as a tint on the realistic "
+        "water. 0 %: the water alone; 100 %: its colours in full",
+        0.0,
+    ),
     "ripples": (
         "Short waves",
         "How strong the short waves are that are drawn on the water, below what the grid "
@@ -84,7 +107,7 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         1.0,
     ),
 }
-SEA_MOST: dict[str, float] = {"ripples": 2.0, "spray_strength": 5.0}
+SEA_MOST: dict[str, float] = {"results": 1.0, "ripples": 2.0, "spray_strength": 5.0}
 #: a look's own settings where they are others than the Sea look's
 OWN_OPTIONS: dict[str, dict[str, bool | float]] = {
     "harbour": {"grass": True, "land": True, "trees": True, "houses": True, "film": True}
@@ -127,7 +150,15 @@ NATURAL_KINDS: dict[str, tuple[str, ...]] = {
 }
 
 
-def drawn_natural(look: str | None, kind: str, default_colours: bool) -> bool:
+def drawn_natural(
+    look: str | None, kind: str, default_colours: bool, options: dict | None = None
+) -> bool:
     """Whether a look draws an item in natural colours, not by its variable (so it has no
-    colour bar either)."""
+    colour bar either). ``options``: the look's (:func:`sea_options`); results shown on the
+    water and tensions on the lines keep their variable."""
+    if options is not None and look in SKY_LOOKS:
+        if kind in ("free_surface", "amr") and (options["results"] > 0 or options["lines"]):
+            return False
+        if kind == "mooring" and options["loads"]:
+            return False
     return default_colours and kind in NATURAL_KINDS.get(look or "", ())

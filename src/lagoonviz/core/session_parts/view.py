@@ -147,6 +147,10 @@ class ViewPart:
         land: bool | None = None,
         trees: bool | None = None,
         film: bool | None = None,
+        results: float | None = None,
+        lines: bool | None = None,
+        loads: bool | None = None,
+        forces: bool | None = None,
         look: str | None = None,
         houses: bool | None = None,
     ) -> dict[str, bool | float]:
@@ -157,7 +161,10 @@ class ViewPart:
         look only; with ``look``, "sea" or "harbour", they are set for that look alone);
         how strong the ``ripples`` are, the short waves drawn on the water (0: none, 1: as
         by default, at most 2), and how high the spray is thrown, its ``spray_strength``
-        (the same, at most 5). None: as it is. Returns all as they are then in the
+        (the same, at most 5). ``results`` (0 to 1) tints the realistic water by the free
+        surface's variable, ``lines`` draws its contour lines and ``loads`` colours the
+        mooring lines by their tension; ``forces`` draws the water's force on each
+        floating body as an arrow. None: as it is. Returns all as they are then in the
         ``look`` (None: the Sea look). View state: not an undo step."""
         from lagoonviz.core.looks import LOOKS_OWN, sea_options
 
@@ -171,6 +178,10 @@ class ViewPart:
             "trees": trees,
             "houses": houses,
             "film": film,
+            "results": results,
+            "lines": lines,
+            "loads": loads,
+            "forces": forces,
         }
         given = {name: value for name, value in given.items() if value is not None}
         if given:

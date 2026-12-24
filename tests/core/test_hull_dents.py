@@ -30,11 +30,12 @@ def _ship(at=(0, 0, 5.0)):
 def test_the_trench_round_a_hull_is_closed_and_nothing_else():
     points, normals = _water(trough=True)
     before = points.copy()
-    closed, n = hull_dents.filled(points, normals, [_ship()], 5.0, CELL)
+    closed, n, eta = hull_dents.filled(points, normals, [_ship()], 5.0, CELL, points[:, 2] - 5)
     assert np.array_equal(points, before)  # the results stay
     changed = np.abs(closed[:, 2] - points[:, 2]) > 1e-6
     under = (np.abs(points[:, 0]) < 60) & (np.abs(points[:, 1]) < 9)
     assert changed[under].all() and np.abs(closed[under, 2] - 5.0).max() < 0.35
+    assert np.abs(eta[under]).max() < 0.35  # what colours it, too
     far = (np.abs(points[:, 1]) > 25) | (np.abs(points[:, 0]) > 80)
     assert not changed[far].any()  # the waves and the trough elsewhere stay
     assert np.allclose(np.linalg.norm(n, axis=1), 1.0)

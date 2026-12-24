@@ -172,6 +172,7 @@ class OffscreenView:
         #: the background maps' credits in the corner of the image (figures put
         #: them in their axes instead)
         self.credit = True
+        self._loads = None  # the bodies whose force is in the results, found when wanted
         #: the Sea look's white water (lagoonviz.render.foam_layer), made when wanted
         self._foam = None
 
@@ -263,6 +264,12 @@ class OffscreenView:
                 self.scene.frame("perspective")
             self._camera_set = True
         self._show_foam()
+        if self.scene.wants_forces():
+            from lagoonviz.core.force_arrows import arrows, loads
+
+            if self._loads is None:
+                self._loads = loads(session)
+            self.scene.set_forces(arrows(self._loads, session.scene.time))
         if session.scene.sun is not None or self.scene.sun_override is not None:
             self.scene.set_sun_direction(session.sun_direction())  # the session's sun
         self.scene.set_sky(session.scene.sky)

@@ -360,6 +360,18 @@ class Scenery:
                 out.append(mesh)
         return out
 
+    def ship_tops(self) -> list:
+        """(place, height) of each ship drawn: that of her cargo, without masts."""
+        out = []
+        for name in [n for n in self._drawn if n.startswith("ships")]:
+            for ship in self.shown(name).children:
+                z = [m.geometry.positions.data[::7, 2] for m in ship.children]
+                matrix = ship.local.matrix
+                out.append(
+                    (matrix[:3, 3], float(np.quantile(np.concatenate(z), 0.97) + matrix[2, 3]))
+                )
+        return out
+
     def measure(self) -> float:
         """How high the highest thing drawn stands [m], -inf for none."""
         top = -np.inf

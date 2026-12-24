@@ -13,7 +13,7 @@ from dataclasses import replace
 import numpy as np
 import pygfx as gfx
 
-from lagoonviz.core.colormaps import banded_lut, lut, normalize
+from lagoonviz.core.colormaps import banded_lut, lut
 from lagoonviz.core.data.manager import (
     DisplaySurface,
 )
@@ -27,6 +27,7 @@ from lagoonviz.render.cinematic import (
 )
 from lagoonviz.render.scene_parts.camera import CameraPart
 from lagoonviz.render.scene_parts.common import (  # noqa: F401
+    BAND_TEXELS,
     DIORAMA_SIDE_OPACITY,
     FACING_SHARE,
     FRAME_MARGIN,
@@ -57,6 +58,8 @@ from lagoonviz.render.scene_parts.common import (  # noqa: F401
     _seen_on,
     _Shown,
     _sun_direction,
+    _surface_texcoords,
+    _texel_coords,
     _update_buffer,
 )
 from lagoonviz.render.scene_parts.light import LightPart
@@ -90,18 +93,6 @@ NO_SHADOW_CAST = frozenset({"slice", "volume", "iso_volume"})
 
 #: mooring lines in the Harbour look
 ROPE = "#4a463c"
-
-
-#: texels of a colour map in steps (colour bands): their edges within a thousandth
-BAND_TEXELS = 1024
-
-
-def _texel_coords(unit: np.ndarray, colormap: str, n: int | None = None) -> np.ndarray:
-    """[0, 1] values to texture coordinates between the first and last texel centre
-    (of a texture of ``n`` texels; default the colour map's)."""
-    n = n or len(lut(colormap))
-    coords = (0.5 + np.nan_to_num(unit) * (n - 1)) / n
-    return np.ascontiguousarray(coords, dtype=np.float32)
 
 
 class SceneRenderer(
@@ -188,6 +179,7 @@ class SceneRenderer(
         #: SFLOW's surfaces with the dents of the ships closed: (as given, as drawn, the
         #: bodies it was made with)
         self._dents: dict[str, tuple] = {}
+        self._forces = None  # the arrows of forces on bodies (lagoonviz.render.forces)
         self._water_time: tuple[float, float | None] = (0.0, None)
         self._bed_heights: tuple[np.ndarray, object] | None = None  # bed positions -> heights
         #: background maps: a textured rectangle (or frame round the domain) per item,
@@ -326,7 +318,9 @@ class SceneRenderer(
         structures: of their material, and mooring lines: ropes)."""
         from lagoonviz.core.looks import drawn_natural
 
-        natural = self.sea and drawn_natural(self.style_name, kind, shown.default_colours)
+        natural = self.sea and drawn_natural(
+            self.style_name, kind, shown.default_colours, self.sea_options
+        )
         if not natural or shown.values is None:
             return shown
         rope = {"color": ROPE} if kind == "mooring" else {}
@@ -341,6 +335,9 @@ class SceneRenderer(
             return
         if shown.segments is not None and shown.triangles.size == 0:
             self._update_lines(kind, shown)
+            line = self._shown.get(shown.item_id)
+            if line is not None:
+                line.display, line.given = shown, given
             return
         if shown.positions.shape[0] == 0 or shown.triangles.size == 0:
             # nothing at this time (an iso-value the field does not reach, a slice
@@ -348,15 +345,7 @@ class SceneRenderer(
             self.remove(shown.item_id)
             return
         normals = shown.normals
-        texcoords = (
-            _texel_coords(
-                normalize(shown.values, shown.vmin, shown.vmax),
-                shown.colormap,
-                BAND_TEXELS if shown.bands else None,
-            )
-            if shown.values is not None
-            else np.zeros(shown.positions.shape[0], np.float32)
-        )
+        texcoords = _surface_texcoords(shown)
         indices = np.ascontiguousarray(shown.triangles, dtype=np.uint32)
         current = self._shown.get(shown.item_id)
         same_sizes = (
@@ -478,17 +467,21 @@ class SceneRenderer(
                 shown.mesh.cast_shadow = self._casts(shown.mesh, shown.kind, shown.display)
             elif hasattr(material, "shininess"):
                 self._gloss(material, shown.kind, _is_water(shown.kind, shown.display))
-        for shown in list(self._shown.values()):  # coloured in one look, natural in the other
-            if shown.given is not None and shown.display is not None:
-                wanted = self.as_look(shown.kind, shown.given)
-                if (wanted.values is None) != (shown.display.values is None):
-                    self.update(shown.kind, shown.given)
+        self._look_again()
         for item_id, borders in list(self._borders.items()):
             self.update_outlines(item_id, borders)
         if self._spray is not None and not self.sea:
             self._spray.set(None)
         self._refresh_stand()
         self._refresh_around()
+
+    def _look_again(self) -> None:
+        """What is coloured in one look, or by one of its options, and natural in the other."""
+        for shown in list(self._shown.values()):
+            if shown.given is not None and shown.display is not None:
+                wanted = self.as_look(shown.kind, shown.given)
+                if (wanted.values is None) != (shown.display.values is None):
+                    self.update(shown.kind, shown.given)
 
     def _refresh_around(self) -> None:
         """The sea around the free surfaces again (the look or the 2D view changed)."""
@@ -594,6 +587,7 @@ class SceneRenderer(
         self.apply_effects(renderer)
         self._close_dents()
         self._update_scenery()
+        self._draw_forces()
         hidden = [
             self._shown[i].mesh
             for i in (self.scenery.hides if self.scenery is not None else ())
