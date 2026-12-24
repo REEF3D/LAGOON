@@ -937,8 +937,13 @@ class DamBreak(Scenario):
         layers = 1 if self.solver == "SFLOW" else 5
         return Grid((0.0, self.length, 0.0, _nice(width, 6), 0.0, height), (nx, ny, layers))
 
+    def courant(self) -> float:
+        # CFD: the splash at the wall ran away now and then at 0.25 (REEF3D December 2026);
+        # 0.1 is that of REEF3D's tutorial
+        return 0.1 if self.solver == "CFD" else super().courant()
+
     def time_step(self) -> float:
-        return RULES["courant"][self.solver] * self.grid().dx / max(self.speed(), 1e-9)
+        return self.courant() * self.grid().dx / max(self.speed(), 1e-9)
 
     def own_facts(self) -> list[tuple[str, str]]:
         front = 2.0 * math.sqrt(G * self.column)

@@ -90,6 +90,8 @@ LAGOON reads it there:
 
 ### Fixed
 
+- The *Dam break* scenario in CFD could run away as the water hits the wall: its time step is
+  smaller now (`N 47 0.1`, as in REEF3D's tutorial).
 - Fetching sea data in the *Sea* tab and making `geo.dat` could, rarely, freeze the window for
   good just as the job ended.
 
