@@ -44,6 +44,12 @@ LAGOON reads it there:
   one `mpirun`. Its progress and gauge are those of the CFD.
 - Opening the folder of a coupled run opens all its models.
 
+### Case report
+
+- *File → Case report…* and *Report…* in the Run mode write a case as a Word or PDF file:
+  sketch, settings in plain words, input check, the run and its main results. In a terminal:
+  `lagoon-report`.
+
 ### Floating bodies and scour as scenarios
 
 - Three more scenarios: a decay test of a floating box, a moored floating box in waves, and

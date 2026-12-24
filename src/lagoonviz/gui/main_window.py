@@ -128,6 +128,7 @@ class MainWindow(
         self.run_page.open_cases = self._open_case_folders
         self.run_page.save_open = self._save_open_inputs
         self.run_page.openRequested.connect(self.open_run_results)
+        self.run_page.reportRequested.connect(self.case_report_dialog)
         self.run_page.message.connect(lambda text: self.statusBar().showMessage(text, 8000))
         self.central.addWidget(self.run_page)
         self.plots_editor = None  # made when the 2D plots are first shown

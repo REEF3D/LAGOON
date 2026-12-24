@@ -233,6 +233,11 @@ class BuildingPart:
             tip="The plots, the free surface lines or the 3D view as a paper figure "
             "(PDF, SVG, PNG)",
         )
+        self.act_report = self._action(
+            "Case &report...",
+            self.case_report_dialog,
+            tip="A case as a Word or PDF file: sketch, settings, checks and main results",
+        )
         self.act_figure_editor = self._action(
             "Figure &editor...",
             self.open_figure_editor,
@@ -389,6 +394,7 @@ class BuildingPart:
         file_menu.addAction(self.act_clean_up)
         file_menu.addSeparator()
         file_menu.addAction(self.act_export_script)
+        file_menu.addAction(self.act_report)
         file_menu.addAction(self.act_export_figure)
         file_menu.addAction(self.act_figure_editor)
         file_menu.addAction(self.act_export_image)

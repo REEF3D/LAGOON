@@ -338,6 +338,22 @@ campaign.grid_study(grids=3, ratio=1.5)
 campaign.create()
 ```
 
+### A case as a report
+
+*File → Case report…*, or *Report…* beside a run in the Run mode, writes a case as a Word or
+PDF file for a project report or a paper's appendix:
+
+- what the case is, and its sketch with zones, structures and gauges
+- the settings in plain words, by the areas of the Guided set-up, each with its command;
+  settings that do not count in this case are left out
+- what the input check says, and the grid
+- how the run went: REEF3D's version, the computing time, warnings; then the main numbers and
+  the time series of gauges, forces and motions
+- if you want them: the 3D view as it is now, and the input files
+
+The Word file uses Word's own heading and caption styles, so it takes on the look of the
+document it is pasted into. From a terminal: [`lagoon-report`](../reference/cli.md#lagoon-report).
+
 ### Validation: cases with a known answer
 
 *Validation…* in the Run mode has cases whose answer is known. REEF3D runs them, LAGOON holds

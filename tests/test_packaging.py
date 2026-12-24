@@ -83,6 +83,7 @@ def test_package_files():
         "lagoon-convert",
         "lagoon-setup",
         "lagoon-post",
+        "lagoon-report",
     }
 
 

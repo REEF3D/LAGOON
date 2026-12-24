@@ -70,6 +70,7 @@ lagoon-render = "lagoonviz.render.offscreen:main"
 lagoon-convert = "lagoonviz.core.convert:main"
 lagoon-setup = "lagoonviz.render.setup_sketch:main"
 lagoon-post = "lagoonviz.render.post:main"
+lagoon-report = "lagoonviz.gui.report_writer:main"
 
 [project.urls]
 Homepage = "https://github.com/REEF3D/LAGOON"

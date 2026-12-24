@@ -542,6 +542,7 @@ class RunPage(QWidget):
     results."""
 
     openRequested = Signal(str)
+    reportRequested = Signal(str)  # a case folder: its report
     message = Signal(str)
 
     def __init__(self, settings: QSettings, queue: RunQueue | None = None, parent=None) -> None:
@@ -774,6 +775,9 @@ class RunPage(QWidget):
         self.remove_button.clicked.connect(lambda: self._act("remove"))
         self.folder_button = QPushButton("Show folder")
         self.folder_button.clicked.connect(lambda: self._act("folder"))
+        self.report_button = QPushButton("Report…")
+        self.report_button.setToolTip("The case as a Word or PDF file, with its main results")
+        self.report_button.clicked.connect(lambda: self._act("report"))
         self.open_button = QPushButton("Open in Results")
         self.open_button.setDefault(True)
         self.open_button.clicked.connect(lambda: self._act("open"))
@@ -794,6 +798,7 @@ class RunPage(QWidget):
         buttons2 = QHBoxLayout()
         buttons2.addWidget(self.folder_button)
         buttons2.addStretch(1)
+        buttons2.addWidget(self.report_button)
         buttons2.addWidget(self.open_button)
         detail = QFrame()
         detail.setObjectName("runDetail")
@@ -1475,6 +1480,7 @@ class RunPage(QWidget):
         self.retry_button.setEnabled(job.state in ("failed", "stopped", "done"))
         self.retry_button.setText("Run again" if job.state == "done" else "Retry")
         self.open_button.setEnabled(job.state != "waiting")
+        self.report_button.setEnabled(job.state != "waiting")
         self._show_post(job)
 
     def _show_post(self, job: Job) -> None:
@@ -1577,7 +1583,9 @@ class RunPage(QWidget):
         elif what == "post":
             self._change(lambda: self.queue.post_process(job))
         elif what == "show post":
-            _show_folder(job.folder / POST_FOLDER)
+            _show_folder(job.results / POST_FOLDER)
+        elif what == "report":
+            self.reportRequested.emit(str(job.results))
         elif what == "open":
             self.openRequested.emit(job.case)
         self.refresh()

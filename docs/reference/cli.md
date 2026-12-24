@@ -151,6 +151,23 @@ It writes into each case's `LAGOON_Post`: `nwt.json` (all numbers, the notes and
 settings), `gauges.csv`, `spectra.png`, `reflection.png`, `spurious.png` and
 `view-t<time>s.png`. The exit code is 1 when a case could not be done; the others are.
 
+## lagoon-report
+
+A case as a Word or PDF file: what it is, its sketch, the settings in plain words, the
+input check, and how the run went with its main numbers and time series
+([Case report](../guide/runs.md#a-case-as-a-report)).
+
+```text
+lagoon-report CASE [OUTPUT] [--title TITLE] [--files]
+```
+
+| | |
+| --- | --- |
+| `CASE` | the case folder |
+| `OUTPUT` | the file, `.docx` or `.pdf` (default `<case>-report.docx` in the case folder) |
+| `--title TITLE` | its title instead of the folder's name |
+| `--files` | with `control.txt` and `ctrl.txt` at the end |
+
 ## Environment variables
 
 | | |
