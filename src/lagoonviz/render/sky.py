@@ -34,6 +34,8 @@ class Sky:
     thick: float
     haze: float
     sun: float
+    #: clouds with a body (lagoonviz.render.cloudscape), where a GPU is there to make them
+    heaped: bool = False
 
 
 #: by the names of :data:`lagoonviz.core.looks.SKIES`
@@ -41,6 +43,7 @@ SKIES = {
     "clear": Sky(cover=0.0, thick=0.0, haze=0.8, sun=1.0),
     "fair": Sky(cover=0.30, thick=0.9, haze=1.0, sun=1.0),
     "cloudy": Sky(cover=0.62, thick=1.5, haze=1.3, sun=0.75),
+    "rough": Sky(cover=0.68, thick=1.6, haze=1.5, sun=1.15, heaped=True),
     "overcast": Sky(cover=1.0, thick=2.2, haze=2.0, sun=0.06),
     "hazy": Sky(cover=0.12, thick=0.5, haze=5.0, sun=0.7),
 }
@@ -275,7 +278,14 @@ def exposure(sun_z: float, haze: float) -> float:
     return 25.0 * (noon / max(mean, 1e-5)) ** 0.72
 
 
-def sky_picture(d: np.ndarray, sun, name: str = "fair", light: float = 1.0) -> np.ndarray:
+def sky_picture(
+    d: np.ndarray,
+    sun,
+    name: str = "fair",
+    light: float = 1.0,
+    seed: float = 3.0,
+    cover: float | None = None,
+) -> np.ndarray:
     """The sky in directions ``d`` (..., 3), z >= 0 (below it: as at the horizon), as sRGB
     values; the glow around the sun ``light`` times as bright and past 1 if it is."""
     d = np.asarray(d, np.float32)
@@ -287,7 +297,22 @@ def sky_picture(d: np.ndarray, sun, name: str = "fair", light: float = 1.0) -> n
     rgb = _air(d, sun, kind.haze)
     direct = sunlight(float(np.arcsin(np.clip(sun[2], -1, 1))), kind.haze)
     facing = np.clip(d @ sun, 0.0, 1.0)
-    if kind.cover > 0:
+    heaped = None
+    if kind.heaped:
+        from lagoonviz.render.cloudscape import clouds
+
+        heaped = clouds(d, sun, kind.cover if cover is None else cover, seed)
+    if heaped is not None:
+        around = _air_table(round(float(np.arcsin(np.clip(sun[2], -1, 1))), 4), kind.haze)
+        around = around[12:].mean(axis=(0, 1))
+        around = 0.5 * around + 0.5 * around.mean()
+        given, through = heaped
+        rgb = (
+            rgb * through[:, None]
+            + direct * (0.135 * given[:, :1])
+            + around * (0.60 * given[:, 1:])
+        )
+    elif kind.cover > 0:
         hidden, lit = _clouds(d, sun, name)
         # lit by the sun, and by the sky all around: what is not lit takes its colour
         around = _air_table(round(float(np.arcsin(np.clip(sun[2], -1, 1))), 4), kind.haze)
@@ -335,4 +360,6 @@ def _light(sun_z: float, name: str) -> tuple[np.ndarray, np.ndarray]:
     if kind.cover:
         grey = np.full(3, sky.mean() * (1.0 + 0.5 * kind.cover))
         sky = sky * (1 - 0.8 * kind.cover) + grey * 0.8 * kind.cover
+        if kind.heaped:  # dark from below between the sunlit heaps
+            sky = sky * 0.62
     return direct, sky

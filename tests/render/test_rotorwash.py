@@ -8,7 +8,7 @@ from coral_landing import ORIGIN, landing
 from test_water import _view, gpu
 
 from lagoonviz.core.coral.rotors import heli_rotors
-from lagoonviz.render.rotorwash import BLADE, RotorView, blades, wash
+from lagoonviz.render.rotorwash import BLADE, OPEN, RotorView, blades, wash
 
 MIDDLE = ORIGIN + [0, 0, 5]  # the deck's
 
@@ -30,8 +30,8 @@ def test_blades_are_smeared_as_they_turn(tmp_path):
     assert out.max() == pytest.approx(8.0, abs=1e-4) and (points[:, 2] >= hub[2] - 1e-4).all()
     np.testing.assert_allclose(colours[0, :3], BLADE)
     tip = lambda step: blades(rotor, 2.0, step)[2][:36, 3].reshape(9, 4)[-1].max()  # noqa: E731
-    # 0.02 s at 4 turns a second: 0.5 rad swept by a blade as wide as 0.0625 rad there
-    assert tip(1 / 25) == pytest.approx(0.92 * 0.0625 / (8 * np.pi * 0.02), rel=1e-3)
+    # OPEN / 25 s at 4 turns a second, swept by a blade as wide as 0.0625 rad there
+    assert tip(1 / 25) == pytest.approx(0.92 * 0.0625 / (8 * np.pi * OPEN / 25), rel=1e-3)
     assert tip(1 / 100) > tip(1 / 25) > 0.05
     # never wider than from one blade to the next, however far the pictures are apart
     assert tip(10.0) == pytest.approx(0.92 * 0.0625 / (np.pi / 2), rel=1e-3)

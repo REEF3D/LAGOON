@@ -217,6 +217,8 @@ class DisplaySurface:
     foam: str = "medium"
     #: (n, 3) the points' own colours, 0..1 as in "#rrggbb" (painted bodies)
     paint: np.ndarray | None = None
+    #: (n, 4) the points of painted bodies at rest, and what they are made of
+    rest: np.ndarray | None = None
 
 
 @dataclass
@@ -2775,6 +2777,7 @@ class DataManager:
             level=self.still_water_level(item_id, mesh) if item.kind in WATER_KINDS else None,
             foam=str(props.get("foam", "medium")),
             paint=self._paint(item, mesh) if values is None else None,
+            rest=mesh.rest if values is None else None,
         )
 
     @staticmethod
@@ -2814,6 +2817,23 @@ class DataManager:
                 rotor.file.time_offset = case.time_offset
             found += known[1]
         return found
+
+    def sea_waves(self):
+        """The waves of the sea around the free surface shown, as its run's wave theory has
+        them (:mod:`lagoonviz.core.data.sea_waves`); None: not known."""
+        from lagoonviz.core.data.sea_waves import sea_waves
+
+        cache = self.__dict__.setdefault("_sea_waves", {})
+        for item_id in self.data_items():
+            if self.scene.get(item_id).kind != "free_surface" or not self.shown(item_id):
+                continue
+            case = self.case(item_id)
+            if case is None or case.time_offset or self.exaggeration(item_id) != 1.0:
+                return None
+            if case.path not in cache:
+                cache[case.path] = sea_waves(case.path)
+            return cache[case.path]
+        return None
 
     def has_default_colours(self, item_id: str) -> bool:
         """Whether an item is coloured as its kind is by default (a free surface by eta)."""

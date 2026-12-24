@@ -382,6 +382,7 @@ class SceneRenderer:
         self.sun.local.position = tuple(self.sun_direction)
         self._fog = None
         self._corners = None
+        self._lens = None  # the film camera (lagoonviz.render.solids.lens_class)
         self._shore: tuple | None = None
         self._spray = None
         self._rotors = None
@@ -428,6 +429,8 @@ class SceneRenderer:
         #: what this look draws besides the results (lagoonviz.core.looks.SEA_OPTIONS)
         self.sea_options = sea_options()
         self._water_time: tuple[float, float | None] = (0.0, None)
+        #: the waves of the sea around, as the run's wave theory has them (None: unknown)
+        self._sea_waves = None
         self._bed_heights: tuple[np.ndarray, object] | None = None  # bed positions -> heights
         #: background maps: a textured rectangle (or frame round the domain) per item,
         #: outside ``content`` so they do not change the framed bounds
@@ -641,6 +644,8 @@ class SceneRenderer:
             )
             if painted:
                 geometry.colors = gfx.Buffer(_srgb_to_linear(shown.paint))
+                if getattr(shown, "rest", None) is not None and self.sea:
+                    geometry.rest = gfx.Buffer(np.array(shown.rest, np.float32))
             mesh = gfx.Mesh(geometry, self._material(kind, shown))
             self._grain(mesh, shown.positions, kind, shown.material)
             mesh.receive_shadow = True
@@ -691,6 +696,11 @@ class SceneRenderer:
         ripples move with it."""
         self._water_time = (float(time), interval)
 
+    def set_sea_waves(self, waves) -> None:
+        """The waves of the sea around the domain (a
+        :class:`~lagoonviz.core.data.sea_waves.SeaWaves`; None: they die out there)."""
+        self._sea_waves = waves
+
     def set_foam(self, picture) -> None:
         """The white water on the Sea look's water and the spray over it (a FoamPicture,
         None: none)."""
@@ -726,7 +736,8 @@ class SceneRenderer:
             self.scene.add(self._rotors.group)
         wet = bool(rotors) and self.sea and self.sea_options["rotor_wash"]
         sea = self._sea_heights() if wet else None
-        self._rotors.set(rotors, time, step, sea, wet, self.sun_direction)
+        eye = self.camera.world.position
+        self._rotors.set(rotors, time, step, sea, wet, self.sun_direction, eye)
 
     def _sea_heights(self):
         """The height of the water drawn at places (n, 2) in it, outside its level; None:
@@ -821,6 +832,7 @@ class SceneRenderer:
             display.normals,
             self._water_level(shown),
             beds[0] if beds else None,
+            None if self._sea_waves is None else (self._sea_waves, self._water_time[0]),
         )
         if made is None:
             self._remove_around(item_id)
@@ -864,6 +876,9 @@ class SceneRenderer:
         z = z[np.isfinite(z)]
         tile = water.ripple_tile(water.cell_size(positions, lead.display.triangles))
         self._water.set_ripples(water.ripple_time(*self._water_time, tile), tile)
+        caps = self.sea_options["whitecaps"] if self._foam_amount(lead) > 0 else 0.0
+        if caps:
+            self._water.set_whitecaps(self._water_time[0])
         low, high = np.min([s.low for _, s in seas], 0), np.max([s.high for _, s in seas], 0)
         extent = max(float(np.ptp([low[:2], high[:2]], axis=0).max()), 1e-6)
 
@@ -903,6 +918,7 @@ class SceneRenderer:
                     haze=haze,
                     from_water=(*(0.45 * light * daylight), 1.0),
                     grass_from=grass_from,
+                    weathering=float(self.sea_options["weathering"]),
                 )
         if self._spray is not None:
             self._spray.light(self.sun_direction, 0.55 * sun, 0.42 * sky_light)
@@ -931,7 +947,9 @@ class SceneRenderer:
             mirror_height=max((s.high[2] - level for s in others), default=0.0),
             relief=water.relief_gain(lead.display.normals),
             foam_box=self._water.foam_box,
-            foam_amount=self._foam_amount(lead),
+            foam_amount=max(self._foam_amount(lead), 0.05 if caps else 0.0),
+            caps_amount=caps,
+            caps_tile=water.CAPS_TILE,
             foam_tile=min(water.FOAM_SHARE * tile, water.FOAM_TILE_MOST),
         )
         around = [mesh.material for _, mesh in self._around.values() if mesh is not None]
@@ -1208,7 +1226,7 @@ class SceneRenderer:
         preset = self.preset
         if preset is None or preset.background is not None and not self._shown:
             return
-        from lagoonviz.render.cinematic import environment_texture, sun_key
+        from lagoonviz.render.cinematic import around_intensity, environment_texture, sun_key
 
         texture = environment_texture(preset.name, sun=sun_key(self.sun_direction), sky=preset.sky)
         if preset.background is None:
@@ -1223,6 +1241,7 @@ class SceneRenderer:
                 material.surroundings = texture
             elif getattr(material, "env_map", None) is not None:
                 material.env_map = texture
+                material.env_map_intensity = around_intensity(preset)
         for _, mesh in self._around.values():
             if mesh is not None:
                 mesh.material.surroundings = texture
@@ -2434,6 +2453,25 @@ class SceneRenderer:
             renderer.effect_passes = passes
         return passes
 
+    def _through_lens(self, renderer, passes: tuple) -> tuple:
+        """The Sea look's film camera: its pass after the corners', where it is wished for;
+        the passes the renderer has then."""
+        from lagoonviz.render import solids
+
+        kept = tuple(p for p in passes if p is not self._lens)
+        if not (self.sea and self.sea_options["lens"]) or self.plan or self.two_d:
+            if len(kept) != len(passes):
+                renderer.effect_passes = kept
+            return kept
+        if self._lens is None:
+            self._lens = solids.lens_class()()
+        self._lens.at(self._water_time[0])
+        first = 1 if kept[:1] == (self._corners,) else 0
+        wanted = (*kept[:first], self._lens, *kept[first:])
+        if wanted != passes:
+            renderer.effect_passes = wanted
+        return wanted
+
     def apply_effects(self, renderer) -> None:
         """The look's post effects on a renderer: the depth fog of the underwater look,
         before the renderer's anti-aliasing; nothing for the other looks."""
@@ -2441,6 +2479,7 @@ class SceneRenderer:
         if passes is None:
             return
         passes = self._shade_corners(renderer, tuple(passes))
+        passes = self._through_lens(renderer, passes)
         fog = self.preset.fog if self.preset is not None else None
         kept = tuple(p for p in passes if p is not self._fog)
         if fog is None:

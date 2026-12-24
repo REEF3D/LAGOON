@@ -62,6 +62,14 @@ RELIEF_LIMITS = (2.0, 9.0)
 FOAM_TEXELS = 512
 FOAM_SHARE = 0.35
 FOAM_TILE_MOST = 12.0
+#: the sea around with waves of its own (those of the run's wave theory): how far out [domain
+#: sizes], how wide its cells are there, as a share of the way out, and at least [m]
+WAVES_OUT = 5.0
+WAVES_CELL = 0.045
+#: the whitecaps' tile [m], its texels, and the share of the sea they cover (with their foam)
+#: in a wind of 16 m/s (Monahan and O'Muircheartaigh 1980: 5 %)
+CAPS_TILE, CAPS_TEXELS = 260.0, 768
+CAPS_COVER = 0.05
 #: a height under the water that says "nothing there"
 NOTHING = -3.0e4
 
@@ -132,6 +140,95 @@ class Ripples:
         out[..., 0], out[..., 1] = sx, sy
         out[..., 2] = sx * sx + sy * sy
         return out
+
+
+class Whitecaps:
+    """Short waves that break in the wind, on a tile: how much white lies where, at any time.
+    Drawn, as the ripples are: the grid does not carry these waves. The wind blows along x.
+
+    A cap breaks for a second or two: its crest, some metres wide and bent back at its ends,
+    runs with the wind and leaves a patch of foam that thins out over some seconds. Each place
+    in a list of caps breaks again and again, somewhere else each time, so a time has one
+    picture. Along the wind lie faint streaks of old foam."""
+
+    def __init__(self, tile: float = CAPS_TILE, texels: int = CAPS_TEXELS, seed: int = 3) -> None:
+        self.tile, self.texels = float(tile), int(texels)
+        self.cell = self.tile / self.texels
+        rng = np.random.default_rng(seed)
+        self._seed = seed
+        self._period = 14.0  # from one breaking of a place in the list to its next
+        self._count = 900
+        self._offset = rng.random(self._count) * self._period
+        # streaks: long, narrow, wandering a little
+        k = np.fft.fftfreq(self.texels, 1.0 / self.texels)
+        kx, ky = np.meshgrid(k, k)
+        band = np.exp(-((kx / 5.0) ** 2)) * np.where(np.abs(ky) > 9, 1.0, 0.0)
+        band *= np.exp(-((ky / 75.0) ** 2))
+        field_ = np.fft.ifft2(np.fft.fft2(rng.normal(size=kx.shape)) * band).real
+        rough = np.fft.ifft2(
+            np.fft.fft2(rng.normal(size=kx.shape))
+            * np.where(np.hypot(kx, ky) > 3, np.maximum(np.hypot(kx, ky), 1.0) ** -1.3, 0.0)
+        ).real
+        field_ = field_ / field_.std() + 0.9 * rough / rough.std()
+        self.streaks = np.clip((field_ - 1.25) / 2.6, 0.0, 1.0).astype(np.float32)
+        # torn edges: every place takes its white from somewhere by, and has holes
+
+        def noise(low: float, power: float) -> np.ndarray:
+            size = np.hypot(kx, ky)
+            shape = np.where(size > low, np.maximum(size, 1.0) ** -power, 0.0)
+            made = np.fft.ifft2(np.fft.fft2(rng.normal(size=kx.shape)) * shape).real
+            return made / made.std()
+
+        y, x = np.mgrid[0 : self.texels, 0 : self.texels]
+        reach = 1.15 / self.cell
+        self._from = np.stack([y + 1.5 * reach * noise(28, 1.9), x + reach * noise(28, 1.9)])
+        self._holes = np.clip(0.5 + 0.30 * noise(40, 1.1), 0.0, 1.0).astype(np.float32)
+
+    def _cap(self, number: int, turn: int):
+        """A cap's own numbers: x, y, half its width, speed, how long it breaks, how long its
+        foam lasts, its bend, a phase for its ragged edge."""
+        rng = np.random.default_rng((self._seed, number, turn & 0xFFFFFFFF))
+        a = rng.random(8)
+        wide = 1.0 * (1.0 - 0.975 * a[2]) ** -0.60  # many small ones, few large ones
+        size = min(wide / 2.2, 2.0)
+        return (
+            a[0] * self.tile, a[1] * self.tile, wide, 1.9 + 1.7 * size**0.6 + a[3],
+            0.7 + 0.7 * size * (0.7 + 0.6 * a[4]), 1.9 + 2.6 * size * (0.6 + 0.8 * a[5]),
+            0.10 + 0.25 * a[6], 6.283 * a[7],
+        )  # fmt: skip
+
+    def density(self, time: float) -> np.ndarray:
+        """(n, n) float32, rows along y: 0 open water to 1 fresh white water."""
+        n, h = self.texels, self.cell
+        out = np.zeros((n, n), np.float32)
+        for i in range(self._count):
+            turn, age = divmod(time + self._offset[i], self._period)
+            x, y, wide, speed, breaks, lasts, bend, phase = self._cap(i, int(turn))
+            if age > breaks + 3.2 * lasts:
+                continue
+            run = speed * breaks  # as far as it runs
+            i0, i1 = int((x - bend * wide - 0.8) / h) - 1, int((x + run + 0.6) / h) + 2
+            j0, j1 = int((y - wide) / h) - 1, int((y + wide) / h) + 2
+            u = np.arange(i0, i1) * h - x
+            v = (np.arange(j0, j1) * h - y)[:, None] / wide
+            ragged = 0.16 * np.sin(5.1 * v * wide / 1.7 + phase) + 0.10 * np.sin(
+                13.7 * v * wide / 1.7 + 2.3 * phase
+            )
+            # when the crest passes a place: later, and for less long, towards its ends
+            late = (u + bend * wide * v * v + ragged) / speed
+            opens = 0.30 * breaks * np.abs(v)
+            since = age - np.maximum(late, 0.0)
+            there = (since > 0) & (late > opens - 0.25) & (late < breaks - opens * 1.2)
+            foam = np.where(since < 0.28, 1.0, 0.86 * np.exp(-(since - 0.28) / lasts))
+            foam = foam * there * np.clip(4.0 * (1.0 - np.abs(v)), 0.0, 1.0)
+            rows, columns = np.arange(j0, j1) % n, np.arange(i0, i1) % n
+            at = np.ix_(rows, columns)
+            out[at] = np.maximum(out[at], foam)
+        from scipy.ndimage import map_coordinates
+
+        out = map_coordinates(out, self._from, order=1, mode="grid-wrap")
+        out *= np.clip(1.25 - 0.85 * self._holes * (1.35 - out), 0.0, 1.0)
+        return np.maximum(out, 0.42 * self.streaks)
 
 
 def _even(values: np.ndarray) -> np.ndarray:
@@ -208,6 +305,8 @@ class SeaAround:
         self._loop: np.ndarray | None = None
         self._rings = self._distances = self._faces = None
         self._extent = 1.0
+        self._waves = None  # the waves out there: what they are, and at the rings
+        self._sea = None
         #: the outline has no single clear edge: the flat sea, made once, and the
         #: corners of the surface's edge then, with the way out of it
         self._flat: tuple | None = None
@@ -215,10 +314,12 @@ class SeaAround:
         self._out: np.ndarray | None = None
         self._cell = 1.0
 
-    def __call__(self, positions, triangles, normals, level: float, bed=None):
+    def __call__(self, positions, triangles, normals, level: float, bed=None, waves=None):
         """(positions, triangles, normals) of the sea around the surface, its inner edge
         on the surface's outer one; a flat sea around the surface and the ``bed`` (its
-        points) where that edge is no single loop (a coast, rivers); None for nothing."""
+        points) where that edge is no single loop (a coast, rivers); None for nothing.
+        ``waves``: (the run's :class:`~lagoonviz.core.data.sea_waves.SeaWaves`, the time):
+        the sea out there has the waves of the run's wave theory, not none."""
         from lagoonviz.render.pathtrace import (
             outward_rings,
             rim_loop,
@@ -237,24 +338,61 @@ class SeaAround:
         if loop is None or _folds_in(p[loop, :2]):
             return self._flat_sea(p, triangles, normals, level, bed)
         xy = p[loop, :2]
-        if self._edge is None or not np.array_equal(self._edge, xy):
-            self._edge = xy
+        kind = waves[0] if waves is not None else None
+        if self._edge is None or not np.array_equal(self._edge, xy) or self._waves is not kind:
+            self._edge, self._waves, self._sea = xy, kind, None
             self._extent = max(float(np.ptp(xy, axis=0).max()), 1e-6)
             step = float(np.median(np.linalg.norm(np.roll(xy, -1, 0) - xy, axis=1)))
             self._step = step
             self._distances = ring_distances(step, REACH * self._extent, 1.3)
+            if kind is not None:
+                self._distances = _wave_rings(step, self._extent)
             self._rings = outward_rings(xy, self._distances, self._extent)
+            if kind is not None:
+                self._rings = _evenly_along(self._rings, xy, self._distances / (10 * step))
             m = len(loop)
             self._faces = ring_triangles(np.arange(m), m, len(self._distances)).astype(np.uint32)
         d = self._distances
         decay = np.exp(-d / max(3 * self._step, 0.2 * self._extent))[:, None]
         z = level + (p[loop, 2] - level)[None, :] * decay
+        if waves is not None:
+            return self._with_waves(p[loop], np.asarray(normals, np.float64)[loop], level, waves[1])
         rings = np.concatenate([self._rings, z[..., None]], axis=2)
         grid = np.concatenate([p[loop][None], rings])
         n = _ring_normals(grid)
         n[0] = np.asarray(normals, np.float64)[loop]  # no crease along the edge
         return (
             grid.reshape(-1, 3).astype(np.float32),
+            self._faces,
+            n.reshape(-1, 3).astype(np.float32),
+        )
+
+    def _with_waves(self, edge: np.ndarray, edge_normals: np.ndarray, level: float, time: float):
+        """The rings in the waves of the theory; what the surface's edge differs from them
+        by dies out over a few cells."""
+        from lagoonviz.core.data.sea_waves import Sea
+
+        k, m = len(self._distances) + 1, len(edge)
+        if self._sea is None:
+            grid = np.concatenate([edge[None, :, :2], self._rings])
+            gaps = np.diff(self._distances, prepend=0.0, append=self._distances[-1])
+            around = np.linalg.norm(np.roll(grid, -1, axis=1) - grid, axis=2)
+            wide = np.maximum(np.concatenate([[gaps[0]], gaps[1:]])[:, None], around)
+            self._sea = Sea(self._waves, grid.reshape(-1, 2), wide.reshape(-1))
+            self._xy = grid
+        eta, sx, sy = self._sea.at(time).reshape(3, k, m).astype(np.float64)
+        d = np.concatenate([[0.0], self._distances])[:, None]
+        # past the last waves: still water out to the horizon
+        fade = 1.0 - _smooth(0.55 * WAVES_OUT * self._extent, WAVES_OUT * self._extent, d)
+        near = np.exp(-d / max(6 * self._step, 0.03 * self._extent))
+        nz = np.maximum(edge_normals[:, 2], 0.2)
+        z = level + eta * fade + (edge[:, 2] - level - eta[0]) * near
+        slope_x = sx * fade + (-edge_normals[:, 0] / nz - sx[0]) * near
+        slope_y = sy * fade + (-edge_normals[:, 1] / nz - sy[0]) * near
+        n = np.stack([-slope_x, -slope_y, np.ones_like(slope_x)], -1)
+        n /= np.linalg.norm(n, axis=2, keepdims=True)
+        return (
+            np.concatenate([self._xy, z[..., None]], axis=2).reshape(-1, 3).astype(np.float32),
             self._faces,
             n.reshape(-1, 3).astype(np.float32),
         )
@@ -303,6 +441,38 @@ class SeaAround:
             faces,
             np.concatenate(slopes).astype(np.float32),
         )
+
+
+def _evenly_along(rings: np.ndarray, loop: np.ndarray, share) -> np.ndarray:
+    """Rings (k, m, 2) with their corners moved along them until they lie as evenly as
+    those of the ``loop`` they go out from (``share`` >= 1: all the way): past a corner of
+    the loop there are none otherwise, and no waves could show there."""
+
+    def places(p: np.ndarray) -> np.ndarray:
+        steps = np.linalg.norm(np.roll(p, -1, axis=0) - p, axis=1)
+        return np.concatenate([[0.0], np.cumsum(steps)]) / max(float(steps.sum()), 1e-30)
+
+    wanted, out = places(loop)[:-1], np.empty_like(rings)
+    for i, ring in enumerate(rings):
+        own = places(ring)
+        w = min(float(share[i]), 1.0)
+        at = (1 - w) * own[:-1] + w * wanted
+        closed = np.concatenate([ring, ring[:1]])
+        out[i] = np.stack([np.interp(at, own, closed[:, c]) for c in (0, 1)], 1)
+    return out
+
+
+def _wave_rings(step: float, extent: float) -> np.ndarray:
+    """Distances of the rings that carry waves, close enough to show them, and past them a
+    few out to the horizon."""
+    from lagoonviz.render.pathtrace import ring_distances
+
+    out, d = [], 0.0
+    while d < WAVES_OUT * extent:
+        d += max(step, WAVES_CELL * d)
+        out.append(d)
+    rest = ring_distances(out[-1] - out[-2], REACH * extent - d, 1.6)
+    return np.concatenate([out, d + rest])
 
 
 #: a crest's way out of the domain into the flat sea: its rings, as shares of the way
@@ -491,7 +661,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
 
     // ripples: two layers of the tile, the second finer and turned; as fine as a pixel
     // shows them (foot: a pixel on the water), the rest of their slope is roughness
-    let grazing = max(abs(dot(n0, v)), 0.12);
+    let grazing = max(abs(dot(n0, v)), 0.06);
     let foot = select(distance * m.pixel_angle, m.pixel_size, parallel) / grazing * 0.55;
     let texels = f32(textureDimensions(t_ripples).x);
     let last = log2(texels);
@@ -523,7 +693,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     if (nv < 0.02) { n = normalize(n + v * (0.03 - nv)); nv = max(dot(n, v), 0.02); }
 
     // a metre on the water, as a share of the view's height
-    let per_metre = 1.0 / select(distance * m.pixel_angle, m.pixel_size, parallel)
+    let per_metre = 1.0 / select(distance * m.view_pixel, m.view_pixel, parallel)
         / u_stdinfo.physical_size.y;
 
     // the sun, and what stands in its light
@@ -545,10 +715,27 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     var foam = 0.0;
     var foam_light = 0.0;
     var thick = 0.0;
+    var small_caps = 0.0;  // white by whitecaps, not by the breaking waves of the results
     if (m.foam_amount > 0.0 && above) {
         let at = (p.xy - m.foam_box.xy) / m.foam_box.zw;
         let inside = all(at >= vec2<f32>(0.0)) && all(at <= vec2<f32>(1.0));
         thick = select(0.0, textureSampleLevel(t_foam, s_foam, at, 0.0).r, inside);
+        if (m.caps_amount > 0.0) {
+            // whitecaps: the tile twice, turned a little and shifted, in turn by patches, so
+            // that it is not seen to repeat; more of them on the crests of the long waves
+            let c1 = p.xy / m.caps_tile;
+            let c2 = mat2x2<f32>(0.976, 0.216, -0.216, 0.976) * c1 * 0.93 + vec2<f32>(0.37, 0.61);
+            let wide = f32(textureDimensions(t_caps).x);
+            let blur = clamp(log2(max(foot * wide / m.caps_tile, 1.0)), 0.0, log2(wide));
+            let one_ = textureSampleLevel(t_caps, s_ripples, c1, blur).r;
+            let two_ = textureSampleLevel(t_caps, s_ripples, c2, blur).r;
+            let turns = smoothstep(0.42, 0.58, value_noise(p.xy / m.caps_tile * 3.1 + 7.7));
+            let up = clamp((p.z - m.level) / m.wave_height + 0.5, 0.0, 1.4);
+            let gusts = 0.55 + 0.9 * value_noise(p.xy / m.caps_tile * 1.7 + 3.3);
+            let caps = mix(one_, two_, turns) * m.caps_amount * gusts * mix(0.55, 1.25, up);
+            small_caps = smoothstep(0.6, 1.2, caps / max(thick * m.foam_amount, 0.01));
+            thick = max(thick, caps / max(m.foam_amount, 0.01));
+        }
         let size = f32(textureDimensions(t_pattern).x);
         let q = p.xy / m.foam_tile;
         let fine = clamp(log2(max(foot * size / m.foam_tile, 1.0)), 0.0, log2(size));
@@ -558,7 +745,8 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         if (thick > 0.01) {
             let one = textureSampleLevel(t_pattern, s_pattern, q, fine).rg;
             let fresh = smoothstep(0.30, 0.75, thick);
-            let value = mix(one.g, one.r, fresh);
+            // (the threads of old foam need a wide patch to show in)
+            let value = mix(one.g, one.r, max(fresh, 0.75 * small_caps));
             let soft = 0.13 + 0.40 * clamp((fine - 1.0) / 5.0, 0.0, 1.0);
             foam = smoothstep(1.0 - thick - soft, 1.0 - thick + soft, value)
                 * smoothstep(0.02, 0.12, thick);
@@ -766,13 +954,16 @@ def water_classes():
             foam_box="4xf4",
             foam_amount="f4",
             foam_tile="f4",
+            caps_amount="f4",
+            caps_tile="f4",
             pixel_angle="f4",
             pixel_size="f4",
+            view_pixel="f4",
             has_mirror="f4",
             has_below="f4",
         )
 
-        def __init__(self, sky, ripples, mirror, below, foam, pattern, **kwargs):
+        def __init__(self, sky, ripples, mirror, below, foam, pattern, caps, **kwargs):
             super().__init__(side="both", **kwargs)
             self._store.sky = sky
             self._store.ripples = ripples
@@ -780,6 +971,7 @@ def water_classes():
             self._store.below_picture = below
             self._store.foam = foam
             self._store.pattern = pattern
+            self._store.caps = caps
 
         @property
         def surroundings(self):
@@ -833,6 +1025,9 @@ def water_classes():
                         "FRAGMENT",
                     )
                 )
+            # (sampled as the ripples are)
+            caps = GfxTextureView(store.caps, view_dim="2d")
+            bindings.append(Binding("t_caps", "texture/auto", caps, "FRAGMENT"))
             bindings = dict(enumerate(bindings))
             self.define_bindings(2, bindings)
             result[2] = bindings
@@ -931,6 +1126,14 @@ class WaterView:
         self.pattern = gfx.Texture(
             foam_pattern().astype(np.float16), dim=2, colorspace="physical", generate_mipmaps=True
         )
+        self.whitecaps: Whitecaps | None = None  # made when they are wanted
+        self.caps = gfx.Texture(
+            np.zeros((CAPS_TEXELS, CAPS_TEXELS, 1), np.float16),
+            dim=2,
+            colorspace="physical",
+            generate_mipmaps=True,
+        )
+        self._caps_made: float | None = None
         self.foam = self.no_picture  # how much lies where (set_foam)
         self.foam_box = (0.0, 0.0, 1.0, 1.0)
         self.has_foam = False
@@ -941,7 +1144,9 @@ class WaterView:
 
     def material(self, sky, **kwargs):
         none = self.no_picture
-        return water_classes()[0](sky, self.texture, none, none, none, self.pattern, **kwargs)
+        return water_classes()[0](
+            sky, self.texture, none, none, none, self.pattern, self.caps, **kwargs
+        )
 
     def set_foam(self, picture) -> None:
         """The white water on the surface (:class:`~lagoonviz.render.foam_layer.FoamPicture`),
@@ -968,6 +1173,16 @@ class WaterView:
         self.texture.data[...] = self.ripples.slopes(time, tile)
         self.texture.update_full()
 
+    def set_whitecaps(self, time: float) -> None:
+        """The whitecaps at ``time``."""
+        if self._caps_made == time:
+            return
+        self._caps_made = time
+        if self.whitecaps is None:
+            self.whitecaps = Whitecaps()
+        self.caps.data[..., 0] = self.whitecaps.density(time)
+        self.caps.update_full()
+
     @staticmethod
     def _picture(kept: _Picture | None, size: tuple[int, int]) -> _Picture:
         return kept if kept is not None and kept.size == size else _Picture(size)
@@ -980,11 +1195,16 @@ class WaterView:
         camera.set_view_size(*renderer.logical_size)
         projection = np.asarray(camera.projection_matrix, np.float64)
         parallel = projection[3, 2] == 0.0
+        # what a pixel shows, for the ripples' detail: pictures drawn at twice their pixels
+        # may have twice as much of it as those drawn at once (it would flicker there)
+        drawn = min(max(2.0 / float(getattr(renderer, "pixel_scale", 2.0) or 2.0), 1.0), 2.0)
+        pixel = 2.0 / (abs(projection[1, 1]) * height) * drawn
         values: dict = {
             "has_below": 0.0,
             "has_mirror": 0.0,
-            "pixel_angle": 2.0 / (abs(projection[1, 1]) * height),
-            "pixel_size": 2.0 / (abs(projection[1, 1]) * height),
+            "pixel_angle": pixel,
+            "pixel_size": pixel,
+            "view_pixel": pixel / drawn,
         }
         if shows:
             self.below = self._picture(self.below, (width, height))

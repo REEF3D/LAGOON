@@ -3632,7 +3632,8 @@ class Session:
         )
 
     def set_sky(self, sky: str | None = None) -> None:
-        """The sky of the Sea look: "clear", "fair", "cloudy", "overcast" or "hazy" (None:
+        """The sky of the Sea look: "clear", "fair", "cloudy", "rough" (heaped
+        clouds with a body), "overcast" or "hazy" (None:
         the look's own, fair). It sets the clouds, the light on the scene and what the
         water mirrors. View state: not an undo step."""
         self.scene.set_sky(sky)
@@ -3645,13 +3646,18 @@ class Session:
         grass: bool | None = None,
         ripples: float | None = None,
         spray_strength: float | None = None,
+        whitecaps: float | None = None,
+        weathering: bool | None = None,
+        lens: bool | None = None,
     ) -> dict[str, bool | float]:
         """What the Sea look draws besides the results: the ``ocean`` round the domain out
         to the horizon, the ``spray``, the ``rotor_wash`` of CORAL's helicopters, ``grass``
         on land above the beach; how strong the ``ripples`` are, the short waves drawn on
         the water (0: none, 1: as by default, at most 2), and how high the spray is thrown,
-        its ``spray_strength`` (the same, at most 5). None: as it is. Returns all as they
-        are then. View state: not an undo step."""
+        its ``spray_strength`` (the same, at most 5); how many ``whitecaps`` break in the
+        wind (0: none, as by default; 1: as at 16 m/s, at most 2); ``weathering``: plates,
+        joints, dirt and rust on painted bodies; ``lens``: contrast, glow and grain of a
+        film camera. None: as it is. Returns all as they are then. View state: not an undo step."""
         from lagoonviz.core.looks import sea_options
 
         given = {
@@ -3661,6 +3667,9 @@ class Session:
             "grass": grass,
             "ripples": ripples,
             "spray_strength": spray_strength,
+            "whitecaps": whitecaps,
+            "weathering": weathering,
+            "lens": lens,
         }
         given = {name: value for name, value in given.items() if value is not None}
         if given:

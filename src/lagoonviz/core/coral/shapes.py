@@ -28,6 +28,13 @@ CREASE = 38.0
 
 _SOLID = re.compile(rb"^\s*solid\b([^\r\n]*)", re.MULTILINE)
 _COLOUR = re.compile(rb"#([0-9a-fA-F]{6})\b")
+#: what a part is made of, by its name: painted plates (0) unless it says otherwise
+FINISHES = (
+    (1, re.compile(rb"glass|window|windscreen|canopy", re.IGNORECASE)),
+    (2, re.compile(rb"deck|floor|roof|grip", re.IGNORECASE)),
+    (3, re.compile(rb"tyre|tire|rubber|fender|net|rope", re.IGNORECASE)),
+    (4, re.compile(rb"marking|line|circle|spot", re.IGNORECASE)),
+)
 
 
 def stl_colours(path: str | Path) -> tuple[int, np.ndarray | None]:
@@ -46,6 +53,36 @@ def stl_colours(path: str | Path) -> tuple[int, np.ndarray | None]:
         parts.append(np.tile(np.array(list(rgb), np.float32) / 255.0, (count, 1)))
     colours = np.concatenate(parts) if parts else np.zeros((0, 3), np.float32)
     return len(colours), colours if any_colour else None
+
+
+def stl_rest(path: str | Path) -> np.ndarray | None:
+    """The corners of an ASCII STL's triangles in the body's own frame, (3 m, 4) float32: x
+    along its longer side, y across, z up [m] from the middle of its box; and what the part is
+    made of (:data:`FINISHES`) plus the body's length over 1000. None: a binary file."""
+    data = Path(path).read_bytes()
+    solids = list(_SOLID.finditer(data))
+    if not solids or data.count(b"endfacet") == 0:
+        return None
+    corners, made_of = [], []
+    for solid, after in zip(solids, [*solids[1:], None], strict=True):
+        part = data[solid.end() : after.start() if after else len(data)]
+        lines = [w.split()[1:4] for w in part.split(b"\n") if w.lstrip().startswith(b"vertex")]
+        corners.append(np.array(lines, np.float64).reshape(-1, 3))
+        kind = next((k for k, name in FINISHES if name.search(solid.group(1))), 0)
+        made_of.append(np.full(len(corners[-1]), kind, np.float64))
+    p = np.concatenate(corners)
+    if not len(p) or len(p) % 3:
+        return None
+    middle = 0.5 * (p.min(axis=0) + p.max(axis=0))
+    flat = (p - middle)[:, :2]
+    along = np.linalg.eigh(flat.T @ flat)[1][:, 1]
+    along = along if along[0] >= 0 else -along
+    out = np.empty((len(p), 4))
+    out[:, 0] = flat @ along
+    out[:, 1] = flat @ np.array([-along[1], along[0]])
+    out[:, 2] = p[:, 2] - middle[2]
+    out[:, 3] = np.concatenate(made_of) + min(float(np.ptp(out[:, 0])) / 1000.0, 0.99)
+    return out.astype(np.float32)
 
 
 def round_groups(points: np.ndarray, triangles: np.ndarray, crease: float = CREASE) -> np.ndarray:
@@ -92,6 +129,8 @@ class Dress:
     shown: list[bool]
     #: per body, the colours of its triangles (m, 3); None: none of its own
     colours: list[np.ndarray | None]
+    #: per body, its corners at rest and what they are made of (:func:`stl_rest`)
+    rest: list[np.ndarray | None] | None = None
 
     @property
     def plain(self) -> bool:
@@ -113,13 +152,17 @@ def dress(case_dir: str | Path, counts: list[int]) -> Dress | None:
     if not shapes or own < 0:
         return None
     colours: list[np.ndarray | None] = [None] * own
+    rest: list[np.ndarray | None] = [None] * own
     for words, count in zip(shapes, counts[own:], strict=True):
         file = Path(words[words.index("stl", 2) + 1])
         try:
-            triangles, painted = stl_colours(file if file.is_absolute() else path.parent / file)
+            file = file if file.is_absolute() else path.parent / file
+            triangles, painted = stl_colours(file)
+            rest.append(stl_rest(file) if painted is not None else None)
         except OSError as error:
             log.info("no colours for body %s: %s", words[1], error)
             triangles, painted = count, None
+            rest.append(None)
         if triangles != count:  # another file by now
             return None
         colours.append(painted)
@@ -133,4 +176,4 @@ def dress(case_dir: str | Path, counts: list[int]) -> Dress | None:
             number = int(float(words[words.index("n", 2) + 1]))
         if 0 <= number < own and words[1] in dressed:
             shown[number] = False
-    return Dress(shown, colours)
+    return Dress(shown, colours, rest)

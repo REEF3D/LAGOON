@@ -904,13 +904,14 @@ class StoreBodyDataset(Dataset):
         made = self._dress[0]
         if made is None:
             return mesh
-        corners, paint, joined = made
+        corners, paint, joined, rest = made
         return SurfaceMesh(
             points=mesh.points[corners],
             triangles=np.arange(len(corners), dtype=np.uint32).reshape(-1, 3),
             point_data={name: values[corners] for name, values in mesh.point_data.items()},
             paint=paint,
             joined=joined,
+            rest=rest,
         )
 
     def _make_dress(self, mesh: SurfaceMesh):
@@ -935,7 +936,15 @@ class StoreBodyDataset(Dataset):
             ]
             paint = np.repeat(np.concatenate(parts)[drawn], 3, axis=0)
         triangles = mesh.triangles[drawn].astype(np.intp)
-        return triangles.reshape(-1), paint, round_groups(mesh.points, triangles)
+        rest = None
+        if paint is not None and made.rest is not None:
+            unknown = np.array([[0.0, 0.0, 0.0, -1.0]], np.float32)  # drawn as it is
+            parts = [
+                np.repeat(unknown, 3 * n, axis=0) if r is None or len(r) != 3 * n else r
+                for r, n in zip(made.rest, counts, strict=True)
+            ]
+            rest = np.concatenate(parts)[np.repeat(drawn, 3)]
+        return triangles.reshape(-1), paint, round_groups(mesh.points, triangles), rest
 
 
 class StoreParticleDataset(Dataset):

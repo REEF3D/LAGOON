@@ -18,7 +18,7 @@ LOOK_SUNS: dict[str, tuple[float, float, float]] = {
 }
 
 #: the skies a look with a made sky can have (the Sea look), and its own
-SKIES: tuple[str, ...] = ("clear", "fair", "cloudy", "overcast", "hazy")
+SKIES: tuple[str, ...] = ("clear", "fair", "cloudy", "rough", "overcast", "hazy")
 DEFAULT_SKY = "fair"
 #: the looks whose sky it is
 SKY_LOOKS: tuple[str, ...] = ("sea",)
@@ -50,11 +50,29 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "Land above the beach drawn as grass, not as sand (the bed in its default colours)",
         False,
     ),
+    "weathering": (
+        "Weathered paint",
+        "Plates, joints, dirt and rust on bodies painted in several colours, and glass that "
+        "mirrors. Off: even colours",
+        True,
+    ),
+    "lens": (
+        "Film camera",
+        "The picture as a film camera takes it: more contrast, bright light that glows, "
+        "darker corners and a fine grain. Off: the colours as they are",
+        False,
+    ),
     "ripples": (
         "Short waves",
         "How strong the short waves are that are drawn on the water, below what the grid "
         "resolves. They only tilt the light: the surface keeps its heights. 0 %: none",
         1.0,
+    ),
+    "whitecaps": (
+        "Whitecaps",
+        "Short waves that break in the wind, drawn on the water, as the short waves are: the "
+        "grid does not carry them. 100 %: as in a wind of 16 m/s; 0 %: none",
+        0.0,
     ),
     "spray_strength": (
         "Spray strength",
@@ -63,7 +81,7 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         1.0,
     ),
 }
-SEA_MOST: dict[str, float] = {"ripples": 2.0, "spray_strength": 5.0}
+SEA_MOST: dict[str, float] = {"ripples": 2.0, "whitecaps": 2.0, "spray_strength": 5.0}
 
 
 def sea_options(changed: dict[str, bool | float] | None = None) -> dict[str, bool | float]:

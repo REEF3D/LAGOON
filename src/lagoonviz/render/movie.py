@@ -183,6 +183,7 @@ class OffscreenView:
         self.scene.set_sea_look(session.scene.sea_look)
         if self.scene.sea:
             self.scene.set_water_time(session.scene.time, session.data.picture_interval())
+            self.scene.set_sea_waves(session.data.sea_waves())
         for item_id in session.data.data_items():
             item = session.scene.get(item_id)
             if not session.data.shown(item_id):  # switched off, or results in the set-up
@@ -262,9 +263,6 @@ class OffscreenView:
                 self.scene.frame("perspective")
             self._camera_set = True
         self._show_foam()
-        self.scene.set_rotors(
-            session.data.rotors(), session.scene.time, session.data.picture_interval()
-        )
         if session.scene.sun is not None or self.scene.sun_override is not None:
             self.scene.set_sun_direction(session.sun_direction())  # the session's sun
         self.scene.set_sky(session.scene.sky)
@@ -272,6 +270,9 @@ class OffscreenView:
         state = session.camera_at()
         if state is not None:
             self.scene.set_camera_state(state)
+        self.scene.set_rotors(
+            session.data.rotors(), session.scene.time, session.data.picture_interval()
+        )
 
     def _show_foam(self) -> None:
         """The Sea look's white water at the session's time."""

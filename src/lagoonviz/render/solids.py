@@ -11,6 +11,10 @@ Outdoors by the sea there is more to it, added here to that material's own shade
 - **grass** on land above the beach, where it is wished for (the bed drawn as sand): in
   patches, drier towards the beach, earth where it is too steep;
 - light **from the water** on what faces down to it, in the water's colour;
+- **weathering** of painted bodies whose parts are known (:func:`~lagoonviz.core.coral.
+  shapes.stl_rest`): plates with joints, bent in a little between their frames, dirt and
+  rust running down, a deck with wet places, glass that mirrors. Drawn, in the body's own
+  frame, so it moves with it;
 - the **haze** of the air over a distance, the same as over the water.
 
 :func:`solid_classes` also has a pass over the finished picture that darkens **corners**:
@@ -60,8 +64,115 @@ fn solid_tufts(p: vec2<f32>, pixel: f32) -> f32 {
 }
 """
 
+#: painted bodies: their plates, joints, dirt and rust, by the place in their own frame
+_WEATHER = """
+struct Worn { albedo: vec3<f32>, rough: f32, dents: f32, gloss: f32 };
+fn solid_line(x: f32, period: f32, half_: f32, pixel: f32) -> f32 {
+    let off = abs(fract(x / period + 0.5) - 0.5) * period;
+    let w = max(half_, 0.6 * pixel);
+    return (1.0 - smoothstep(0.6 * w, 1.4 * w, off)) * min(half_ / w, 1.0);
+}
+fn solid_worn(r: vec3<f32>, face: vec3<f32>, code: f32, paint: vec3<f32>, pixel: f32) -> Worn {
+    var out: Worn;
+    out.albedo = paint;
+    out.rough = 0.42;
+    out.dents = 0.0;
+    out.gloss = 0.0;
+    let kind = floor(code);
+    let size = fract(code) * 1000.0;
+    let ship = size > 40.0;
+    let f = abs(face);
+    let level = f.z > 0.75;
+    let q = select(vec2<f32>(select(r.y, r.x, f.y > f.x), r.z), r.xy, level);
+    let near = 1.0 - smoothstep(0.02, 0.10, pixel);
+    if (kind == 1.0) {  // glass, with a rim of salt
+        out.albedo = vec3<f32>(0.012, 0.016, 0.018);
+        out.rough = 0.05 + 0.10 * solid_noise(q * 3.1);
+        out.gloss = 1.0;
+        return out;
+    }
+    if (kind == 3.0) {
+        out.rough = 0.9;
+        out.albedo = paint * (0.85 + 0.3 * solid_noise(q * 7.0));
+        return out;
+    }
+    let broad = solid_noise(q * 0.23 + 3.7) + 0.5 * solid_noise(q * 0.61 + 1.9)
+        + 0.25 * solid_noise(q * 1.7) - 0.875;
+    let grain = (solid_noise(q * 5.3) - 0.5) * (1.0 - smoothstep(0.05, 0.15, pixel))
+        + 0.7 * (solid_noise(q * 19.0) - 0.5) * (1.0 - smoothstep(0.015, 0.05, pixel));
+    if (level && (kind == 2.0 || kind == 4.0)) {
+        // a deck: a rough coat worn by wheels and feet, wet in its hollows
+        let worn = solid_noise(vec2<f32>(q.x * 0.35, q.y * 1.9) + 11.0);
+        out.albedo = paint
+            * clamp(1.0 + 0.40 * broad + 0.30 * grain - 0.28 * worn * worn, 0.3, 1.5);
+        if (kind == 4.0) {  // its markings, scuffed
+            let scuffs = smoothstep(0.52, 0.80, solid_noise(q * vec2<f32>(2.1, 3.7)) + 0.45 * grain
+                + 0.25 * broad);
+            out.albedo = mix(out.albedo, vec3<f32>(0.10, 0.115, 0.12), 0.55 * scuffs);
+        }
+        let joint = solid_line(q.x + 1.1, 6.0, 0.012, pixel) + solid_line(q.y, 2.4, 0.012, pixel);
+        out.albedo *= 1.0 - 0.35 * min(joint, 1.0);
+        let wet = smoothstep(0.02, 0.38, broad + 0.20 * grain + 0.10);
+        out.albedo *= 1.0 - 0.45 * wet;
+        out.rough = mix(0.88, 0.16, wet * 0.92);
+        out.dents = 0.0018 * grain * (1.0 - wet);
+        return out;
+    }
+    // plates: a little lighter or darker each, with a joint around them
+    let plate = select(vec2<f32>(1.15, 0.72), vec2<f32>(7.2, 2.3), ship);
+    let row = floor(q.y / plate.y);
+    let at = vec2<f32>(q.x + 0.43 * plate.x * (row - 2.0 * floor(row / 2.0)), q.y);
+    let own = solid_hash(floor(at / plate) + 13.0) - 0.5;
+    let half_ = select(0.004, 0.011, ship);
+    let joint = min(solid_line(at.x, plate.x, half_, pixel)
+        + solid_line(at.y, plate.y, half_, pixel), 1.0);
+    var tone = 1.0 + 0.06 * own + 0.16 * broad + 0.05 * grain;
+    // rain and spray run down: long streaks of dirt
+    if (!level) {
+        let run = solid_noise(vec2<f32>(q.x * 2.9, q.y * 0.21))
+            + 0.6 * solid_noise(vec2<f32>(q.x * 8.3, q.y * 0.35)) - 0.8;
+        tone -= select(0.05, 0.26, ship) * max(run, 0.0) * (0.45 + 0.55 * near);
+    }
+    out.albedo = paint * clamp(tone, 0.3, 1.4) * (1.0 - select(0.45, 0.30, ship) * joint);
+    out.rough = select(0.24, 0.50, ship) + 0.16 * broad + 0.10 * grain;
+    if (ship) {
+        // the plates bend in between their frames (0.7 m apart)
+        let way = 3.14159 * at.x / 0.70;
+        out.dents = (0.0042 * abs(sin(way)) + 0.010 * (solid_noise(at / vec2<f32>(1.9, 1.3)) - 0.5))
+            * (1.0 - smoothstep(0.08, 0.30, pixel));
+        if (!level) {
+            // rust: here and there a bolt or a weld, and what runs down from it
+            let cell = vec2<f32>(1.7, 2.9);
+            let c = floor(q / cell);
+            let there = solid_hash(c + 71.3);
+            if (there > 0.70) {
+                let spot = (c + vec2<f32>(0.15 + 0.7 * solid_hash(c + 5.1),
+                    0.55 + 0.4 * solid_hash(c + 9.7))) * cell;
+                let down = spot.y - q.y;
+                let wide = 0.025 + 0.05 * (there - 0.70) / 0.30 + 0.02 * max(down, 0.0);
+                let side = (q.x - spot.x + 0.03 * sin(5.0 * q.y)) / max(wide, 0.7 * pixel);
+                let long_ = 0.35 + 1.5 * solid_hash(c + 2.2);
+                let run = exp(-side * side) * step(-0.03, down) * exp(-max(down, 0.0) / long_)
+                    * min(wide / (0.7 * pixel), 1.0);
+                out.albedo = mix(out.albedo, vec3<f32>(0.17, 0.066, 0.024), 0.62 * run);
+                out.rough = mix(out.rough, 0.9, run);
+            }
+        }
+    }
+    return out;
+}
+"""
+
 #: (a line of pygfx's shader, what it becomes)
 _CHANGES = (
+    (
+        "varyings.geometry_normal = vec3<f32>(raw_normal);",
+        """
+    varyings.geometry_normal = vec3<f32>(raw_normal);
+    $$ if weathered
+    varyings.solid_rest = vec4<f32>(load_s_rest(i0));
+    $$ endif""",
+    ),
     (
         "let physical_albedo = diffuse_color.rgb;",
         """
@@ -95,6 +206,21 @@ _CHANGES = (
         grass = mix(grass, vec3<f32>(0.150, 0.110, 0.070) * (1.0 + fine), steep);
         solid_ground = mix(solid_ground, grass, solid_green);
     }
+    $$ if weathered
+    let solid_r = varyings.solid_rest.xyz;
+    let solid_dx = dpdx(solid_r);
+    let solid_dy = dpdy(solid_r);
+    let solid_rx = dpdx(varyings.world_pos);
+    let solid_ry = dpdy(varyings.world_pos);
+    let solid_own = max(length(solid_dx), length(solid_dy));
+    let solid_face = cross(solid_dx, solid_dy) / max(length(cross(solid_dx, solid_dy)), 1e-20);
+    var solid_look = solid_worn(solid_r, solid_face, max(varyings.solid_rest.w, 0.0),
+        solid_ground, solid_own);
+    let solid_hx = dpdx(solid_look.dents);
+    let solid_hy = dpdy(solid_look.dents);
+    let solid_known = varyings.solid_rest.w >= 0.0 && u_material.weathering > 0.5;
+    if (solid_known) { solid_ground = solid_look.albedo; }
+    $$ endif
     let physical_albedo = solid_ground * (1.0 - u_material.wet * solid_wet);
 """,
     ),
@@ -110,12 +236,28 @@ _CHANGES = (
             let up = select(-surface_normal, surface_normal, surface_normal.z > 0.0);
             normal = normalize(mix(normal, normalize(up - vec3<f32>(slope, 0.0)), solid_green));
         }
+        $$ if weathered
+        if (solid_known) {
+            // the slope of the dents (Mikkelsen's bump mapping without tangents)
+            let r1 = cross(solid_ry, normal);
+            let r2 = cross(normal, solid_rx);
+            let det = dot(solid_rx, r1);
+            let slope = sign(det) * (solid_hx * r1 + solid_hy * r2);
+            if (abs(det) > 1e-12) { normal = normalize(abs(det) * normal - slope); }
+        }
+        $$ endif
         geometry.normal = normal;""",
     ),
     (
         "// Punctual light",
         """
         material.roughness = mix(material.roughness, 1.0, solid_green);
+        $$ if weathered
+        if (solid_known) {
+            material.roughness = clamp(solid_look.rough, 0.05, 1.0);
+            if (solid_look.gloss > 0.0) { material.specular_color = vec3<f32>(0.06); }
+        }
+        $$ endif
         material.roughness = mix(material.roughness, 0.30, 1.3 * u_material.wet * solid_wet);
         // Punctual light""",
     ),
@@ -259,6 +401,7 @@ def solid_classes():
             haze="f4",
             has_sea="f4",
             grass_from="f4",
+            weathering="f4",
         )
 
         from_the_sea = True  # it wants the settings of the sea it stands in
@@ -297,13 +440,20 @@ def solid_classes():
             }
             self.define_bindings(3, bindings)
             result[3] = {**group, **bindings}
+            rest = getattr(wobject.geometry, "rest", None)
+            self["weathered"] = rest is not None
+            if rest is not None:
+                own = {0: Binding("s_rest", "buffer/read_only_storage", rest, "VERTEX")}
+                self.define_bindings(4, own)
+                result[4] = own
             return result
 
         def get_code(self):
             code = super().get_code()
             for line, instead in _CHANGES:
                 code = code.replace(line, instead, 1)
-            return code.replace("@fragment", _FUNCTIONS + "\n@fragment", 1)
+            functions = _FUNCTIONS + (_WEATHER if self["weathered"] else "")
+            return code.replace("@fragment", functions + "\n@fragment", 1)
 
     class CornersPass(EffectPass):
         USES_DEPTH = True
@@ -328,6 +478,89 @@ def solid_classes():
             self._uniform_data["parallel"] = float(projection[3, 2] == 0.0)
 
     return SolidMaterial, CornersPass
+
+
+_LENS = """
+    fn lens_hash(p: vec2<f32>) -> f32 {
+        let q = fract(vec3<f32>(p.xyx) * 0.1031);
+        let r = q + dot(q, q.yzx + 33.33);
+        return fract((r.x + r.y) * r.z);
+    }
+    fn lens_light(at: vec2<f32>) -> vec3<f32> {
+        return textureSampleLevel(colorTex, texSampler, at, 0.0).rgb;
+    }
+
+    @fragment
+    fn fs_main(varyings: Varyings) -> @location(0) vec4<f32> {
+        let size = vec2<f32>(textureDimensions(colorTex));
+        let at = varyings.texCoord;
+        let own = textureLoad(colorTex, vec2<i32>(varyings.position.xy), 0);
+        var c = own.rgb;
+        // bright light spreads a little in the glass: three rings around the pixel
+        var glow = vec3<f32>(0.0);
+        for (var i = 0; i < 18; i++) {
+            let a = 2.3999632 * f32(i) + 0.7;
+            let r = size.y * 0.030 * sqrt((f32(i) + 0.5) / 18.0);
+            let s = lens_light(at + vec2<f32>(cos(a), sin(a)) * r / size);
+            glow += max(s - 0.62, vec3<f32>(0.0));
+        }
+        c += u_effect.glow * glow / 18.0;
+        // darker towards the corners
+        let off = (at - 0.5) * vec2<f32>(size.x / size.y, 1.0);
+        c *= 1.0 - 0.17 * smoothstep(0.35, 1.05, length(off));
+        // the film's curve, on what the eye makes of the light: deep shadows, soft highlights
+        c = pow(max(c * u_effect.exposure, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
+        let mean = dot(c, vec3<f32>(0.30, 0.59, 0.11));
+        c = mix(vec3<f32>(mean), c, u_effect.colour);
+        let x = c;
+        let curve = x * x * (3.0 - 2.0 * x);
+        c = mix(x, curve, u_effect.contrast);
+        // cool in the shadows, warm in the light
+        c += (1.0 - smoothstep(0.0, 0.5, mean)) * vec3<f32>(-0.012, -0.002, 0.010)
+            + smoothstep(0.5, 1.0, mean) * vec3<f32>(0.010, 0.004, -0.012);
+        // grain, coarser than a pixel
+        let g = floor(varyings.position.xy * 720.0 / size.y);
+        let grain = lens_hash(g + u_effect.frame * vec2<f32>(37.0, 17.0)) - 0.5;
+        c += u_effect.grain * grain * (1.0 - 0.6 * mean);
+        c = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+        return vec4<f32>(pow(c, vec3<f32>(2.2)), own.a);
+    }
+"""
+
+
+@lru_cache(maxsize=1)
+def lens_class():
+    """The pass over the finished picture that makes it look taken by a film camera."""
+    from pygfx.renderers.wgpu import EffectPass
+
+    class LensPass(EffectPass):
+        uniform_type = dict(
+            EffectPass.uniform_type,
+            glow="f4",
+            exposure="f4",
+            contrast="f4",
+            colour="f4",
+            grain="f4",
+            frame="f4",
+        )
+        wgsl = _LENS
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.set()
+
+        def set(self, glow=0.55, exposure=1.0, contrast=0.62, colour=1.06, grain=0.022) -> None:
+            values = dict(
+                glow=glow, exposure=exposure, contrast=contrast, colour=colour, grain=grain
+            )
+            for name, value in values.items():
+                self._uniform_data[name] = value
+
+        def at(self, time: float) -> None:
+            """The grain of the picture at a time of the data."""
+            self._uniform_data["frame"] = (1000.0 * time) % 971.0
+
+    return LensPass
 
 
 @lru_cache(maxsize=1)

@@ -437,7 +437,7 @@ def environment_faces(preset: Preset, size: int = 256) -> np.ndarray:
     from concurrent.futures import ThreadPoolExecutor
 
     colours(d[:, :1, :1], preset)  # the clouds' tile, made once for all faces
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(1 if _heaped(preset.sky) else 6) as pool:
         return np.stack(list(pool.map(lambda face: _to_uint8(colours(face, preset)), d)))
 
 
@@ -648,6 +648,46 @@ def scene_light(preset: Preset) -> tuple[tuple, float, tuple, float]:
     )
 
 
+def _heaped(sky: str) -> bool:
+    from lagoonviz.render.sky import SKIES
+
+    return SKIES[sky].heaped
+
+
+def _kept_faces(preset: Preset, size: int) -> np.ndarray:
+    """The faces of a sky that takes long to make, from the last time or made now and kept
+    (in the system's folder for such files; a few of them at most)."""
+    import hashlib
+    import tempfile
+    from pathlib import Path
+
+    from lagoonviz.render import cloudscape, sky
+
+    made_by = b"".join(Path(m.__file__).read_bytes() for m in (cloudscape, sky))
+    what = f"{preset.sun_direction} {preset.sky} {preset.ground} {size}".encode()
+    name = hashlib.sha256(made_by + what).hexdigest()[:20]
+    folder = Path(tempfile.gettempdir()) / "lagoon-skies"
+    file = folder / f"{name}.npy"
+    try:
+        faces = np.load(file)
+        if faces.shape == (6, size, size, 4) and faces.dtype == np.uint8:
+            return faces
+    except (OSError, ValueError, EOFError):
+        pass
+    faces = environment_faces(preset, size)
+    try:
+        folder.mkdir(exist_ok=True)
+        for old in sorted(folder.glob("*.npy"), key=lambda f: f.stat().st_mtime)[:-4]:
+            old.unlink()
+        part = file.with_suffix(".part")
+        with open(part, "wb") as f:
+            np.save(f, faces)
+        part.replace(file)
+    except OSError:
+        pass
+    return faces
+
+
 @lru_cache(maxsize=5)  # (25 MB each for the Sea look)
 def environment_texture(
     name: str, size: int | None = None, sun: tuple | None = None, sky: str | None = None
@@ -658,8 +698,11 @@ def environment_texture(
     import pygfx as gfx
 
     preset = PRESETS[name]
-    size = preset.sky_size if size is None else size
-    faces = environment_faces(with_sun(preset, sun, sky), size)
+    lit = with_sun(preset, sun, sky)
+    heaped = preset.environment == "clouds" and _heaped(lit.sky)
+    if size is None:  # clouds with a body have detail to show
+        size = preset.sky_size * (2 if heaped else 1)
+    faces = _kept_faces(lit, size) if heaped else environment_faces(lit, size)
     return gfx.Texture(faces, dim=2, size=(size, size, 6), generate_mipmaps=True)
 
 
@@ -673,6 +716,13 @@ def grain_texture(grain: str, relief: float = 20.0, size: int = 256):
         grain_normals(size, grain, relief), dim=2, colorspace="physical", generate_mipmaps=True
     )
     return gfx.TextureMap(texture, uv_channel=1, filter="linear", wrap="repeat")
+
+
+def around_intensity(preset: Preset) -> float:
+    """How strongly materials take up the surroundings: less under dark heaped clouds, whose
+    picture is lighter than they are, so that the sun's shadows show."""
+    heaped = preset.environment == "clouds" and _heaped(preset.sky)
+    return preset.env_intensity * (0.60 if heaped else 1.0)
 
 
 def pbr_material(surface: str, preset: Preset):
@@ -696,7 +746,7 @@ def pbr_material(surface: str, preset: Preset):
     material.env_map = environment_texture(
         preset.name, sun=sun_key(preset.sun_direction), sky=preset.sky
     )
-    material.env_map_intensity = preset.env_intensity
+    material.env_map_intensity = around_intensity(preset)
     if s.grain:
         material.normal_map = grain_texture(s.grain, s.relief)
         material.normal_scale = (1.0, 1.0)

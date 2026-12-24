@@ -77,6 +77,9 @@ class RotorMotion:
     vi: np.ndarray
     outwash: np.ndarray
     on_deck: np.ndarray
+    #: how the blades flap [rad]: all up (coning), and the disc they sweep tilted forward and
+    #: to the left against the shaft; None: a rotor computed as a disc
+    flap: np.ndarray | None = None
     #: the deck's middle, normal and direction along (None: no deck)
     middle: np.ndarray | None = None
     normal: np.ndarray | None = None
@@ -143,6 +146,9 @@ class HeliRotor:
             self._channel("outwash", time),
             self._channel("on_deck", time) if self.deck else np.zeros(len(time)),
         )
+        if f"{self.name}_coning" in self._series().columns:
+            names = ("coning", "disc_fwd", "disc_left")
+            made.flap = np.radians([self._channel(n, time) for n in names]).T
         if self.deck is not None:
             deck = self.deck
             if deck.body in self.cogs:

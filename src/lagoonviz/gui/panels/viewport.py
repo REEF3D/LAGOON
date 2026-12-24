@@ -1292,6 +1292,7 @@ class Viewport3D(QWidget):
         if self.view.sea:
             data = self.session.data
             self.view.set_water_time(self.session.scene.time, data.picture_interval())
+            self.view.set_sea_waves(data.sea_waves())
 
     def reframe(self) -> None:
         """Frame everything again once the next meshes arrive (after opening a case)."""

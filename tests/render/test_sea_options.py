@@ -18,11 +18,16 @@ def test_the_session_keeps_them(tmp_path):
     given = session.set_sea_look(grass=True, ripples=5)
     assert given.pop("spray_strength") == 1.0
     assert given.pop("rotor_wash") is True
+    assert given.pop("weathering") is True and given.pop("lens") is False
+    assert given.pop("whitecaps") == 0.0
     assert given == {"ocean": True, "spray": True, "grass": True, "ripples": 2.0}
     assert events == ["sea_look"] and not session.stack.can_undo
     assert session.set_sea_look() == given | {
         "spray_strength": 1.0,
         "rotor_wash": True,
+        "weathering": True,
+        "lens": False,
+        "whitecaps": 0.0,
     } and events == ["sea_look"]  # (only asked)
     session.save(tmp_path / "s.lagoon-session")
     changed = {"grass": True, "ripples": 2.0}

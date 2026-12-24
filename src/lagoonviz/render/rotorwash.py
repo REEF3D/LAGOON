@@ -37,9 +37,11 @@ STRONG = 24.0
 ON_DECK, ON_SEA = (150, 20), (150, 26, 70)
 #: blades are drawn from this share of the radius on; the shutter is open for this share of
 #: the time between two pictures, at least this long [s]
-ROOT, OPEN, SHORTEST = 0.10, 0.5, 0.008
+ROOT, OPEN, SHORTEST = 0.10, 0.17, 0.004
 #: the colour of blades (linear) and how much the whole disc shades
 BLADE, DISC = (0.012, 0.013, 0.015), 0.035
+#: the blades from above, in the daylight, and their painted tips
+LIT, TIP = (0.035, 0.037, 0.040), (0.62, 0.40, 0.03)
 
 
 def _across(shaft: np.ndarray, ahead: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -50,10 +52,11 @@ def _across(shaft: np.ndarray, ahead: np.ndarray) -> tuple[np.ndarray, np.ndarra
 
 
 # ======================================================================== the blades
-def blades(rotor: HeliRotor, time: float, step: float | None = None):
+def blades(rotor: HeliRotor, time: float, step: float | None = None, eye=None):
     """The rotor at a time as it is seen: (points (n, 3), triangles, colours (n, 4)): a
     sector per blade, as wide as it sweeps while the shutter is open and as faint as that
-    makes it, over a disc hardly seen. ``step``: the time from picture to picture [s]."""
+    makes it, over a disc hardly seen. ``step``: the time from picture to picture [s];
+    ``eye``: where they are seen from: dark from below, in the light from above."""
     now = rotor.at(time)
     hub, shaft = now.hub[0], now.shaft[0]
     one, left = _across(shaft, now.ahead[0])
@@ -73,11 +76,19 @@ def blades(rotor: HeliRotor, time: float, step: float | None = None):
     angles.append(np.tile(around, (3, 1)))
     radii.append(np.outer(rotor.radius * np.array([ROOT, 0.96, 1.0]), np.ones(n + 1)))
     alphas.append(np.outer([DISC, DISC, 0.0], np.ones(n + 1)))
+    above = 0.0
+    if eye is not None:
+        way = np.asarray(eye, float) - hub
+        above = float(_smooth(0.5 + 6.0 * (way @ shaft) / max(np.linalg.norm(way), 1e-9)))
+    shade = np.asarray(BLADE) * (1 - above) + np.asarray(LIT) * above
     points, triangles, colours, offset = [], [], [], 0
     for angle, radius, alpha in zip(angles, radii, alphas, strict=True):
         rows, columns = angle.shape
-        # coned upwards a little, as blades under load are
+        # coned upwards a little, as blades under load are, or as CORAL computed them
         rise = 0.05 * radius
+        if now.flap is not None:
+            up, forward, over = now.flap[0]
+            rise = np.sin(up - forward * np.cos(angle) - over * np.sin(angle)) * radius
         points.append(
             hub
             + (radius * np.cos(angle))[..., None] * one
@@ -88,7 +99,10 @@ def blades(rotor: HeliRotor, time: float, step: float | None = None):
         triangles.append(np.stack([i, i + 1, i + columns], axis=1))
         triangles.append(np.stack([i + 1, i + columns + 1, i + columns], axis=1))
         colour = np.empty((rows * columns, 4))
-        colour[:, :3], colour[:, 3] = BLADE, alpha.ravel()
+        colour[:, :3], colour[:, 3] = shade, alpha.ravel()
+        if columns == 4:  # a blade, with its painted tip
+            tip = np.repeat(r > 0.93 * rotor.radius, columns)
+            colour[tip, :3] = np.multiply(TIP, 0.35 + 0.65 * above)
         colours.append(colour)
         offset += rows * columns
     return (
@@ -122,12 +136,12 @@ class _Sort:
 #: what is seen of the jet on a deck and on the sea: streaks of water that run off along it,
 #: the mist they turn into, and drops thrown up
 DECK_SORTS = (
-    _Sort(DROPS, (0.35, 1.15), 0.60, (0.022, 0.035), 0.30, 0.085),
+    _Sort(DROPS, (0.35, 1.15), 0.60, (0.014, 0.024), 0.055, 0.035),
     _Sort(MIST, (0.55, 1.35), 1.8, (1.0, 3.8), 0.075),
 )
 SEA_SORTS = (
-    _Sort(DROPS, (0.60, 1.50), 0.70, (0.035, 0.05), 0.30, 0.075),
-    _Sort(MIST, (0.75, 1.60), 2.7, (1.6, 6.0), 0.10),
+    _Sort(DROPS, (0.60, 1.50), 0.70, (0.030, 0.045), 0.15, 0.055),
+    _Sort(MIST, (0.75, 1.60), 2.7, (1.6, 6.0), 0.07),
     _Sort(DROPS, (0.75, 1.50), 0.95, (0.05, 0.03), 0.70, 0.02, 6.0),
 )
 
@@ -307,9 +321,11 @@ class RotorView:
     def shown(self) -> bool:
         return self._mesh is not None and self._mesh.visible
 
-    def set(self, rotors: list[HeliRotor], time, step=None, sea=None, wet=False, sun=None) -> None:
+    def set(
+        self, rotors: list[HeliRotor], time, step=None, sea=None, wet=False, sun=None, eye=None
+    ) -> None:
         """Show the rotors at a time; ``wet``: with their wash, over the ``sea``, lit from
-        the ``sun``'s direction."""
+        the ``sun``'s direction, seen from ``eye``."""
         import pygfx as gfx
 
         there = []
@@ -330,7 +346,7 @@ class RotorView:
             return
         points, triangles, colours, offset = [], [], [], 0
         for rotor in there:
-            p, t, c = blades(rotor, time, step)
+            p, t, c = blades(rotor, time, step, eye)
             points.append(p)
             triangles.append(t + offset)
             colours.append(c)

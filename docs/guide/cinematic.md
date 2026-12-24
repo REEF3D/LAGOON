@@ -95,23 +95,34 @@ gloss. Bodies in their default colour are painted hulls.
   shadows are aimed at what you see from near, so a boat throws its shadow in a harbour a
   kilometre long.
 - **Sky:** computed from the light the air scatters, so a low sun turns it and the light on
-  the scene warm. *View → Sun and sky...* sets the weather (clear, fair, cloudy, overcast,
+  the scene warm. *View → Sun and sky...* sets the weather (clear, fair, cloudy, rough, overcast,
   hazy): the clouds, how strong the sun and its shadows are, and what the water mirrors. The
   weather is a picture and changes nothing in the results; clouds stand still in a film.
+  The *rough* sky has clouds with a body, marched through on the GPU: heaps lit by the sun
+  over a dark base. They take some seconds to make and are kept for the next time.
 - **Background ocean:** the sea goes on from the domain to the horizon, the waves at the
-  domain's edge dying out in it.
+  domain's edge dying out in it. For a run with an irregular sea (B 92 31) it has waves of
+  its own: the components REEF3D wrote to `REEF3D_Log-Wave`, added up at the time shown, out
+  to five domain sizes. They are the undisturbed first order sea the run generates.
+- **Whitecaps:** none by themselves. Short waves that break in the wind, drawn as the short
+  waves are; 100 % covers 5 % of the sea, as in a wind of 16 m/s.
+- **Weathered paint:** bodies painted in several colours get plates with joints, dirt, some
+  rust, a deck with wet places, and glass that mirrors. What a part is made of follows from
+  the name of its solid in the STL file (`window`, `deck`, `tyre`, `line`, ...).
+- **Film camera:** off by itself. More contrast, bright light that glows, darker corners and
+  a fine grain. For films; it changes colours, so not for reading values.
 - **Grass on land:** off by itself. On, land above the beach is grass and not sand, while
   the bed has its default colours. The beach is as high over the still water as 5 % of the
   water's largest depth. The grass is drawn, not data: it says nothing of what grows there.
 
-*View → Sea look...* turns the background ocean, the spray, the rotor wash and the grass on or off, and
-sets how strong the **short waves** on the water are (0 to 200 %) and how high the **spray**
+*View → Sea look...* turns the background ocean, the spray, the rotor wash, the grass, the weathered paint and
+the film camera on or off, and sets how many whitecaps there are (0 to 200 %), how strong the **short waves** on the water are (0 to 200 %) and how high the **spray**
 is thrown (0 to 500 %); the view follows at once. The spray's 100 % is what follows from the
 results.
 The settings are saved with the session and films use them too. In a script:
 
 ```python
-session.set_sea_look(ocean=False, grass=True, ripples=0.5, spray_strength=1.5)
+session.set_sea_look(ocean=False, grass=True, ripples=0.5, whitecaps=1.0, lens=True)
 ```
 
 What is REEF3D's and what is drawn: the surface's shape and its waves inside the domain

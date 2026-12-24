@@ -49,6 +49,9 @@ class SurfaceMesh:
     outlines: np.ndarray | None = None
     #: (n, 3) float32 colours of its own, 0..1 as in "#rrggbb" (a painted body)
     paint: np.ndarray | None = None
+    #: (n, 4) float32 a painted body's points in its own frame, at rest [m], and what each is
+    #: made of (:func:`lagoonviz.core.coral.shapes.stl_rest`)
+    rest: np.ndarray | None = None
     #: (n,) the points with the same number share their normal (a painted body: points at
     #: one place, one per triangle that meets there, where it is round)
     joined: np.ndarray | None = None

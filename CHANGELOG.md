@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### A rough sea that looks like one
+
+- *Rough* sky in the Sea look: clouds with a body, marched through on the GPU
+  (`lagoonviz.render.cloudscape`), and the light that comes through them.
+- The background ocean has the waves of the run's own irregular sea, added up from the
+  components in `REEF3D_Log-Wave` (`lagoonviz.core.data.sea_waves`); they used to die out.
+- *Whitecaps*, *Weathered paint* (plates, joints, dirt, rust, wet decks, glass; by the names
+  of an STL's solids) and *Film camera* (contrast, glow, grain) in *View → Sea look...* and
+  `session.set_sea_look(whitecaps=1, weathering=True, lens=True)`.
+- The blades of a CORAL rotor flap as computed (`<rotor>_coning`, `_disc_fwd`, `_disc_left`),
+  and are light from above, with painted tips.
+
 ### Helicopters on deck, and bodies in their own colours
 
 - The rotors of CORAL's helicopters (`heli_rotor`) turn in the 3D view and in films, and in
