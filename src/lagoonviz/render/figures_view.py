@@ -71,13 +71,23 @@ def highest_at(picture, xy) -> np.ndarray:
 
 
 def crowds(
-    bed, picture, keep_off, land, level: float, quays, places, much, many, stretched: float = 1.0
+    bed,
+    picture,
+    keep_off,
+    land,
+    level: float,
+    quays,
+    places,
+    much,
+    many,
+    stretched: float = 1.0,
+    streets=None,
 ) -> tuple:
     """(people, cars) of a run, ``much`` and ``many`` of them: on its ``bed`` (points), on the
     ``land`` close by (lagoonviz.core.scenery.Land, None: none drawn), on drawn ``quays`` (start,
     end, top) and by the drawn houses at ``places`` (n, 3). Heights drawn ``stretched`` times:
     where they are is judged by the ground as it is, and they stand on it as it is drawn, as
-    tall as ever."""
+    tall as ever. On drawn ``streets`` (lagoonviz.core.streets) cars stand at the kerb."""
 
     def is_(z):
         return crowd.as_it_is(z, level, stretched)
@@ -98,7 +108,7 @@ def crowds(
         waves = picture.waves / stretched
         grounds.append(_beyond(land, bed, level, waves, np.concatenate(off)))
     found = [crowd.people(g, much, 11 + k) for k, g in enumerate(grounds)]
-    parked = crowd.cars(grounds[0], many, beside=places)
+    parked = crowd.cars(grounds[0], many, beside=places, streets=streets)
     if stretched != 1.0:
         for some in found:
             if len(some):

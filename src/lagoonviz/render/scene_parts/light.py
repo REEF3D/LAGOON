@@ -311,11 +311,13 @@ class LightPart:
             float(self.sea_options["mountains"]),
             bool(self.sea_options["skerries"] and self.sea_options["ocean"]),
             1.0 if bed is None else bed.display.stretched,
+            built and bool(self.sea_options["streets"]),
         )
         view.update_buildings(
             beds[0].display.positions if beds and built else None,
             level,
             beds[0].display.stretched if beds else 1.0,
+            bool(self.sea_options["streets"]),
         )
         lead = max(seas, key=extent) if seas else None
         view.update_crowd(

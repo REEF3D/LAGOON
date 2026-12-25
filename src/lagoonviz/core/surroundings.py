@@ -380,7 +380,7 @@ def on_land(found: Map, land, level: float, quays=()):
 def planted(found: Map, land, level: float, keep_off=None, seed: int = 4) -> np.ndarray:
     """(n, 5) trees (as :func:`lagoonviz.core.scenery.trees`) where the map has woods, parks and
     single trees, and a few elsewhere; none on roads, in buildings or water."""
-    from lagoonviz.core.scenery import _clear_of, planting
+    from lagoonviz.core.scenery import _clear_of, _off_the_road, planting
 
     r = np.random.default_rng(seed)
     woods = mask(land.height.shape, land.low, land.cell, found.woods)
@@ -398,6 +398,7 @@ def planted(found: Map, land, level: float, keep_off=None, seed: int = 4) -> np.
         xy = xy[_clear_of(xy, way, 7.0)]
     xy = xy[_clear_of(xy, keep_off, 26.0)]
     xy = xy[_clear_of(xy, land.built, 10.0)]
+    xy = xy[_off_the_road(xy, land)]
     m = len(xy)
     return np.column_stack(
         [xy, level + land.at(xy, land.height) - 0.3, r.triangular(5, 10, 20, m),

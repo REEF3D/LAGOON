@@ -147,6 +147,12 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float | str]] = {
         "with windows, doors and roofs. As high as the run's walls; what is on them is drawn",
         False,
     ),
+    "streets": (
+        "Streets between them",
+        "With the buildings of the run as houses: carriageways, kerbs, paving and street lamps "
+        "between them, laid half way from block to block. Drawn: the bed stays as it is",
+        True,
+    ),
     "mud": (
         "Muddy water",
         "How brown the water is and how little one sees through it, as in a flood; where it has "
@@ -300,7 +306,7 @@ SEA_GROUPS: dict[str, tuple[str, ...]] = {
         "real",
         "mountains",
     ),
-    "Flood, people and cars": ("buildings", "mud", "debris", "people", "cars"),
+    "Flood, people and cars": ("buildings", "streets", "mud", "debris", "people", "cars"),
     "Weather and season": ("cloud_shadows", "clouds", "season", "rain", "mist"),
     "Picture": ("weathering", "camera", "film", "lens"),
 }

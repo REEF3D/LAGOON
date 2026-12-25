@@ -851,6 +851,7 @@ class Land:
     tops: float = 0.0  # how high the mountains are [m]; 0: none
     stretched: float = 1.0  # the heights are drawn so many times as high as they are
     built: np.ndarray | None = None  # (n, 2) points on the buildings in the run's bed
+    streets: object = None  # those drawn between them (lagoonviz.core.streets.Streets)
 
     def at(self, xy: np.ndarray, what: np.ndarray) -> np.ndarray:
         from scipy.ndimage import map_coordinates
@@ -1000,6 +1001,11 @@ def _clear_of(xy, keep_off, distance: float) -> np.ndarray:
     return cKDTree(keep_off[:, :2]).query(xy, distance_upper_bound=distance)[0] > distance
 
 
+def _off_the_road(xy, land: Land) -> np.ndarray:
+    """Not on a drawn street, nor within a crown's reach of its carriageway."""
+    return np.ones(len(xy), bool) if land.streets is None else land.streets.off(xy, 1.5)
+
+
 def _tree_line(tops: float) -> float:
     from lagoonviz.core.mountains import lines
 
@@ -1029,6 +1035,7 @@ def trees(land: Land, level: float, keep_off=None, seed: int = 4) -> np.ndarray:
     keep = (shore > 14) & (height > 1.2) & (r.random(len(xy)) < likely)
     keep[keep] &= _clear_of(xy[keep], keep_off, 26.0)
     keep[keep] &= _clear_of(xy[keep], land.built, 10.0)
+    keep[keep] &= _off_the_road(xy[keep], land)
     if keep.sum() > MOST_TREES:
         keep[keep] &= r.random(keep.sum()) < 0.99 * MOST_TREES / keep.sum()
     xy, height = xy[keep][:MOST_TREES], height[keep][:MOST_TREES]

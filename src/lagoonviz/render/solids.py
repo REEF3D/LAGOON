@@ -444,6 +444,96 @@ fn solid_worn(r: vec3<f32>, face: vec3<f32>, code: f32, paint: vec3<f32>, pixel:
 }
 """
 
+#: streets on the bed (lagoonviz.core.streets): their colour and how much of them is there,
+#: the slope of the kerbs, and how much of the snow is ploughed off it
+_STREETS = """
+struct Street { color: vec3<f32>, there: f32, slope: vec2<f32>, swept: f32 };
+fn solid_street(at: vec2<f32>, pixel: f32) -> Street {
+    var out: Street;
+    let here = (at - u_material.street_box.xy) / u_material.street_box.zw;
+    let map = textureSampleLevel(t_streets, s_wet, here, 0.0);
+    let inside = all(here > vec2<f32>(0.0)) && all(here < vec2<f32>(1.0));
+    let p = max(pixel, 0.004);
+    let frayed = 0.05 * (solid_noise(at * 5.0) - 0.5);
+    let paved = clamp(0.5 - (map.g + 2.0 * frayed) / p, 0.0, 1.0);
+    let road = clamp(0.5 - map.r / p, 0.0, 1.0);
+    out.there = select(0.0, max(paved, road), inside);
+    // (ploughed, not to the kerb; tracks where the wheels go)
+    out.swept = smoothstep(0.35, 0.75, -map.r + 0.5 * (solid_noise(at * 0.8) - 0.5))
+        * (0.55 + 0.25 * solid_noise(at * 1.9)) + 0.20 * exp(-pow((map.r + 1.6) / 0.3, 2.0));
+    if (out.there <= 0.0) { return out; }
+    let near = 1.0 - smoothstep(0.02, 0.09, p);
+    let some = 1.0 - smoothstep(0.10, 0.45, p);
+    let way = normalize(map.ba + vec2<f32>(1e-6, 0.0));
+    let u = vec2<f32>(dot(at, way), dot(at, vec2<f32>(-way.y, way.x)));
+    let worn = solid_fbm(at * 0.21 + 3.0, 4);
+    // ---- asphalt: stones in tar, lanes worn paler, patches laid later, cracks
+    var tar = vec3<f32>(0.088, 0.089, 0.092) * (0.74 + 0.52 * worn);
+    tar *= 1.0 + near * 0.55 * (solid_noise(at * 61.0) - 0.5)
+        + some * 0.18 * (solid_noise(at * 9.0) - 0.5);
+    let lane = exp(-pow((map.r + 1.05) / 0.38, 2.0)) + exp(-pow((map.r + 2.45) / 0.38, 2.0));
+    tar *= 1.0 + 0.14 * lane;
+    let field = floor(at / vec2<f32>(7.3, 5.9));
+    let drawn_ = solid_hash(field + 5.0);
+    if (drawn_ > 0.80) {
+        let q = fract(at / vec2<f32>(7.3, 5.9)) * vec2<f32>(7.3, 5.9);
+        let half_ = vec2<f32>(0.5 + 1.6 * fract(drawn_ * 53.0), 0.4 + 0.9 * fract(drawn_ * 91.0));
+        let e = abs(q - vec2<f32>(3.6, 2.9)) - half_;
+        let patch_ = clamp(0.5 - max(e.x, e.y) / p, 0.0, 1.0);
+        let seam = clamp(1.0 - abs(max(e.x, e.y)) / max(0.02, p), 0.0, 1.0) * 0.02 / max(0.02, p);
+        tar = mix(tar, vec3<f32>(0.050, 0.051, 0.054) * (0.9 + 0.3 * worn), 0.75 * patch_);
+        tar *= 1.0 - 0.45 * seam;
+    }
+    let crack = abs(solid_noise(at * 0.62) + 0.5 * solid_noise(at * 2.3 + 7.0)
+        + 0.22 * solid_noise(at * 9.1) - 0.83);
+    tar *= 1.0 - 0.26 * some * (1.0 - smoothstep(0.0, 0.008 + 0.3 * p, crack))
+        * smoothstep(0.55, 0.7, solid_noise(at * 0.09 + 11.0));
+    // the gutter: dirt and leaves; its drains, and lids over what runs under the street
+    tar = mix(tar, vec3<f32>(0.105, 0.092, 0.072), 0.55 * exp(-max(-map.r, 0.0) / 0.22) * worn);
+    let cell_ = floor(at / 19.0);
+    let place = (cell_ + 0.2 + 0.6 * vec2<f32>(solid_hash(cell_ + 1.0), solid_hash(cell_ + 8.0)))
+        * 19.0;
+    let under = textureSampleLevel(t_streets, s_wet,
+        (place - u_material.street_box.xy) / u_material.street_box.zw, 0.0).r;
+    if (under < -0.55 && some > 0.0) {
+        let r = length(at - place);
+        let lid = clamp(0.5 - (r - 0.31) / p, 0.0, 1.0);
+        let rim = clamp(1.0 - abs(r - 0.31) / max(0.025, p), 0.0, 1.0);
+        let knobs = 0.75 + 0.5 * step(0.5, fract(at.x * 14.0)) * step(0.5, fract(at.y * 14.0));
+        tar = mix(tar, vec3<f32>(0.085, 0.078, 0.072) * mix(1.0, knobs, near), lid * some);
+        tar *= 1.0 - 0.6 * rim * some;
+    }
+    // ---- paving: slabs along the walls, no two alike, weeds in some joints
+    let slab = vec2<f32>(0.50, 0.50);
+    let row = floor(u.y / slab.y);
+    let v = vec2<f32>(u.x + 0.25 * (row - 2.0 * floor(row * 0.5)), u.y);
+    let one = solid_hash(floor(v / slab) + 13.0);
+    let joint = max(solid_lines(v.x, slab.x, 0.012, p), solid_lines(v.y, slab.y, 0.012, p));
+    var stone = vec3<f32>(0.255, 0.245, 0.228) * (0.76 + 0.46 * worn);
+    stone *= mix(1.0, 0.84 + 0.32 * one, 1.0 - smoothstep(0.12, 0.4, p));
+    stone *= 1.0 + 0.16 * near * (solid_noise(at * 43.0) - 0.5);
+    let weeds = smoothstep(0.62, 0.80, solid_noise(at * 0.4 + 21.0));
+    stone = mix(stone, mix(vec3<f32>(0.085, 0.080, 0.070), vec3<f32>(0.075, 0.105, 0.035), weeds),
+        0.72 * joint);
+    // ---- the kerb: long stones, the side to the road in the shade
+    let kerb = clamp(0.5 - (abs(map.r - 0.09) - 0.09) / p, 0.0, 1.0) * min(0.18 / p, 1.0);
+    let ends = solid_lines(u.x + u.y, 1.0, 0.012, p);
+    let granite = vec3<f32>(0.330, 0.325, 0.315) * (0.8 + 0.4 * worn) * (1.0 - 0.4 * ends);
+    out.color = mix(stone, tar, road);
+    out.color = mix(out.color, granite, kerb);
+    out.color *= 1.0 - 0.42 * exp(-pow((map.r + 0.03) / 0.045, 2.0)) * min(0.09 / p, 1.0);
+    // (which way the kerb looks)
+    let e = 0.5 * u_material.street_box.z / f32(textureDimensions(t_streets).x);
+    let dx = textureSampleLevel(t_streets, s_wet, here
+        + vec2<f32>(e, 0.0) / u_material.street_box.zw, 0.0).r - map.r;
+    let dy = textureSampleLevel(t_streets, s_wet, here
+        + vec2<f32>(0.0, e) / u_material.street_box.zw, 0.0).r - map.r;
+    let up = vec2<f32>(dx, dy) / max(length(vec2<f32>(dx, dy)), 1e-5);
+    out.slope = up * 0.9 * exp(-pow((map.r - 0.01) / 0.035, 2.0)) * near;
+    return out;
+}
+"""
+
 #: walls of buildings with their windows and doors (lagoonviz.core.buildings.packed)
 _FACADES = """
 struct Facade { color: vec3<f32>, glass: f32, light: vec3<f32>, tilt: vec2<f32> };
@@ -845,6 +935,23 @@ _CHANGES = (
                 solid_green * (1.0 - steep));
         }
     }
+    var solid_paved = 0.0;  // streets between the buildings of the run
+    var solid_swept = 0.0;  // of snow
+    $$ if streets
+    {
+        let along_x = length(dpdx(varyings.world_pos));
+        let along_y = length(dpdy(varyings.world_pos));
+        let made = solid_street(varyings.world_pos.xy,
+            max(min(along_x, along_y), 0.30 * max(along_x, along_y)));
+        // (also where the bed begins to rise to a wall: the drawn wall stands there)
+        solid_paved = made.there * step(0.05, abs(surface_normal.z));
+        solid_ground = mix(solid_ground, made.color, solid_paved);
+        solid_slope = mix(solid_slope, vec3<f32>(made.slope, 0.0), solid_paved);
+        solid_swept = solid_paved * made.swept;
+        solid_green *= 1.0 - solid_paved;
+        solid_rough *= 1.0 - solid_paved;
+    }
+    $$ endif
     // the shadows of mountains and clouds, and how much of the sky is seen from here
     let solid_sky = solid_open(varyings.world_pos.xy, varyings.world_pos.z);
     var solid_glass = 0.0;
@@ -982,8 +1089,8 @@ _CHANGES = (
         let level_ = smoothstep(0.96, 0.995, abs(surface_normal.z));
         let hollow = solid_noise(varyings.world_pos.xy * 0.23)
             + 0.5 * solid_noise(varyings.world_pos.xy * 0.71 + 9.0);
-        let hard = select(0.0, 1.0, u_material.grass_from <= 0.0 && solid_kind != 20
-            && solid_kind != 5);
+        let hard = max(solid_paved, select(0.0, 1.0, u_material.grass_from <= 0.0
+            && solid_kind != 20 && solid_kind != 5));
         solid_wet = max(solid_wet, 0.8 * much * (0.6 + 0.4 * abs(surface_normal.z)));
         solid_film = max(solid_film, much * hard * level_ * smoothstep(0.72, 0.95, hollow));
         solid_ground *= 1.0 - 0.22 * much * (1.0 - solid_drank);
@@ -1007,7 +1114,8 @@ _CHANGES = (
         } else if (solid_kind == 21 || solid_kind == 22) {
             solid_snow *= 0.5;
         }
-        solid_snow *= above * (1.0 - 0.9 * solid_wet) * u_material.weather.y;
+        solid_snow *= above * (1.0 - 0.9 * solid_wet) * u_material.weather.y
+            * (1.0 - clamp(solid_swept, 0.0, 0.95));
         let drift = 0.93 + 0.10 * (solid_noise(varyings.world_pos.xy * 0.21) - 0.5);
         solid_ground = mix(solid_ground, vec3<f32>(0.70, 0.75, 0.83) * drift, solid_snow);
         solid_slope *= 1.0 - 0.8 * solid_snow;
@@ -1022,7 +1130,7 @@ _CHANGES = (
     (
         "geometry.normal = normal;",
         """
-        if (u_material.grass_from > 0.0) {
+        if (u_material.grass_from > 0.0 || solid_paved > 0.0) {
             let up = select(-normal, normal, surface_normal.z > 0.0);
             let across = (solid_slope - dot(solid_slope, up) * up)
                 * (1.0 - 0.85 * solid_film);
@@ -1311,6 +1419,7 @@ def solid_classes():
             wind="4xf4",  # where to (x, y), how strong; a tree that loses its leaves: 1, 2
             weather="4xf4",  # rain, winter, autumn, the time [s]
             mud="f4",  # the water leaves silt
+            street_box="4xf4",  # the map of the streets: x, y, width, height
             wind_beats="4xf4",  # lagoonviz.render.groves.gusts
             **open_sky.UNIFORMS,
         )
@@ -1322,6 +1431,7 @@ def solid_classes():
             self._store.shore = _no_shore()
             self._store.glow = no_glow()
             self._store.wet = no_glow()
+            self._store.streets = None
             self._store.ground = ground_tiles()
             open_sky.nothing(self)
             self.set(wet=wet, has_sea=0.0, haze=1.0, wave_reach=1.0, detail=-1.0, glow_top=1.0)
@@ -1344,6 +1454,13 @@ def solid_classes():
             if self._store.wet is not texture:
                 self._store.wet = texture
             self.uniform_buffer.data["wet_box"] = box
+
+        def set_streets(self, box, texture) -> None:
+            """The map of the streets on it, over ``box``; texture None: it has none."""
+            if self._store.streets is not texture:
+                self._store.streets = texture
+                self.uniform_buffer.data["street_box"] = box
+                self.uniform_buffer.update_full()
 
         @property
         def glow(self):
@@ -1377,7 +1494,13 @@ def solid_classes():
             repeat = GfxSampler("linear", "repeat")
             bindings[first] = Binding("s_ground", "sampler/filtering", repeat, "FRAGMENT")
             bindings[first + 1] = Binding("t_ground", "texture/auto", tiles, "FRAGMENT")
-            bindings.update(open_sky.bindings(wobject.material, first + 2))
+            sky = open_sky.bindings(wobject.material, first + 2)
+            bindings.update(sky)
+            streets = wobject.material._store.streets
+            self["streets"] = streets is not None
+            if streets is not None:  # (sampled as the wet map is)
+                view = GfxTextureView(streets, view_dim="2d")
+                bindings[max(sky) + 1] = Binding("t_streets", "texture/auto", view, "FRAGMENT")
             self.define_bindings(3, bindings)
             result[3] = {**group, **bindings}
             rest = getattr(wobject.geometry, "rest", None)
@@ -1394,6 +1517,7 @@ def solid_classes():
                 code = code.replace(line, instead, 1)
             functions = open_sky.WGSL + _FUNCTIONS
             functions += _WEATHER + _FACADES if self["weathered"] else ""
+            functions += _STREETS if self["streets"] else ""
             code = code.replace(_SHADOWS, _soft_edged_shadows(), 1)
             return code.replace("@fragment", functions + "\n@fragment", 1)
 

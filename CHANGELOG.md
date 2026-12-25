@@ -69,6 +69,14 @@
 - Fixed: a free surface written at an interval of its own (P 182) was shown at wrong times when
   the run left no run log.
 
+### Streets of flooded towns
+
+- *Streets between them*, with the buildings of the run as houses: carriageways, kerbs, paving,
+  courtyards and street lamps between the blocks, found from where the buildings stand
+  (`lagoonviz.core.streets`). Drawn on the bed only; `session.set_sea_look(streets=False)` for
+  the buildings alone. Cars park at the kerbs and trees keep off.
+- Fixed: the bed came through the walls of corner buildings that stand at an angle to the grid.
+
 ### Buildings of flooded towns
 
 - *Buildings of the run as houses* (Sea and Harbour looks, group *Flood, people and cars*): the

@@ -39,8 +39,8 @@ def test_a_block_is_a_building_with_its_walls_where_the_beds_are(cell, turn):
     assert np.allclose(house.outline.mean(0), (100, 80), atol=1.0 * cell)
     sides = np.sort(np.linalg.norm(np.roll(house.outline, -1, 0) - house.outline, axis=1))
     # as long as the block, and a cell at each end: where the bed has come down
-    assert 14 - cell < sides[0] < 14 + 3.2 * max(cell, 1.0)
-    assert 30 - cell < sides[-1] < 30 + 3.2 * max(cell, 1.0)
+    assert 14 - cell < sides[0] < 14 + 3.9 * max(cell, 1.0)
+    assert 30 - cell < sides[-1] < 30 + 3.9 * max(cell, 1.0)
     assert buildings._area(house.outline) > 0
     # nothing of the block stands outside its walls
     way = house.outline[1] - house.outline[0]
@@ -62,6 +62,24 @@ def test_a_row_of_houses_is_one_house_each_and_they_share_their_walls():
     for one, two in zip(found[:-1], found[1:], strict=True):
         gap = two.outline[:, 0].min() - one.outline[:, 0].max()
         assert 0 < gap < 0.3
+
+
+@pytest.mark.parametrize("turn", [0.12, 0.3, 0.6])
+def test_the_bed_stays_within_the_walls_of_a_corner_house_however_it_is_turned(turn):
+    from matplotlib.path import Path
+
+    x, y, z = _bed()
+    c, s = np.cos(turn), np.sin(turn)
+    z = _block(x, y, z, (90, 80), (44, 13), turn)
+    end = (90 + 15.5 * c - 15.5 * s, 80 + 15.5 * s + 15.5 * c)
+    points = _points(x, y, _block(x, y, z, end, (13, 44), turn))
+    (house,) = buildings.find(points, 0.0)
+    assert len(house.outline) >= 6
+    high = points[points[:, 2] > 8.0][:, :2]
+    assert Path(house.outline).contains_points(high, radius=0.01).all()
+    d = np.roll(house.outline, -1, 0) - house.outline
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    assert np.abs(np.sum(d * np.roll(d, 1, 0), axis=1)).max() < 1e-6  # (square corners)
 
 
 def test_corners_and_courtyards():
@@ -130,10 +148,10 @@ def test_scattered_points_and_holes_in_the_bed():
 def test_the_land_without_its_buildings():
     x, y, z = _bed(land=lambda x, y: 5 + 0.02 * x)
     bed = _points(x, y, _block(x, y, z, (100, 80), (30, 14)))
-    bare, places = buildings.without(bed, 0.0)
+    bare, places, found = buildings.without(bed, 0.0)
     assert np.abs(bare[:, 2] - _points(x, y, z)[:, 2]).max() < 0.6
-    assert len(places) > 300 and np.abs(places.mean(0) - (100, 80)).max() < 1
-    same, none = buildings.without(_points(x, y, z), 0.0)
+    assert len(found) == 1 and len(places) > 300 and np.abs(places.mean(0) - (100, 80)).max() < 1
+    same, none, _ = buildings.without(_points(x, y, z), 0.0)
     assert not len(none) and np.array_equal(same, _points(x, y, z))
 
 
@@ -208,7 +226,7 @@ def test_no_tree_stands_on_a_building_and_the_shore_goes_on_without_them():
     x, y, z = _bed(2.0, (400.0, 300.0), lambda x, y: np.clip(0.1 * (x - 40), -4, 6))
     z = _block(x, y, z, (398, 150), (60, 60), 0.0, 20.0, 6.0)  # (at the edge)
     bed = _points(x, y, z)
-    bare, places = buildings.without(bed, 0.0)
+    bare, places, _ = buildings.without(bed, 0.0)
     assert len(places)
     land = scenery.survey(bare, 0.0)
     land.built = places

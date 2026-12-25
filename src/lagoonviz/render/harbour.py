@@ -16,7 +16,15 @@ from functools import lru_cache
 
 import numpy as np
 
-from lagoonviz.core import buildings, craft, land_light, rubble, skerries, surroundings
+from lagoonviz.core import (
+    buildings,
+    craft,
+    land_light,
+    rubble,
+    skerries,
+    streets,
+    surroundings,
+)
 from lagoonviz.core import scenery as made
 from lagoonviz.core import trees as woods
 from lagoonviz.core.mountains import lines
@@ -96,6 +104,8 @@ class Scenery:
         self._fleets: dict = {}  # name -> where its boats are
         self._groves: dict = {}  # name -> its trees (lagoonviz.render.groves)
         self._crowd = self._flotsam = None  # (lagoonviz.render.figures_view)
+        self.streets = self.street_map = None  # (lagoonviz.core.streets), (box, texture)
+        self._planned = None  # (for which bed, its streets)
         self._sight = (None, None, 1.0)  # where from, which way and how wide the camera looks
         self._eye = None  # the camera's place
         self._glow = (None, None)  # which lamps are drawn, and the light on the ground
@@ -560,13 +570,15 @@ class Scenery:
         mountains: float = 0.0,
         islands: bool = False,
         stretched: float = 1.0,
+        between: bool = False,
     ) -> None:
         """The land beyond the domain, and trees or houses on all of it. ``bed``: its
         points; ``keep_off``: gives the points nothing is planted near; ``georef``: where the
         case lies, for the land as maps have it (:mod:`lagoonviz.core.surroundings`);
         ``mountains``: how high they are behind the coast where no map says [m];
         ``islands``: skerries in front of it (:mod:`lagoonviz.core.skerries`);
-        ``stretched``: how many times the bed's heights are drawn."""
+        ``stretched``: how many times the bed's heights are drawn; ``between``: whether streets
+        are drawn between its buildings, where no tree stands."""
         self.credits = self.credits if georef is not None else []
         self.report = self.report if georef is not None else ""
         if bed is None or not (beyond or trees or houses):
@@ -586,6 +598,7 @@ class Scenery:
             mountains,
             islands,
             stretched,
+            between,
         )
 
         def work():
@@ -597,13 +610,16 @@ class Scenery:
             # (the land goes on beyond the domain without the buildings at its edge)
             bare = np.array(bed, float)
             bare[:, 2] = level + (bare[:, 2] - level) / stretched
-            bare, built_on = buildings.without(bare, level)
+            as_it_is = bare.copy()
+            bare, built_on, blocks = buildings.without(bare, level)
             bare[:, 2] = level + (bare[:, 2] - level) * stretched
             whole = bare if len(built_on) else bed
             land = made.survey(whole, level, beyond, quays, 0.0 if found else mountains)
             if land is None:
                 return None
             land.stretched, land.built = stretched, built_on
+            if between and blocks:
+                land.streets = self._plan(ground, as_it_is, level, blocks)
             if found:
                 land = surroundings.on_land(found, land, level, quays)
             planted = built = None
@@ -654,24 +670,52 @@ class Scenery:
         self._show("houses", key, lambda: [self._dressed(built)] if built else [])
         self._show("skerries", key, lambda: self._skerries(off_shore, colour))
 
-    def update_buildings(self, bed, level: float, stretched: float = 1.0) -> None:
+    def _plan(self, number: int, ground, level: float, houses):
+        """The streets between ``houses``, made once for a bed (its ``number``)."""
+        key = (number, round(level, 1))
+        if self._planned is None or self._planned[0] != key:
+            self._planned = (key, streets.plan(ground, level, houses))
+        return self._planned[1]
+
+    def update_buildings(
+        self, bed, level: float, stretched: float = 1.0, between: bool = False
+    ) -> None:
         """The buildings in the ``bed`` (its points; None: none are drawn), whose heights are
         drawn ``stretched`` times, with walls, windows and roofs
-        (:mod:`lagoonviz.core.buildings`)."""
+        (:mod:`lagoonviz.core.buildings`); ``between``: with streets between them
+        (:mod:`lagoonviz.core.streets`), whose map is then in :attr:`streets`."""
         if bed is None:
             self.drop("buildings")
+            self.drop("streets")
+            self.streets = self.street_map = None
             return
-        key = (self._as_before("bed", bed, _same_bed), round(level, 1), stretched)
+        key = (self._as_before("bed", bed, _same_bed), round(level, 1), stretched, between)
 
         def work():
+            from scipy.spatial import cKDTree
+
             ground = np.array(bed, float)
             ground[:, 2] = level + (ground[:, 2] - level) / stretched
-            return buildings.dressed(buildings.find(ground, level), level, stretched)
+            houses = buildings.find(ground, level)
+            plan = self._plan(key[0], ground, level, houses) if between else None
+            posts = None
+            if plan is not None:
+                known = ground[np.isfinite(ground).all(axis=1)]
+                near = cKDTree(known[:, :2])
+                posts = streets.lamps(
+                    plan, lambda xy: known[near.query(xy)[1], 2], level, stretched
+                )
+            return buildings.dressed(houses, level, stretched), plan, posts
 
         found = self.made("buildings", key, work)
         if found is None:
             return
-        self._show("buildings", key, lambda: [self._dressed(found)] if found else [])
+        built, plan, posts = found
+        self._show("buildings", key, lambda: [self._dressed(built)] if built else [])
+        self._show("streets", key, lambda: [self._dressed(posts)] if posts else [])
+        if plan is not self.streets:
+            self.streets = plan
+            self.street_map = None if plan is None else _street_map(plan)
 
     def update_crowd(
         self,
@@ -707,12 +751,24 @@ class Scenery:
             id(land),
             id(places),
             stretched,
+            id(self.streets),
         )
+        between = self.streets
 
         def work():
             tops = [(q["start"], q["end"], made.quay_top(q, bed, level)) for q in quays]
             return figures_view.crowds(
-                bed, picture, keep_off[1](), land, level, tops, places, people, cars, stretched
+                bed,
+                picture,
+                keep_off[1](),
+                land,
+                level,
+                tops,
+                places,
+                people,
+                cars,
+                stretched,
+                between,
             )
 
         found = self.made("crowd", key, work)
@@ -1031,3 +1087,13 @@ def camera_class():
             self._uniform_data["curve"] = curve
 
     return CameraPass
+
+
+def _street_map(plan):
+    """(box, texture) of the streets for the bed's material."""
+    import pygfx as gfx
+
+    texels = np.concatenate([plan.road[..., None], plan.paved[..., None], plan.way], axis=2)
+    texels[..., :2] = np.clip(texels[..., :2], -20.0, 20.0)
+    texels = np.ascontiguousarray(texels, np.float16)
+    return plan.box, gfx.Texture(texels, dim=2, colorspace="physical")

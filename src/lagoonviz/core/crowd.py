@@ -217,12 +217,15 @@ def people(ground: Ground | None, much: float = 1.0, seed: int = 11) -> People:
     return People(at, to, look, turn, start, r.uniform(0.93, 1.06, len(at)))
 
 
-def cars(ground: Ground | None, much: float = 1.0, seed: int = 12, beside=None):
+def cars(ground: Ground | None, much: float = 1.0, seed: int = 12, beside=None, streets=None):
     """(places (n, 3), turns, kinds, paints) of parked cars: along the walls of the run's
-    buildings, and by the houses at ``beside`` (m, 3)."""
+    buildings, or at the kerbs of drawn ``streets`` between them, and by the houses at
+    ``beside`` (m, 3)."""
     r = np.random.default_rng(seed)
     places, turns = [], []
-    if ground is not None and much > 0:
+    if ground is not None and much > 0 and streets is not None and len(streets.middle):
+        places, turns = _at_the_kerb(ground, streets, much)
+    elif ground is not None and much > 0:
         away = np.hypot(*(ground.points[:, :2] - ground.wall).T)
         good = ground.dry & (ground.slope < CAR_STEEP) & (ground.sea > 4.0)
         with np.errstate(invalid="ignore"):
@@ -247,6 +250,29 @@ def cars(ground: Ground | None, much: float = 1.0, seed: int = 12, beside=None):
     kinds = r.choice(len(figures.CARS), m, p=(0.45, 0.35, 0.20))
     paints = r.integers(0, len(figures.PAINTS), m)
     return np.array(places, float).reshape(-1, 3), np.array(turns, float), kinds, paints
+
+
+def _at_the_kerb(ground: Ground, streets, much: float) -> tuple[list, list]:
+    """(places, turns) of cars parked in the streets, where these stay dry."""
+    from scipy.spatial import cKDTree
+
+    from lagoonviz.core.streets import parking
+
+    at, ways = parking(streets)
+    if not len(at):
+        return [], []
+    away, near = cKDTree(ground.points[:, :2]).query(at)
+    good = (away < 1.5 * ground.cell) & ground.dry[near] & (ground.slope[near] < 2 * CAR_STEEP)
+    most = int(round(min(good.sum() * 0.16, MOST_CARS) * much))
+    places, turns = [], []
+    for k in np.flatnonzero(good):
+        if len(places) >= most:
+            break
+        if places and np.hypot(*(np.array(places)[:, :2] - at[k]).T).min() < 5.9:
+            continue
+        places.append((*at[k], ground.points[near[k], 2]))
+        turns.append(ways[k])
+    return places, turns
 
 
 def on_quay(start, end, top: float, much: float = 1.0, seed: int = 31) -> People:

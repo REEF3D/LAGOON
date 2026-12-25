@@ -185,14 +185,15 @@ def _rim(pieces) -> np.ndarray:
     return rim
 
 
-def without(points, level: float = -np.inf) -> tuple[np.ndarray, np.ndarray]:
-    """A bed's points with the land in place of its buildings, and (n, 2) points all over
-    these: the land beyond the domain goes on without them, no tree stands on them."""
+def without(points, level: float = -np.inf) -> tuple[np.ndarray, np.ndarray, list[Building]]:
+    """A bed's points with the land in place of its buildings, (n, 2) points all over these, and
+    the buildings: the land beyond the domain goes on without them, no tree stands on them."""
     p = np.array(points, float)
     made = raised(p, level)
-    parts = {b.part for b in _found(made, level)}
+    found = _found(made, level)
+    parts = {b.part for b in found}
     if made is None or not parts:
-        return p, np.zeros((0, 2))
+        return p, np.zeros((0, 2)), []
     built = np.isin(made.parts, list(parts))
     known = np.isfinite(p).all(axis=1)
     ij = np.zeros((len(p), 2), int)
@@ -200,7 +201,7 @@ def without(points, level: float = -np.inf) -> tuple[np.ndarray, np.ndarray]:
     ij = np.clip(ij, 0, np.array(made.parts.shape) - 1)
     on = known & built[ij[:, 0], ij[:, 1]]
     p[on, 2] = np.minimum(p[on, 2], made.ground[ij[on, 0], ij[on, 1]])
-    return p, made.low + made.step * np.argwhere(built)
+    return p, made.low + made.step * np.argwhere(built), found
 
 
 def roofed(points, level: float = -np.inf) -> np.ndarray:
@@ -326,6 +327,12 @@ def _building(mask, whole, z, ground, corner, made: Raised, level: float) -> Bui
     return Building(ring, made.at(out, made.ground), top, holes)
 
 
+def _foot(way, step: float) -> float:
+    """How far outside the outermost high points of the bed a wall along or across ``way``
+    has all of its slope behind it."""
+    return float(np.abs(way).sum()) * step + 0.04
+
+
 def _beside(ring, others, corner, step: float) -> np.ndarray:
     """The outline of a house in a row: a side where the next one stands is the wall between
     them, not out at its foot."""
@@ -340,7 +347,7 @@ def _beside(ring, others, corner, step: float) -> np.ndarray:
         t = np.linspace(0.2, 0.8, 9)[:, None]
         at = (p + t * (q - p) + 0.3 * step * way - corner) / step
         if np.mean(map_coordinates(others.astype(float), at.T, order=0)) > 0.5:
-            out[[k, (k + 1) % len(ring)]] -= (0.54 * step + 0.04) * way
+            out[[k, (k + 1) % len(ring)]] -= (_foot(way, step) - 0.46 * step) * way
     return out
 
 
@@ -357,7 +364,8 @@ def _outline(mask, corner, step: float):
     way = np.array([math.cos(angle), math.sin(angle)])
     side = np.array([-way[1], way[0]])
     # the bed goes down from the outermost point to the next one, a cell further out
-    foot = step + 0.04
+    # (across the corners of its squares it reaches further)
+    foot = _foot(way, step)
 
     def turned(ab) -> np.ndarray:
         ab = np.asarray(ab, float)
@@ -387,13 +395,34 @@ def _outline(mask, corner, step: float):
         return None, []
     first = np.array([a[0], b[0]]) - 0.5 * step
     grown = foot - 0.5 * step
-    ring = turned(first + _corners(_moved(rings[outer] * step, grown)))
+    ring = _round(turned(first + _corners(_moved(rings[outer] * step, grown))), xy, step, foot)
     holes = [
-        turned(first + _corners(_moved(r * step, grown)))
+        _round(turned(first + _corners(_moved(r * step, grown))), xy, step, foot)
         for k, r in enumerate(rings)
         if k != outer and areas[k] < -20.0 and min(_sides(r)) > 3.0
     ]
     return ring, holes
+
+
+def _round(ring, xy, step: float, foot: float) -> np.ndarray:
+    """An outline with square corners moved out where high points ``xy`` of the bed would
+    stand less than ``foot`` inside a wall, or outside it."""
+    ring = np.array(ring, float)
+    for k in range(len(ring)):
+        n = (k + 1) % len(ring)
+        p, q = ring[k], ring[n]
+        long = float(np.hypot(*(q - p)))
+        if long < 1e-6:
+            continue
+        way = (q - p) / long
+        out = np.array([way[1], -way[0]])
+        along, over = (xy - p) @ way, (xy - p) @ out
+        near = (along > -0.5 * step) & (along < long + 0.5 * step) & (np.abs(over) < 2.5 * step)
+        if near.any():
+            by = min(float(over[near].max()) + foot, 1.6 * step)
+            if by > 0:
+                ring[[k, n]] += by * out
+    return ring
 
 
 def _least_rectangle(xy) -> tuple[float, tuple[float, float, float, float]]:

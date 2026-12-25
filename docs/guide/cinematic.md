@@ -422,6 +422,13 @@ Group *Flood, people and cars*, all off by themselves:
   takes for a building what goes down steeply on (nearly) all sides, is about level on top or as
   high over the land everywhere, 2.6 to 90 m wide and on land. Quays, cliffs, rocks, hills, walls
   and piers stay as they are. Terraced houses of different heights are houses of their own.
+- **Streets between them** (with the buildings, on by itself): carriageways with kerbs, manholes
+  and patches, paving along the walls, front gardens at small houses, paved courtyards, and street
+  lamps that light the road after sunset. A street lies half way between two blocks that are 8 to
+  50 m apart, on land that is neither steep nor under the still water. Cars park at the kerb, trees
+  keep off, puddles stand on it in the rain and it is ploughed in winter. The streets are drawn on
+  the bed: they are not in the run, which has its own heights and roughness. A bed in the colours
+  of a result has none.
 - **Muddy water** (0 to 100 %): brown, and one hardly sees into it. Where it has been it leaves
   silt on the ground and a line on walls at the highest water so far, both from the results.
 - **Flotsam:** planks, branches, crates and barrels lie about on ground that is flooded later,
@@ -440,6 +447,7 @@ outputs of the run.
 
 ```python
 session.set_sea_look(buildings=True, mud=0.7, debris=1.0, people=1.0, cars=1.0)
+session.set_sea_look(streets=False)       # the buildings alone
 session.set_sea_look(depths=2.0)          # colours from 0 to 2 m
 ```
 

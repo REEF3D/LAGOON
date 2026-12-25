@@ -365,6 +365,7 @@ class ViewPart:
         weathering: bool | None = None,
         lens: bool | None = None,
         buildings: bool | None = None,
+        streets: bool | None = None,
     ) -> dict[str, bool | float]:
         """What the Sea and Harbour looks draw besides the results: the ``ocean`` round the domain
         out to the horizon, the ``spray``, ``land`` beyond the domain (with grass, trees
@@ -390,7 +391,8 @@ class ViewPart:
         helicopters; how many ``whitecaps`` break in the wind (0: none, as by default; 1: as
         at 16 m/s, at most 2); ``weathering``: plates, joints, dirt and rust on painted
         bodies; ``lens``: contrast, glow and grain of a film camera; ``buildings``: those
-        in the run's bed with windows and roofs (:mod:`lagoonviz.core.buildings`). None: as it is.
+        in the run's bed with windows and roofs (:mod:`lagoonviz.core.buildings`), and
+        ``streets`` between them (:mod:`lagoonviz.core.streets`). None: as it is.
         Returns all as they are then in the ``look`` (None: the Sea look). View state: not
         an undo step."""
         from lagoonviz.core.looks import LOOKS_OWN, sea_options
@@ -434,6 +436,7 @@ class ViewPart:
             "weathering": weathering,
             "lens": lens,
             "buildings": buildings,
+            "streets": streets,
         }
         given = {name: value for name, value in given.items() if value is not None}
         if given:

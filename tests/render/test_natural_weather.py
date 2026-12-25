@@ -115,7 +115,7 @@ def test_people_stand_on_the_dry_ground(folder):
 def _town(x, y):
     """The beach with a street of blocks on it, where no water comes to."""
     ground = 5.0 + x / 10.0
-    for a, b, size, high in ((78, 12, 14, 7.0), (78, 34, 14, 10.0), (54, 24, 12, 9.0)):
+    for a, b, size, high in ((80, 9, 18, 10.5), (80, 43, 18, 11.0), (54, 24, 12, 9.0)):
         ground = np.where((abs(x - a) < size / 2) & (abs(y - b) < size / 2), 10.0 + high, ground)
     return ground
 
@@ -131,7 +131,7 @@ def town(tmp_path_factory):
 
 @gpu
 def test_buildings_of_the_run_have_windows_only_when_asked_for(town):
-    look = {"eye": (62.0, 30.0, 14.0), "to": (78.0, 12.0, 13.0), "grass": False}
+    look = {"eye": (62.0, 30.0, 14.0), "to": (80.0, 9.0, 13.0), "grass": False}
     bare, view, _ = _picture(town, **look)
     assert view.scene.scenery is None or view.scene.scenery.shown("buildings") is None
     built, view, session = _picture(town, buildings=True, **look)
@@ -167,3 +167,24 @@ def test_people_keep_off_the_walls(town):
     for ring in walls:
         low, high = ring.min(0), ring.max(0)
         assert not np.all((people[:, :2] > low) & (people[:, :2] < high), axis=1).any()
+
+
+@gpu
+def test_streets_between_the_buildings(town):
+    look = {"eye": (99.0, 26.0, 27.0), "to": (76.0, 25.9, 12.0), "grass": True}
+    without, view, _ = _picture(town, buildings=True, streets=False, **look)
+    assert view.scene.scenery.streets is None
+    paved, view, session = _picture(town, buildings=True, **look)
+    made = view.scene.scenery.streets
+    assert made is not None and view.scene.scenery.street_map is not None
+    # grey where grass and sand were
+    changed = np.abs(paved - without).max(2) > 12
+    assert changed.mean() > 0.01
+    colours = paved[changed]
+    assert np.ptp(colours, axis=1).mean() < 0.6 * np.ptp(without[changed], axis=1).mean()
+    # a bed in the colours of a result shows these
+    bed = next(i for i in session.scene if i.kind == "bathymetry")
+    session.set_property(bed.id, "variable", "elevation")
+    view.render(4.0)
+    mesh = view.scene._shown[bed.id].mesh
+    assert mesh.material._store.streets is None

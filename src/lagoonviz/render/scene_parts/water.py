@@ -357,9 +357,13 @@ class WaterPart:
         woods = float(scenery is not None and scenery.shown("trees") is not None)
         solid = [(s.mesh, self._grass_from(s, depth, alpine[0] > 0)) for s in others]
         solid += [(mesh, 0.0) for mesh in self._stand.values()]
+        streets = scenery.street_map if scenery is not None else None
+        sandy = [s.mesh for s in others if self._is_sand(s)]
         for mesh, grass_from in solid:
             material = getattr(mesh, "material", None)
             if hasattr(material, "from_the_sea"):
+                paved = streets is not None and any(mesh is m for m in sandy)
+                material.set_streets(*(streets if paved else (0.0, None)))
                 material.shore = shore
                 material.set_wet(self._water.wet_box, self._water.wet)
                 open_sky.put(material)
@@ -507,6 +511,12 @@ class WaterPart:
                 material.glow = made[1]
                 material.set(lamps=lit, glow_box=made[0], glow_top=made[2])
 
+    @staticmethod
+    def _is_sand(shown: _Shown) -> bool:
+        """The bed drawn as ground, not in the colours of a result."""
+        display = shown.display
+        return shown.kind == "bathymetry" and display.values is None and not display.solid
+
     def _grass_from(self, shown: _Shown, depth: float, rocky: bool = False) -> float:
         """How high over the still water an item gets green (0: never): the bed drawn as
         sand, above a beach whose height goes with the water's depth, so a time has one
@@ -514,9 +524,7 @@ class WaterPart:
         grass is wanted or not."""
         from lagoonviz.render import solids
 
-        display = shown.display
-        sand = shown.kind == "bathymetry" and display.values is None and not display.solid
-        if not (self.sea_options["grass"] or rocky) or not sand:
+        if not (self.sea_options["grass"] or rocky) or not self._is_sand(shown):
             return 0.0
         # (nor where the run's waves come up to)
         waves = self._water.waves if self._water is not None else 0.0
