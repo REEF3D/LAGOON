@@ -1302,8 +1302,11 @@ class DataManager:
         datasets = []
         for item_id in self.data_items():
             dataset = self.dataset(item_id)
-            # beds and DIVEMesh's solids and bed are shown at any time: not part of it
-            if dataset is not None and dataset.role not in ("bed", *CASE_ROLES):
+            # beds, DIVEMesh's solids and bed and maps over a window are shown at any time:
+            # not part of it (a statistics map has no times: it took those of the run away)
+            if dataset is None or dataset.role in ("bed", "statistics", *CASE_ROLES):
+                continue
+            if getattr(dataset, "still", False) is not True:
                 datasets.append(dataset)
         key = tuple((d.folder, d.key, len(d), d.time_offset) for d in datasets)
         if self._logged is not None and self._logged[0] == key:

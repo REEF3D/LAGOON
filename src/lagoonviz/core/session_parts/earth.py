@@ -13,6 +13,25 @@ from lagoonviz.core.session_parts.common import GeoDatJob
 class EarthPart:
     """A part of :class:`Session` (module doc)."""
 
+    # ------------------------------------------------------------- results on the map
+    def map_export(self, path, item: str = "", **options):
+        """An export to be run (:class:`lagoonviz.core.map_export.MapExport`): in a worker
+        thread, as the window does. ValueError says what is missing."""
+        from lagoonviz.core.map_export import MapExport
+
+        return MapExport(self, item, path, **options)
+
+    def export_map(self, path, item: str = "", progress=None, **options) -> list[Path]:
+        """What an item shows as a file for Google Earth (``.kmz``) or GIS (``.tif``: the
+        values; ``.geojson``: areas), placed by the case's georeference; returns the files.
+        ``item``: default a statistics or difference map shown, else the water.
+        ``variable``: another than it is coloured by; ``times``: a list or "all" (default the
+        time shown); ``spacing``: a GeoTIFF's pixels [m] (default the grid's), ``crs``: its
+        CRS (default the case's); ``areas``: "classes" of the value with ``levels`` as limits,
+        or "water": where there is any; ``start``: the date and time of t = 0 (Google Earth's
+        time slider); ``opacity``: of a picture."""
+        return self.map_export(path, item, **options).run(progress)
+
     # ------------------------------------------------------------- the Earth
     def georef(self, case: str | None = None):
         """Where a case's model coordinates lie on the Earth (a

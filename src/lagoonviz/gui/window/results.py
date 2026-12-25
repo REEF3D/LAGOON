@@ -238,6 +238,63 @@ class ResultsPart:
             lambda message: self.statusBar().showMessage(f"Not saved: {message}", 10000),
         )
 
+    # ------------------------------------------------------------- on the real map
+    def export_map_dialog(self, *_args) -> None:
+        """File → Export to map: results for Google Earth and GIS."""
+        from lagoonviz.core.map_export import exportable
+        from lagoonviz.gui.map_dialog import MapDialog
+
+        data = self.session.data
+        if not any(exportable(data, i.id) for i in self.session.scene):
+            QMessageBox.information(
+                self, "Export to map", "Open a case with a free surface or a bed first."
+            )
+            return
+        dialog = MapDialog(self.session, self.scene_tree.selected_id() or "", self)
+        self.map_dialog = dialog
+
+        def place(item: str) -> None:
+            dialog.reject()
+            case = data.case_item(item)
+            if case is not None:
+                self.scene_tree.select(case.id)
+            self.set_mode("setup")
+            self.setup_panel.show_tool(self.setup_panel.map_tab)
+
+        def ended(result) -> None:
+            dialog.deleteLater()
+            if result == QDialog.Accepted:
+                self.export_map(dialog.target(), **dialog.options())
+
+        dialog.placeWanted.connect(place)
+        dialog.finished.connect(ended)
+        dialog.open()
+
+    def export_map(self, path, **options) -> None:
+        """Results as a map file, written in a worker thread."""
+        try:
+            job = self.session.map_export(path, **options)
+        except ValueError as error:
+            self.statusBar().showMessage(f"Not exported: {error}", 10000)
+            return
+
+        def finish(made) -> None:
+            given = ", ".join(f"{k}={v!r}" for k, v in options.items())
+            self.session.record_output(
+                f"session.export_map({str(path)!r}{', ' if given else ''}{given})"
+            )
+            names = made[0].name if len(made) == 1 else f"{len(made)} files, {made[0].name} ..."
+            notes = "".join(f" · {n}" for n in job.notes)
+            self.statusBar().showMessage(f"Exported {names} to {made[0].parent}{notes}", 12000)
+
+        run_job(
+            self,
+            "Export to map",
+            job.run,
+            finish,
+            lambda message: self.statusBar().showMessage(f"Not exported: {message}", 12000),
+        )
+
     def edit_sampling(self, item_id: str) -> None:
         """Placed gauges or a section changed: places, output, variables, name."""
         recipe = self.session.sampling_recipe(item_id)

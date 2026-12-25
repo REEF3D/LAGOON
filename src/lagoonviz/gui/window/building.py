@@ -272,6 +272,12 @@ class BuildingPart:
             self.case_report_dialog,
             tip="A case as a Word or PDF file: sketch, settings, checks and main results",
         )
+        self.act_export_map = self._action(
+            "Export to &map...",
+            self.export_map_dialog,
+            tip="Water, flood area, bed changes or a difference of two runs on the real map: "
+            "for Google Earth (KMZ) or GIS (GeoTIFF, GeoJSON)",
+        )
         self.act_figure_editor = self._action(
             "Figure &editor...",
             self.open_figure_editor,
@@ -431,6 +437,7 @@ class BuildingPart:
         file_menu.addAction(self.act_report)
         file_menu.addAction(self.act_export_figure)
         file_menu.addAction(self.act_figure_editor)
+        file_menu.addAction(self.act_export_map)
         file_menu.addAction(self.act_export_image)
         file_menu.addAction(self.act_export_movie)
         file_menu.addAction(self.act_one_click_film)

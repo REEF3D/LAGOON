@@ -285,3 +285,40 @@ the Sentinel-2 cloudless 2016/2017 mosaic is CC BY 4.0 (EOX, modified Copernicus
 Sentinel data), OpenStreetMap is ODbL (© OpenStreetMap contributors). Images whose
 terms do not allow such use (Google, Esri) are not offered; a GeoTIFF of your own
 is drawn with no credit.
+
+## Results on the real map
+
+*File → Export to map…* writes what an item shows as a file for Google Earth or a GIS program: the
+water, the bed, a statistics map (highest depths, arrival times, bed changes) or the
+[difference of two runs](scene.md). The case needs a [georeference](#the-georeference); without one
+the dialog leads to the *Map* tab.
+
+| As | what | for |
+|---|---|---|
+| **Google Earth** (`.kmz`) | a picture on the ground in the item's colours, with its colour bar and the domain's outline | looking, showing to others |
+| **GeoTIFF** (`.tif`) | the values, one per pixel, north up | QGIS, ArcGIS, further calculation |
+| **Areas by value** (`.geojson`) | polygons between limits (0.5, 1, 2 m), each with its area in m² | flood classes on a plan |
+| **Where the water is** (`.geojson`) | the outline of the water, or of all land that ever was under water (of a statistics map) | flood extent |
+
+- **When**: the time shown, or outputs over the run. In Google Earth Pro these go on the time slider;
+  it needs a date, *t = 0 is at*, and knows whole seconds only: outputs closer together are spread
+  out, and the description of the file says how much. GeoTIFFs become one file per output, the time in
+  the name; a GeoJSON keeps all outputs in one file, `time` a field of each area.
+- **Values** are those of the results. Heights (a bed's elevation, water levels) are above the
+  case's vertical datum, its `z_offset` added. Dry land has no value (−9999 in a GeoTIFF).
+- **Pixels** are as large as the grid's cells unless you say otherwise. The model may be turned: the
+  raster is north up, and the model's rectangle lies in it at its angle.
+- **CRS** of a GeoTIFF: the case's, or any other EPSG code. The areas are cut exactly through the
+  grid's triangles, in the model, and measured there.
+- Beside each GeoTIFF lies a `.qml` file: QGIS shows the raster in LAGOON's colours by itself.
+
+The highest water of a flood: *Add → Statistics*, then export *max_depth* of it. In a script:
+
+```python
+session.export_map("depth.kmz", variable="WL")                       # as shown now
+top = session.add_statistics()
+session.export_map("flood.tif", top, variable="max_depth", crs="EPSG:25832")
+session.export_map("flood.geojson", top, variable="max_depth", levels=[0.5, 1, 2])
+session.export_map("extent.geojson", top, areas="water")
+session.export_map("run.kmz", variable="WL", times="all", start="2026-12-25T18:00")
+```

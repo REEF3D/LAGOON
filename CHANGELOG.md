@@ -14,6 +14,16 @@
 - An arrow shows where the discharge is positive; two runs can be compared through the same line.
   Scripts: `session.add_discharge`, `session.add_balance`.
 
+### Results on the real map
+
+- *File → Export to map…*: water, bed, highest depths, bed changes or the difference of two runs
+  for Google Earth (KMZ, with the colour bar; outputs over the run on the time slider), as GeoTIFF
+  (the values, for QGIS and ArcGIS, with LAGOON's colours for QGIS) or as polygons in GeoJSON
+  (classes of a value, or the outline of the flooded area, with their size in m²). Turned models,
+  other coordinate systems and the vertical datum are taken care of. Scripts: `session.export_map`.
+- Fixed: a statistics map took the run's times away where these come from the run log (P 182): the
+  timeline went by output numbers, so that 20 s showed output 20.
+
 ### A case on another computer: hardened
 
 - A lost connection is made again by itself, and the frame asked for still comes: the line

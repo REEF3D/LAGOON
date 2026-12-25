@@ -130,3 +130,19 @@ def test_statistics_of_the_add_menu(tmp_path):
     assert sorted(keys) == ["nhflow_bed", "nhflow_free_surface"]
     item = s.add_of("statistics", "nhflow_bed")
     assert s.scene.get(item).properties["source"] == "nhflow_bed"
+
+
+def test_a_statistics_map_leaves_the_times_of_the_run(tmp_path):
+    """It has none itself: the timeline went by output numbers from then on."""
+    root = make_run(tmp_path / "run", frames=6, volume=False)
+    session = Session()
+    session.open_case(str(root))
+    data = session.data
+    water = next(i.id for i in session.scene if i.kind == "free_surface")
+    dataset = data.dataset(water)
+    dataset.times = np.array([0.0, 0.1, 0.4, 1.0, 1.1, 3.0])  # as a run log has them
+    data._logged = None
+    assert data.time_in_seconds() and data.frame_index(water, 1.0) == 3
+    session.add_statistics(source=dataset.key)
+    assert data.time_in_seconds() and data.frame_index(water, 1.0) == 3
+    assert data.timeline()[0].tolist() == [0.0, 0.1, 0.4, 1.0, 1.1, 3.0]

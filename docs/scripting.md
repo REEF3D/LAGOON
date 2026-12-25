@@ -61,6 +61,9 @@ session.save_difference(change, "numbers.csv")                # a row per output
 session.add_gauges([(420.0, 510.0)], case=after, also=before) # both in one plot
 ```
 
+Results go onto the real map with `export_map` ([guide](guide/maps.md#results-on-the-real-map)): a
+`.kmz` for Google Earth, a `.tif` or `.geojson` for GIS programs.
+
 ## The window writes the script
 
 The **Python console** (a panel of the window) shows every command the window
