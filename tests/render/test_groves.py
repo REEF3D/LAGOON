@@ -45,7 +45,7 @@ def _drawn(grove, level):
 
 def _there(grove, eye, level):
     """How much of a version of each tree is there: as the shader has it (tree_there)."""
-    material = next(iter(grove._materials[level].values()))
+    material = grove._of(level)[0]
     data = material.uniform_buffer.data
     a, b, c, d = (float(v) for v in data["grove_reach"])
     away = np.linalg.norm(grove.places - eye, axis=1)

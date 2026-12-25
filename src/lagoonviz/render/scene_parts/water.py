@@ -12,6 +12,7 @@ import pygfx as gfx
 
 from lagoonviz.core import skerries
 from lagoonviz.core.data.manager import DisplaySurface
+from lagoonviz.core.weather import WIND
 from lagoonviz.render.cinematic import scene_light
 from lagoonviz.render.scene_parts.common import (
     BAND_TEXELS,
@@ -254,6 +255,12 @@ class WaterPart:
             haze = max(haze, water.MOUNTAIN_HAZE)
             if not self.sea_options["grass"]:
                 alpine = (1.0, alpine[1])  # nothing but rock
+        weather = self._weather()
+        if weather.sight is not None:
+            haze = min(haze, weather.sight)
+        beat = math.fmod(self._water_time[0], 1024.0)
+        falls = 0.0 if weather.snows else min(weather.rain, 1.5)
+        winter, autumn = (float(weather.season == s) for s in ("winter", "autumn"))
         open_sky = self._open_sky(level)
         box, shore = self._shore_map(lead)
         woods = float(scenery is not None and scenery.shown("trees") is not None)
@@ -275,6 +282,7 @@ class WaterPart:
                     grass_from=grass_from,
                     alpine=alpine if grass_from > 0 else (0.0, 0.0),
                     trees=woods,
+                    weather=(falls, winter, autumn, beat),
                 )
         if scenery is not None:
             green = max((self._grass_from(s, depth, alpine[0] > 0) for s in others), default=0.0)
@@ -292,6 +300,7 @@ class WaterPart:
                     grass_from=green if getattr(material, "is_land", False) else 0.0,
                     alpine=alpine if getattr(material, "is_land", False) else (0.0, 0.0),
                     trees=woods,
+                    weather=(falls, winter * float(material.takes_snow), autumn, beat),
                 )
                 if rocky:
                     tufts = skerries.TREE_LINE if self.sea_options["grass"] else 1.0
@@ -319,6 +328,7 @@ class WaterPart:
             ripple_tile=tile,
             ripple_slope=self.sea_options["ripples"]
             * water.ripple_slope(tile)
+            * (1.0 + 0.8 * weather.storm)
             * (river[2] if river is not None else 1.0),
             still=0.0 if river is None else 1.0,
             lamps=sky_lamps(self.preset.sky, self.sky_sun) if scenery is not None else 0.0,
@@ -329,7 +339,10 @@ class WaterPart:
             foam_amount=self._foam_amount(lead),
             foam_tile=min(water.FOAM_SHARE * tile, water.FOAM_TILE_MOST),
             foam_drift=self._water.foam_drift,
+            weather=(falls, weather.storm if river is None else 0.0, beat, 0.0),
+            wind=WIND,
         )
+        self._draw_rain(renderer, weather, sky_light)
         wakes, places = self._wakes(cell)
         values.update(places)
         around = [mesh.material for _, mesh in self._around.values() if mesh is not None]
@@ -506,6 +519,22 @@ class WaterPart:
         self._roller = made
         if made is not None:
             self.scene.add(made)
+
+    def _draw_rain(self, renderer, weather, sky_light) -> None:
+        """What falls round the camera."""
+        if self._rain is None:
+            if weather.rain <= 0:
+                return
+            from lagoonviz.render.rain import RainView
+
+            self._rain = RainView()
+            self.scene.add(self._rain.group)
+        eye, _, half = _sight(self.camera, renderer.logical_size)
+        falls = weather.rain > 0 and half < 1.5
+        self._rain.group.visible = falls
+        if falls:
+            pixel = 2.0 * math.tan(half) / max(renderer.logical_size[0], 1)
+            self._rain.set(weather, eye, self._water_time[0], sky_light, pixel)
 
     def _as_computed(self, shown: _Shown) -> np.ndarray:
         """The triangles of a water item where the results have water."""

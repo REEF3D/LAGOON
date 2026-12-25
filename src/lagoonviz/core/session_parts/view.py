@@ -305,7 +305,7 @@ class ViewPart:
 
     def set_sky(self, sky: str | None = None) -> None:
         """The sky of the Sea and Harbour looks: "clear", "fair", "cloudy", "overcast", "hazy",
-        "evening" or "night"
+        "storm" (with rain and mist), "evening" or "night"
         (None: the look's own, fair and hazy). It sets the clouds, the light on the scene
         and what the water mirrors. View state: not an undo step."""
         self.scene.set_sky(sky)
@@ -337,6 +337,9 @@ class ViewPart:
         rapids: bool | None = None,
         wet: bool | None = None,
         rollers: bool | None = None,
+        season: str | None = None,
+        rain: float | None = None,
+        mist: float | None = None,
         rubble: bool | None = None,
     ) -> dict[str, bool | float]:
         """What the Sea and Harbour looks draw besides the results: the ``ocean`` round the domain
@@ -388,6 +391,9 @@ class ViewPart:
             "rapids": rapids,
             "wet": wet,
             "rollers": rollers,
+            "season": season,
+            "rain": rain,
+            "mist": mist,
             "rubble": rubble,
         }
         given = {name: value for name, value in given.items() if value is not None}

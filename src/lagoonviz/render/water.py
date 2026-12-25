@@ -495,6 +495,52 @@ fn ship_waves(map: texture_2d<f32>, how: sampler, p: vec2<f32>, at: vec4<f32>, b
 }
 // the foam's pattern at two places, the second counting for ``part``: as even as at one of
 // them, or its white would come and go as the two take turns
+// the slopes of the rings that drops make on the water, and in z how white they splash
+fn rain_rings(p: vec2<f32>, time: f32, foot: f32, much: f32) -> vec3<f32> {
+    var out = vec3<f32>(0.0);
+    for (var k = 0; k < 3; k++) {
+        let size = 0.42 + 0.17 * f32(k);
+        let seen = 1.0 - smoothstep(0.10, 0.35, foot / size);
+        if (seen <= 0.0) { continue; }
+        let q = p / size + vec2<f32>(3.1, 7.7) * f32(k);
+        let cell = floor(q);
+        let own = hash2(cell + 13.0 * f32(k));
+        let run = time * 1.55 + own * 17.0;
+        let turn = floor(run);
+        let age = run - turn;
+        let which = hash2(cell + vec2<f32>(turn * 0.71, turn * 1.37));
+        if (which > 0.75 * min(much, 1.3)) { continue; }
+        let at = 0.5 + 0.24 * vec2<f32>(cos(which * 61.0), sin(which * 97.0));
+        let d = (q - cell - at) * size;
+        let r = max(length(d), 1e-4);
+        let front = r - 0.30 * age * size / 0.42;
+        let wave = sin(front * 95.0) * exp(-front * front * 1500.0) * (1.0 - age) * (1.0 - age);
+        out += seen * vec3<f32>(d / r * wave * 0.55,
+            (1.0 - smoothstep(0.010, 0.022, r)) * (1.0 - smoothstep(0.05, 0.16, age)));
+    }
+    return out;
+}
+// short crests that break in a storm, x along the wind: white at the front, torn behind
+fn whitecaps(p: vec2<f32>, time: f32, own: f32, share: f32) -> f32 {
+    let q = p / vec2<f32>(15.0, 11.0);
+    let cell = floor(q);
+    let run = time / 4.5 + 9.0 * hash2(cell + own);
+    let turn = floor(run);
+    let age = run - turn;
+    let of_it = cell + own + vec2<f32>(turn * 0.71, turn * 1.37);
+    if (hash2(of_it) > share) { return 0.0; }
+    let size = 0.55 + 0.45 * hash2(of_it + 5.0);
+    let at = (q - cell) * vec2<f32>(15.0, 11.0);
+    let c = (at.y - 5.5 - 1.5 * (hash2(of_it + 9.0) - 0.5)) / (3.4 * size);
+    // the crest is bent, its ends lag; what it left stays behind
+    let torn = 1.3 * (value_noise(p * 0.9 + turn) - 0.5) + 0.7 * (value_noise(p * 2.6) - 0.5);
+    let a = at.x - 8.5 - 3.5 * age + 1.6 * c * c * size + torn;
+    let front = (1.0 - smoothstep(0.0, 0.5, a));
+    let white = 0.92 * exp(min(a, 0.0) / (0.55 * size)) * (1.0 - smoothstep(0.35, 0.8, age))
+        + 0.52 * exp(min(a, 0.0) / (2.6 * size));
+    return front * white * (1.0 - smoothstep(0.45, 1.0, abs(c)))
+        * smoothstep(0.0, 0.12, age) * (1.0 - smoothstep(0.55, 1.0, age));
+}
 fn foam_two(a: vec2<f32>, b: vec2<f32>, level: f32, part: f32) -> vec2<f32> {
     let one = textureSampleLevel(t_pattern, s_pattern, a, level).rg - 0.5;
     let two = textureSampleLevel(t_pattern, s_pattern, b, level).rg - 0.5;
@@ -600,6 +646,14 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     }
     slope += wake.xy;
     lost += wake.z;
+    var splash = 0.0;
+    if (m.weather.x > 0.0) {
+        // near by one sees the rings, farther off the water is dull with them
+        let rings = rain_rings(p.xy, m.weather.z, foot, m.weather.x);
+        slope += rings.xy;
+        splash = rings.z;
+        lost += 0.010 * min(m.weather.x, 1.0) * smoothstep(0.02, 0.10, foot);
+    }
     let rough = clamp(sqrt(lost) / 0.2, 0.0, 1.0);
 
     let side = select(-1.0, 1.0, n0.z >= 0.0);
@@ -648,6 +702,20 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
             washed = 0.55 * (1.0 - smoothstep(0.15 * reach, reach, down))
                 * (1.0 - smoothstep(4.0, 9.0, down / max(falls, 0.01)));
         }
+    }
+    if (m.weather.y > 0.0 && above) {
+        // a storm: streaks of foam along the wind and short crests that break, drawn
+        let along = dot(p.xy, m.wind);
+        let across = m.wind.x * p.y - m.wind.y * p.x;
+        let bends = 5.0 * (value_noise(vec2<f32>(along / 60.0, across / 45.0)) - 0.5);
+        let lanes = value_noise(vec2<f32>((across + bends) / 5.5, along / 120.0 + 7.0));
+        let lanes2 = value_noise(vec2<f32>((across + 1.7 * bends) / 2.1, along / 46.0 + 3.0));
+        let streaks = smoothstep(0.62, 0.95, 0.62 * lanes + 0.38 * lanes2);
+        let way = vec2<f32>(along, across + bends);
+        let caps = max(whitecaps(way, m.weather.z, 1.0, 0.30),
+            whitecaps(way * 1.31 + 400.0, m.weather.z * 1.2, 2.0, 0.34));
+        washed = max(washed, m.weather.y * max(0.38 * streaks, caps)
+            * smoothstep(0.4, 2.0, down));
     }
     if ((m.foam_amount > 0.0 || washed > 0.0) && above) {
         let at = (p.xy - m.foam_box.xy) / m.foam_box.zw;
@@ -875,6 +943,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         $$ endif
         shine *= 1.0 - foam;
         color = mix(color, vec3<f32>(0.93, 0.955, 0.97) * m.daylight.rgb * foam_light, 0.94 * foam);
+        color = mix(color, vec3<f32>(0.85) * m.daylight.rgb, 0.7 * splash * (1.0 - foam));
         color += m.sun_color.rgb * shine;
         if (m.has_below > 0.5 && bed > -2.9e4) {
             // the film at its very edge runs between the grains: no straight line
@@ -990,6 +1059,8 @@ def water_classes():
             has_below="f4",
             tint="f4",  # coloured by a variable: how much of its colour (1: all)
             lines="2xf4",  # its contour lines: how many over the colour range, the first
+            weather="4xf4",  # rain, storm, the time [s]
+            wind="2xf4",  # where to it blows
             roller="f4",  # 1: the white water heaped on a breaking crest
             wash="2xf4",  # white where it meets rock: down to this depth [m], its phase
             **open_sky.UNIFORMS,
@@ -1007,6 +1078,7 @@ def water_classes():
             open_sky.nothing(self)
             self.uniform_buffer.data["wash"] = 0.0
             self.uniform_buffer.data["roller"] = 0.0
+            self.uniform_buffer.data["weather"] = 0.0
 
         @property
         def surroundings(self):

@@ -1221,7 +1221,8 @@ class Viewport3D(QWidget):
             self._time_the_water()
             self._update_overlays()  # what the look colours now has a bar
             if any(
-                self.view.sea_options[k] != before[k] for k in ("spray", "spray_strength", "rapids")
+                self.view.sea_options[k] != before[k]
+                for k in ("spray", "spray_strength", "rapids", "wet", "rollers")
             ):
                 self._update_foam()
             self.redraw()

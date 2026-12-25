@@ -19,6 +19,8 @@ from lagoonviz.core.scenery import Builder, Solids
 #: the versions, from near to far
 LEVELS = ("full", "plain", "small")
 KINDS = ("spruce", "birch", "leaf", "pine", "bush")
+#: those that turn in autumn and are bare in winter
+LEAF_TREES = ("birch", "leaf")
 #: shapes of each kind
 SHAPES = 4
 SPRUCE_GREENS = ((0.026, 0.055, 0.028), (0.031, 0.060, 0.027), (0.023, 0.049, 0.031))

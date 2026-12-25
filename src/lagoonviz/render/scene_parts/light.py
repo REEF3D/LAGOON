@@ -85,6 +85,12 @@ class LightPart:
         if self._spray is not None and not options["spray"]:
             self._spray.set(None)
 
+    def _weather(self):
+        """The weather of the look now (lagoonviz.core.weather)."""
+        from lagoonviz.core.weather import weather
+
+        return weather(self.sea_options, self.preset.sky)
+
     def refresh_surroundings(self, quick: bool = False) -> None:
         """A cinematic look's surroundings again, with the sun's glow where the sun is
         now: the background and what the materials reflect (the glint on the water).
@@ -241,7 +247,9 @@ class LightPart:
         preset = self.preset
         view.set_light(preset.env_intensity)
         view.time = self._water_time[0]
-        view.wind = float(self.sea_options["wind"])
+        weather = self._weather()
+        view.wind = float(self.sea_options["wind"]) * (1.0 + 1.6 * weather.storm)
+        view.season = weather.season
         view.wind_time = groves.wind_time(*self._water_time)
         view.set_surroundings(self._surroundings())
 

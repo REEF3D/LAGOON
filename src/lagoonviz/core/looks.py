@@ -20,7 +20,16 @@ LOOK_SUNS: dict[str, tuple[float, float, float]] = {
 
 #: the skies a look with a made sky can have (the Sea look), and its own. In the evening the
 #: sun is just gone where it is set to be, at night the moon stands there: lamps are lit
-SKIES: tuple[str, ...] = ("clear", "fair", "cloudy", "overcast", "hazy", "evening", "night")
+SKIES: tuple[str, ...] = (
+    "clear",
+    "fair",
+    "cloudy",
+    "overcast",
+    "hazy",
+    "storm",
+    "evening",
+    "night",
+)
 DEFAULT_SKY = "fair"
 #: the looks whose sky it is
 SKY_LOOKS: tuple[str, ...] = ("sea", "harbour")
@@ -30,7 +39,7 @@ OWN_SKIES: dict[str, str] = {"harbour": "hazy"}
 #: what the Sea look draws besides the results: (label, tip, as by default). True or False
 #: is on or off, a number an amount (1: as by default, 0: none, at most as in SEA_MOST). The
 #: session keeps them (Scene.sea_look); films use them too
-SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
+SEA_OPTIONS: dict[str, tuple[str, str, bool | float | str]] = {
     "ocean": (
         "Background ocean",
         "The sea drawn on beyond the domain, out to the horizon; the waves at the domain's "
@@ -119,6 +128,23 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "Off, or where nothing is to be had: made up",
         False,
     ),
+    "season": (
+        "Season",
+        "Autumn: birches and broadleaf trees turn yellow and red. Winter: they are bare, snow lies "
+        "on spruces, land, roofs and quays above the water, and rain falls as snow",
+        "summer",
+    ),
+    "rain": (
+        "Rain",
+        "Rain in the air, its rings on the water, wet ground; snow in winter. The sky Storm brings "
+        "rain by itself. Drawn, not the run's weather",
+        0.0,
+    ),
+    "mist": (
+        "Mist",
+        "How short one sees: 9 km at a little, 200 m at 100 %. The sky Storm brings some",
+        0.0,
+    ),
     "film": (
         "Film tones",
         "The picture graded like a film: softer colours, deeper shadows, darker corners. "
@@ -202,14 +228,19 @@ SEA_GROUPS: dict[str, tuple[str, ...]] = {
         "real",
         "mountains",
     ),
-    "Picture": ("camera", "film", "cloud_shadows", "clouds"),
+    "Weather and season": ("cloud_shadows", "clouds", "season", "rain", "mist"),
+    "Picture": ("camera", "film"),
 }
 SEA_MOST: dict[str, float] = {
+    "rain": 2.0,
+    "mist": 1.0,
     "results": 1.0,
     "ripples": 2.0,
     "spray_strength": 5.0,
     "mountains": 1500.0,
 }
+#: options that are one of several
+SEA_CHOICES: dict[str, tuple[str, ...]] = {"season": ("summer", "autumn", "winter")}
 #: options that are not shares: their unit and the step they are set in
 SEA_UNITS: dict[str, tuple[str, float]] = {"mountains": ("m", 50.0)}
 #: a look's own settings where they are others than the Sea look's
@@ -238,7 +269,9 @@ LOOKS_OWN: tuple[str, ...] = (
 )
 
 
-def sea_options(changed: dict | None = None, look: str | None = None) -> dict[str, bool | float]:
+def sea_options(
+    changed: dict | None = None, look: str | None = None
+) -> dict[str, bool | float | str]:
     """All of :data:`SEA_OPTIONS`, with what was changed of them (for all looks, and under
     "looks" for one: ``{"ocean": False, "looks": {"sea": {"land": True}}}``); as ``look`` has
     them by itself (None: the Sea look). Land switched on brings grass, trees and houses,
@@ -256,6 +289,11 @@ def sea_options(changed: dict | None = None, look: str | None = None) -> dict[st
     if unknown:
         raise ValueError(f"unknown {', '.join(sorted(unknown))}: {', '.join(options)}")
     for name, value in given.items():
+        if name in SEA_CHOICES:
+            if value not in SEA_CHOICES[name]:
+                raise ValueError(f"{name}: one of {', '.join(SEA_CHOICES[name])}, got {value!r}")
+            options[name] = value
+            continue
         amount = not isinstance(options[name], bool)
         options[name] = min(max(float(value), 0.0), SEA_MOST[name]) if amount else bool(value)
     return options

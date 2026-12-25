@@ -186,6 +186,7 @@ class SceneRenderer(
         #: water laid out to the land: item -> (as it came, as drawn); the bed under it
         self._laid: dict[str, tuple] = {}
         #: where the water breaks, and the rollers drawn there
+        self._rain = None
         self._front = self._roller = self._roller_of = None
         self._ground = None
         self._forces = None

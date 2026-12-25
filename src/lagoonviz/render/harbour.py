@@ -53,6 +53,9 @@ _ROUGH = {
 #: how much of a metal they are
 _METAL = {"metal": 0.85}
 
+#: what is kept clear of snow: ships and boats, lamps, glass
+_NO_SNOW = ("hull", "glass", "lamp", "pane", "gelcoat", "teak", "canvas", "metal", "timber")
+
 #: so many boats are drawn in full, those nearest to the camera and nearer than this [m]
 NEAR_BOATS, NEAR_BOAT = 40, 220.0
 
@@ -86,6 +89,7 @@ class Scenery:
         self.time = 0.0  # of the picture [s]: rotors turn
         #: the wind in the trees (0: none), and the time they move by
         self.wind, self.wind_time = 1.0, 0.0
+        self.season = "summer"
         self._fleets: dict = {}  # name -> where its boats are
         self._groves: dict = {}  # name -> its trees (lagoonviz.render.groves)
         self._sight = (None, None, 1.0)  # where from, which way and how wide the camera looks
@@ -213,6 +217,7 @@ class Scenery:
         material.env_map = self._surroundings
         material.env_map_intensity = env * self.light
         material.env_share = env
+        material.takes_snow = detail not in _NO_SNOW
         material.set(detail=float(made.DETAILS.get(detail, -1)))
         self._materials.append(material)
         return material
