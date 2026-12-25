@@ -33,7 +33,7 @@ from lagoonviz.core.data.mesh import SurfaceMesh
 from lagoonviz.core.remote import packing
 
 #: raised when a message changes its meaning (both sides must have the same)
-PROTOCOL = 2
+PROTOCOL = 3
 GREETING = b"\nLAGOON-SERVE\n"
 #: how much a login script may print before the greeting
 CHATTER = 1 << 20
@@ -43,6 +43,8 @@ _MARK = b"LGN1"
 _ALIGN = 64
 MAX_HEADER = 256 << 20
 MAX_BODY = 16 << 30
+#: bytes of a file packed from this size on
+SMALL_TEXT = 1024
 #: numbers and truth values: no Python objects
 _KINDS = "biuf"
 _MESH_ARRAYS = ("points", "triangles", "normals", "segments", "outlines")
@@ -111,7 +113,12 @@ class _Packer:
         if isinstance(value, np.ndarray):
             return self.array(value)
         if isinstance(value, (bytes, bytearray, memoryview)):
-            made = self.array(np.frombuffer(bytes(value), np.uint8))
+            raw = bytes(value)
+            packed = zlib.compress(raw, 1) if len(raw) > SMALL_TEXT else raw
+            if len(packed) < len(raw):  # (a file's text: a fifth)
+                made = self.array(np.frombuffer(packed, np.uint8))
+                return {"$packed": [made["$array"], len(raw)]}
+            made = self.array(np.frombuffer(raw, np.uint8))
             return {"$bytes": made["$array"]}
         if isinstance(value, SurfaceMesh):
             return self.mesh(value)
@@ -143,6 +150,13 @@ def _unpack(value: Any, arrays: list[np.ndarray], known: dict[int, np.ndarray]) 
         return np.stack([_unpack(v, arrays, known) for v in value["$columns"]], axis=1)
     if "$bytes" in value:
         return arrays[value["$bytes"]].tobytes()
+    if "$packed" in value:
+        number, size = value["$packed"]
+        engine = zlib.decompressobj()
+        found = engine.decompress(arrays[number].tobytes(), max(1, int(size)))
+        if len(found) != size or engine.unconsumed_tail or not engine.eof:
+            raise ValueError("packed bytes that do not fit their size")
+        return found
     if "$tuple" in value:
         return tuple(_unpack(v, arrays, known) for v in value["$tuple"])
     if "$dict" in value:

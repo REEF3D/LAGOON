@@ -208,15 +208,27 @@ class FilesPart:
     def open_remote(self, address, opened=None) -> None:
         """Open a case on another computer without stopping the window meanwhile."""
         from lagoonviz.core.remote import parse
-        from lagoonviz.gui.open_remote import open_remote
+        from lagoonviz.gui.open_remote import open_remote, show_problem
 
         def failed(message: str) -> None:
-            QMessageBox.warning(self, "Could not open case", message)
+            show_problem(self, "Could not open case", message)
 
         open_remote(self, parse(address), opened, failed)
 
     def open_case(self, path: str | Path) -> str | None:
-        """Open a REEF3D case into the session; returns the case item id."""
+        """Open a REEF3D case into the session; returns the case item id (None: not
+        opened, or on another computer and opened once it is there)."""
+        if is_remote(path):
+            from lagoonviz.core.remote.case import is_prepared
+
+            try:
+                ready = is_prepared(path)
+            except ValueError as error:
+                QMessageBox.warning(self, "Could not open case", str(error))
+                return None
+            if not ready:
+                self.open_remote(path)
+                return None
         self.statusBar().showMessage(f"Opening {path} ...")
         try:
             case_id = self.session.open_case(path)
@@ -461,13 +473,61 @@ class FilesPart:
     def reload_cases(self) -> list[str]:
         """Read the case folders again, keeping items, time and camera. At the last
         frame, it stays at the (new) last frame, so a running simulation can be
-        followed."""
+        followed. Cases on another computer are read in a thread and shown once they
+        are there; returns those read now."""
+        from lagoonviz.gui.open_remote import remote_cases
+
+        there = remote_cases(self.session)
+        if not there:
+            return self._read_again(None)
+        here = [i.id for i in self.session.scene if i.kind == "case" and i.id not in there]
+        paths = self._read_again(here) if here else []
+        self._reload_remote(there)
+        return paths
+
+    def _reload_remote(self, cases: dict[str, str], quiet: bool = False) -> None:
+        """Cases on another computer (items and addresses), read again there."""
+        from lagoonviz.gui.open_remote import read_again, show_problem
+
+        going = self.__dict__.setdefault("_reloading", set())
+        cases = {item: address for item, address in cases.items() if address not in going}
+        if not cases:
+            return
+        addresses = sorted(set(cases.values()))
+        going.update(addresses)
+
+        def done() -> None:
+            going.difference_update(addresses)
+            self._read_again([item for item in cases if item in self.session.scene])
+
+        def failed(message: str) -> None:
+            going.difference_update(addresses)
+            if quiet:
+                self.statusBar().showMessage(message.splitlines()[0], 8000)
+            else:
+                show_problem(self, "Could not reload case", message)
+
+        read_again(self, addresses, done, failed, quiet)
+
+    def remote_case_opened(self, address: str) -> None:
+        """A case of a session opened before it was there is there now."""
+        from lagoonviz.gui.open_remote import remote_cases
+
+        cases = [item for item, there in remote_cases(self.session).items() if there == address]
+        if cases:
+            self._read_again(cases)
+            self.statusBar().showMessage(f"Opened {address}", 6000)
+
+    def _read_again(self, cases: list[str] | None) -> list[str]:
         timeline = self.timeline
         at_end = timeline.has_frames and timeline.frame_of(self.session.scene.time) >= (
             timeline.n_frames - 1
         )
         before = timeline.n_frames
-        paths = self.session.reload()
+        if cases is None:
+            paths = self.session.reload()
+        else:
+            paths = [path for item in cases for path in self.session.reload(item)]
         self._signatures = self._case_signatures()
         added = self._new_frames(before, at_end)
         news = f", {added} new output{'s' if added != 1 else ''}" if added > 0 else ""
@@ -512,6 +572,17 @@ class FilesPart:
         before = getattr(self, "_signatures", None)
         if current == before:
             return
+        from lagoonviz.gui.open_remote import remote_cases
+
+        there = remote_cases(self.session)
+        if there and before is not None:
+            changed = {i: a for i, a in there.items() if current.get(i) != before.get(i)}
+            if changed:
+                self._reload_remote(changed, quiet=True)
+            current = {i: s for i, s in current.items() if i not in there}
+            before = {i: s for i, s in before.items() if i not in there}
+            if current == before:
+                return
         # a run writing into its store: only the new outputs' times are read; the
         # case and the frames read so far stay (reading the case folder again took
         # seconds on a large one, and every frame had to be read again)
@@ -520,12 +591,12 @@ class FilesPart:
         )
         frames = timeline.n_frames
         if before is not None and self.session.grow(before, current):
-            self._signatures = current
+            self._signatures = {**(self._signatures or {}), **current}
             added = self._new_frames(frames, at_end)
             if added > 0:
                 self.statusBar().showMessage(f"{added} new output{'s' if added != 1 else ''}", 4000)
             return
-        self.reload_cases()
+        self._read_again([i for i in current if i in self.session.scene] if there else None)
 
     def save_screenshot_dialog(self) -> None:
         path, _ = QFileDialog.getSaveFileName(

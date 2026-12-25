@@ -127,7 +127,17 @@ _CASES: dict[str, object] = {}
 
 
 def _started(mode: str) -> None:
-    """A cutting process starts: the memory use of the window's."""
+    """A cutting process starts: the memory use of the window's. It ends with the one
+    that started it, however that ended: killed, that one cannot say so, and these
+    would stay (on a cluster's login node, for a case on another computer)."""
+    parent = multiprocessing.parent_process()
+    if parent is not None:
+
+        def with_it() -> None:
+            parent.join()
+            os._exit(1)
+
+        threading.Thread(target=with_it, name="lagoon-parent", daemon=True).start()
     try:
         memory.set_mode(mode)
     except ValueError:

@@ -12,6 +12,8 @@ and what would be written into it would never reach the case.
 from __future__ import annotations
 
 import atexit
+import errno
+import logging
 import os
 import shutil
 import stat
@@ -19,6 +21,8 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 from lagoonviz.core.remote import Address
+
+log = logging.getLogger(__name__)
 
 #: files next to the case's output that are sent when it opens
 SUFFIXES = (".txt", ".json", ".dat")
@@ -58,7 +62,8 @@ def collect(folder: Path) -> tuple[list[tuple[str, float, bytes]], list[str]]:
             if info.st_size > FILE_BYTES or total + info.st_size > TOTAL_BYTES:
                 left_out.append(name)
                 continue
-            data = path.read_bytes()
+            with path.open("rb") as file:  # (one being written may have grown)
+                data = file.read(FILE_BYTES)
         except OSError:
             continue
         total += len(data)
@@ -69,9 +74,10 @@ def collect(folder: Path) -> tuple[list[tuple[str, float, bytes]], list[str]]:
 def lay(address: Address, name: str, files: list[tuple[str, float, bytes]]) -> Path:
     """Here: the files in a new read-only folder called as the case's."""
     global _BASE
-    if _BASE is None:
+    if _BASE is None or not _BASE.is_dir():  # (temporary folders are tidied up by some)
+        if _BASE is None:
+            atexit.register(clear)
         _BASE = Path(tempfile.mkdtemp(prefix="lagoon-remote-")).resolve()
-        atexit.register(clear)
     plain = "".join(c if c.isalnum() or c in "-_. " else "_" for c in name).strip(". ")
     root = Path(tempfile.mkdtemp(dir=_BASE)) / (plain or "case")
     root.mkdir()
@@ -84,11 +90,21 @@ def lay(address: Address, name: str, files: list[tuple[str, float, bytes]]) -> P
         if any(":" in p for p in parts):
             continue
         target = root.joinpath(*parts)
-        target.parent.mkdir(exist_ok=True)
-        folders.add(target.parent)
-        target.write_bytes(data)
-        os.utime(target, (written, written))
-        target.chmod(0o444)
+        try:
+            target.parent.mkdir(exist_ok=True)
+            folders.add(target.parent)
+            # ("x": ctrl.txt and Ctrl.txt are one file on a Mac: the first stays)
+            with target.open("xb") as copy:
+                copy.write(data)
+            os.utime(target, (written, written))
+            target.chmod(0o444)
+        except (FileExistsError, UnicodeError, OverflowError) as error:
+            log.info("%s: %s not copied here: %s", address, file, error)
+        except OSError as error:
+            if error.errno == errno.ENOSPC:
+                said = "no space left on this computer for the case's input files"
+                raise OSError(error.errno, said) from None
+            log.info("%s: %s not copied here: %s", address, file, error)
     # what LAGOON itself works out of the results may be kept for the session
     from lagoonviz.core.sampling import GAUGES, SECTIONS
     from lagoonviz.core.statistics import FOLDER

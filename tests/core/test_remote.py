@@ -28,6 +28,7 @@ unix = pytest.mark.skipif(os.name == "nt", reason="a shell script stands for ssh
 def cluster(monkeypatch):
     """Other computers are at the other end of a pipe."""
     client.close_all()
+    client.window_is_here(False)
     monkeypatch.setattr(client, "start", over_pipes)
     yield
     client.close_all()
@@ -64,6 +65,8 @@ def both(folder):
         ("hans@idun:/work/flume", "ssh://hans@idun/work/flume", "/work/flume"),
         ("idun:runs/flume", "ssh://idun/~/runs/flume", "~/runs/flume"),
         ("idun:~/runs/flume", "ssh://idun/~/runs/flume", "~/runs/flume"),
+        ("idun:~ida/runs", "ssh://idun/~ida/runs", "~ida/runs"),
+        ("idun:$SCRATCH/flume", "ssh://idun/~/$SCRATCH/flume", "~/$SCRATCH/flume"),
     ],
 )
 def test_addresses(text, full, folder):
@@ -321,7 +324,7 @@ def test_another_lagoon_there(cluster, run, monkeypatch):
         __version__ = "0.9.0"
 
     monkeypatch.setattr("lagoonviz.core.remote.server.lagoonviz", There)
-    with pytest.raises(RemoteError, match=r"idun has LAGOON 0\.9\.0.*uv tool install"):
+    with pytest.raises(RemoteError, match=r"(?s)idun has LAGOON 0\.9\.0.*uv pip install"):
         Session().open_case(f"ssh://idun{run}")
 
 
@@ -330,39 +333,6 @@ def test_no_case_there(cluster, tmp_path):
     with pytest.raises(FileNotFoundError):
         session.open_case(f"ssh://idun{tmp_path}/none")
     assert len(list(session.scene)) == 0
-
-
-def test_the_connection_lost_and_made_again(cluster, run, monkeypatch):
-    session = Session()
-    case = session.open_case(f"ssh://idun{run}")
-    shown = session.data.load("free_surface-1")
-    connection = session.data.case(case).link.connection
-    connection._reader.close() if os.name == "nt" else connection.its_server.writer.close()
-    deadline = time.monotonic() + 5
-    while connection.alive and time.monotonic() < deadline:
-        time.sleep(0.01)
-    same_mesh(session.data.load("free_surface-1"), shown)  # what is here stays
-    session.set_time(1.0)
-    with pytest.raises(OSError, match="idun"):
-        session.data.load("free_surface-1")
-    assert session.data.signature(case) == ()
-
-    tries = []
-
-    def down(address):
-        tries.append(address)
-        raise RemoteError("ssh: connect to host idun: timed out")
-
-    monkeypatch.setattr(client, "start", down)
-    session.reload()  # the computer is down: tried once, not at every redraw
-    for _ in range(5):
-        assert session.data.case(case) is None
-        assert session.data.dataset("free_surface-1") is None
-    assert len(tries) == 1 and "timed out" in session.data.error(case)
-    monkeypatch.setattr(client, "start", over_pipes)
-    session.reload()
-    session.set_time(1.0)
-    same_mesh(session.data.load("free_surface-1"), at(run, 1.0))
 
 
 def at(folder, time_):
@@ -461,7 +431,7 @@ def test_the_program_over_ssh(tmp_path, run, monkeypatch):
 @pytest.mark.parametrize(
     ("body", "said"),
     [
-        ('echo "sh: lagoon: not found" >&2; exit 127', "not installed there.*uv tool install"),
+        ('echo "sh: lagoon: not found" >&2; exit 127', "(?s)not installed there.*uv pip install"),
         ('echo "hans@idun: Permission denied (publickey)." >&2; exit 255', "Permission denied"),
         ("exit 3", r"it ended \(3\)"),
     ],

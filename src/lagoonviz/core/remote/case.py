@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -23,21 +25,92 @@ from lagoonviz.core.data.mesh import SurfaceMesh
 from lagoonviz.core.data.profiles import Profile, ProfileLine, ProfileSet
 from lagoonviz.core.data.reef3d import Case, Dataset, Frame, SolidDataset
 from lagoonviz.core.data.series import SeriesFile, TimeSeries
-from lagoonviz.core.remote import Address, RemoteError, mirror, parse
+from lagoonviz.core.remote import Address, RemoteError, client, mirror, parse
 from lagoonviz.core.remote.client import Connection, connect
 
 log = logging.getLogger(__name__)
 
 
 class _Link:
-    """An open case on a server."""
+    """An open case on a server; opened again there when the connection was lost."""
 
-    def __init__(self, connection: Connection, number: int):
+    def __init__(self, connection: Connection, number: int, address: Address | None = None):
         self.connection = connection
         self.number = number
+        self.address = address
+        #: its outputs when it was opened: the numbers asked for are theirs
+        self.outputs: dict[str, tuple[np.ndarray, str]] = {}
+        self.origin: list[float] = [0.0, 0.0]
+        self._changed = ""
+        self._closed = False
+        self._lock = threading.Lock()
 
     def ask(self, what: str, timeout: float | None = None, **arguments: Any) -> Any:
-        return self.connection.call(what, timeout, case=self.number, **arguments)
+        connection, number = self._now()
+        try:
+            return connection.call(what, timeout, case=number, **arguments)
+        except RemoteError:
+            if connection.alive or not connection.lost:
+                raise
+        # it broke meanwhile: once more over a new one
+        connection, number = self._now()
+        return connection.call(what, timeout, case=number, **arguments)
+
+    def _now(self) -> tuple[Connection, int]:
+        """The connection and the case's number there."""
+        if self.connection.alive or self.address is None or self._closed:
+            return self.connection, self.number
+        if not self.connection.lost:  # closed: the session ended
+            raise RemoteError(self.connection.ended)
+        if self._changed:
+            raise RemoteError(self._changed)
+        if client.in_window():
+            self._later()
+            raise RemoteError(f"{self.connection.ended}. Connecting again…")
+        with self._lock:
+            if not self.connection.alive:
+                self._again()
+            return self.connection, self.number
+
+    def _again(self) -> None:
+        connection = connect(self.address, again=True)
+        found = connection.call("open", path=self.address.folder, again=True)
+        now = found["outputs"]
+        # (another origin taken off the coordinates: its frames would lie elsewhere)
+        moved = list(found["origin"]) != list(self.origin)
+        for key, (steps, run) in self.outputs.items():
+            there, there_run = now.get(key, (np.zeros(0, np.int64), ""))
+            if moved or there_run != run or not np.array_equal(there[: len(steps)], steps):
+                self._changed = (
+                    f"{self.address.name} has changed on {self.address.host} since it was "
+                    "opened: Reload case reads it again"
+                )
+                connection.request("close", case=int(found["case"]))
+                raise RemoteError(self._changed)
+        self.connection, self.number = connection, int(found["case"])
+
+    def _later(self) -> None:
+        """Connect again without the window waiting for it."""
+        if self._lock.locked():
+            return
+
+        def work() -> None:
+            try:
+                self._now()
+            except OSError as error:
+                log.info("%s", error)
+            else:
+                client.came()
+
+        threading.Thread(target=work, name="lagoon-remote-again", daemon=True).start()
+
+    def close(self) -> None:
+        self._closed = True
+        if self.connection.alive:
+            try:
+                self.connection.request("close", case=self.number)
+            except OSError:
+                pass
 
 
 class RemoteDataset(Dataset):
@@ -175,7 +248,12 @@ class RemoteSeriesFile(SeriesFile):
         return float(self._facts["written"])
 
     def read_own(self) -> TimeSeries:
-        with self._lock:
+        if self._data is not None:
+            return self._data
+        # (another thread reads it just now: the window does not wait for that either)
+        if not self._lock.acquire(timeout=client.WINDOW_SECONDS if client.in_window() else -1):
+            raise RemoteError(f"{self.name} is still on its way")
+        try:
             if self._data is None:
                 found = self._link.ask("series", key=self.key)
                 self._data = TimeSeries(
@@ -186,6 +264,8 @@ class RemoteSeriesFile(SeriesFile):
                     found["locations"],
                 )
             return self._data
+        finally:
+            self._lock.release()
 
 
 class RemoteProfileSet(ProfileSet):
@@ -239,55 +319,178 @@ class RemoteCase(Case):
     #: its georeference when only a LAGOON store there has it
     georef: object | None = None
 
+    #: the fingerprint of its output folders there, as last heard
+    heard: tuple = ()
+
     def signature(self) -> tuple | None:
-        """The fingerprint of its output folders there (None: no answer now)."""
+        """The fingerprint of its output folders there (None: no answer now). The
+        window gets the one last heard, and a new one is asked for meanwhile."""
+        if client.in_window():
+            if self._asking.acquire(blocking=False):
+                threading.Thread(target=self._listen, name="lagoon-follow", daemon=True).start()
+            return self.heard
         try:
-            return self.link.ask("signature", timeout=10.0)
+            self.heard = self.link.ask("signature", timeout=60.0)
         except (OSError, ValueError):
             return None
+        return self.heard
+
+    def _listen(self) -> None:
+        try:
+            self.signature()
+        finally:
+            self._asking.release()
 
     def close(self) -> None:
         """Not shown any more, or read again."""
         mirror.remove(Path(self.path))
-        if self.link.connection.alive:
+        self.link.close()
+
+    def read_ahead(self, seconds: float) -> None:
+        """Ask for what a window draws at once and would have to wait for: where the
+        results lie, the gauges, the spread of the free surface lines. No longer than
+        so many seconds; what is left is asked for when it is drawn."""
+        end = time.monotonic() + seconds
+        wanted = [
+            lambda d=d: d.bounds(0)
+            for role, d in self.main_datasets().items()
+            if role in ("free_surface", "bed", "volume", "amr") and len(d)
+        ]
+        wanted += [series.read_own for series in self.series.values()]
+        for lines in self.profiles.values():
+            count = len(lines.times)
+            picks = np.unique(np.linspace(0, count - 1, min(count, 12)).round().astype(int))
+            wanted += [lambda s=lines, t=float(lines.times[i]): s.at(t) for i in picks]
+        for read in wanted:
+            if time.monotonic() > end or not self.link.connection.alive:
+                return
             try:
-                self.link.connection.request("close", case=self.link.number)
-            except OSError:
-                pass
+                read()
+            except (OSError, ValueError, KeyError, IndexError):
+                pass  # (said when it is drawn)
 
 
-#: cases opened ahead of the window's asking for them (:func:`prepare`)
-_PREPARED: dict[str, RemoteCase] = {}
+#: cases opened ahead of the window's asking for them (:func:`prepare`), and when
+_PREPARED: dict[str, tuple[RemoteCase, float]] = {}
 _LOCK = threading.Lock()
+#: one that was not asked for since is not what lies there now
+FRESH_SECONDS = 60.0
+#: seconds :func:`prepare` reads ahead for the window
+AHEAD_SECONDS = 20.0
 
 
-def prepare(text: object) -> str:
-    """Connect and open a case in this thread; the next :func:`open_remote` of it
-    returns at once. Returns its address, written in full."""
-    address = str(parse(text))
-    case = _open(parse(text))
+def prepare(text: object, check: Callable[[], None] | None = None, alone: bool = False) -> str:
+    """Connect and open a case, not in the window's thread; the next
+    :func:`open_remote` of it returns at once. Returns its address, written in full.
+    ``check`` is called now and then: when it raises, nobody waits any longer.
+    ``alone``: not asked for by the user (:func:`~lagoonviz.core.remote.client.connect`)."""
+    address = parse(text)
+    box: dict[str, Any] = {}
+    lock, left = threading.Lock(), threading.Event()
+
+    def work() -> None:
+        try:
+            case = _open(address, alone)
+            case.read_ahead(AHEAD_SECONDS)
+        except BaseException as error:  # noqa: BLE001 (raised where it is waited for)
+            box["error"] = error
+            return
+        with lock:
+            box["case"] = case
+            gone = left.is_set()
+        if gone:
+            case.close()
+
+    if check is None:
+        work()
+    else:
+        worker = threading.Thread(target=work, name="lagoon-remote-open", daemon=True)
+        worker.start()
+        while worker.is_alive():
+            worker.join(0.1)
+            try:
+                check()
+            except BaseException:
+                client.stop_connecting(address)
+                with lock:
+                    left.set()
+                    done = box.get("case")
+                if done is not None:
+                    done.close()
+                raise
+    if "error" in box:
+        raise box["error"]
     with _LOCK:
-        old, _PREPARED[address] = _PREPARED.get(address), case
+        old = _PREPARED.get(str(address))
+        _PREPARED[str(address)] = box["case"], time.monotonic()
     if old is not None:
-        old.close()
-    return address
+        old[0].close()
+    return str(address)
+
+
+def is_prepared(text: object) -> bool:
+    with _LOCK:
+        found = _PREPARED.get(str(parse(text)))
+    return (
+        found is not None
+        and found[0].link.connection.alive
+        and time.monotonic() - found[1] < FRESH_SECONDS
+    )
 
 
 def open_remote(text: object) -> RemoteCase:
-    """The case at an address."""
+    """The case at an address. The window's thread does not wait for it: it is told
+    that the case is on its way, and (``client.arrived``) when it is there."""
     address = parse(text)
+    ready = is_prepared(address)
     with _LOCK:
-        case = _PREPARED.pop(str(address), None)
-    return case if case is not None and case.link.connection.alive else _open(address)
+        found = _PREPARED.pop(str(address), None)
+    if ready and found is not None:
+        return found[0]
+    if found is not None:
+        found[0].close()
+    if client.in_window():
+        _bring(address)
+        raise RemoteError(f"connecting to {address.host}…")
+    return _open(address)
 
 
-def _open(address: Address) -> RemoteCase:
-    connection = connect(address)
+_COMING: set[str] = set()
+
+
+def _bring(address: Address) -> None:
+    name = str(address)
+    with _LOCK:
+        if name in _COMING:
+            return
+        _COMING.add(name)
+
+    def work() -> None:
+        try:
+            prepare(address)
+        except (OSError, ValueError) as error:
+            client.say(f"{address.name} could not be opened: {error}")
+        else:
+            if client.opened is not None:
+                client.opened(name)
+        finally:
+            with _LOCK:
+                _COMING.discard(name)
+
+    threading.Thread(target=work, name="lagoon-remote-open", daemon=True).start()
+
+
+def _open(address: Address, alone: bool = False) -> RemoteCase:
+    connection = connect(address, again=alone)
     found = connection.call("open", path=address.folder)
-    link = _Link(connection, int(found["case"]))
+    link = _Link(connection, int(found["case"]), address)
     try:
         return _case(address, link, found)
+    except OSError:
+        link.close()
+        raise
     except (KeyError, TypeError, AttributeError) as error:
+        link.close()
         raise RemoteError(f"{address.host} sent a case that does not read: {error}") from error
 
 
@@ -308,6 +511,9 @@ def _case(address: Address, link: _Link, found: dict) -> RemoteCase:
     # (what its server took off the coordinates: its set-up is read here)
     case.origin = origin.Origin(*found.get("origin", (0.0, 0.0)))
     origin.keep(folder, case.origin)
+    case.heard, case._asking = found["signature"], threading.Lock()
+    link.origin = list(found["origin"])
+    link.outputs = {f["key"]: (f["steps"], f["run_id"]) for f in found["datasets"]}
     if found["georef"] is not None:
         from lagoon_format.geo import Georef
 

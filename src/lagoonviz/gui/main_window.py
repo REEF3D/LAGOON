@@ -29,6 +29,7 @@ import lagoonviz
 from lagoonviz.core import Session
 from lagoonviz.core.data.manager import BackgroundLoader
 from lagoonviz.gui.bridge import SessionBridge
+from lagoonviz.gui.open_remote import RemoteNews
 from lagoonviz.gui.panels import (
     ConsolePanel,
     PlotsPanel,
@@ -89,6 +90,7 @@ class MainWindow(
         self.bridge = SessionBridge(self.session, self)
         self.settings = settings if settings is not None else QSettings()
         self.dirty = False
+        self.closed = False
         #: ask before discarding unsaved changes (tests and batch tools switch this off)
         self.ask_before_discard = True
 
@@ -236,6 +238,7 @@ class MainWindow(
         self._apply_mode()
         self.dirty = False
         self._update_title()
+        self.remote_news = RemoteNews(self)  # connections to other computers
         self.statusBar().showMessage("Ready", 3000)
 
     def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
@@ -271,6 +274,8 @@ class MainWindow(
         self.settings.setValue("window/geometry", geometry)
         self.settings.setValue("window/state", state)
         self.timeline.timer.stop()
+        self.closed = True  # (jobs still running do not report to it: gui.jobs)
+        self.remote_news.leave()
         self.loader.shutdown()
         event.accept()
 

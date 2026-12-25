@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### A case on another computer: hardened
+
+- A lost connection is made again by itself, and the frame asked for still comes: the line
+  broke, the laptop slept, the server there was stopped or stands still. Before, every new
+  frame failed until *Reload case*, and a server that stood still was waited for without end.
+- The window is not held up: opening, reloading and following a case there, and a session that
+  has one, go on in the background; what is shown stays until the new is there. Before, the
+  window stood still for up to 10 s every few seconds when the computer did not answer.
+- LAGOON can always be quit, and *Cancel* while it connects stops ssh at once.
+- A password, a second factor or a key's passphrase is asked for in LAGOON, so it works when
+  started from the Dock too. An unknown computer is trusted only when you say so.
+- Nothing is left on the cluster: the server ends when it hears nothing for five minutes, and
+  the processes that cut volumes end with it, also when it is killed.
+- A run that was replaced in its folder meanwhile is noticed; the numbers of its outputs
+  would have shown other frames.
+- It says how to install LAGOON there, with commands that work (`uv tool install lagoon-viz`
+  did not: it is not on PyPI yet), and why a connection ended (too much memory, a hung shell).
+- `$SCRATCH` and `~somebody` in addresses; input files that differ only in capitals or have odd
+  names no longer keep a case from opening; the input files are sent packed.
+- The LAGOON on the other computer must be updated with this one.
 ### Gauges and sections after the run
 
 - Time series where the run had no gauge: *Gauges* in the view's bar, click the places, and LAGOON

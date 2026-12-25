@@ -14,7 +14,7 @@ from lagoonviz.core.remote import client
 from lagoonviz.core.remote.server import Server
 
 
-def over_pipes(address, workers: int = 4):
+def over_pipes(address, alone: bool = False, workers: int = 4):
     """As ``client.start``: a server in this process at the other end of two pipes."""
     here_out, there_in = os.pipe()
     there_out, here_in = os.pipe()

@@ -19,10 +19,12 @@ import argparse
 import logging
 import os
 import random
+import signal
 import socket
 import sys
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -63,6 +65,11 @@ METHODS = frozenset(
         "facts",
     }
 )
+#: seconds without a word from the LAGOON that started it (it says something every few
+#: seconds) until the server ends: its computer sleeps, or the line broke unnoticed
+SILENT_SECONDS = 300.0
+#: seconds without a request until the frames kept here are let go
+IDLE_SECONDS = 600.0
 #: seconds a closed case can still be asked for: requests on their way when it was
 #: read again are answered, not failed
 GRACE = 30.0
@@ -94,6 +101,8 @@ class Server:
         #: the arrays the other side has of the frames sent before
         self.memory = packing.Memory()
         self._opened = 0
+        #: when the other side was heard last, and when it last asked for something
+        self.heard = self.asked = time.monotonic()
         self._met = False
         self._running: dict[int, Future] = {}
         self._lock = threading.Lock()
@@ -108,21 +117,53 @@ class Server:
         try:
             while (came := protocol.read(self.reader)) is not None:
                 request = came[0]
+                self.heard = time.monotonic()
                 what, number = str(request.get("do", "")), int(request.get("id", 0))
                 if what == "bye":
                     break
+                if what == "ping":
+                    self._pong()
+                    continue
                 if what == "cancel":
                     with self._lock:
                         waiting = self._running.get(int(request.get("of", 0)))
                     if waiting is not None:
                         waiting.cancel()
                     continue
+                self.asked = self.heard
                 with self._lock:
                     future = self._pool.submit(self._answer, number, what, request)
                     self._running[number] = future
                 future.add_done_callback(lambda _f, n=number: self._forget(n))
         finally:
             self._pool.shutdown(wait=False, cancel_futures=True)
+
+    def _pong(self) -> None:
+        """A sign of life; not needed while an answer is on its way."""
+        if self._writing.acquire(blocking=False):
+            try:
+                protocol.write(self.writer, protocol.encode({"pong": 1}))
+            except (OSError, ValueError):
+                pass  # (reading ends too)
+            finally:
+                self._writing.release()
+
+    def watch(self, end: Callable[[str], None], tick: float = 5.0) -> None:
+        """In a thread: ``end(why)`` when nobody is there any more, and the memory let
+        go while nobody asks."""
+        while True:
+            time.sleep(tick)
+            now = time.monotonic()
+            if now - self.heard > SILENT_SECONDS:
+                end(f"nothing heard for {now - self.heard:.0f} s")
+                return
+            if now - self.asked > IDLE_SECONDS:
+                self._let_go()
+                self.asked = now
+
+    def _let_go(self) -> None:
+        """The frames kept near the data."""
+        self.cache = type(self.cache)(CACHE_BYTES)
 
     def _forget(self, number: int) -> None:
         with self._lock:
@@ -144,6 +185,14 @@ class Server:
                 chunks = protocol.encode(answer)
         except Exception as error:  # noqa: BLE001 (told to the one who asked)
             log.debug("%s failed", what, exc_info=True)
+            if isinstance(error, MemoryError):
+                self._let_go()
+                error = MemoryError(f"{socket.gethostname()} has not enough memory for this")
+            elif isinstance(error, (TypeError, AttributeError)):  # not the same LAGOON?
+                error = ValueError(
+                    f"{error} (if the LAGOON on {socket.gethostname()} is older or newer "
+                    "than yours: install the same one there)"
+                )
             said = error.args[0] if error.args and isinstance(error, KeyError) else error
             problem = {"type": type(error).__name__, "message": str(said)}
             chunks = protocol.encode({"id": number, "error": problem})
@@ -176,16 +225,19 @@ class Server:
 
     def do_open(self, request: dict) -> dict:
         """Open a case; what a LAGOON elsewhere needs to stand for it."""
+        from lagoonviz.core.data.manager import case_signature
         from lagoonviz.core.data.reef3d import open_case
 
-        path = Path(str(request["path"])).expanduser().resolve()
+        path = _folder_of(str(request["path"]))
         case = open_case(path)
         with self._lock:
             self._opened += 1
             number = self._opened
             self.cases[number] = case
             self.paths[number] = str(path)
-        return {"case": number, **describe_case(case)}
+        found = {"case": number, "signature": case_signature(case.path)}
+        # (again, after a lost connection: only whether it is still the same is asked)
+        return found | (describe_case(case) if not request.get("again") else _outputs(case))
 
     def do_close(self, request: dict) -> None:
         number = int(request["case"])
@@ -254,6 +306,39 @@ class Server:
         from lagoonviz.core.data.manager import case_signature
 
         return case_signature(self._case(request).path)
+
+
+def _folder_of(text: str) -> Path:
+    """The folder an address names here: ``~``, ``~somebody`` and ``$SCRATCH`` as this
+    computer knows them."""
+    from lagoonviz.core.coupling import model_folders
+
+    # ($SCRATCH/run was written as a folder in the home folder: user@host:$SCRATCH/run)
+    plain = text[2:] if text.startswith("~/$") else text
+    wide = os.path.expandvars(plain.removeprefix("/") if plain.startswith("/$") else plain)
+    if "$" in wide and wide.startswith("$"):
+        name = wide.split("/")[0]
+        raise FileNotFoundError(f"{name} is not set on {socket.gethostname()} (for programs)")
+    path = Path(wide).expanduser().resolve()
+    if not path.exists():
+        raise FileNotFoundError(f"there is no {path} on {socket.gethostname()}")
+    models = model_folders(path) if path.is_dir() else []
+    if models:
+        raise ValueError(
+            f"{path.name} is a coupled run: open its models one by one, "
+            + ", ".join(f"{path}/{m.name}" for m in models)
+        )
+    return path
+
+
+def _outputs(case) -> dict:
+    """The outputs of each dataset: whether a case is the one opened before."""
+    return {
+        "outputs": {
+            key: (np.asarray(d.steps, np.int64), d.run_id) for key, d in case.datasets.items()
+        },
+        "origin": list(case.origin.shift),
+    }
 
 
 def _scope(request: dict) -> tuple:
@@ -411,10 +496,20 @@ def main(argv: list[str] | None = None) -> int:
     _keep_to(args.workers)
     server = Server(reader, writer, args.workers)
     log.info("LAGOON %s on %s", lagoonviz.__version__, socket.gethostname())
+    for name in ("SIGTERM", "SIGHUP"):  # (a cluster's housekeeping: nothing left behind)
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_: _leave("stopped"))
+    threading.Thread(target=server.watch, args=(_leave,), daemon=True).start()
     try:
         server.run()
-    except (OSError, KeyboardInterrupt) as error:
-        log.info("the connection ended: %s", error)
+    except BaseException as error:  # noqa: BLE001 (whatever it is, it ends here)
+        _leave(f"the connection ended: {error}")
+    _leave("")
+
+
+def _leave(why: str) -> None:
+    if why:
+        log.info("%s", why)
     # at once, whatever is still being read: nobody waits for it, and a login node is
     # no place to go on working for nobody
     _stop_processes()

@@ -79,7 +79,7 @@ class ViewsPart:
             return
         try:
             self.session.fit_range(item_id)
-        except (ValueError, KeyError) as error:
+        except (ValueError, KeyError, OSError) as error:
             self.statusBar().showMessage(str(error), 8000)
             return
         props = self.session.scene.get(item_id).properties

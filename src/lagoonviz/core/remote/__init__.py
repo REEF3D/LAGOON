@@ -65,8 +65,9 @@ class Address:
 
     @property
     def folder(self) -> str:
-        """The folder as the other computer knows it: ``/~/runs`` is ``~/runs``."""
-        return self.path[1:] if self.path == "/~" or self.path.startswith("/~/") else self.path
+        """The folder as the other computer knows it: ``/~/runs`` is ``~/runs``,
+        ``/~ida/runs`` is ``~ida/runs``."""
+        return self.path[1:] if self.path.startswith("/~") else self.path
 
     @property
     def name(self) -> str:

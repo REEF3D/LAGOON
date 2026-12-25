@@ -11,6 +11,7 @@ import threading
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QProgressDialog, QWidget
+from shiboken6 import isValid
 
 log = logging.getLogger(__name__)
 
@@ -48,20 +49,27 @@ def hold(thread: threading.Thread, *held) -> None:
 _HELD: dict = {}
 
 
-def run_job(parent: QWidget, title: str, work, finish, failed=None) -> None:
+def run_job(parent: QWidget, title: str, work, finish, failed=None, quiet: bool = False) -> None:
     """``work(progress)`` in a thread (``progress(fraction, text)``; it raises
     :class:`Cancelled` once cancelled), then ``finish(result)`` in the window's
-    thread; ``failed(message)`` there when it raised (default: logged)."""
+    thread; ``failed(message)`` there when it raised (default: logged). ``quiet``: the
+    dialog is not shown (nobody waits for it)."""
     dialog = QProgressDialog(title + "…", "Cancel", 0, 1000, parent)
     dialog.setWindowTitle(title)
     dialog.setWindowModality(Qt.WindowModal)
-    dialog.setMinimumDuration(300)
+    dialog.setMinimumDuration(1 << 30 if quiet else 300)
     dialog.setAutoClose(False)
     dialog.setAutoReset(False)
     dialog.setValue(0)
     stop = threading.Event()
     runner = _Runner()
-    runner.progressed.connect(lambda v, text: (dialog.setValue(v), dialog.setLabelText(text)))
+
+    def show(value: int, text: str) -> None:
+        if isValid(dialog):  # (the window may be closed meanwhile)
+            dialog.setValue(value)
+            dialog.setLabelText(text)
+
+    runner.progressed.connect(show)
     # (not connected to stop.set itself: Qt would be told to disconnect the dialog when
     # ``stop`` goes, by the job's thread, which holds it last, just when the window
     # closes the dialog - each waiting for the other, for good)
@@ -76,8 +84,12 @@ def run_job(parent: QWidget, title: str, work, finish, failed=None) -> None:
             _RUNNING.discard(runner)
 
     def ended(error) -> None:
-        dialog.close()
         let_go()
+        if not isValid(dialog):
+            return  # the window it was for is gone
+        dialog.close()
+        if getattr(parent.window(), "closed", False):
+            return  # closed meanwhile: nothing to show, and nobody to tell
         if isinstance(error, Cancelled):
             return
         if error is not None:

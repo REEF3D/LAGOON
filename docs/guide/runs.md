@@ -533,23 +533,21 @@ lagoon-render ssh://idun/~/runs/flume view.png --time 120
 session.open_case("ssh://hans@idun/cluster/work/hans/flume")
 ```
 
-LAGOON must be installed there too, in the same version (it is checked), once:
+LAGOON must be installed there too, the same as on your computer (it is checked). Its
+end there needs no window, only NumPy and SciPy (180 MB). When it is missing or another
+one, LAGOON shows these commands, for the branch you run, with *Copy commands*:
 
 ```bash
 ssh idun
-uv tool install lagoon-viz        # or: pip install --user lagoon-viz
+uv venv --allow-existing ~/lagoon
+uv pip install --python ~/lagoon numpy scipy "lagoon-format @ git+https://github.com/REEF3D/LAGOON#subdirectory=lagoon-format"
+uv pip install --python ~/lagoon --no-deps "lagoon-viz @ git+https://github.com/REEF3D/LAGOON"
+mkdir -p ~/.local/bin && ln -sf ~/lagoon/bin/lagoon ~/.local/bin/lagoon
 ```
 
-That brings the libraries of the window too (some 600 MB), which are not used there.
-Where there is no room for them, or the cluster's system is too old for Qt, the
-server needs only NumPy and SciPy (180 MB):
-
-```bash
-uv venv ~/lagoon
-uv pip install --python ~/lagoon numpy scipy lagoon-format
-uv pip install --python ~/lagoon --no-deps lagoon-viz
-mkdir -p ~/.local/bin && ln -s ~/lagoon/bin/lagoon ~/.local/bin/lagoon
-```
+[uv](https://docs.astral.sh/uv/) brings a Python of its own when the cluster's is older
+than 3.11. Without uv: `python3 -m venv ~/lagoon`, then `~/lagoon/bin/pip install` in
+place of `uv pip install --python ~/lagoon`.
 
 LAGOON then starts `lagoon serve --stdio` on that computer through your own `ssh`,
 with your keys and your `~/.ssh/config` (jump hosts, user names, a shared
@@ -567,15 +565,30 @@ the connection drops; one connection serves all cases on the computer.
   the run log, ... up to 2 MB each) are copied for the session, so the set-up is
   shown; saving it, running DIVEMesh or REEF3D or converting the case is
   refused.
-- *Reload case* and *Follow running simulation* work as for a case here. After a lost
-  connection, *Reload case* connects again; what was shown stays until then.
-- If your cluster asks for a password or a second factor, LAGOON has no terminal to
-  ask you in when it was started from the Dock. Open a shared connection first
-  (`ControlMaster auto`, `ControlPath` and `ControlPersist` in `~/.ssh/config`, then
-  `ssh idun` once): LAGOON's `ssh` goes through it without asking.
+- *Reload case* and *Follow running simulation* work as for a case here. The case is
+  read again in the background; what is shown stays until it is there, also when the
+  computer does not answer.
+- **A lost connection is made again by itself** (the line broke, your laptop slept, the
+  server was stopped), and the frame asked for comes over the new one; the status bar
+  says so. Nothing coming from there for a minute counts as lost. A computer that does
+  not answer is tried again after 5 seconds, then 10, 20, up to two minutes; one whose
+  connection breaks four times in five minutes is left alone. *Reload case* tries at once.
+- If the case has changed there so that its outputs are not the ones you opened (a new
+  run in the same folder), LAGOON says so instead of showing the wrong ones: *Reload case*.
+- **A password, a second factor, the passphrase of a key**: when ssh asks, LAGOON shows
+  its question and passes your answer on; it does not keep it. A connection made again
+  by itself does not ask: *Reload case* does. (Windows: ssh asks in the terminal LAGOON
+  was started from, if there is one.) To be asked less often, share one connection:
+  `ControlMaster auto`, `ControlPath` and `ControlPersist` in `~/.ssh/config`.
+- Folders are written as that computer knows them: `idun:~/runs/flume`,
+  `idun:~ida/runs`, `idun:$SCRATCH/flume` (if it is set there for programs, not only in
+  a terminal). The models of a coupled run are opened one by one.
 
 The server keeps to four threads and four cores, which suits a login node
-(`LAGOON_SERVE_WORKERS` there changes it). `LAGOON_REMOTE_COMMAND`
+(`LAGOON_SERVE_WORKERS` there changes it). It lets its memory go after ten minutes
+without a request, and ends five minutes after it last heard from your computer, so
+nothing stays behind there. If the cluster stops it for taking too much memory, LAGOON
+says so. `LAGOON_REMOTE_COMMAND`
 says what starts LAGOON there when it is not on the `PATH` or in `~/.local/bin`, and
 `LAGOON_SSH` names another ssh program ([Command
 line](../reference/cli.md#environment-variables)).

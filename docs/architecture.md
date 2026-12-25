@@ -85,7 +85,15 @@ works unchanged, and what depends on the scene (mirror image, 2D width, calculat
 fields, cuts by solids, colours) is done here, of the frame in the cache.
 
 - `remote.client` starts `ssh ... lagoon serve --stdio` once per computer and matches
-  answers to requests by number, for any number of threads.
+  answers to requests by number, for any number of threads. It gives up a connection
+  that says nothing (a ping every 15 s), and `connect(again=True)` makes a lost one
+  again, with pauses. `remote.case._Link` opens the case there anew and checks that its
+  outputs are the same, so a dataset never notices.
+- The window's thread never waits for the other computer for more than
+  `client.WINDOW_SECONDS` (`client.window_is_here`): it gets a `RemoteError`, and the
+  answer when it asks again (`client.arrived`). What a window draws at once is read
+  ahead in the thread that opens the case (`RemoteCase.read_ahead`).
+- `remote.askpass`: ssh's questions, handed to the window (`gui.open_remote`).
 - `remote.protocol`: a JSON header and raw arrays, both with their length in front.
   No pickle: a message is data, never code, on either side.
 - `remote.packing` leaves out what the frame before had already (the sender keeps

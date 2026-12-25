@@ -103,7 +103,10 @@ class ProfilesPanel(QWidget):
                 highs = [float(np.nanmax(v)) for v in every]
                 numbers = []
             for number in numbers:
-                low, high = found.value_range(number) if found else (0.0, 1.0)
+                try:
+                    low, high = found.value_range(number) if found else (0.0, 1.0)
+                except (OSError, ValueError):  # not read (yet): nothing is kept
+                    return 0.0, 1.0
                 lows.append(low)
                 highs.append(high)
             low, high = (min(lows), max(highs)) if lows else (0.0, 1.0)
