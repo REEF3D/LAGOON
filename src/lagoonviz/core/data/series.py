@@ -238,6 +238,16 @@ def _locations(preamble: list[str]) -> dict[str, tuple[float, ...]]:
     return found
 
 
+def has_places(path: Path) -> bool:
+    """A table of REEF3D's wave gauges (or of ones placed afterwards): the places first,
+    which are no measurements."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return any("x_coord" in handle.readline() for _ in range(12))
+    except OSError:
+        return False
+
+
 def _time_header(tokens: list[str]) -> bool:
     """A header line: ``time ...``, ``t ...`` (the probes) or ``it time ...``."""
     if not tokens:

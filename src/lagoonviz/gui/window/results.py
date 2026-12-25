@@ -9,6 +9,7 @@ from pathlib import Path
 from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
 
 from lagoonviz.core import sampling
+from lagoonviz.core.difference import OVER
 from lagoonviz.gui.jobs import run_job
 
 
@@ -100,14 +101,18 @@ class ResultsPart:
         if not recipe.name:
             folder = self.session.data.case_folder(wanted["case"])
             recipe.name = sampling.free_name(folder, recipe.kind)
-        dialog = SamplingDialog(self.session, wanted["case"], recipe, self)
+        item = wanted["item"]
+        also = self.session.sampling_other(item) if item else ""
+        dialog = SamplingDialog(self.session, wanted["case"], recipe, self, also)
         self.sampling_dialog = dialog
 
         def ended(result) -> None:
             dialog.deleteLater()
             if result == QDialog.Accepted:
                 self._sampling = None
-                self.read_sampling(dialog.recipe(), wanted["case"], wanted["item"])
+                self.read_sampling(
+                    dialog.recipe(), wanted["case"], wanted["item"], dialog.other_case()
+                )
             elif dialog.again:
                 try:
                     wanted["recipe"] = dialog.recipe()
@@ -127,7 +132,85 @@ class ResultsPart:
             "update": lambda item: self.read_sampling(item=item),
             "save": self.save_sampling,
             "delete": self.delete_sampling,
+            "compute": lambda item: self.compute_difference(item, again=True),
+            "numbers": self.save_difference,
         }[what](item_id)
+
+    # ------------------------------------------------------------- two runs
+    def compare_runs(self, *_args) -> None:
+        """Add → Difference: the two cases, of what, when."""
+        from lagoonviz.gui.difference_dialog import DifferenceDialog
+
+        dialog = DifferenceDialog(self.session, self)
+        self.difference_dialog = dialog
+
+        def open_one(which: int) -> None:
+            path = QFileDialog.getExistingDirectory(
+                dialog, "Open REEF3D case", str(self._last_dir())
+            )
+            case = self.open_case(path) if path else None
+            if case:
+                dialog.opened(which, case)
+
+        def ended(result) -> None:
+            dialog.deleteLater()
+            if result == QDialog.Accepted:
+                self.show_difference(**dialog.options())
+
+        dialog.openWanted.connect(open_one)
+        dialog.finished.connect(ended)
+        dialog.open()
+
+    def show_difference(self, **options) -> str:
+        """The difference of two runs as a map; over the whole run, worked out first in a
+        worker thread. Its item, "" when it cannot be made."""
+        try:
+            item = self.session.add_difference(compute=False, **options)
+        except ValueError as error:
+            self.statusBar().showMessage(f"No difference: {error}", 10000)
+            return ""
+        self.scene_tree.select(item)
+        if options.get("over") == OVER[1]:
+            self.compute_difference(item, new=True)
+        else:
+            self.statusBar().showMessage(
+                "Red: the run is higher, blue: the reference is. The water of both is "
+                "switched off, Undo brings it back",
+                12000,
+            )
+        return item
+
+    def compute_difference(self, item: str, again: bool = False, new: bool = False) -> None:
+        """The statistics maps of a difference over the whole run, in a worker thread."""
+        try:
+            job = self.session.difference_job(item, again)
+        except ValueError as error:
+            self.statusBar().showMessage(f"No difference: {error}", 10000)
+            return
+
+        def failed(message: str) -> None:
+            if new and item in self.session.scene:
+                self.session.undo()
+            self.statusBar().showMessage(f"No difference: {message}", 10000)
+
+        run_job(self, "Difference", job.run, lambda _r: job.finish(), failed)
+
+    def save_difference(self, item: str, path: str = "") -> None:
+        """The numbers of a difference at every output as a CSV table."""
+        if not path:
+            name = self.session.scene.get(item).name.replace("−", "minus")
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Save numbers", f"{name}.csv", "CSV (*.csv)"
+            )
+        if not path:
+            return
+        run_job(
+            self,
+            "Numbers",
+            lambda progress: self.session.save_difference(item, path, progress),
+            lambda made: self.statusBar().showMessage(f"Saved {made.name}", 6000),
+            lambda message: self.statusBar().showMessage(f"Not saved: {message}", 10000),
+        )
 
     def edit_sampling(self, item_id: str) -> None:
         """Placed gauges or a section changed: places, output, variables, name."""
@@ -139,11 +222,18 @@ class ResultsPart:
         self._sampling = {"case": case, "item": item_id, "kind": recipe.kind, "recipe": recipe}
         self._sampling_dialog(recipe)
 
-    def read_sampling(self, recipe=None, case: str | None = None, item: str | None = None) -> None:
-        """Read the outputs in a worker thread, with progress, then show what was read."""
+    def read_sampling(
+        self,
+        recipe=None,
+        case: str | None = None,
+        item: str | None = None,
+        also: str | None = None,
+    ) -> None:
+        """Read the outputs in a worker thread, with progress, then show what was read
+        (``also``: in this case too, drawn with it)."""
         title = "Section" if recipe is not None and recipe.kind == "section" else "Gauges"
         try:
-            job = self.session.sampling_job(recipe, case=case, item=item)
+            job = self.session.sampling_job(recipe, case=case, item=item, also=also)
         except ValueError as error:
             self.statusBar().showMessage(f"{title} not read: {error}", 10000)
             return
@@ -173,6 +263,13 @@ class ResultsPart:
         opened = data.case(case)
         kind = self.session.scene.get(item_id).kind
         place, source = tuple(point[:2]), ""
+        if kind == "difference":  # there in both runs
+            place = tuple(sampling.tidy(v) for v in place)
+            other = data.reference_case(
+                data.case_item(item_id), self.session.scene.get(item_id).properties
+            )
+            self.read_sampling(sampling.Recipe("gauges", [place]), case, also=other.id)
+            return
         if dataset.role == "volume" and kind not in ("iso_surface", "iso_volume"):
             place, source = tuple(point), dataset.key
         elif dataset in sampling.sources(opened):

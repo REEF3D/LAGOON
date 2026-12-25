@@ -36,6 +36,7 @@ from lagoonviz.core.data.reef3d_values import (
     _joined,
     _lines_mesh,
     water_side_values,
+    whole_eta,
 )
 from lagoonviz.core.data.vtkxml import legacy_point_arrays, read_header, read_legacy, read_piece
 
@@ -286,6 +287,8 @@ class Dataset:
             from lagoonviz.core.data.seastate import add_derived
 
             data = add_derived(data)
+        elif self.role == "free_surface" and self.solver == "FNPF":
+            data = whole_eta(points, data)
         mesh = SurfaceMesh(
             points=np.ascontiguousarray(points, dtype=np.float32),
             triangles=triangles,

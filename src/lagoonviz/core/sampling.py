@@ -165,15 +165,12 @@ class Places:
         some = triangles[:: max(len(triangles) // 2000, 1)]
         size = np.median(np.linalg.norm(plan[some[:, 0]] - plan[some[:, 1]], axis=1))
         used = np.unique(triangles)
-        for at in np.array_split(out, len(out) // 500 + 1):
-            gap = np.linalg.norm(
-                self.points[at][:, None] - plan[used][None, :: max(len(used) // 200_000, 1)], axis=2
-            )
-            near = np.argmin(gap, axis=1)
-            close = gap[np.arange(len(at)), near] <= 0.75 * size
-            corner = used[:: max(len(used) // 200_000, 1)][near[close]]
-            self.nodes[at[close]] = corner[:, None]
-            self.weights[at[close]] = (1.0, 0.0, 0.0)
+        from scipy.spatial import cKDTree
+
+        gap, near = cKDTree(plan[used]).query(self.points[out], distance_upper_bound=0.75 * size)
+        close = np.isfinite(gap)
+        self.nodes[out[close]] = used[near[close]][:, None]
+        self.weights[out[close]] = (1.0, 0.0, 0.0)
 
     def values(self, field_values: np.ndarray) -> np.ndarray:
         """A point array of the mesh at the places (NaN outside)."""
@@ -200,6 +197,8 @@ def _inside(plan, triangles, points):
     e = 1 - d
     across = (high[:, e] + size >= points[:, e].min()) & (low[:, e] - size <= points[:, e].max())
     count = np.where(across, last - first, 0)
+    if count.sum() > 20 * (len(points) + len(triangles)) + 100_000:
+        return _inside_binned(a, b, c, low, high, points, size)
     which = np.repeat(np.arange(len(triangles)), count)
     if not len(which):
         return which, which, np.zeros((0, 3))
@@ -207,8 +206,12 @@ def _inside(plan, triangles, points):
     owner = order[first[which] + offset]
     p = points[owner]
     ok = (p[:, e] >= low[which, e] - size) & (p[:, e] <= high[which, e] + size)
-    which, owner, p = which[ok], owner[ok], p[ok]
-    pa, pb, pc = a[which], b[which], c[which]
+    return _weighted(a, b, c, points, owner[ok], which[ok])
+
+
+def _weighted(a, b, c, points, owner, which):
+    """Of pairs (point, triangle) those where the point is inside, with its weights."""
+    p, pa, pb, pc = points[owner], a[which], b[which], c[which]
     area = (pb[:, 0] - pa[:, 0]) * (pc[:, 1] - pa[:, 1]) - (pc[:, 0] - pa[:, 0]) * (
         pb[:, 1] - pa[:, 1]
     )
@@ -221,9 +224,53 @@ def _inside(plan, triangles, points):
             (pb[:, 0] - pa[:, 0]) * (p[:, 1] - pa[:, 1])
             - (p[:, 0] - pa[:, 0]) * (pb[:, 1] - pa[:, 1])
         ) / area
-    w = np.stack([1 - wb - wc, wb, wc], axis=1)
+        w = np.stack([1 - wb - wc, wb, wc], axis=1)
     ok = np.isfinite(w).all(axis=1) & (w > -1e-6).all(axis=1)
     return owner[ok], which[ok], np.clip(w[ok], 0, 1)
+
+
+def _inside_binned(a, b, c, low, high, points, size):
+    """:func:`_inside` for many points all over a surface: the triangles sorted into the
+    squares of a plan, each point asked against those of its square."""
+    start = low.min(axis=0) - size
+    span = np.maximum(high.max(axis=0) + size - start, 1e-300)
+    side = max(float(np.median(high - low)), float(np.sqrt(span.prod() / (4 * len(low)))), 1e-300)
+    while True:  # (a stretched grid's large triangles lie over many squares)
+        shape = np.maximum(np.ceil(span / side).astype(np.int64), 1)
+        first = np.clip(((low - size - start) / side).astype(np.int64), 0, shape - 1)
+        last = np.clip(((high + size - start) / side).astype(np.int64), 0, shape - 1)
+        wide = last - first + 1
+        count = wide.prod(axis=1)
+        if count.sum() <= 40 * len(low) or shape.max() == 1:
+            break
+        side *= 2
+    which = np.repeat(np.arange(len(low)), count)
+    nth = np.arange(len(which)) - np.repeat(np.cumsum(count) - count, count)
+    i = first[which, 0] + nth % wide[which, 0]
+    j = first[which, 1] + nth // wide[which, 0]
+    square = j * shape[0] + i
+    order = np.argsort(square, kind="stable")
+    square, which = square[order], which[order]
+    at = ((points - start) / side).astype(np.int64)
+    known = np.flatnonzero(((points >= start) & (at < shape)).all(axis=1))
+    mine = at[known, 1] * shape[0] + at[known, 0]
+    begin = np.searchsorted(square, mine, "left")
+    many = np.searchsorted(square, mine, "right") - begin
+    found = []
+    for part in np.array_split(np.arange(len(known)), int(many.sum()) // 4_000_000 + 1):
+        if not len(part):
+            continue
+        n = many[part]
+        nth = np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)
+        found.append(
+            _weighted(
+                a, b, c, points, np.repeat(known[part], n), which[np.repeat(begin[part], n) + nth]
+            )
+        )
+    if not found:
+        nothing = np.zeros(0, np.int64)
+        return nothing, nothing, np.zeros((0, 3))
+    return tuple(np.concatenate(one) for one in zip(*found, strict=True))
 
 
 def along(points, spacing: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

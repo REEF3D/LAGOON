@@ -740,6 +740,12 @@ KINDS: dict[str, KindSpec] = {
                 "Lowest and highest",
                 tip="Behind the line, between the lowest and the highest value over the run",
             ),
+            "against": PropertySpec(
+                "",
+                "With",
+                provider="other_sections",
+                tip="A section of another run drawn dashed with it",
+            ),
             "lines": PropertySpec("", "Lines", tip="Comma-separated line numbers (empty: all)"),
             "theory": PropertySpec(
                 True, "Wave theory", tip="Also draw the wave theory (FNPF), dashed"
@@ -1099,6 +1105,59 @@ KINDS: dict[str, KindSpec] = {
             "hide_dry": PropertySpec(
                 True, "Hide never wet", tip="Leave out where the water never came (ever_wet 0)"
             ),
+        },
+    ),
+    "difference": KindSpec(
+        "Difference",
+        {
+            "case": PropertySpec("", "Run", provider="cases", tip="The run (empty: first case)"),
+            "source": PropertySpec(
+                "",
+                "Of",
+                provider="difference_sources",
+                tip="Its output: the free surface, the bed, ... (empty: the free surface)",
+            ),
+            "reference": PropertySpec(
+                "",
+                "Minus",
+                provider="other_cases",
+                tip="The reference: the run without the measure, on another grid, measured "
+                "against ...; its values are taken off (empty: the other case open)",
+            ),
+            "reference_source": PropertySpec(
+                "",
+                "Its output",
+                provider="reference_sources",
+                tip="The reference's output (empty: the same as the run's)",
+            ),
+            "over": PropertySpec(
+                "the time shown",
+                "Over",
+                choices=("the time shown", "the whole run"),
+                tip="The difference at the time shown, or of the statistics of the whole run: "
+                "highest depths and velocities, wave heights, arrival times (Compute)",
+            ),
+            "start": PropertySpec(
+                0.0, "From [s]", minimum=0.0, tip="Over the whole run: start of the window"
+            ),
+            "end": PropertySpec(
+                0.0,
+                "To [s]",
+                minimum=0.0,
+                tip="Over the whole run: end of the window; 0: as far as both runs go",
+            ),
+            "reference_shift": PropertySpec(
+                0.0,
+                "Reference later by [s]",
+                tip="Added to the reference's times, when its waves or its flood start at "
+                "another time",
+            ),
+            "wet_depth": PropertySpec(
+                0.01, "Wet from [m]", minimum=0.0, tip="A water depth above this is wet"
+            ),
+            **_colouring("level_diff", "reef3d"),
+            **_contours(),
+            **_vectors(),
         },
     ),
     "particles": KindSpec(

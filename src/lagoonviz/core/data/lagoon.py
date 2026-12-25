@@ -38,6 +38,7 @@ from lagoonviz.core.data.mesh import (
 )
 from lagoonviz.core.data.profiles import Profile, ProfileLine, ProfileSet
 from lagoonviz.core.data.reef3d import CELL_DATA_ROLES, Dataset, Frame, _joined
+from lagoonviz.core.data.reef3d_values import whole_eta
 from lagoonviz.core.data.series import SeriesFile, TimeSeries
 from lagoonviz.core.data.vtkxml import Piece
 
@@ -635,6 +636,8 @@ class StoreDataset(Dataset):
             normals = grid_normals(z, x, y).reshape(-1, 3)
         data = {name: future.result() for name, future in reads.items()}
         values = {n: _flat(v, z.size) for n, v in data.items()}
+        if self.role == "free_surface" and self.solver == "FNPF":
+            values = whole_eta(points, values)
         return SurfaceMesh(points, triangles, values, normals=normals)
 
     def _lines(self, detail: int) -> tuple[np.ndarray | None, np.ndarray | None]:

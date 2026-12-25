@@ -201,6 +201,11 @@ class BuildingPart:
             tip="Draw a line on the result: the surface, bed, depth and velocity along it at "
             "every time, and the waves over place and time",
         )
+        self.add_actions["difference"].setText("Difference of two runs...")
+        self.add_actions["difference"].setToolTip(
+            "One run minus another as a map: at each time, or highest depths, wave heights, "
+            "... over the whole run"
+        )
         for kind in CHOOSE_DATA:  # automatic, or the output chosen
             menu = QMenu(KINDS[kind].label, self)
             menu.aboutToShow.connect(lambda k=kind, m=menu: self._fill_data_menu(k, m))

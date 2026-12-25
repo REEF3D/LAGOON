@@ -63,7 +63,7 @@ def analysis_lines(session) -> list[tuple[str, str, object]]:
         item = session.scene.get(item_id)
         for trace in data.traces(item_id) + data.measured_traces(item_id):
             name = (
-                f"{line_name(item, trace.measured_for)} measured"
+                f"{line_name(item, trace.measured_for)} {data.compared_with(item_id)}"
                 if trace.measured_for
                 else line_name(item, trace.name)
             )

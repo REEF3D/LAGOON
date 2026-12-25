@@ -65,6 +65,7 @@ Add
   geo.dat points
   Sea state
   Statistics >
+  Difference of two runs...
   Particles
 View
   [ ] Set-up  [Ctrl+Shift+U]

@@ -251,6 +251,7 @@ PLAIN_COLORS = {
     "geodat": "#2b4c7e",
     "seastate": "#4f8fcf",
     "statistics": "#4f8fcf",
+    "difference": "#4f8fcf",
     "iso_surface": "#8fb3d1",
     "iso_volume": "#4f8fcf",
     "streamlines": "#2b4c7e",

@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QLocale, Qt, Signal
+from PySide6.QtCore import QLocale, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QValidator
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -39,6 +39,12 @@ SAMPLING_BUTTONS = (
     ("delete", "Delete…", "The item and its file in the case folder"),
 )
 
+#: those of a difference of two runs
+DIFFERENCE_BUTTONS = (
+    ("compute", "Compute", "Over the whole run: read the outputs of both runs (again)"),
+    ("numbers", "Save numbers…", "Mean, rms, highest and lowest at every output as a CSV table"),
+)
+
 
 class PropertiesPanel(QWidget):
     #: a button of placed gauges or a section ("edit", ...; the item)
@@ -60,6 +66,12 @@ class PropertiesPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._scroll)
         bridge.sceneChanged.connect(self._on_scene)
+        #: a difference's numbers, once the time stands still
+        self._numbers = QTimer(self)
+        self._numbers.setSingleShot(True)
+        self._numbers.setInterval(350)
+        self._numbers.timeout.connect(self._show_numbers)
+        bridge.timeChanged.connect(self._on_time)
         self.show_item("")
 
     # ------------------------------------------------------------- building
@@ -98,11 +110,13 @@ class PropertiesPanel(QWidget):
         visible.toggled.connect(lambda on: self.session.set_visible(self.item_id, on))
         form.addRow("Visible", visible)
         self.editors["visible"] = visible
+        if item.kind == "difference":  # what it says comes first
+            self._add_info(form)
 
         for key, prop in spec.properties.items():
             if key == "sync_exaggeration":
                 continue  # the Sync button beside the exaggeration slider
-            if key in ("shows", "band") and self.session.sampling_file(item.id) is None:
+            if key in ("shows", "band", "against") and self.session.sampling_file(item.id) is None:
                 continue  # of a section only
             if key in ("lines", "theory") and self.session.sampling_file(item.id):
                 continue  # of REEF3D's lines
@@ -130,9 +144,12 @@ class PropertiesPanel(QWidget):
             compute.clicked.connect(self._compute_statistics)
             form.addRow("", compute)
         placed = self.session.sampling_file(item.id)
-        if placed is not None:  # gauges or a section placed after the run
+        buttons = SAMPLING_BUTTONS if placed is not None else ()
+        if item.kind == "difference":
+            buttons = DIFFERENCE_BUTTONS
+        if buttons:  # gauges or a section placed after the run
             row = QGridLayout()
-            for k, (what, text, tip) in enumerate(SAMPLING_BUTTONS):
+            for k, (what, text, tip) in enumerate(buttons):
                 button = QPushButton(text)
                 button.setObjectName(f"sampling_{what}")
                 button.setToolTip(tip)
@@ -149,14 +166,19 @@ class PropertiesPanel(QWidget):
             )
             reset.clicked.connect(self._reset_corridor)
             form.addRow("", reset)
-        self.info = QLabel(self._data_info(item.id))
-        self.info.setWordWrap(True)
-        self.info.setEnabled(False)
-        form.addRow(self.info)
+        if item.kind != "difference":
+            self._add_info(form)
         self._scroll.setWidget(body)
         self._show_range()
         self._show_synced()
         self._show_solid()
+
+    def _add_info(self, form: QFormLayout) -> None:
+        self.info = QLabel(self._data_info(self.item_id))
+        self.info.setWordWrap(True)
+        self.info.setEnabled(self.session.scene.get(self.item_id).kind == "difference")
+        self.info.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        form.addRow(self.info)
 
     def _choices(self, prop: PropertySpec, value: Any, key: str = "") -> list[tuple[str, str]]:
         """(label, value) pairs for a choice property; the current value is always listed.
@@ -391,6 +413,8 @@ class PropertiesPanel(QWidget):
                 + (f"; wet from {f['wetness']}" if f.get("wetness") else "")
                 + f"\nFields: {', '.join(dataset.components)}"
             )
+        if item.kind == "difference":
+            return self._difference_info(item_id)
         if item.kind == "corridor":
             setup = data.case_setup(item_id)
             corridor = setup.corridor if setup is not None else None
@@ -471,6 +495,38 @@ class PropertiesPanel(QWidget):
                 else ""
             )
         return f"{dataset.label} · {len(dataset)} frames · {dataset.folder.name}"
+
+    def _difference_info(self, item_id: str) -> str:
+        """The two runs and their difference in numbers, at the time shown."""
+        data = self.session.data
+        dataset = data.dataset(item_id)
+        if dataset is None:
+            try:
+                data.difference_pair(
+                    data.case_item(item_id), self.session.scene.get(item_id).properties
+                )
+            except (AttributeError, OSError, ValueError) as error:
+                return str(error)
+            return "Not worked out for these settings yet: Compute (it reads both runs)"
+        lines = [dataset.label]
+        try:
+            lines += self.session.difference_numbers(item_id).lines(data.origin(item_id).shift)
+            index = data.frame_index(item_id)
+            if not dataset.still and index is not None and dataset.between(index):
+                lines.append("the reference between two of its outputs")
+        except (OSError, ValueError, KeyError) as error:
+            lines.append(str(error))
+        return "\n".join(lines)
+
+    def _on_time(self, _time: float) -> None:
+        if self.item_id in self.session.scene:
+            if self.session.scene.get(self.item_id).kind == "difference":
+                self._numbers.start()
+
+    def _show_numbers(self) -> None:
+        if self.item_id in self.session.scene:
+            if self.session.scene.get(self.item_id).kind == "difference":
+                self.info.setText(self._data_info(self.item_id))
 
     def _compute_statistics(self) -> None:
         from lagoonviz.gui.jobs import run_job

@@ -194,7 +194,7 @@ def series_figure(
                     color=colors.get(trace.measured_for, "0.3"),
                     linestyle="--",
                     linewidth=0.9,
-                    label=f"{name} measured",
+                    label=f"{name} {session.data.compared_with(item_id)}",
                 )
             if measured and len(traces) == 1:
                 place_legend(ax, _row_legend(item), columns=2)
@@ -245,16 +245,31 @@ def profile_figure(session: Session, spec: FigureSpec | None = None, time: float
     with _context(spec):
         figure = _figure(spec, 50.0)
         ax = figure.subplots()
-        for index, (_item, line) in enumerate(lines):
+        shown = [data.profile_value(item_id) for item_id, _line in lines]
+        for index, (item_id, line) in enumerate(lines):
             color = spec.palette[index % len(spec.palette)]
-            label = f"{line.across} = {line.y:g} m" if len(lines) > 1 else r"$\eta$"
+            label = f"{line.across} = {line.y:g} m" if len(lines) > 1 else shown[index][0]
+            if len(lines) > 1 and shown[index] != data.ELEVATION:
+                label = f"{session.scene.get(item_id).name}: {shown[index][0]}"
             ax.plot(line.x, line.eta, color=color, label=label)
+            if line.under is not None:  # the water over its bed
+                ax.fill_between(line.x, line.under, line.eta, color=color, alpha=0.2, linewidth=0)
+                ax.plot(line.x, line.under, color="#a08a62", linewidth=1.0)
             if line.theory is not None:
                 ax.plot(line.x, line.theory, color=color, linestyle="--", linewidth=0.8)
-        if any(line.theory is not None for _, line in lines):
-            ax.plot([], [], color="0.3", linestyle="--", linewidth=0.8, label="theory")
-        ax.set_xlabel(f"{', '.join(sorted({line.axis for _, line in lines}))} [m]")
-        ax.set_ylabel(r"$\eta$ [m]")
+        dashed = {data.compared_with(i) or "theory" for i, line in lines if line.theory is not None}
+        for name in sorted(dashed):
+            ax.plot(
+                [],
+                [],
+                color="0.3",
+                linestyle="--",
+                linewidth=0.8,
+                label=name,
+            )
+        along = sorted({"along it" if ln.axis == "s" else ln.axis for _, ln in lines})
+        ax.set_xlabel(f"{', '.join(along)} [m]")
+        ax.set_ylabel(" / ".join(sorted({f"{n} [{u}]" if u else n for n, u in shown})))
         ax.margins(x=0)
         if len(lines) > 1 or any(line.theory is not None for _, line in lines):
             ax.legend(loc="best")

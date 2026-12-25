@@ -69,6 +69,7 @@ DATA_KINDS = {
     "iso_volume": "volume",
     "streamlines": "volume",
     "statistics": "statistics",
+    "difference": "difference",
 }
 #: 2D: heights of the flat layers (the free surface over objects over the bed)
 PLAN_LAYERS = {
@@ -94,6 +95,7 @@ PLAN_LAYERS = {
     "free_surface": 3.0,
     "amr": 3.0,
     "statistics": 3.2,  # over the water: a map of it
+    "difference": 3.3,
 }
 #: the fields whose iso-surface is CFD's free surface (the level set phi, a VOF-PLIC
 #: run's volume fraction), water where they are at least its value
@@ -703,6 +705,13 @@ class DataManager:
             for failed in [k for k in self.failed if k.case == key]:
                 self.failed.pop(failed, None)
             paths.append(key)
+        if paths:  # differences with a case read again: made again
+            for key, case in self._cases.items():
+                made = [k for k, d in case.datasets.items() if d.role == "difference"]
+                for name in made:
+                    del case.datasets[name]
+                if made:
+                    self.cache.drop_case(key)
         self._still_water.clear()
         self._wet.clear()
         self._y_spans.clear()
@@ -854,6 +863,116 @@ class DataManager:
         case.datasets[key] = found
         return found
 
+    # ------------------------------------------------------------- two runs
+    def reference_case(self, case_item, properties: dict):
+        """The case item a difference takes off: the one named, else the next other one."""
+        named = str(properties.get("reference", "") or "")
+        cases = [i for i in self.scene if i.kind == "case" and i.id != case_item.id]
+        return next((i for i in cases if i.id == named), None) or (
+            cases[0] if cases and not named else None
+        )
+
+    def output_times(self, case_item, dataset) -> tuple[np.ndarray, bool]:
+        """(the time of every output of a dataset by its own case, whether in seconds)."""
+        if dataset.times is not None:
+            return np.asarray(dataset.times, np.float64), True
+        case = self.case(case_item.id)
+        dt = float(case_item.properties.get("print_interval", 0.0) or 0.0)
+        dt = dt or (case.print_interval if case is not None else None) or self.print_interval()
+        steps = np.asarray(dataset.steps, np.float64)
+        return steps * (dt or 1.0) + (dataset.time_offset if dt else 0.0), bool(dt)
+
+    def difference_pair(self, case_item, properties: dict):
+        """The two surfaces a difference is of: ((case item, case, surface), the same of the
+        reference); ValueError says what is missing."""
+        from lagoonviz.core.difference import partner, sources, surface
+
+        case = self.case(case_item.id)
+        other_item = self.reference_case(case_item, properties)
+        other = self.case(other_item.id) if other_item is not None else None
+        if case is None or other is None:
+            raise ValueError("a difference needs two cases open")
+        source = str(properties.get("source", "") or "")
+        mine = case.datasets.get(source) if source else next(iter(sources(case)), None)
+        if mine is None:
+            raise ValueError(f"{case_item.name} has no surface to compare")
+        wanted = str(properties.get("reference_source", "") or "")
+        theirs = other.datasets.get(wanted) if wanted else partner(other, mine)
+        if theirs is None:
+            raise ValueError(f"{other_item.name} has no output to compare {mine.label} with")
+        return tuple(
+            (item, one, surface(one, found, self.still_level(item.id, found)))
+            for item, one, found in ((case_item, case, mine), (other_item, other, theirs))
+        )
+
+    def difference_recipes(self, pair, properties: dict) -> list[tuple]:
+        """The statistics maps of a difference over the whole run: (surface, times, recipe,
+        file) of the run and of the reference, over the same window."""
+        from lagoonviz.core.statistics import FOLDER, Recipe
+
+        shift = float(properties.get("reference_shift", 0.0) or 0.0)
+        found = []
+        for k, (item, case, dataset) in enumerate(pair):
+            times, _known = self.output_times(item, dataset)
+            found.append((case, dataset, times + (shift if k else 0.0)))
+        start = max(float(properties.get("start", 0.0) or 0.0), *(t[0] for _c, _d, t in found))
+        last = min(float(t[-1]) for _c, _d, t in found)
+        end = min(float(properties.get("end", 0.0) or 0.0) or last, last)
+        wet = float(properties.get("wet_depth", 0.01))
+        out = []
+        for case, dataset, times in found:
+            recipe = Recipe(dataset.key, round(start, 6), round(end, 6), [], wet)
+            path = Path(case.path)
+            path = (path.parent if path.is_file() else path) / FOLDER / recipe.name()
+            out.append((dataset, times, recipe, path))
+        return out
+
+    def _difference_dataset(self, case_item, case, properties: dict):
+        from lagoonviz.core.difference import OVER, DifferenceDataset
+
+        try:
+            pair = self.difference_pair(case_item, properties)
+        except (OSError, ValueError):
+            return None
+        (_mine, _case, run), (other_item, _other, reference) = pair
+        wet = float(properties.get("wet_depth", 0.01))
+        names = (case_item.name, other_item.name)
+        if properties.get("over") == OVER[1]:
+            maps = self.difference_recipes(pair, properties)
+            files = [path for _d, _t, _r, path in maps]
+            stamps = tuple(p.stat().st_mtime_ns if p.is_file() else 0 for p in files)
+            if not all(stamps):
+                return None  # (not computed yet)
+            told: tuple = (*map(str, files), stamps)
+        else:
+            (times, known), (others, _) = (self.output_times(i, d) for i, _c, d in pair)
+            others = others + float(properties.get("reference_shift", 0.0) or 0.0)
+            told = (
+                run.key, len(times), float(times[0]), float(times[-1]), str(reference.folder),
+                reference.key, len(others), float(others[0]), float(others[-1]),
+                reference.written_span(), run.written_span(),
+            )  # fmt: skip
+        key = f"difference_{abs(hash((told, wet, names))):x}"
+        found = case.datasets.get(key)
+        if found is not None:
+            return found
+        if properties.get("over") == OVER[1]:
+            from lagoonviz.core.statistics import StatisticsDataset
+
+            try:
+                made = [StatisticsDataset(p.stem, p) for p in files]
+            except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+                return None
+            found = DifferenceDataset(key, *made, wet_depth=wet, names=names)
+        else:
+            found = DifferenceDataset(key, run, reference, times, others, wet, known, names)
+        # (those of settings before: a few kept, for undo and for several items)
+        old = [k for k, d in case.datasets.items() if d.role == "difference"]
+        for gone in old[: max(len(old) - 7, 0)]:
+            del case.datasets[gone]
+        case.datasets[key] = found
+        return found
+
     def _moving_dataset(self, case, properties: dict):
         """The body of a "Moving body from a file" item; None without its files."""
         from lagoonviz.core.data.moving import MovingDataset, recipe_of
@@ -959,6 +1078,8 @@ class DataManager:
         self._set_clock(case_item, case)
         if kind == "statistics":
             return self._statistics_dataset(case_item, case, properties)
+        if kind == "difference":
+            return self._difference_dataset(case_item, case, properties)
         if kind == "moving":
             return self._moving_dataset(case, properties)
         on_surface = kind == "streamlines" and properties.get("lines_in") == "free surface"
@@ -1002,7 +1123,7 @@ class DataManager:
             return [k for k, d in case.datasets.items() if d.role in SOURCE_ROLES]
         if kind in ("slice", "streamlines", "volume", "iso_surface", "iso_volume"):
             return [k for k, d in case.datasets.items() if shows(kind, d)]
-        return [k for k, d in case.datasets.items() if d.role != "moving"]
+        return [k for k, d in case.datasets.items() if d.role not in ("moving", "difference")]
 
     def addable(self, kind: str) -> list[tuple[str, str, str]]:
         """The data a new item of this kind can show, in every open case: (case item,
@@ -1055,6 +1176,25 @@ class DataManager:
         if provider == "profiles":
             case = self.case(item_id)
             return ["", *case.profiles] if case else [""]
+        if provider == "other_cases":
+            mine = self.case_item(item_id)
+            return ["", *[i.id for i in self.scene if i.kind == "case" and i is not mine]]
+        if provider in ("difference_sources", "reference_sources"):
+            from lagoonviz.core.difference import sources
+
+            owner = self.case_item(item_id)
+            if provider == "reference_sources" and owner is not None:
+                owner = self.reference_case(owner, self.scene.get(item_id).properties)
+            case = self.case(owner.id) if owner is not None else None
+            return ["", *(d.key for d in sources(case))]
+        if provider == "other_sections":
+            mine = self.case_item(item_id)
+            found = [""]
+            for item in self.scene:
+                case = self.case(item.id) if item.kind == "case" and item is not mine else None
+                if case is not None:
+                    found += [f"{item.id}/{k}" for k, p in case.profiles.items() if _is_section(p)]
+            return found
         if provider == "section_values":
             found = self.profile_set(item_id)
             return ["", *(found.shows() if hasattr(found, "file") else [])]
@@ -1088,6 +1228,17 @@ class DataManager:
                 )
                 for v in values
             ]
+        if provider == "other_cases":
+            return [
+                ("the other case" if v == "" else f"{self.scene.get(v).name} [{v}]", v)
+                for v in values
+            ]
+        if provider in ("difference_sources", "reference_sources"):
+            owner = self.case_item(item_id)
+            if provider == "reference_sources" and owner is not None:
+                owner = self.reference_case(owner, self.scene.get(item_id).properties)
+            case = self.case(owner.id) if owner is not None else None
+            return [("automatic" if v == "" else f"{case.datasets[v].label}", v) for v in values]
         if provider == "cases":
             return [
                 ("first case" if v == "" else f"{self.scene.get(v).name} [{v}]", v) for v in values
@@ -1107,6 +1258,8 @@ class DataManager:
             return [
                 ("first" if v == "" else case.profiles[v].label if case else v, v) for v in values
             ]
+        if provider == "other_sections":
+            return [("nothing" if v == "" else self._other_section(v)[0], v) for v in values]
         if provider == "section_values":
             from lagoonviz.core.sampling import SHOWN
 
@@ -1204,7 +1357,7 @@ class DataManager:
         dataset = self.dataset(item_id)
         if dataset is None:
             return None
-        if dataset.role == "statistics":
+        if dataset.role == "statistics" or getattr(dataset, "still", False) is True:
             return 0  # a map over a window: the same at any time
         time = self.scene.time if time is None else time
         if dataset.role == "moving":  # (before it starts where it will)
@@ -1240,7 +1393,7 @@ class DataManager:
 
     def _key_between(self, item_id: str, key: FrameKey, time: float | None) -> FrameKey:
         dataset = self.dataset(item_id)
-        if len(dataset.frames) < 2 or dataset.role in ("statistics", *RUN_MAPS):
+        if len(dataset.frames) < 2 or dataset.role in ("statistics", "difference", *RUN_MAPS):
             return key
         if self.scene.get(item_id).kind in WATER_KINDS and "velocity" in dataset.components:
             key = replace(key, arrays=tuple(sorted({*key.arrays, "velocity"})))
@@ -1276,7 +1429,11 @@ class DataManager:
         """Whether an item can be drawn between its outputs at all (a tank that moves
         cannot yet, nor a map of a whole run)."""
         dataset = self.dataset(item_id)
-        if dataset is None or len(dataset.frames) < 2 or dataset.role in ("statistics", *RUN_MAPS):
+        if (
+            dataset is None
+            or len(dataset.frames) < 2
+            or dataset.role in ("statistics", "difference", *RUN_MAPS)
+        ):
             return True  # (nothing that moves)
         return not getattr(getattr(dataset, "output", None), "moving", 0)
 
@@ -2118,13 +2275,32 @@ class DataManager:
         kept = self._frame_ranges.get(item_id)
         if kept is not None and kept[0]() is mesh and kept[1:3] == (variable, mode):
             return kept[3]
-        found = auto_range(mesh.scalar(variable), mode)
+        values = mesh.scalar(variable)
+        found = self._about_zero(item_id, variable, auto_range(values, mode), values)
         try:
             ref = weakref.ref(mesh)
         except TypeError:  # pragma: no cover (meshes take weak references)
             return found
         self._frame_ranges[item_id] = (ref, variable, mode, found)
         return found
+
+    def _about_zero(self, item_id: str, variable: str, found, values) -> tuple[float, float]:
+        """The range of a difference of two runs: as far below zero as above, so that no
+        difference has the colour map's middle also where one run is higher everywhere."""
+        name = variable.partition(".")[0]
+        if item_id not in self.scene or self.scene.get(item_id).kind != "difference":
+            return found
+        if name == "flooded":
+            return -1.0, 1.0
+        if not name.endswith("_diff"):
+            return found
+        fine = np.abs(values[np.isfinite(values)])
+        if not fine.size:
+            return -1e-3, 1e-3
+        every = self.range_mode(item_id) != RANGE_FROM[0]
+        most = float(fine.max() if every else np.percentile(fine, 99))
+        most = most or float(fine.max())
+        return (-most, most) if most > 0 else (-1e-3, 1e-3)
 
     def range_mode(self, item_id: str) -> str:
         """How an item's automatic range is found (RANGE_FROM)."""
@@ -2154,7 +2330,7 @@ class DataManager:
             if dataset is not None and dataset.surface_like and len(dataset) > 2:
                 values += self._sampled_values(dataset, variable)
             joined = np.concatenate([v.ravel() for v in values])
-            found = auto_range(joined, mode)
+            found = self._about_zero(item_id, variable, auto_range(joined, mode), joined)
             if _spread(joined):
                 self._auto_ranges[key] = found
             return found
@@ -2854,6 +3030,17 @@ class DataManager:
             triangles = self._kept(
                 item_id, mesh, wet_triangles(triangles, mesh.point_data["ever_wet"])
             )
+        elif item.kind == "difference":
+            # nothing where there is nothing to compare: it had the lowest value's colour
+            if values is not None:
+                there = np.isfinite(values)
+            else:
+                there = np.asarray(mesh.point_data.get("either_wet", np.ones(mesh.n_points))) > 0.5
+            if not there.all():
+                gone = ~there[triangles].all(axis=1)
+                triangles = np.array(triangles)
+                triangles[gone] = triangles[gone][:, :1]
+                triangles = self._kept(item_id, mesh, triangles)
         elif item.kind == "bathymetry" and props.get("hide_wet", False):
             level = self.still_water_level(item_id, mesh)
             triangles = self._kept(item_id, mesh, _dry_triangles(mesh, level))
@@ -3045,6 +3232,7 @@ class DataManager:
         """The measured file of a series item (read again when it changes); None
         without one; ValueError when it cannot be read."""
         from lagoonviz.core.analysis import read_measurements
+        from lagoonviz.core.data.series import has_places, read_series
 
         path = self.measured_path(item_id)
         if path is None:
@@ -3055,7 +3243,11 @@ class DataManager:
             raise ValueError(f"{path.name}: not found") from error
         cached = self._measured.get(path)
         if cached is None or cached[0] != stamp:
-            cached = (stamp, read_measurements(path))
+            if has_places(path):  # another run's gauges
+                table = read_series(path)
+                cached = (stamp, (table.time, table.columns))
+            else:
+                cached = (stamp, read_measurements(path))
             self._measured[path] = cached
         return cached[1]
 
@@ -3342,7 +3534,14 @@ class DataManager:
         time = self.scene.time if time is None else time
         try:
             if hasattr(found, "file"):  # a section: what is chosen of it
-                return found.at(float(time), str(self.scene.get(item_id).properties["shows"]))
+                props = self.scene.get(item_id).properties
+                shown = str(props["shows"]) or found.usual()
+                made = found.at(float(time), shown)
+                other = self._other_section(str(props.get("against", "")))[1]
+                if other is not None and shown in other.values:  # at the same places
+                    line, there = made.lines[1], other.line(other.index_at(float(time)), shown)
+                    line.theory = np.interp(found.s, other.s, there.eta, np.nan, np.nan)
+                return made
             return found.at(float(time))
         except (OSError, ValueError):
             return None
@@ -3364,6 +3563,52 @@ class DataManager:
                 near = given is not None and abs(given - level) < 0.02 * max(abs(level), 1.0)
                 return given if near else level
         return given
+
+    #: what REEF3D's free surface lines show
+    ELEVATION = (r"$\eta$", "m")
+
+    def profile_value(self, item_id: str) -> tuple[str, str]:
+        """(name, unit) of what the lines of an item show."""
+        found = self.profile_set(item_id)
+        if not _is_section(found):
+            return self.ELEVATION
+        from lagoonviz.core.sampling import SHOWN
+
+        shown = str(self.scene.get(item_id).properties.get("shows", "")) or found.usual()
+        return SHOWN.get(shown, (shown, ""))
+
+    def _other_section(self, chosen: str) -> tuple[str, object | None]:
+        """(name, section) of another run ("case item/key"); ("", None): not there."""
+        case_id, _, key = chosen.partition("/")
+        if not key or case_id not in self.scene:
+            return "", None
+        case = self.case(case_id)
+        found = case.profiles.get(key) if case is not None else None
+        if found is None or not _is_section(found):
+            return "", None
+        return f"{self.scene.get(case_id).name}: {found.name}", found
+
+    def compared_with(self, item_id: str) -> str:
+        """What the dashed lines of a row are: "measured", or for a second run its case's
+        name."""
+        if item_id not in self.scene:
+            return "measured"
+        item = self.scene.get(item_id)
+        if item.kind == "profile":
+            return self._other_section(str(item.properties.get("against", "")))[0]
+        owner = self.placed_in(self.measured_path(item_id))
+        return self.scene.get(owner).name if owner else "measured"
+
+    def placed_in(self, path: Path | None) -> str:
+        """The open case whose placed gauges a file is, "" for any other file."""
+        if path is None or path.parent.name != "LAGOON_Gauges":
+            return ""
+        for item in self.scene:
+            if item.kind == "case":
+                folder = self.case_folder(item.id)
+                if folder is not None and path.parent.parent == Path(folder):
+                    return item.id
+        return ""
 
     def profile_lines(self, item_id: str, time: float | None = None) -> list[ProfileLine]:
         """The lines an item shows, in the order of its ``lines`` property."""
@@ -4015,6 +4260,11 @@ def _results_span(case: Case, axis: int) -> tuple[float, float] | None:
                 highs.append(float(high[axis]))
                 break
     return (min(lows), max(highs)) if lows else None
+
+
+def _is_section(profiles) -> bool:
+    """A section drawn after the run, not REEF3D's lines."""
+    return hasattr(profiles, "file")
 
 
 def _drawn_as(properties: dict) -> str:

@@ -326,7 +326,10 @@ class ItemsPart:
                     SetProperties(self.scene, item_id, {**moved, **self._fitted(item_id, moved)})
                 )
                 return
-        if key in ("dataset", "case"):
+        compared = ("source", "reference", "reference_source", "over", "start", "end")
+        if key in ("dataset", "case") or (
+            key in compared and self.scene.get(item_id).kind == "difference"
+        ):
             fitted = self._fitted(item_id, {key: value})
             if fitted:  # what the item is coloured or cut by, made to exist in the new one
                 self.stack.execute(SetProperties(self.scene, item_id, {key: value, **fitted}))
@@ -464,7 +467,9 @@ class ItemsPart:
             raise ValueError(f"{item_id}: no data loaded")
         props = self.scene.get(item_id).properties
         values = mesh.scalar(str(props.get("variable", "none")))
-        low, high = scaled_range(*auto_range(values, self.data.range_mode(item_id)), props)
+        found = auto_range(values, self.data.range_mode(item_id))
+        found = self.data._about_zero(item_id, str(props.get("variable", "none")), found, values)
+        low, high = scaled_range(*found, props)
         # rounded to significant digits, not decimals: k (1e-6) or epsilon (1e-10) of a
         # free surface must not become 0 to 0
         self.set_properties(

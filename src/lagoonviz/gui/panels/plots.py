@@ -343,7 +343,8 @@ class PlotsPanel(QWidget):
         entries = []
         for trace in traces:
             if trace.measured_for:
-                text = f"{line_name(item, trace.measured_for)} measured"
+                with_ = self.session.data.compared_with(item_id)
+                text = f"{line_name(item, trace.measured_for)} {with_}"
             else:
                 text = line_name(item, trace.name) + (f" [{trace.unit}]" if trace.unit else "")
             if cursor is not None and values:

@@ -80,6 +80,9 @@ whole run in one picture, the place along the line against the time: waves are s
 whose slope is their speed, a reflected wave slants the other way, a bore bends as it slows
 down. A click in it goes to that time. REEF3D's own lines have this too.
 
+With several cases open, **Compare with** reads the same places in another run too: its lines
+are dashed in the same row, with bias and RMSE for gauges.
+
 Gauges are kept as tables in the case's `LAGOON_Gauges` folder, in the format of REEF3D's
 wave gauges, so everything made for those takes them as well: the
 [wave analysis](#wave-analysis), also the one [in a batch](#wave-tanks-in-a-batch) for tanks

@@ -109,7 +109,8 @@ bed, the free surface and the structures do.
 
 *View → Compare side by side* (++ctrl+shift+2++) splits the view in two, one case
 in each (with two cases open). The cameras and the time move together, so the
-same wave can be compared in two runs.
+same wave can be compared in two runs. For their difference as a map and in numbers:
+[Difference of two runs](scene.md#difference-of-two-runs).
 
 ## Full screen
 

@@ -28,6 +28,7 @@ otherwise.
 | Free Surface AMR | the free surface of an adaptive-mesh run, finer patches over coarser ones, with the patch outlines; *AMR patches* off shows the base grid (level 0) alone, *Grid lines* draws the cells of every level |
 | Bed | the bathymetry, coloured by its still water depth in `seabed` (blues under water, sand above), of every solver: where the output has no depth (SFLOW, CFD, DIVEMesh's bed) LAGOON makes it from the still water level; of a CFD run, which writes none, the floor of its volume (or the zero level of `topo`) |
 | Statistics | a map of an output over a time window: max, min, mean, time of the maximum, Hs, arrival and duration of the water, maximum inundation ([Statistics over time](#statistics-over-time)) |
+| Difference | one run minus another: water level, depth, velocity, bed, highest values ([Difference of two runs](#difference-of-two-runs)) |
 | Volume | the outside of the volume output; *Outline* draws the edges of its box (dark or white), also while the volume is switched off (then nothing of it is read); *Outside* off draws the outline alone |
 | Slice | the volume cut by an x, y or z plane |
 | Iso-surface | where a variable of the volume has a given value (*Grid lines*: where it crosses the cells); on the free surface or the bed, the line where it has it |
@@ -259,6 +260,44 @@ use the variables by name (a space as `_`: `vorticity_x`), a vector's components
 where clip` and the case's constants from ctrl.txt: `nu`, `rho` (the water, W 2 and
 W 1), `nu_air`, `rho_air` (W 4, W 3), `g` (W 22) and `pi`. Nothing else is run. In a
 script: `session.set_property(case, "calculated", "nu_rel = eddyv / nu")`.
+
+## Difference of two runs
+
+What does the dike change, the breakwater, a finer grid, the new version? *Add → Difference of
+two runs…* takes one open case off another as a map: red where the run is higher, blue where
+the reference is, white where they agree. The dialog says what is compared; a case can be
+opened from it. The water of both and the reference's case are switched off with it (*Undo*
+brings them back). The two runs may have
+
+- **other grids**: the reference is looked up at the run's points;
+- **other output times**: it is taken between its two outputs around the time shown (the
+  Properties say so; with outputs far apart for the waves, the crests differ by that alone).
+  *Reference later by* shifts its clock;
+- **another solver**: CFD's free surface is laid over its floor first, so CFD can be compared
+  with FNPF, NHFLOW or SFLOW.
+
+*Colour by* chooses among
+
+| | |
+| --- | --- |
+| `level_diff` | how much higher the water level (or the bed) is, where both runs have water |
+| `depth_diff` | of the water depths; dry land counts as 0 m |
+| `flooded` | 1 where only the run has water, −1 where only the reference has, 0 where both have |
+| `speed_diff`, `velocity_diff` | of the speeds, and of the velocities as arrows |
+| `…_diff` | of every other variable both have; `level`, `velocity`, … and `level_ref`, `velocity_ref`, … are the runs' own values |
+
+**Over the whole run** (*When* in the dialog, *Over* in the properties) compares the
+[statistics](#statistics-over-time) of both over the time they have in common: `max_depth_diff`,
+`velocity_max_diff`, `Hs_diff`, `first_wet_diff` (later or earlier arrival), `flooded` (ever).
+
+The Properties give the difference in numbers at the time shown, every place counting by its
+area: mean, rms, highest and lowest with their places, and the areas flooded in both, in the run
+alone and in the reference alone. *Save numbers…* writes them for every output as a CSV file.
+Nothing is drawn where there is nothing to compare.
+
+To see both runs in one plot, choose the other one under *Compare with* when placing
+[gauges or a section](plots.md#gauges-and-sections-after-the-run): it is drawn dashed, with bias
+and RMSE for the gauges. *Probe → Over time* on a difference does that by itself.
 
 ## Reading values
 

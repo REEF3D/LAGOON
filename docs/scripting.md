@@ -39,6 +39,18 @@ session.update_sampling(line)                                 # the run has writ
 session.save_sampling(line, "section.csv")
 ```
 
+Two runs are compared with `add_difference` ([guide](guide/scene.md#difference-of-two-runs)):
+
+```python
+before = session.open_case("~/runs/today")
+after = session.open_case("~/runs/with_dike")
+change = session.add_difference(after, before)                # after minus before
+print(session.difference_numbers(change, time=3600.0))        # mean, rms, highest, flooded ...
+session.add_difference(after, before, over="the whole run", variable="max_depth_diff")
+session.save_difference(change, "numbers.csv")                # a row per output
+session.add_gauges([(420.0, 510.0)], case=after, also=before) # both in one plot
+```
+
 ## The window writes the script
 
 The **Python console** (a panel of the window) shows every command the window

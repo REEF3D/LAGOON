@@ -27,6 +27,20 @@
 - Drawn trees and houses keep off the buildings of the run, and the land beyond the domain goes on
   from the ground beside a building at its edge, not from its roof.
 
+### The difference of two runs
+
+- *Add → Difference of two runs…*: one case minus another as a map, at the time shown or of the
+  highest depths, velocities, wave heights and arrival times over the whole run. Water level,
+  depth, velocity, bed and every other variable both have, and what only one of them floods. The
+  runs may have other grids, output times and solvers, CFD too.
+- In numbers: mean, rms, highest and lowest with their places, flooded areas; at every output as a
+  CSV file. Scripts: `session.add_difference`, `session.difference_numbers`.
+- Gauges and sections of two runs in one plot (*Compare with*), the second dashed, with bias and
+  RMSE.
+- Fixed: the elevation `eta` and `Fifsf` of 2D flumes written by FNPF until late 2026 are half of
+  what they were; LAGOON shows them whole. Wave heights (Hs maps) of such runs were half too.
+- Fixed: another run's gauge file as *Measured file* had its list of places read as values.
+
 ### Cases in full UTM coordinates, exaggerated heights
 
 - A case far from (0, 0) looks as one near it, in every look: LAGOON counts its coordinates from a

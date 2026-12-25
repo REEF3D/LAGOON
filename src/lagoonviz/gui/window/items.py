@@ -67,6 +67,9 @@ class ItemsPart:
             case = {**case, **self._target_dataset(kind)}
         if kind == "statistics":
             return self._add_statistics(**case)
+        if kind == "difference":
+            self.compare_runs()
+            return ""
         if kind == "slice":
             return self.session.add_slice("y", **case)
         if kind == "iso_surface":

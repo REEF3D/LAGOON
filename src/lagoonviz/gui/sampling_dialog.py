@@ -40,7 +40,9 @@ class SamplingDialog(QDialog):
     """``recipe`` as it is so far; :meth:`recipe` as wanted. ``again``: the places are to
     be clicked again (*Pick in the view*)."""
 
-    def __init__(self, session, case_id: str, recipe, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, session, case_id: str, recipe, parent: QWidget | None = None, also: str = ""
+    ) -> None:
         super().__init__(parent)
         self.session, self.case_id = session, case_id
         self.kind = recipe.kind
@@ -93,6 +95,14 @@ class SamplingDialog(QDialog):
         self.spacing.setSuffix(" m")
         self.spacing.setSpecialValueText("the grid's")
         self.spacing.setValue(recipe.spacing)
+        self.other = QComboBox()
+        self.other.setObjectName("samplingOther")
+        self.other.setToolTip("The same places in another case, drawn dashed with this one")
+        self.other.addItem("no other run", "")
+        for item in session.scene:
+            if item.kind == "case" and item.id != case_id:
+                self.other.addItem(item.name, item.id)
+        self.other.setCurrentIndex(max(self.other.findData(also), 0))
         self.note = QLabel()
         self.note.setWordWrap(True)
         self.note.setEnabled(False)
@@ -106,6 +116,8 @@ class SamplingDialog(QDialog):
         form.addRow("Also", self.variables)
         if not gauges:
             form.addRow("A point every", self.spacing)
+        if self.other.count() > 1:
+            form.addRow("Compare with", self.other)
         self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self.buttons.button(QDialogButtonBox.Ok).setText("Read the outputs")
         self.buttons.accepted.connect(self.accept)
@@ -236,6 +248,10 @@ class SamplingDialog(QDialog):
                 "longer; a shorter peak, as of an impact, falls between them"
             )
         self.note.setText(text)
+
+    def other_case(self) -> str:
+        """The case to read the same places in too ("": none)."""
+        return str(self.other.currentData() or "")
 
     def recipe(self) -> sampling.Recipe:
         """As chosen (the name empty: the next free one)."""

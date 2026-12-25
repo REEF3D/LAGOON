@@ -60,6 +60,32 @@ def _cut_piece(cut: tuple, variable: str, value: float, grid_lines: bool) -> Sur
     return plan.apply(piece.points, piece.point_data)
 
 
+def whole_eta(points: np.ndarray, data: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """The arrays of an FNPF free surface with the elevation and the potential as they are:
+    in a flume of one cell across, FNPF until late 2026 wrote ``eta`` and ``Fifsf`` as half
+    of theirs (3/4 at its two ends: ghost cells of 0 in the mean), while the surface itself
+    was right. Seen by the heights: they change twice as much as ``eta``."""
+    eta = data.get("eta")
+    if eta is None or eta.ndim != 1 or len(eta) < 6:
+        return data
+    x, y = points[:, 0], points[:, 1]
+    if not np.all((y == y.min()) | (y == y.max())):  # (more than one cell across)
+        return data
+    e, z = eta.astype(np.float64), points[:, 2].astype(np.float64)
+    ok = np.isfinite(e) & np.isfinite(z) & (x > x.min()) & (x < x.max())
+    if ok.sum() < 6:
+        return data
+    moves = float(np.abs(e[ok]).max())
+    if moves < 1e-5 * max(float(np.abs(z[ok]).max()), 1e-3):
+        return data  # (still water: nothing to see it by)
+    level = float(np.median(z[ok] - 2.0 * e[ok]))
+    ok &= np.abs(e) > 0.1 * moves  # (where the waves are by now)
+    if np.median(np.abs(z[ok] - level - 2.0 * e[ok])) > 0.01 * moves:
+        return data
+    factor = np.where((x > x.min()) & (x < x.max()), 2.0, 4.0 / 3.0).astype(np.float32)
+    return {n: (v * factor if n in ("eta", "Fifsf") else v) for n, v in data.items()}
+
+
 def _empty_surface() -> SurfaceMesh:
     return SurfaceMesh(np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint32), {})
 

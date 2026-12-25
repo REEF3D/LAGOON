@@ -86,7 +86,8 @@ class ProfilesPanel(QWidget):
         data = self.session.data
         found = data.profile_set(item_id)
         theory = bool(self.session.scene.get(item_id).properties.get("theory", True))
-        key = (item_id, id(found), tuple(numbers), theory, self._shown(item_id))
+        against = self.session.scene.get(item_id).properties.get("against", "")
+        key = (item_id, id(found), tuple(numbers), theory, self._shown(item_id), against)
         if key not in self._ranges:
             lows, highs = [], []
             if hasattr(found, "file"):  # a section: all of it is there
@@ -94,6 +95,9 @@ class ProfilesPanel(QWidget):
                 every = [found.values[shown]]
                 if shown == "z" and "bed" in found.values:
                     every.append(found.values["bed"])
+                other = data._other_section(str(against))[1]
+                if other is not None and shown in other.values:
+                    every.append(other.values[shown])
                 every = [v for v in every if np.isfinite(v).any()]
                 lows = [float(np.nanmin(v)) for v in every]
                 highs = [float(np.nanmax(v)) for v in every]
@@ -244,19 +248,21 @@ class ProfilesPanel(QWidget):
             else:
                 self._paint_row(painter, metrics, item_id, lines, rect, x_of, x_ticks)
         painter.setPen(QColor(COLORS["dim"]))
-        for tick in x_ticks:
-            painter.drawText(
-                QRectF(x_of(tick) - 40, rect.bottom() + 3, 80, BOTTOM - 4),
-                Qt.AlignHCenter | Qt.AlignTop,
-                tick_label(tick, x_step),
-            )
         along = sorted({line.axis for _, lines in rows for line in lines}) or ["x"]
         where = self.session.data.common_origin()
         names = ["along it" if a == "s" else where.axis_name(a)[: -len(" [m]")] for a in along]
         text = ", ".join(names) + " [m]"
         wide = metrics.horizontalAdvance(text) + 6
         box = QRectF(self.width() - RIGHT - wide, rect.bottom() + 3, wide, BOTTOM - 4)
-        painter.fillRect(box, QColor(COLORS["base"]))  # (over a number at the end)
+        for tick in x_ticks:
+            half = 0.5 * metrics.horizontalAdvance(tick_label(tick, x_step))
+            if x_of(tick) + half > box.left():
+                continue  # (the axis' name is there)
+            painter.drawText(
+                QRectF(x_of(tick) - 40, rect.bottom() + 3, 80, BOTTOM - 4),
+                Qt.AlignHCenter | Qt.AlignTop,
+                tick_label(tick, x_step),
+            )
         painter.drawText(box, Qt.AlignRight | Qt.AlignTop, text)
         painter.end()
 
@@ -409,9 +415,9 @@ class ProfilesPanel(QWidget):
         if theory and any(line.theory is not None for line in lines):
             painter.setPen(QColor(COLORS["dim"]))
             painter.drawText(
-                QRectF(x, rect.top() - TOP + 2, 200, TOP - 4),
+                QRectF(x, rect.top() - TOP + 2, 400, TOP - 4),
                 Qt.AlignVCenter,
-                "dashed: wave theory",
+                f"dashed: {data.compared_with(item_id) or 'wave theory'}",
             )
 
 

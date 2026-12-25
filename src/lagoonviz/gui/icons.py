@@ -141,6 +141,15 @@ def _statistics(p: QPainter) -> None:
     p.drawPath(path)
 
 
+def _difference(p: QPainter) -> None:
+    """Two surfaces that part, and a minus."""
+    for y in (16, 30):
+        path = QPainterPath(QPointF(6, 23))
+        path.quadTo(QPointF(20, y - 4 if y < 23 else y + 4), QPointF(42, y))
+        p.drawPath(path)
+    p.drawLine(QPointF(30, 41), QPointF(42, 41))
+
+
 def _iso_volume(p: QPainter) -> None:
     """The box with a filled body of water in its lower part, a wavy top."""
     _volume(p)
@@ -366,6 +375,7 @@ DRAWINGS: dict[str, Draw] = {
     "iso_surface": _iso_surface,
     "iso_volume": _iso_volume,
     "statistics": _statistics,
+    "difference": _difference,
     "series": _series,
     "play": _play,
     "pause": _pause,
