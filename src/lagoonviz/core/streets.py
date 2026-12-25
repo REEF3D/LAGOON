@@ -271,7 +271,7 @@ def lamps(streets: Streets, height, level: float, stretched: float = 1.0, seed: 
             b.box(-0.05, 0.05, -0.05, 0.05, foot + 1.0, foot + 5.6, grey, "paint")
             b.box(-0.05, 0.95, -0.03, 0.03, foot + 5.52, foot + 5.6, grey, "paint")
             b.box(0.55, 1.15, -0.13, 0.13, foot + 5.44, foot + 5.58, grey * 1.3, "paint")
-            b.lamp((0.85, 0.0, foot + 5.38), tuple(1.7 * c for c in SODIUM), 2.1, 17.0)
+            b.lamp((0.85, 0.0, foot + 5.38), SODIUM, 2.1, 17.0)
     return b.solids()
 
 

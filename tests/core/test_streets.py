@@ -90,6 +90,7 @@ def test_lamps_stand_at_the_kerb_and_cars_beside_them():
     assert away.min() > 0.5 * streets.LAMPS
     solids = streets.lamps(made, lambda xy: np.full(len(xy), 5.0), 0.0, 2.0)
     assert len(solids.lamps) == len(posts)
+    assert solids.lamps[:, 3:6].max() <= 1.0  # (brighter, its glow turns green)
     assert solids.lamps[:, 2] == pytest.approx(10 + 5.38, abs=0.01)
     at, _ = streets.parking(made)
     assert len(at) > 20 and np.all(made.at(at, made.road) < -0.5)
