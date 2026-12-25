@@ -246,7 +246,7 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float | str]] = {
 #: the same in groups, as the settings' window shows them
 SEA_GROUPS: dict[str, tuple[str, ...]] = {
     "Water": ("ocean", "spray", "rollers", "wet", "rapids", "wake", "ripples", "spray_strength"),
-    "Results": ("results", "lines", "loads", "forces"),
+    "Results": ("results", "lines", "loads", "forces", "depths"),
     "Surroundings": (
         "land",
         "grass",

@@ -452,7 +452,9 @@ def test_white_water_in_the_window(live, tmp_path, monkeypatch):
     assert live.viewport._foam_wanted == live.window.session.scene.time
     live.window.session.set_property("free_surface-1", "foam", "none")
     live.wait_for_data()
-    assert not live.view._water.has_foam
+    # (what the water made wet is still asked for, but nothing white is drawn)
+    assert live.view._foam_amount(live.view._shown["free_surface-1"]) == 0
+    assert live.view._roller is None
     live.window.session.set_property("free_surface-1", "foam", "heavy")
     live.wait_for_data()
     live.wait_for_foam()

@@ -206,6 +206,20 @@ class ViewPart:
         self.scene.set_shots([*self.scene.shots, new | {"fade": fade, "follow": follow}])
         return len(self.scene.shots) - 1
 
+    def suggest_shots(self, add: bool = False) -> int:
+        """Shots that suit the open case, found from its results
+        (:mod:`lagoonviz.core.auto_film`): an overview, a flight along the structure or the
+        shore, a close-up at the largest wave and others. They take the place of the shots
+        there are, or with ``add`` come after them. ``write_movie(session, path, shots=True)``
+        films them. Returns how many; 0 without water in the results. View state: not an undo
+        step."""
+        from lagoonviz.core.auto_film import suggest
+
+        found = suggest(self)
+        if found:
+            self.scene.set_shots([*(self.scene.shots if add else []), *found])
+        return len(found)
+
     def change_shot(self, number: int, **values) -> dict:
         """Change some values of a shot; returns it."""
         shots = [dict(s) for s in self.scene.shots]

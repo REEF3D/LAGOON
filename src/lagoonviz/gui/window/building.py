@@ -226,6 +226,12 @@ class BuildingPart:
             "Ctrl+Shift+E",
             tip="Film the 3D view over the timeline into an MP4 video",
         )
+        self.act_one_click_film = self._action(
+            "One-click f&ilm...",
+            self.one_click_film,
+            tip="LAGOON looks through the results, finds shots that suit them (overview, along "
+            "the structure or shore, the largest wave) and films them as one MP4",
+        )
         self.act_export_figure = self._action(
             "Export &figure...",
             self.export_figure,
@@ -399,6 +405,7 @@ class BuildingPart:
         file_menu.addAction(self.act_figure_editor)
         file_menu.addAction(self.act_export_image)
         file_menu.addAction(self.act_export_movie)
+        file_menu.addAction(self.act_one_click_film)
         file_menu.addAction(self.act_screenshot)
         file_menu.addSeparator()
         file_menu.addAction(self.act_quit)

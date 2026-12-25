@@ -12,6 +12,9 @@ import numpy as np
 from lagoonviz.core import crowd, figures
 from lagoonviz.core.shoreline import Heights
 
+#: people keep so far from the water's edge [m]
+NEXT = 2.5
+
 
 class Figures:
     """One group of things drawn many times; :meth:`stand` before a draw."""
@@ -53,8 +56,12 @@ class Figures:
 
 
 def highest_at(picture, xy) -> np.ndarray:
-    """How high the run's water ever comes at places, by a FoamPicture (-inf: never)."""
-    high = picture.highest
+    """How high the run's water ever comes at places and close by, by a FoamPicture (-inf:
+    never)."""
+    from scipy.ndimage import maximum_filter
+
+    size = 2 * max(int(np.ceil(NEXT / picture.cell)), 1) + 1
+    high = maximum_filter(picture.highest, size=size, mode="nearest")
     ny, nx = high.shape
     ij = np.floor((np.asarray(xy)[:, :2] - picture.low) / picture.cell).astype(int)
     inside = (ij >= 0).all(axis=1) & (ij[:, 0] < nx) & (ij[:, 1] < ny)

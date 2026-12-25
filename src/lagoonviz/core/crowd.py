@@ -198,7 +198,7 @@ def people(ground: Ground | None, much: float = 1.0, seed: int = 11) -> People:
     if likely.sum() <= 0:
         return People()
     area = float(likely.sum() * ground.cell**2)
-    n = int(round(np.clip(area / 95.0, 3, MOST_PEOPLE) * much))
+    n = int(round(np.clip(area / 170.0, 3, MOST_PEOPLE) * much))
     order = r.choice(len(likely), size=min(n, int((likely > 0).sum())), replace=False,
                      p=likely / likely.sum())  # fmt: skip
     tree = cKDTree(ground.points[:, :2])

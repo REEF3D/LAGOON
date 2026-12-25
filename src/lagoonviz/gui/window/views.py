@@ -241,13 +241,31 @@ class ViewsPart:
                     self.viewport.redraw()
 
             self.shots_dialog = ShotsDialog(
-                self, self.session, view_state, self.timeline.play_button.setChecked, set_view
+                self,
+                self.session,
+                view_state,
+                self.timeline.play_button.setChecked,
+                set_view,
+                self.export_animation,
             )
             self.bridge.sceneChanged.connect(self.shots_dialog.on_scene)
         self.shots_dialog.show_shots()
         self.shots_dialog.show()
         self.shots_dialog.raise_()
         return self.shots_dialog
+
+    def one_click_film(self) -> str | None:
+        """File → One-click film: shots found from the results, then the export."""
+        dialog = self.show_shots_dialog()
+        if self.session.scene.shots:
+            answer = QMessageBox.question(
+                self,
+                "One-click film",
+                "The shots in the list are replaced by suggested ones. Go on?",
+            )
+            if answer != QMessageBox.Yes:
+                return None
+        return self.export_animation() if dialog.suggest() else None
 
     def show_captions_dialog(self):
         """View → Captions: a title and numbers of the run on films and saved images."""

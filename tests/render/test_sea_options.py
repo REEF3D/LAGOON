@@ -83,7 +83,8 @@ def test_land_above_the_beach_is_green_when_wished():
         renderer.render(scene, camera)
         pictures[grass_from] = np.asarray(renderer.snapshot())[..., :3].astype(float)
     sand, grass = pictures[0.0], pictures[2.0]
-    assert np.array_equal(sand[:, :70], grass[:, :70])  # under water and on the beach
+    # under water and on the beach it stays sand, with a fine relief
+    assert np.abs(sand[:, :70] - grass[:, :70]).max() < 8
     green = grass[:, 150:, 1] - grass[:, 150:, 0]
     assert (green > 0).mean() > 0.6 and ((sand[..., 1] - sand[..., 0]) < 0).all()
 

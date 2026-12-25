@@ -85,6 +85,21 @@
   in ten colours; simpler ones far off (`lagoonviz.core.yachts`). The same boats in a static item
   no longer stick out of them.
 - **Water from near** has finer ripples; piles and jetties are weathered timber, stones are rock.
+- **The shore:** the water ends where the ground comes out of it, not in the grid's steps; sand
+  and walls are wet where the run's water has been and dry in time (`lagoonviz.core.shoreline`,
+  `lagoonviz.render.wetness`; `set_sea_look(wet=False)` for none).
+- **Breakers from near:** white water heaped on the front of breaking crests, light through them
+  before (`lagoonviz.core.rollers`; `rollers=False` for none).
+- **Weather:** a sky *Storm*, rain with its rings on the water, mist, foam streaks and whitecaps
+  along the wind (drawn); **seasons:** autumn colours, snow and bare trees in winter
+  (`lagoonviz.core.weather`; `set_sky("storm")`, `set_sea_look(rain=, mist=, season=)`).
+- **Floods on land:** muddy water, silt lines on walls, flotsam that drifts with the run's
+  velocity (`lagoonviz.core.debris`), the water's depth in colours with a bar
+  (`set_sea_look(mud=, debris=, depths=)`).
+- **People and parked cars** for scale, where the run stays dry (`lagoonviz.core.crowd`,
+  `lagoonviz.core.figures`; `set_sea_look(people=, cars=)`).
+- **One-click film:** *File > One-click film...*, *Suggest shots* in *View > Shots for films...*,
+  `session.suggest_shots()`: shots found from the results (`lagoonviz.core.auto_film`).
 - **Camera look:** contrast, crispness and glow of a photograph (`set_sea_look(camera=False)` for
   none).
 

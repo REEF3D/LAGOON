@@ -1160,7 +1160,7 @@ def _with_places(solids: Solids, homes, land: Land, level: float) -> Solids:
     """A house's car stands beside it, where it is flat."""
     homes = np.asarray(homes, float).reshape(-1, 2)
     a = np.random.default_rng(77).uniform(0, 2 * np.pi, len(homes))
-    at = homes + 9.5 * np.column_stack([np.cos(a), np.sin(a)])
+    at = homes + 12.5 * np.column_stack([np.cos(a), np.sin(a)])
     height = land.at(at, land.height)
     flat = (land.at(at, _slope(land)) < 0.09) & (height > 1.2)
     solids.places = np.column_stack([at, level + height])[flat].astype(np.float32)
@@ -1193,6 +1193,7 @@ def houses(land: Land, level: float, keep_off=None, seed: int = 5) -> dict[str, 
             _wooden_house(b, x, y, level + h - 0.6 - 6.0 * s, 6.0 * s)
         return _with_places(b.solids(), xy[some], land, level)
     xy, height, shore = xy[keep][:MOST_HOUSES], height[keep], shore[keep]
+    homes = []
     for (x, y), h, s in zip(xy, height, shore, strict=False):
         z = level + h - 1.0
         if s > 500 and r.random() < 0.55:  # sheds, blocks
@@ -1203,6 +1204,7 @@ def houses(land: Land, level: float, keep_off=None, seed: int = 5) -> dict[str, 
             b.box(x, x + wide, y, y + w, z, z + high, c, "shed" if high < 14 else "windows")
             b.lamp((x - 1.0, y + 0.5 * w, z + high), SODIUM if high < 14 else FLOOD, 6.0)
             continue
+        homes.append((x, y))
         w, wide, floors = r.uniform(8, 11), r.uniform(10, 20), int(r.integers(1, 3))
         wall = np.array((0.62, 0.60, 0.55)) * r.uniform(0.75, 1.05)
         wall = wall if r.random() < 0.55 else np.array((0.30, 0.115, 0.075)) * r.uniform(0.7, 1.1)
@@ -1212,4 +1214,4 @@ def houses(land: Land, level: float, keep_off=None, seed: int = 5) -> dict[str, 
             _house(b, -wide / 2, -w / 2, z, 0.2, wide, w, floors, wall, roof, 0.50)
         if r.random() < 0.45:  # a street lamp
             b.lamp((x - 5.0, y - 5.0, z + 7.5), SODIUM, 5.0)
-    return b.solids()
+    return _with_places(b.solids(), homes, land, level)
