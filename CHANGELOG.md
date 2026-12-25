@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### A real flood: Merewether 2007
+
+- Fixed: a run that starts on dry ground had the ground for its still water level (22.3 m instead
+  of 0 in the Merewether case). Its towns were drawn as a beach, gauges and exaggerated heights
+  counted from it.
+- *Buildings of the run as houses* finds them in beds as REEF3D writes them, with walls drawn out
+  over two or three points: 45 of the 60 houses with cells of 2 m, none before.
+- A trench along the domain's edge that takes the water out of a run is not taken for the land:
+  the surroundings go on from the ground beside it.
+- Inland there are drawn houses round the domain, not a port's sheds.
+
 ### GIS maps of the run
 
 - *File → GIS maps of the run…* writes a set of maps at once for QGIS and ArcGIS: depth, level,

@@ -422,6 +422,10 @@ Group *Flood, people and cars*, all off by themselves:
   takes for a building what goes down steeply on (nearly) all sides, is about level on top or as
   high over the land everywhere, 2.6 to 90 m wide and on land. Quays, cliffs, rocks, hills, walls
   and piers stay as they are. Terraced houses of different heights are houses of their own.
+  REEF3D writes the bed as the mean of the cells round each point, which draws a wall out over
+  two or three points; the drawn wall stands where it is half way up. On a coarse grid houses a
+  cell apart become one: of the 60 houses of the Merewether flood (Newcastle, Australia, 2007)
+  45 are drawn with cells of 2 m, 56 from its terrain with 1 m.
 - **Streets between them** (with the buildings, on by itself): carriageways with kerbs, manholes
   and patches, paving along the walls, front gardens at small houses, paved courtyards, and street
   lamps that light the road after sunset. A street lies half way between two blocks that are 8 to

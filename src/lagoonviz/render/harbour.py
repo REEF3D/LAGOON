@@ -610,10 +610,11 @@ class Scenery:
             # (the land goes on beyond the domain without the buildings at its edge)
             bare = np.array(bed, float)
             bare[:, 2] = level + (bare[:, 2] - level) / stretched
-            as_it_is = bare.copy()
-            bare, built_on, blocks = buildings.without(bare, level)
+            as_it_is = buildings.level_ground(bare)
+            trench = not np.array_equal(as_it_is, bare, equal_nan=True)
+            bare, built_on, blocks = buildings.without(as_it_is, level)
             bare[:, 2] = level + (bare[:, 2] - level) * stretched
-            whole = bare if len(built_on) else bed
+            whole = bare if len(built_on) or trench else bed
             land = made.survey(whole, level, beyond, quays, 0.0 if found else mountains)
             if land is None:
                 return None

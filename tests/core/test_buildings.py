@@ -282,3 +282,62 @@ def test_a_camera_stays_over_the_roofs():
         assert over[here, 2].max() >= drawn[near, 2].max()
     away = np.abs(bed[:, :2] - (120, 120)).max(1) < 20
     assert np.array_equal(over[away], bed[away])
+
+
+def _as_reef3d_writes_it(z):
+    """The bed at the corners of the cells: the mean of the (up to four) cells round each."""
+    padded = np.pad(z, 1, mode="edge")
+    return 0.25 * (padded[:-1, :-1] + padded[1:, :-1] + padded[:-1, 1:] + padded[1:, 1:])
+
+
+def _suburb(cell):
+    """Low houses, turned, 3 m over sloping land and few metres apart, as a flood model has
+    them; and their middles."""
+    x, y, land = _bed(cell, land=lambda x, y: 17.0 + 0.03 * x + 0.02 * y)
+    z, middles = land, []
+    for a in range(5):
+        for b in range(3):
+            turn = 0.25
+            u, v = 24.0 * a, 42.0 * b
+            at = (
+                45 + np.cos(turn) * u - np.sin(turn) * v,
+                25 + np.sin(turn) * u + np.cos(turn) * v,
+            )
+            middles.append(at)
+            z = np.where(_block(x, y, np.zeros_like(x), at, (17, 14), turn, 1.0, 0.0) > 0,
+                         land + 3.0, z)  # fmt: skip
+    points = np.arange(z.shape[0] + 1) * cell, np.arange(z.shape[1] + 1) * cell
+    gx, gy = np.meshgrid(*(p - 0.5 * cell for p in points), indexing="ij")
+    return _points(gx, gy, _as_reef3d_writes_it(z)), np.array(middles)
+
+
+@pytest.mark.parametrize("cell", [1.0, 2.0])
+def test_houses_in_a_bed_as_reef3d_writes_it(cell):
+    """Each wall is drawn out over two or three points there, and does not fall at once."""
+    bed, middles = _suburb(cell)
+    found = buildings.find(bed, 0.0)
+    assert len(found) == len(middles)
+    for house in found:
+        away = np.hypot(*(middles - house.outline.mean(0)).T)
+        assert away.min() < 1.6
+        assert house.height == pytest.approx(3.0, abs=0.6)
+        # its walls stand where they are in the run, not at the foot of the slope
+        assert 0.8 * 17 * 14 < house.area < (1.4 if cell < 2 else 1.7) * 17 * 14
+
+
+def test_an_outflow_trench_along_the_edge_is_not_the_land():
+    x, y, z = _bed(2.0, land=lambda x, y: 17.0 - 0.01 * x)
+    z = np.where((x > 184) | (y > 146), 5.0, z)
+    z = _block(x, y, z, (150, 110), (24, 14), 0.3, 4.0, None)
+    z = _block(x, y, z, (100, 60), (24, 14), 0.3, 4.0, None)
+    bed = _points(x, y, z)
+    assert len(buildings.find(bed, 0.0)) == 2
+    land = buildings.level_ground(bed)
+    assert land[:, 2].min() > 14.5
+    kept = (bed[:, 0] < 178) & (bed[:, 1] < 140)
+    assert np.array_equal(land[kept], bed[kept])
+    # a canal through the domain and a shore are land and water of their own
+    canal = _points(x, y, np.where(abs(x - 100) < 9, 5.0, 17.0))
+    assert np.array_equal(buildings.level_ground(canal), canal)
+    shore = _points(x, y, np.clip(0.2 * (x - 60), -6, 8))
+    assert np.array_equal(buildings.level_ground(shore), shore)

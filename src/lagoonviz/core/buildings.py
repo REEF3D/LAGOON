@@ -73,6 +73,7 @@ class Raised:
     parts: np.ndarray  # (nx, ny): the number of a building; 0: none
     pieces: np.ndarray  # (nx, ny): the number of the roof (or the land) it is of
     count: int
+    foot: float = 1.0  # (:func:`_crisp`)
 
     def at(self, xy, what) -> np.ndarray:
         from scipy.ndimage import map_coordinates
@@ -112,17 +113,24 @@ def raised(points, level: float = -np.inf, cell: float | None = None) -> Raised 
         outside = away > 3.0  # (nothing of the run there)
     else:
         outside = np.zeros(shape, bool)
+    ditch = _outfall(z, step)
+    if ditch.any():
+        near = distance_transform_edt(ditch, return_distances=False, return_indices=True)
+        z = z[tuple(near)]
     over = np.maximum(z, level)
     none = Raised(low, step, z, z, *[np.zeros(shape, int)] * 2, 0)
     # pieces of the bed without a step in them: the land is one, however it slopes, each roof
     # is one, and what a grid has half way up a wall
-    pieces, sizes = _pieces(over, float(np.clip(step, 0.9, 1.6)))
+    core, crisp, foot = _crisp(over)
+    most = 0.45 * step if foot < 1.0 else step  # (in narrow gaps points half way up are left)
+    pieces, sizes = _pieces(core, float(np.clip(most, 0.7 if foot < 1.0 else 0.9, 1.6)))
     small = sizes * step**2 < LARGEST * 2.0 * LONGEST
-    falls = over - minimum_filter(over, size=5)
+    falls = crisp - minimum_filter(crisp, size=5)
     rim = _rim(pieces)
     if not rim.any():
         return none
-    drops = np.bincount(pieces[rim], falls[rim] > WALL, len(sizes))
+    own = core - minimum_filter(core, size=5)  # (not what is only half way up beside a piece)
+    drops = np.bincount(pieces[rim], own[rim] > WALL, len(sizes))
     drops /= np.maximum(np.bincount(pieces[rim], minlength=len(sizes)), 1)
     roofs = small & (sizes * step**2 >= 0.25 * LEAST_AREA) & (drops > 0.2)
     if not roofs.any():
@@ -130,25 +138,33 @@ def raised(points, level: float = -np.inf, cell: float | None = None) -> Raised 
     stands = roofs[pieces]
     beside = binary_dilation(stands, iterations=2) & (falls > 0.6 * WALL)
     stands |= beside & (small & (sizes * step**2 < 0.5 * LARGEST**2))[pieces]
+    stands |= binary_dilation(roofs[pieces], np.ones((3, 3))) & (crisp - core > 0.4 * WALL)
     stands &= ~outside
     parts, count = label(stands)
+    if not count:
+        return none
     # how many of the places round each go down as a wall, and how wide it is
     rim = stands & binary_dilation(~stands)
     number = parts[rim]
+    if not len(number):
+        return none
     share = np.bincount(number, falls[rim] > WALL, count + 1)
     share /= np.maximum(np.bincount(number, minlength=count + 1), 1)
     wide = np.zeros(count + 1)
     np.maximum.at(wide, parts.ravel(), 2.0 * step * distance_transform_edt(stands).ravel())
-    keep = (share > ROUND) & (wide < LARGEST)  # (a quay, a cliff: open to one side)
+    keep = (share > (ROUND if foot == 1.0 else ROUND - 0.1)) & (
+        wide < LARGEST
+    )  # (a quay, a cliff: open to one side)
     keep[0] = False
     if not keep.any():
         return none
     parts = np.where(keep[parts], parts, 0)
+    pieces = np.where(roofs[pieces], pieces, -1)
     built = parts > 0
     # the land under them: as beside them
     away, near = distance_transform_edt(built, return_indices=True)
     ground = z[tuple(near)]
-    return Raised(low, step, z, ground, parts, pieces, count)
+    return Raised(low, step, z, ground, parts, pieces, count, foot)
 
 
 def _pieces(z, step: float) -> tuple[np.ndarray, np.ndarray]:
@@ -234,6 +250,88 @@ def roofed(points, level: float = -np.inf) -> np.ndarray:
     return p
 
 
+def _outfall(z: np.ndarray, step: float) -> np.ndarray:
+    """A trench along the domain's edge that the water falls into, as an outflow is often made:
+    it belongs to the run and not to the land."""
+    from scipy.ndimage import binary_dilation, maximum_filter
+
+    n = np.array(z.shape)
+    most = max(0.10 * float(n.min()), 3.0)  # (so many squares wide)
+    i, j = np.indices(z.shape)
+    off = np.minimum(np.minimum(i, n[0] - 1 - i), np.minimum(j, n[1] - 1 - j))
+    pieces, sizes = _pieces(z, float(np.clip(step, 0.9, 1.6)))
+    far = np.zeros(len(sizes))
+    np.maximum.at(far, pieces.ravel(), off.ravel())
+    along = np.zeros(len(sizes), int)
+    np.add.at(along, pieces[off == 0], 1)
+    maybe = (far < most) & (along >= 0.5 * n.min())
+    if not maybe.any():
+        return np.zeros(z.shape, bool)
+    rim = _rim(pieces)
+    rises = maximum_filter(z, size=5) - z > WALL
+    share = np.bincount(pieces[rim], rises[rim], len(sizes))
+    share = share / np.maximum(np.bincount(pieces[rim], minlength=len(sizes)), 1)
+    ditch = (maybe & (share > ROUND))[pieces]
+    return binary_dilation(ditch, np.ones((3, 3)), iterations=2) if ditch.any() else ditch
+
+
+def level_ground(points) -> np.ndarray:
+    """A bed's points with the land beside it in place of a trench along the domain's edge
+    that takes the water out of the run."""
+    from scipy.ndimage import distance_transform_edt
+    from scipy.spatial import cKDTree
+
+    p = np.array(points, float)
+    known = np.isfinite(p).all(axis=1)
+    q = p[known]
+    if len(q) < 30:
+        return p
+    low, step = q[:, :2].min(axis=0), max(_spacing(q), 1.0)
+    shape = tuple(np.floor((q[:, :2].max(axis=0) - low) / step + 0.5).astype(int) + 1)
+    if min(shape) < 12 or max(shape) > 6000:
+        return p
+    at = low + step * np.stack(np.indices(shape), -1).reshape(-1, 2)
+    away, near = cKDTree(q[:, :2]).query(at, workers=-1)
+    z = q[near, 2].reshape(shape)
+    ditch = _outfall(z, step) & (away.reshape(shape) < 2 * step)
+    if not ditch.any():
+        return p
+    z = z[tuple(distance_transform_edt(ditch, return_distances=False, return_indices=True))]
+    ij = np.clip(np.round((q[:, :2] - low) / step).astype(int), 0, np.array(shape) - 1)
+    q[:, 2] = np.where(ditch[ij[:, 0], ij[:, 1]], z[ij[:, 0], ij[:, 1]], q[:, 2])
+    p[known] = q
+    return p
+
+
+def _crisp(z: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
+    """Heights with walls that go down at once: of the roofs' cores, which narrow gaps keep
+    apart, and of all that stands up; and how many squares outside its high points a drawn wall
+    stands. A set-up's bed goes down from one point to the next. REEF3D's results have it at the
+    corners of its cells, as the mean of those round each: the wall is half way up at its true
+    place, and the drawn one stands just outside it."""
+    from scipy.ndimage import maximum_filter, minimum_filter
+
+    low, high = minimum_filter(z, size=5), maximum_filter(z, size=5)
+    wall = high - low > 0.85 * WALL
+    if not wall.any():
+        return z, z, 1.0
+    up = (z - low) / np.maximum(high - low, 1e-9)
+    if float(np.mean((up[wall] > 0.3) & (up[wall] < 0.7))) < 0.15:
+        return z, z, 1.0
+    # what is level with some of its neighbours is a roof (or the land) of its own height
+    level = np.zeros(z.shape, int)
+    for di, dj in ((0, 1), (1, 0), (1, 1), (1, -1)):
+        near = np.abs(z - np.roll(z, (di, dj), (0, 1))) < 0.16 * WALL
+        level += near + np.roll(near, (-di, -dj), (0, 1))
+    own = ~wall | (level >= 5)
+    top = np.where(up > 0.85, z, high)
+    return (
+        np.where(own, z, np.where(up >= 0.64, top, low)),
+        np.where(own, z, np.where(up >= 0.42, top, low)),
+        0.6,
+    )
+
+
 def _spacing(p: np.ndarray) -> float:
     from scipy.spatial import cKDTree
 
@@ -266,7 +364,7 @@ def _found(made: Raised | None, level: float) -> list[Building]:
         # houses in a row that are not equally high are houses of their own
         pieces = made.pieces[window]
         there, sizes = np.unique(pieces[whole], return_counts=True)
-        tops = there[sizes >= max(4, 0.7 * LEAST_AREA / made.step**2)]
+        tops = there[(there >= 0) & (sizes >= max(4, 0.7 * LEAST_AREA / made.step**2))]
         if len(tops) > 1:
             seeds = np.where(np.isin(pieces, tops) & whole, pieces + 1, 0)
             near = distance_transform_edt(seeds == 0, return_indices=True)[1]
@@ -276,7 +374,7 @@ def _found(made: Raised | None, level: float) -> list[Building]:
             owners = [whole]
         corner = made.low + made.step * np.array([s.start for s in window])
         for mask in owners:
-            one = _building(mask, whole, z, ground, corner, made, level)
+            one = _building(mask, whole, pieces >= 0, z, ground, corner, made, level)
             if one is not None:
                 one.part = number
                 out.append(one)
@@ -284,7 +382,7 @@ def _found(made: Raised | None, level: float) -> list[Building]:
     return out[:MOST]
 
 
-def _building(mask, whole, z, ground, corner, made: Raised, level: float) -> Building | None:
+def _building(mask, whole, roof, z, ground, corner, made: Raised, level: float) -> Building | None:
     from scipy.ndimage import binary_dilation, distance_transform_edt
 
     step = made.step
@@ -303,15 +401,19 @@ def _building(mask, whole, z, ground, corner, made: Raised, level: float) -> Bui
     if np.mean(land < level - IN_WATER) > 0.6:  # a pier, a caisson
         return None
     middle = mask & (distance_transform_edt(np.pad(mask, 1))[1:-1, 1:-1] > 1.5)
-    middle = middle if middle.sum() >= 4 else mask
+    large = middle.sum() >= 8
+    if middle.sum() < 4:  # (without what a grid has half way up its walls)
+        middle = mask & roof if (mask & roof).any() else mask
     # a rock, a mound: neither level on top nor as high everywhere over sloping land
-    if min(_relief(z[middle]), _relief((z - ground)[middle])) > 0.35 * high:
+    # (sharpened walls make a dome look like a block: there the roof has to be more level)
+    uneven = min(_relief(z[middle]), _relief((z - ground)[middle]))
+    if uneven > (0.24 if large and made.foot < 1.0 else 0.35) * high:
         return None
-    ring, holes = _outline(mask, corner, step)
+    ring, holes = _outline(mask, corner, step, made.foot)
     if ring is None:
         return None
     if (whole & ~mask).any():
-        ring = _beside(ring, whole & ~mask, corner, step)
+        ring = _beside(ring, whole & ~mask, corner, step, made.foot)
     if abs(_area(ring)) < LEAST_AREA:
         return None
     sides = np.linalg.norm(np.roll(ring, -1, 0) - ring, axis=1)
@@ -327,13 +429,13 @@ def _building(mask, whole, z, ground, corner, made: Raised, level: float) -> Bui
     return Building(ring, made.at(out, made.ground), top, holes)
 
 
-def _foot(way, step: float) -> float:
+def _foot(way, step: float, slope: float) -> float:
     """How far outside the outermost high points of the bed a wall along or across ``way``
-    has all of its slope behind it."""
-    return float(np.abs(way).sum()) * step + 0.04
+    has its slope behind it."""
+    return slope * float(np.abs(way).sum()) * step + 0.04
 
 
-def _beside(ring, others, corner, step: float) -> np.ndarray:
+def _beside(ring, others, corner, step: float, slope: float) -> np.ndarray:
     """The outline of a house in a row: a side where the next one stands is the wall between
     them, not out at its foot."""
     from scipy.ndimage import map_coordinates
@@ -347,7 +449,7 @@ def _beside(ring, others, corner, step: float) -> np.ndarray:
         t = np.linspace(0.2, 0.8, 9)[:, None]
         at = (p + t * (q - p) + 0.3 * step * way - corner) / step
         if np.mean(map_coordinates(others.astype(float), at.T, order=0)) > 0.5:
-            out[[k, (k + 1) % len(ring)]] -= (_foot(way, step) - 0.46 * step) * way
+            out[[k, (k + 1) % len(ring)]] -= (_foot(way, step, slope) - 0.46 * step) * way
     return out
 
 
@@ -355,7 +457,7 @@ def _relief(heights) -> float:
     return float(np.quantile(heights, 0.9) - np.quantile(heights, 0.1))
 
 
-def _outline(mask, corner, step: float):
+def _outline(mask, corner, step: float, slope: float):
     """(outline, holes) of the squares of a building, along the foot of its walls: a
     rectangle turned as it lies where that is what they fill, else square corners."""
     ij = np.argwhere(mask)
@@ -365,7 +467,7 @@ def _outline(mask, corner, step: float):
     side = np.array([-way[1], way[0]])
     # the bed goes down from the outermost point to the next one, a cell further out
     # (across the corners of its squares it reaches further)
-    foot = _foot(way, step)
+    foot = _foot(way, step, slope)
 
     def turned(ab) -> np.ndarray:
         ab = np.asarray(ab, float)

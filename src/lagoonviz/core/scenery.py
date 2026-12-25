@@ -1006,6 +1006,27 @@ def _off_the_road(xy, land: Land) -> np.ndarray:
     return np.ones(len(xy), bool) if land.streets is None else land.streets.off(xy, 1.5)
 
 
+def _one_by_one(xy, apart: float) -> np.ndarray:
+    """Which places to keep so that none is nearer to an earlier one than ``apart``."""
+    from scipy.spatial import cKDTree
+
+    keep = np.ones(len(xy), bool)
+    if len(xy):
+        for i, j in sorted(map(tuple, cKDTree(xy).query_pairs(apart))):
+            if keep[i]:
+                keep[j] = False
+    return keep
+
+
+def _off_domain(land: Land, xy) -> np.ndarray:
+    """How far places are outside the domain's box [m]; 0: in it."""
+    j, i = np.nonzero(land.inside)
+    if not len(i):
+        return np.full(len(xy), np.inf)
+    low, high = (land.low + land.cell * np.array([f(i), f(j)]) for f in (np.min, np.max))
+    return np.hypot(*np.maximum(np.maximum(low - xy, xy - high), 0.0).T)
+
+
 def _tree_line(tops: float) -> float:
     from lagoonviz.core.mountains import lines
 
@@ -1222,11 +1243,17 @@ def houses(land: Land, level: float, keep_off=None, seed: int = 5) -> dict[str, 
         for (x, y), h, s in zip(xy[some], height[some], slope[some], strict=True):
             _wooden_house(b, x, y, level + h - 0.6 - 6.0 * s, 6.0 * s)
         return _with_places(b.solids(), xy[some], land, level)
+    inland = not (land.shore < 0).any()  # a town in a valley: no port behind it
+    if inland:  # houses about the domain, where it is not steep; sheds farther off
+        off = _off_domain(land, xy)
+        keep &= (land.at(xy, _slope(land)) < 0.22) & (off > 0)
+        shore = np.where(off > 450.0, 600.0, 0.0)
+        keep[keep] &= _one_by_one(xy[keep], 27.0)
     xy, height, shore = xy[keep][:MOST_HOUSES], height[keep], shore[keep]
     homes, sheds = [], []
     for (x, y), h, s in zip(xy, height, shore, strict=False):
         z = level + h - 1.0
-        if s > 500 and r.random() < 0.55:  # sheds, blocks
+        if s > 500 and r.random() < (0.2 if inland else 0.55):  # sheds, blocks
             wide, w = r.uniform(25, 110), r.uniform(18, 55)
             high = r.choice([7, 9, 12, 15, 22, 34], p=[0.25, 0.3, 0.22, 0.13, 0.07, 0.03])
             sheds.append((x, x + wide, y, y + w))

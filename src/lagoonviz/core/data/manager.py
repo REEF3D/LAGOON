@@ -610,7 +610,7 @@ def _level_of(mesh: SurfaceMesh) -> float | None:
         wet = mesh.point_data.get("wetdry")
         if wet is not None and np.shape(wet) == np.shape(z):
             wet = np.nan_to_num(np.asarray(wet)) >= 0.5
-            level = level[wet] if (wet & np.isfinite(level)).any() else level
+            level = level[wet]  # (where it is dry a run writes the ground)
     elif depth is not None and depth.ndim == 1:
         level = z + depth
     else:

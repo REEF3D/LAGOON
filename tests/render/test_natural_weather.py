@@ -188,3 +188,18 @@ def test_streets_between_the_buildings(town):
     view.render(4.0)
     mesh = view.scene._shown[bed.id].mesh
     assert mesh.material._store.streets is None
+
+
+def test_a_flood_that_starts_on_dry_ground_has_the_runs_own_level(tmp_path, monkeypatch):
+    """Its first output has no water: the ground is not the still water level then."""
+    monkeypatch.setattr(beach_case, "bed", lambda x, y: 20.0 + x / 10.0)
+    monkeypatch.setattr(beach_case, "LEVEL", 0.0)
+    monkeypatch.setattr(beach_case, "STANDS", (0.0, 0.0, 24.0, 25.0))
+    session = Session()
+    session.open_case(beach_case.make(tmp_path / "valley"))
+    bed = next(i for i in session.scene if i.kind == "bathymetry")
+    water = next(i for i in session.scene if i.kind == "free_surface")
+    for item in (bed, water):
+        assert session.data.case_water_level(item.id) == pytest.approx(0.0, abs=1e-3)
+    mesh = session.data.load(water.id, 0.0)
+    assert session.data.still_water_level(water.id, mesh) == pytest.approx(0.0, abs=1e-3)
