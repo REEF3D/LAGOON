@@ -701,7 +701,18 @@ def _aerodyn(path: Path, rotor: Rotor) -> tuple[list[tuple[float, float]], str]:
         return [], f"AeroDyn: {len(missing)} of its files not found: the rotor stays lumped"
     tower = _table(lines, "TwrElev", 1)
     diameters = [(float(z), float(d)) for z, d in tower[:, :2]] if tower.shape[1] >= 2 else []
-    return diameters, f"rotor from {path.name}: {len(rotor.airfoils)} polars"
+    # the wind's drag on the tower: AeroDyn's TwrAero and its TwrCd (their mean)
+    twr_aero = keys.get("TwrAero", "true").strip('"').lower() in ("true", "t")
+    if not twr_aero:
+        rotor.tower_cd = 0.0
+    elif tower.shape[0] and tower.shape[1] >= 3:
+        rotor.tower_cd = round(float(np.mean(tower[:, 2])), 4)
+    drag = (
+        f", tower drag Cd {rotor.tower_cd:g}"
+        if rotor.tower_cd > 0
+        else ", no tower drag (TwrAero False)"
+    )
+    return diameters, f"rotor from {path.name}: {len(rotor.airfoils)} polars{drag}"
 
 
 def _controller(servo: Path, rotor: Rotor) -> str:

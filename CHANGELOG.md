@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### The wind's drag on the towers of turbines
+
+- An idling or operating rotor in the wind now puts the wind's drag on its tower too (CORAL's
+  `wind_drag`, REEF3D patch 0290): on the monopile's, the floater's and the jacket's tower, with the
+  tower's diameters and *Tower drag Cd* (1; from OpenFAST AeroDyn's TwrCd, 0 when TwrAero is off).
+  Against OpenFAST it was 20 kN at the tower base of the OC4 semi at 8 m/s, its mean surge 0.2 m
+  short (CORAL validation 87).
+
 ### A high sun in the natural looks
 
 - With the sun high up everything level got twice the light and ran into one flat bright tone. The

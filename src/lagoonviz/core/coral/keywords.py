@@ -59,7 +59,7 @@ NAMED = {
     "roll_damping", "fk", "modal", "mooring", "morison", "section", "member",
     "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro", "point",
     "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor",
-    "member_sensor", "slam", "resistance", "seakeeping", "hull_slam",
+    "member_sensor", "slam", "resistance", "seakeeping", "hull_slam", "wind_drag",
 }  # fmt: skip
 
 
@@ -1180,6 +1180,20 @@ _LIST = [
         positions=[Pos(2, "x (m)", "num"), Pos(3, "y (m)", "num"), Pos(4, "z (m)", "num")],
         opts=[Opt("body", "On the body", "body")],
         template="wind_probe {name} 0 0 150",
+    ),
+    _k(
+        "wind_drag",
+        WIND,
+        "Wind drag on members (a tower)",
+        defines="load",
+        opts=[
+            Opt("member", "On the member (the key again for more)", "member", required=True),
+            Opt("Cd", "Drag coefficient", tip="1 if not given"),
+            Opt("D", "Diameter", unit="m", tip="The section's if not given"),
+            Opt("table", "Table: rows, then z D Cd per row", "nums", tip="As AeroDyn's tower"),
+            Opt("n", "Strips per element", "int"),
+        ],
+        template="wind_drag {name} member {member} Cd 1",
     ),
 ]
 

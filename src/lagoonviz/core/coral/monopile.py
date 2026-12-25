@@ -182,6 +182,8 @@ class Rotor:
     #: the wind at the hub (m/s), its shear exponent
     wind: float = 0.0
     shear: float = 0.14
+    #: the wind's drag on the tower: its drag coefficient (AeroDyn's TwrCd; 0: none)
+    tower_cd: float = 1.0
 
     @property
     def modelled(self) -> bool:
@@ -684,6 +686,7 @@ class Monopile(Turbine):
         # the rotor and its controller, the wind
         if spinning:
             lines += self._rotor_lines(rna, files)
+            lines += tower_drag_lines(self, lines)
         # the waves
         lines += wave_lines(self, standalone)
         lines += extra or []
@@ -875,6 +878,24 @@ def rotor_lines(
     if r.wind > 0:
         lines.append(f"wind steady U {r.wind:g} shear {r.shear:g} z_ref {top + hz:.6g}")
     return lines
+
+
+def tower_drag_lines(model, lines: list[str]) -> list[str]:
+    """The wind's drag on the tower (CORAL's ``wind_drag``, as AeroDyn's TwrAero): on its
+    members (``<name>_tower<i>`` in ``lines``), the diameter from its stations and the
+    rotor's ``tower_cd``; none without wind, without a drag coefficient or diameters."""
+    r = model.rotor
+    stations = [s for s in sorted(model.tower, key=lambda s: s.z) if s.D > 0]
+    prefix = f"member {model.name}_tower"
+    members = [line.split()[1] for line in lines if line.startswith(prefix)]
+    if r.wind <= 0 or r.tower_cd <= 0 or not members or not stations:
+        return []
+    table = " ".join(f"{s.z:.6g} {s.D:.6g} {r.tower_cd:g}" for s in stations)
+    return [
+        f"wind_drag {model.name}_twrdrag "
+        + " ".join(f"member {m}" for m in members)
+        + f" table {len(stations)} {table}"
+    ]
 
 
 def rna_body(model, top: float, standalone: bool) -> tuple[str, list[str], bool]:

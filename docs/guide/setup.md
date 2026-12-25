@@ -432,7 +432,9 @@ lines for a reference turbine).
   efficiency, the torque law's K, ROSCO's pitch gains). *Rotor* chooses
   **parked** (one rigid body), **idling** (blades feathered at 90°, no generator
   torque) or **operating** (the controller's torque and pitch), with the wind at
-  the hub and its shear. The rotor's files are copied into the case's
+  the hub and its shear. In the wind the tower takes its drag (*Tower drag Cd*,
+  CORAL's `wind_drag` on the tower's diameters; from OpenFAST AeroDyn's TwrCd, 0
+  with TwrAero off). The rotor's files are copied into the case's
   `coral_files` folder with coral.txt (one undo step). A tip-speed limited rotor
   (IEA 15 and 22 MW) takes K = 0.82 P/Ω³, below DISCON's, so that CORAL's torque
   law reaches the rated power at the rated speed.

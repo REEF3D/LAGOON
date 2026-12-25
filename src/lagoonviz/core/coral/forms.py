@@ -185,6 +185,11 @@ def _rna() -> list[Group]:
                 Choice("Rotor", "rotor.mode", ROTOR_MODES),
                 Field("Wind at the hub (m/s)", "rotor.wind"),
                 Field("Shear exponent", "rotor.shear"),
+                Field(
+                    "Tower drag Cd",
+                    "rotor.tower_cd",
+                    tip="The wind's drag on the tower (AeroDyn's TwrCd; 0: none)",
+                ),
                 Field("Rated power (MW)", "rotor.P_rated", 1e6, "Electrical"),
                 Field("Rated speed (rpm)", "rotor.rpm_rated"),
                 Field("K (N m s²)", "rotor.K", tip="Torque law (0: from CORAL's BEM)"),
