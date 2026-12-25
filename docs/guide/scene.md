@@ -270,8 +270,8 @@ marks the point; the values follow the time. *Copy* puts them on the clipboard a
 tab-separated lines. The window floats over LAGOON, so the 3D view keeps its size
 and perspective; move and resize it as you like (it opens at the view's top right
 and stays where you put it). Closing it or ++escape++ ends Probe. Drags still turn
-the view, and without Probe a click does nothing. For values over time, use REEF3D's gauges and
-probes ([Plots](plots.md)).
+the view, and without Probe a click does nothing. *Over time* reads the point from all
+outputs and plots it: a [gauge placed after the run](plots.md#gauges-and-sections-after-the-run).
 
 ## Slices, iso-surfaces, streamlines
 

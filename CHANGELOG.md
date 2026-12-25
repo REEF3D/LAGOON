@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Gauges and sections after the run
+
+- Time series where the run had no gauge: *Gauges* in the view's bar, click the places, and LAGOON
+  reads them from the outputs, for every solver: surface elevation, velocity, water depth and the
+  other variables; in a 3D output also velocity and pressure at a height in the water. In the
+  Probe window *Over time* does it for the point probed.
+- *Section*: a line drawn on the result, with the water over its bed, the depth and the velocity
+  along and across it at every time, and the lowest and highest over the run.
+- *Plot: over time* shows a line at all times in one picture, place against time: how fast waves
+  run and what is reflected. Also for REEF3D's own free surface lines.
+- Placed gauges are kept in the format of REEF3D's wave gauges, so wave analysis, measured data,
+  figures and campaigns take them. Scripts: `session.add_gauges`, `session.add_section`.
+- Fixed: a free surface written at an interval of its own (P 182) was shown at wrong times when
+  the run left no run log.
+
 ### Cases in full UTM coordinates, exaggerated heights
 
 - A case far from (0, 0) looks as one near it, in every look: LAGOON counts its coordinates from a

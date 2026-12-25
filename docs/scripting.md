@@ -25,6 +25,20 @@ Item ids are the kind and a number (`free_surface-1`, `slice-1`); `session.scene
 lists them. Every change is a command: `session.undo()` and `session.redo()` work
 as in the window.
 
+Values over time come from REEF3D's gauges, or from [gauges and
+sections](guide/plots.md#gauges-and-sections-after-the-run) read from the outputs of a finished run:
+
+```python
+gauges = session.add_gauges([(12.0, 0.5), (14.0, 0.5)])       # x, y; with z in the volume
+table = session.data.series(gauges)
+print(table.time, table.columns["P1"], table.columns["P1 speed"])
+
+line = session.add_section([(0.0, 0.5), (30.0, 0.5)])         # two or more points
+x, times, depth = session.data.profile_set(line).table("depth")   # (times, places)
+session.update_sampling(line)                                 # the run has written more
+session.save_sampling(line, "section.csv")
+```
+
 ## The window writes the script
 
 The **Python console** (a panel of the window) shows every command the window

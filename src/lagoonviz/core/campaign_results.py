@@ -43,7 +43,7 @@ import numpy as np
 from lagoonviz.core.analysis import spectrum, wave_parameters
 from lagoonviz.core.campaigns import CTRL, GRID, campaign_table, case_scenario
 from lagoonviz.core.data.controlfile import ControlFile
-from lagoonviz.core.data.series import SeriesFile, TimeSeries, find_series
+from lagoonviz.core.data.series import PLACED, SeriesFile, TimeSeries, find_series
 from lagoonviz.core.grid_study import Convergence, convergence
 from lagoonviz.core.motion import decay, motion_name
 from lagoonviz.core.scenario_fields import FIELDS
@@ -446,7 +446,7 @@ def series_sources(runs: list[Run]) -> list[Source]:
             table = one.series(name)
             if table is None or not table.names:
                 continue
-            places = dict(table.locations) if file.group == "wave gauges" else {}
+            places = dict(table.locations) if file.group in ("wave gauges", PLACED) else {}
             source = found.setdefault(name, Source(name, file.group, [], dict(table.units), places))
             source.columns += [c for c in table.names if c not in source.columns]
     order = {"wave gauges": 0, "forces": 1, "run-up": 2, "6DOF": 3}

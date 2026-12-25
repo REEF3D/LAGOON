@@ -39,6 +39,8 @@ class ProbeBox(QFrame):
 
     #: the window closed (or Esc in it): the Probe tool is to end
     closed = Signal()
+    #: the point is wanted over time: a gauge there (item, (x, y, z))
+    overTime = Signal(str, object)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent, Qt.Tool)
@@ -61,6 +63,16 @@ class ProbeBox(QFrame):
         self.copy_button.setToolTip("Copy the values (tab-separated name and value)")
         self.copy_button.clicked.connect(self.copy)
         self.copy_button.setEnabled(False)
+        self.over_time_button = QToolButton()
+        self.over_time_button.setText("Over time")
+        self.over_time_button.setAutoRaise(True)
+        self.over_time_button.setToolTip(
+            "The values here at every output, as a time series in the Plots panel (a gauge "
+            "placed after the run)"
+        )
+        self.over_time_button.clicked.connect(self._over_time)
+        self.over_time_button.setEnabled(False)
+        top.addWidget(self.over_time_button)
         top.addWidget(self.copy_button)
 
         self.note = QLabel(HELP)
@@ -100,6 +112,7 @@ class ProbeBox(QFrame):
         """Show a Probe (None: nothing probed, ``note`` says why)."""
         self.probe = probe
         self.copy_button.setEnabled(probe is not None)
+        self.over_time_button.setEnabled(probe is not None)
         if probe is None:
             self.title.setText("Probe")
             self.note.setVisible(True)
@@ -125,6 +138,10 @@ class ProbeBox(QFrame):
             right.setToolTip(f"{name} = {value}")
             self.table.setItem(row, 0, left)
             self.table.setItem(row, 1, right)
+
+    def _over_time(self) -> None:
+        if self.probe is not None:
+            self.overTime.emit(self.probe.item_id, tuple(self.probe.place))
 
     def clear(self, note: str = "") -> None:
         self.set_probe(None, note)

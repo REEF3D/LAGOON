@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -110,7 +111,7 @@ from lagoonviz.core.data.reef3d_values import (  # noqa: F401
     plic_marker_phi,
     water_side_values,
 )
-from lagoonviz.core.data.series import SeriesFile, find_series
+from lagoonviz.core.data.series import PLACED, SeriesFile, find_series
 from lagoonviz.core.data.vtkxml import (
     split_name,
 )
@@ -191,7 +192,14 @@ class Case:
             return list(self.profiles.values())
         start = min(d.written_span()[0] for d in shown) - 600.0
         end = max(d.written_span()[1] for d in shown) + 600.0
-        return [p for p in self.profiles.values() if start <= p.written_span()[1] <= end]
+        # (sections drawn after the run are written whenever they were drawn)
+        drawn = {d.solver for d in shown}
+        return [
+            p
+            for p in self.profiles.values()
+            if start <= p.written_span()[1] <= end
+            or (p.folder.name == "LAGOON_Sections" and p.solver in drawn)
+        ]
 
     def main_series(self, limit: int = 4) -> list[SeriesFile]:
         """Time series to plot when the case is opened: those of the shown run.
@@ -209,7 +217,7 @@ class Case:
         picked = []
         for item in sorted(self.series.values(), key=lambda f: (order.get(f.group, 9), f.key)):
             written = item.written()
-            if written is None:
+            if written is None or item.group == PLACED:
                 continue
             if not start <= written <= end:
                 continue
@@ -220,7 +228,13 @@ class Case:
             if item.group in ("wave theory", "CORAL"):
                 continue  # (REEF3D writes one even without P 58; CORAL's: available)
             picked.append(item)
-        return picked[:limit]
+        solvers = {d.solver for d in shown}
+        placed = [
+            item
+            for item in self.series.values()
+            if item.group == PLACED and (not solvers or item.solver in solvers)
+        ]
+        return picked[:limit] + sorted(placed, key=lambda f: f.key)
 
     def _pool(self) -> list[Dataset]:
         """The datasets the case opens with: those of the solver ctrl.txt sets up
@@ -594,6 +608,9 @@ def open_case(path: str | Path, stores: bool = True) -> Case:
     profiles = find_profiles(case_dir)
     if store_paths:  # tables and profiles of LAGOON stores replace the text files
         series, profiles = stored_series(store_paths, series, profiles)
+    from lagoonviz.core.sampling import find_sections
+
+    profiles |= find_sections(case_dir)
     if alone:
         # a store opened on its own is its solver's run: not the gauges of other
         # solvers' runs in the same folder
@@ -646,7 +663,40 @@ def open_case(path: str | Path, stores: bool = True) -> Case:
     if started_with is not None:
         case.print_interval = started_with[0]
     case.coupled_offset = read_coupled_offset(case_dir)
+    _surface_interval(case)
     return case
+
+
+def _surface_interval(case: Case) -> None:
+    """The times of a free surface written at an interval of its own (P 182), without a
+    run log that says them: its output numbers times P 182, the volume's (P 30) times
+    P 30. By P 30 alone, or by the numbers, everything would be at a wrong time."""
+    ctrl = case.path / "ctrl.txt"
+    if not ctrl.is_file():
+        return
+    from lagoonviz.core.data.controlfile import read_commands
+
+    commands = read_commands(ctrl)
+    own = commands.value("P 182") or 0.0
+    windows = any(commands.value(code) for code in ("P 35", "P 184", "P 185"))
+    if own <= 0 or own == case.print_interval or windows:
+        return
+    timed = [
+        d
+        for d in case.datasets.values()
+        if d.own_times is None and d.role not in ("bed", *CASE_ROLES) and len(d.frames)
+    ]
+    surfaces = [d for d in timed if _FSF_FOLDER.search(d.folder.name)]
+    if not surfaces:
+        return
+    for dataset in timed:
+        every = own if dataset in surfaces else case.print_interval
+        if every and (dataset in surfaces or dataset.role == "volume"):
+            dataset.times = np.asarray(dataset.steps, np.float64) * every
+
+
+#: folders of surfaces that REEF3D writes at P 182 (SFLOW's outputs all are)
+_FSF_FOLDER = re.compile(r"_VTP_FSF$|^REEF3D_SFLOW_VTP(_FSF)?$")
 
 
 def read_coupled_offset(case_dir: Path) -> float:

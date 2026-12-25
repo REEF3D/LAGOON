@@ -42,6 +42,8 @@ SERIES_FOLDERS = {
     "RUNUP": "run-up",
     "Sediment": "sediment",
 }
+#: gauges placed after the run (lagoonviz.core.sampling)
+PLACED_FOLDER, PLACED = "LAGOON_Gauges", "placed gauges"
 #: REEF3D's folder of the wave theory's time series (P 58), of no solver
 WAVE_THEORY_FOLDER = "REEF3D_Log-Wave"
 #: REEF3D::CORAL's output in a coupled run (its ``output ... file``)
@@ -130,6 +132,8 @@ class SeriesFile:
         gauges", "Velocity probe 1", "Run-up gauges"), or e.g. "Body 0 forces"."""
         stem = self.path.stem
         lower = stem.lower()
+        if self.group == PLACED:  # NHFLOW-Gauges 1
+            return stem.partition("-")[2] or stem
         if self.group == "sea conditions":  # NORA3-2020010504: NORA3 waves 2020-01-05 04:00
             what, _, when = stem.partition("-")
             label = SEA_NAMES.get(what.lower(), what)
@@ -348,16 +352,21 @@ def _generic(path: Path, count: int) -> list[str]:
 
 
 # ----------------------------------------------------------------- discovery
-def find_series(case_dir: Path) -> dict[str, SeriesFile]:
-    """Time-series files in the ``REEF3D_*`` folders of a case."""
+def find_series(case_dir: Path, only: str = "") -> dict[str, SeriesFile]:
+    """Time-series files in the ``REEF3D_*`` folders of a case, and the gauges placed
+    after the run (``only=PLACED``: these alone)."""
     found: dict[str, SeriesFile] = {}
     if not case_dir.is_dir():
         return found
     for folder in sorted(case_dir.iterdir()):
+        if only == PLACED and folder.name != PLACED_FOLDER:
+            continue
         if folder.name == WAVE_THEORY_FOLDER and folder.is_dir():
             solver, group = "REEF3D", "wave theory"
         elif folder.name == SEA_FOLDER and folder.is_dir():
             solver, group = "MET", "sea conditions"
+        elif folder.name == PLACED_FOLDER and folder.is_dir():
+            solver, group = "", PLACED  # (the solver is in the name)
         elif folder.name == CORAL_FOLDER and folder.is_dir():
             solver, group = "CORAL", "CORAL"
         else:
@@ -377,9 +386,13 @@ def find_series(case_dir: Path) -> dict[str, SeriesFile]:
                     continue
             except OSError:
                 continue
+            if group == PLACED:
+                solver = path.stem.partition("-")[0]
             stem = re.sub(r"[^a-z0-9]+", "_", path.stem.lower()).strip("_")
             stem = stem.removeprefix("reef3d_")
             key = f"{solver.lower()}_{stem}" if not stem.startswith(solver.lower()) else stem
+            while group == PLACED and key in found:  # (names that differ in signs only)
+                key += "_"
             found[key] = SeriesFile(key, path, solver, group)
     return found
 
@@ -422,6 +435,8 @@ def default_columns(series: TimeSeries) -> list[str]:
             chosen = [n for n in names if n in series.columns]
             if chosen:
                 return chosen
+    if series.path.parent.name == PLACED_FOLDER and not set(series.locations) & set(series.names):
+        return [n for n in series.names if n.endswith(" speed")][:4] or series.names[:1]
     if series.locations:  # wave gauges: the first few, so the 3D view shows where they are
         return [n for n in series.names if n in series.locations][:4] or series.names[:1]
     return series.names[:1]

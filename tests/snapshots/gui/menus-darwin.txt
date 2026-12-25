@@ -46,7 +46,8 @@ Add
   Iso-volume >
   Streamlines >
   Free surface line
-  Gauge
+  Gauges after the run...
+  Section after the run...
   Bodies
   AMR blocks
   Mooring lines

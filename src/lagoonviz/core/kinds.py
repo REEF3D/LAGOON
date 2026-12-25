@@ -720,6 +720,26 @@ KINDS: dict[str, KindSpec] = {
                 provider="profiles",
                 tip="Free surface lines of the case (WSFLINE, WSFLINE_Y, time-averaged)",
             ),
+            "shows": PropertySpec(
+                "",
+                "Show",
+                provider="section_values",
+                tip="Of a section: the surface elevation, the water and the bed under it, the "
+                "depth, the velocity along or across it, ...",
+            ),
+            "plot": PropertySpec(
+                "the line now",
+                "Plot",
+                choices=("the line now", "over time"),
+                tip="The line at the current time, or all of the run in one picture: the place "
+                "along the line against the time, coloured by the value (waves are slanted "
+                "stripes: their slope is the speed)",
+            ),
+            "band": PropertySpec(
+                False,
+                "Lowest and highest",
+                tip="Behind the line, between the lowest and the highest value over the run",
+            ),
             "lines": PropertySpec("", "Lines", tip="Comma-separated line numbers (empty: all)"),
             "theory": PropertySpec(
                 True, "Wave theory", tip="Also draw the wave theory (FNPF), dashed"

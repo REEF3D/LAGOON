@@ -62,6 +62,7 @@ from lagoonviz.gui.window.common import (  # noqa: F401
 from lagoonviz.gui.window.files import FilesPart
 from lagoonviz.gui.window.items import ItemsPart
 from lagoonviz.gui.window.modes import ModesPart
+from lagoonviz.gui.window.results import ResultsPart
 from lagoonviz.gui.window.views import ViewsPart
 
 
@@ -69,6 +70,7 @@ class MainWindow(
     BuildingPart,
     ModesPart,
     ItemsPart,
+    ResultsPart,
     ViewsPart,
     FilesPart,
     QMainWindow,
@@ -167,6 +169,12 @@ class MainWindow(
         river.drawLine.connect(self.viewport.start_line_drawing)
         river.stopLine.connect(lambda: self.viewport.stop_line_drawing())
         self.viewport.lineDrawn.connect(river.line_drawn)
+        # gauges and sections placed after the run
+        self._sampling = None
+        self.viewport.samplingWanted.connect(self._place)
+        self.viewport.lineDrawn.connect(self._places_picked)
+        self.viewport.probeOverTime.connect(self.probe_over_time)
+        self.properties.samplingWanted.connect(self._sampling_wanted)
         river.editPoints.connect(self.viewport.start_corridor_editing)
         river.stopEditing.connect(self.viewport.stop_corridor_editing)
         self.viewport.corridorPointMoved.connect(river.point_moved)

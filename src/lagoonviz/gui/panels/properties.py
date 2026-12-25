@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -30,8 +31,19 @@ from lagoonviz.gui.bridge import SessionBridge
 from lagoonviz.gui.panels.colour_button import ColourButton
 from lagoonviz.gui.panels.timeline import ClickSlider
 
+#: the buttons of gauges and sections placed after the run: what, text, tip
+SAMPLING_BUTTONS = (
+    ("edit", "Edit…", "The places, the output, the variables and the name"),
+    ("update", "Update", "Read the outputs again (a run that has written more since)"),
+    ("save", "Save table…", "The values as a CSV table"),
+    ("delete", "Delete…", "The item and its file in the case folder"),
+)
+
 
 class PropertiesPanel(QWidget):
+    #: a button of placed gauges or a section ("edit", ...; the item)
+    samplingWanted = Signal(str, str)
+
     def __init__(self, bridge: SessionBridge, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("properties")
@@ -90,6 +102,10 @@ class PropertiesPanel(QWidget):
         for key, prop in spec.properties.items():
             if key == "sync_exaggeration":
                 continue  # the Sync button beside the exaggeration slider
+            if key in ("shows", "band") and self.session.sampling_file(item.id) is None:
+                continue  # of a section only
+            if key in ("lines", "theory") and self.session.sampling_file(item.id):
+                continue  # of REEF3D's lines
             editor = self._editor(key, prop, item.properties[key])
             if prop.tip:
                 editor.setToolTip(prop.tip)
@@ -113,6 +129,18 @@ class PropertiesPanel(QWidget):
             )
             compute.clicked.connect(self._compute_statistics)
             form.addRow("", compute)
+        placed = self.session.sampling_file(item.id)
+        if placed is not None:  # gauges or a section placed after the run
+            row = QGridLayout()
+            for k, (what, text, tip) in enumerate(SAMPLING_BUTTONS):
+                button = QPushButton(text)
+                button.setObjectName(f"sampling_{what}")
+                button.setToolTip(tip)
+                button.clicked.connect(
+                    lambda _=False, w=what: self.samplingWanted.emit(w, self.item_id)
+                )
+                row.addWidget(button, k // 2, k % 2)
+            form.addRow("", row)
         if item.kind == "corridor":
             reset = QPushButton("Reset")
             reset.setToolTip(
@@ -418,6 +446,11 @@ class PropertiesPanel(QWidget):
             if setup is not None and setup.control.int("G 10", 0) <= 0:
                 lines.append("Not read by DIVEMesh without G 10 1 (control.txt)")
             return "\n".join(lines)
+        if item.kind == "profile":
+            found = data.profile_set(item_id)
+            if found is None:
+                return "No free surface lines: draw a section on the result, or P 52 in ctrl.txt"
+            return found.label
         if item.kind == "series":
             found = data.series_file(item_id)
             table = data.series(item_id)

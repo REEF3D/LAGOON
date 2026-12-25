@@ -391,14 +391,17 @@ def _in_order(time: np.ndarray) -> np.ndarray:
 
 def _gauge_file(folder: Path, solver: str = ""):
     """The wave gauges' file of a run (P 51): the solver's of ctrl.txt when several
-    wrote, the newest; None without one."""
-    from lagoonviz.core.data.series import find_series
+    wrote, the newest; else gauges placed on its surface afterwards; None without any."""
+    from lagoonviz.core.data.series import PLACED, find_series
+    from lagoonviz.core.sampling import recipe_of
 
+    every = list(find_series(folder).values())
     files = [
-        f
-        for f in find_series(folder).values()
-        if f.group == "wave gauges" and f.path.stem.lower().endswith("wsf-hg")
+        f for f in every if f.group == "wave gauges" and f.path.stem.lower().endswith("wsf-hg")
     ]
+    if not files:
+        placed = [(f, recipe_of(f.path)) for f in every if f.group == PLACED]
+        files = [f for f, recipe in placed if recipe is not None and not recipe.in_volume]
     own = [f for f in files if f.solver == solver]
     return max(own or files, key=lambda f: f.written() or 0.0) if files else None
 

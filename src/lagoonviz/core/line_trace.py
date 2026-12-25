@@ -21,7 +21,9 @@ import numpy as np
 class LineTrace:
     """The points clicked so far (model x, y), and what to draw while tracing."""
 
-    def __init__(self, points=None, fewest: int = 2) -> None:
+    def __init__(self, points=None, fewest: int = 2, joined: bool = True) -> None:
+        #: a line; False: places by themselves (gauges)
+        self.joined = bool(joined)
         self.points: list[tuple[float, float]] = [
             (float(x), float(y)) for x, y in (points if points is not None else [])
         ]
@@ -41,6 +43,8 @@ class LineTrace:
         """The segment (k: from point k to k + 1) within ``reach`` of ``point`` away
         from its ends, or None."""
         x, y = float(point[0]), float(point[1])
+        if not self.joined:
+            return None
         best = None
         for k in range(len(self.points) - 1):
             (ax, ay), (bx, by) = self.points[k], self.points[k + 1]
@@ -106,7 +110,7 @@ class LineTrace:
         if pointer is not None and line:
             line.append((float(pointer[0]), float(pointer[1])))
         dots = np.array([[x, y, z] for x, y in self.points], float) if self.points else None
-        if len(line) < 2:
+        if len(line) < 2 or not self.joined:
             return None, dots
         p = np.column_stack([np.asarray(line, float), np.full(len(line), z)])
         return np.stack([p[:-1], p[1:]], axis=1), dots

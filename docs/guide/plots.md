@@ -44,13 +44,57 @@ The orange line is the current time. In a plot:
 | right or middle drag | move along the time axis |
 | double-click | show everything |
 
-The legend shows each line's value at the current time. A point picked on a
-surface in the 3D view ([Reading values](scene.md#reading-values)) is plotted
-too, in orange.
+The legend shows each line's value at the current time. Where the run had no gauge, one
+is placed afterwards: [below](#gauges-and-sections-after-the-run).
 
 A time series item says how its legend looks: *Line names* (`P1 = gauge 1;
 P4 = gauge 4`; also in the figures made from the plots), *Legend* above the
 plot, in the plot (its upper right corner) or off, and *Values at the cursor*.
+
+## Gauges and sections after the run
+
+REEF3D's gauges and free surface lines (P 51, P 52, P 56) must be set before a run. LAGOON
+reads the same from the outputs of a finished one, for every solver: *Gauges* and *Section*
+in the view's bar, or *Add → Gauges after the run…* and *Section after the run…*.
+
+**Gauges**: click the places in the 2D view from above (drag one to move it, right click to
+remove it, ++enter++ to go on), then *Read the outputs*. The dialog shows the places as
+numbers, to change or to paste from a spreadsheet, the output to read and what besides the
+surface elevation is wanted: velocity, water depth and the other variables there are.
+*Measured: in the water, at a height z each* makes probes of velocity and pressure in the 3D
+output. With *Probe* on, **Over time** in its window does it in one click for the point probed.
+
+**Section**: click a line of two or more points; a flume is taken along its length. Its item
+shows, chosen with *Show*,
+
+| | |
+| --- | --- |
+| Surface elevation | above the still water level |
+| Water and bed | the water over its bed: rivers, beaches, floods |
+| Water depth | |
+| Velocity along it, across it | at the surface, depth averaged for SFLOW; across is positive to the left of the line's direction |
+| the other variables | as in the output |
+
+*Lowest and highest* shades what the line covers during the run. **Plot: over time** draws the
+whole run in one picture, the place along the line against the time: waves are slanted stripes
+whose slope is their speed, a reflected wave slants the other way, a bore bends as it slows
+down. A click in it goes to that time. REEF3D's own lines have this too.
+
+Gauges are kept as tables in the case's `LAGOON_Gauges` folder, in the format of REEF3D's
+wave gauges, so everything made for those takes them as well: the
+[wave analysis](#wave-analysis), also the one [in a batch](#wave-tanks-in-a-batch) for tanks
+without gauges of their own, measured data, figures, reports and campaigns. Sections are in
+`LAGOON_Sections`. The case opens with both, switched off. In the properties, *Edit…* changes
+the places, *Update* reads outputs written since, *Save table…* writes a CSV file, *Delete…*
+removes the item and its file.
+
+Two limits. The outputs' interval is the gauge's: a wave needs some ten outputs a period for
+its height, and the peak of an impact falls between two, so pressures and forces of impacts
+still need REEF3D's own probes. And the values lie on the surface as it is drawn, between the
+grid's points: on a coarse grid crests differ a little from REEF3D's gauge in the cell.
+
+As in REEF3D's files, the elevation counts from the still water level, in CFD it is the
+height of the surface itself.
 
 ## Measured data
 

@@ -48,7 +48,9 @@ class ProfileLine:
     x: np.ndarray  # (n,) along the line: x (lines along x) or y (along y)
     eta: np.ndarray  # (n,) computed elevation
     theory: np.ndarray | None = None  # (n,) wave theory (FNPF), if written
-    axis: str = "x"  # the direction the line runs in
+    axis: str = "x"  # the direction the line runs in ("s": a section's own way)
+    path: np.ndarray | None = None  # (n, 2) where its points lie (a section)
+    under: np.ndarray | None = None  # (n,) the bed under the water, where that is shown
 
     @property
     def across(self) -> str:
@@ -204,6 +206,28 @@ class ProfileSet:
                     self._cache.clear()
                 self._cache[path] = profile
         return profile
+
+    def shows(self) -> list[str]:
+        """What its lines can show, by name (a section; "eta" alone otherwise)."""
+        return ["eta"]
+
+    def table(self, shown: str = "", line: int = 1, most: int = 600):
+        """A line over the whole run: (places along it, times, values (times, places));
+        of more than ``most`` files some spread over all."""
+        picks = np.arange(len(self.paths))
+        if len(picks) > most:
+            picks = np.unique(np.linspace(0, len(picks) - 1, most).round().astype(int))
+        x, times, rows = None, [], []
+        for index in picks:
+            found = self.at(float(self.times[index])).lines.get(line)
+            if found is None or (x is not None and len(found.x) != len(x)):
+                continue  # (another grid after a restart)
+            x = found.x if x is None else x
+            times.append(self.times[index])
+            rows.append(found.eta)
+        if x is None:
+            return np.zeros(0), np.zeros(0), np.zeros((0, 0))
+        return x, np.array(times), np.array(rows)
 
     def value_range(self, line: int, samples: int = 12) -> tuple[float, float]:
         """Elevation range of a line over a spread of times (for a steady axis)."""

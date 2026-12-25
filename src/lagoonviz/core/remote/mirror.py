@@ -90,9 +90,11 @@ def lay(address: Address, name: str, files: list[tuple[str, float, bytes]]) -> P
         os.utime(target, (written, written))
         target.chmod(0o444)
     # what LAGOON itself works out of the results may be kept for the session
+    from lagoonviz.core.sampling import GAUGES, SECTIONS
     from lagoonviz.core.statistics import FOLDER
 
-    (root / FOLDER).mkdir(exist_ok=True)
+    for name in (FOLDER, GAUGES, SECTIONS):
+        (root / name).mkdir(exist_ok=True)
     for folder in folders:
         folder.chmod(0o555)
     _ROOTS[root] = address

@@ -1055,6 +1055,9 @@ class DataManager:
         if provider == "profiles":
             case = self.case(item_id)
             return ["", *case.profiles] if case else [""]
+        if provider == "section_values":
+            found = self.profile_set(item_id)
+            return ["", *(found.shows() if hasattr(found, "file") else [])]
         if provider == "vectors":
             dataset = self.dataset(item_id)
             names = [n for n, c in dataset.components.items() if c == 3] if dataset else []
@@ -1104,6 +1107,10 @@ class DataManager:
             return [
                 ("first" if v == "" else case.profiles[v].label if case else v, v) for v in values
             ]
+        if provider == "section_values":
+            from lagoonviz.core.sampling import SHOWN
+
+            return [("automatic" if v == "" else SHOWN.get(v, (v,))[0], v) for v in values]
         return [(v, v) for v in values]
 
     # ------------------------------------------------------------- time
@@ -3131,11 +3138,24 @@ class DataManager:
         time = self.scene.time if self.time_in_seconds() else None
         names, staffs, dots, colors = [], [], [], []
         for index, trace in enumerate(self.traces(item_id)):
-            where = table.locations.get(trace.name)
+            where, gauge = table.locations.get(trace.name), trace.name
+            if where is None:  # "P1 speed": what else a gauge placed after the run has
+                gauge = trace.name.partition(" ")[0]
+                where = table.locations.get(gauge)
             if where is None:
                 continue
             x, y = where[0], where[1]
-            finite = trace.values[np.isfinite(trace.values)]
+            if len(where) > 2 and gauge not in table.columns:  # in the water: a dot there
+                z = level + exaggeration * (where[2] - level)
+                staffs.append(((x, y, z), (x, y, z)))
+                dots.append((x, y, z))
+                names.append(trace.name)
+                colors.append(palette[index % len(palette)])
+                continue
+            if gauge not in table.columns:
+                continue
+            finite = table.columns[gauge]
+            finite = finite[np.isfinite(finite)]
             amplitude = float(np.abs(finite).max()) if finite.size else 0.0
             # gauges give the elevation above still water; a few solvers write heights
             offset = level
@@ -3143,8 +3163,10 @@ class DataManager:
                 offset = 0.0
                 amplitude = float(np.abs(finite - level).max())
             half = 2.0 * (amplitude if amplitude > 0 else 1.0) * exaggeration
+            if not finite.size:
+                half = 0.0  # (never in the water: no staff)
             staffs.append(((x, y, level - half), (x, y, level + half)))
-            eta = table.value_at(trace.name, time) if time is not None else float("nan")
+            eta = table.value_at(gauge, time) if time is not None else float("nan")
             dots.append((x, y, level + exaggeration * (eta + offset - level)))
             names.append(trace.name)
             colors.append(palette[index % len(palette)])
@@ -3268,25 +3290,32 @@ class DataManager:
             dataset = case.by_role(role)
             if dataset is None:
                 continue
-            key = (dataset.folder, dataset.key)
-            if key in self._still_water:
-                return self._still_water[key]
-            if not {"eta", "depth"} & set(dataset.components):
-                continue
-            arrays = [a for a in ("eta", "depth", "wetdry") if a in dataset.components]
-            # (some runs start with outputs without water)
-            n = len(dataset.frames)
-            for index in dict.fromkeys((0, 1, n // 4, n // 2, (3 * n) // 4, n - 1)):
-                if not 0 <= index < n:
-                    continue
-                try:
-                    level = _level_of(dataset.read(index, arrays))
-                except (OSError, ValueError):
-                    continue
-                if level is not None:
-                    self._still_water[key] = level
-                    return level
+            level = self._level_read(dataset)
+            if level is not None:
+                return level
         return 0.0
+
+    def _level_read(self, dataset) -> float | None:
+        """The still water level that a surface's first output with water says (kept)."""
+        key = (dataset.folder, dataset.key)
+        if key in self._still_water:
+            return self._still_water[key]
+        if not {"eta", "depth"} & set(dataset.components):
+            return None
+        arrays = [a for a in ("eta", "depth", "wetdry") if a in dataset.components]
+        # (some runs start with outputs without water)
+        n = len(dataset.frames)
+        for index in dict.fromkeys((0, 1, n // 4, n // 2, (3 * n) // 4, n - 1)):
+            if not 0 <= index < n:
+                continue
+            try:
+                level = _level_of(dataset.read(index, arrays))
+            except (OSError, ValueError):
+                continue
+            if level is not None:
+                self._still_water[key] = level
+                return level
+        return None
 
     def _water_reference(self, item_id: str) -> tuple[float, float]:
         """Still water level and vertical exaggeration for gauges and profiles."""
@@ -3312,9 +3341,29 @@ class DataManager:
             return None
         time = self.scene.time if time is None else time
         try:
+            if hasattr(found, "file"):  # a section: what is chosen of it
+                return found.at(float(time), str(self.scene.get(item_id).properties["shows"]))
             return found.at(float(time))
         except (OSError, ValueError):
             return None
+
+    def still_level(self, item_id: str, source=None) -> float | None:
+        """The still water level elevations count from: F 60 of the case's ctrl.txt, unless
+        its outputs (``source`` first) say another (z - eta); None: not known (a dam break
+        without F 60)."""
+        setup = self.case_setup(item_id)
+        given = setup.ctrl.value("F 60") if setup is not None else None
+        given = given if given is not None and given > -1e10 else None
+        case = self.case(item_id)
+        others = [case.by_role(r) for r in ("free_surface", "amr")] if case is not None else []
+        for dataset in (source, *others):
+            if dataset is None or "eta" not in dataset.components:
+                continue
+            level = self._level_read(dataset)
+            if level is not None:
+                near = given is not None and abs(given - level) < 0.02 * max(abs(level), 1.0)
+                return given if near else level
+        return given
 
     def profile_lines(self, item_id: str, time: float | None = None) -> list[ProfileLine]:
         """The lines an item shows, in the order of its ``lines`` property."""
@@ -3336,6 +3385,10 @@ class DataManager:
         lines = self.profile_lines(item_id)
         if not lines:
             return None
+        section = hasattr(self.profile_set(item_id), "file")
+        if section:  # on the water, whatever is shown of it
+            found = self.profile_set(item_id)
+            lines = [found.line(found.index_at(self.scene.time), "z")]
         palette = list(palette or SERIES_PALETTES["light"])
         level, exaggeration = self._water_reference(item_id)
         segments, colors, names = [], [], []
@@ -3346,11 +3399,17 @@ class DataManager:
                 continue
             # elevation above still water, or (some solvers) the surface height
             absolute = level and abs(float(np.median(eta)) - level) < 0.5 * abs(level)
+            absolute = absolute or section
             z = level + exaggeration * ((eta - level) if absolute else eta)
             across = np.full_like(x, line.y)
             points = np.stack([x, across, z] if line.axis == "x" else [across, x, z], axis=1)
-            segments.append(np.stack([points[:-1], points[1:]], axis=1))
-            colors += [palette[index % len(palette)]] * (x.size - 1)
+            if line.path is not None:
+                points = np.column_stack([line.path[ok], z])
+            joined = np.diff(np.flatnonzero(ok)) == 1  # (not across dry land)
+            if not joined.any():
+                continue
+            segments.append(np.stack([points[:-1], points[1:]], axis=1)[joined])
+            colors += [palette[index % len(palette)]] * int(joined.sum())
             names.append(f"line {line.number}")
         if not segments:
             return None

@@ -49,6 +49,7 @@ from lagoonviz.core.session_parts.earth import EarthPart
 from lagoonviz.core.session_parts.files import FilesPart
 from lagoonviz.core.session_parts.inputs import InputsPart
 from lagoonviz.core.session_parts.items import ItemsPart
+from lagoonviz.core.session_parts.results import ResultsPart
 from lagoonviz.core.session_parts.rivers import RiversPart
 from lagoonviz.core.session_parts.sea import SeaPart
 from lagoonviz.core.session_parts.view import ViewPart
@@ -69,6 +70,7 @@ class Session(
     EarthPart,
     SeaPart,
     ItemsPart,
+    ResultsPart,
     ViewPart,
     FilesPart,
 ):

@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from lagoonviz.core import sampling
 from lagoonviz.core.data.manager import BackgroundLoader, FrameKey, ProbePoint
 from lagoonviz.core.legend import colour_bars, plain
 from lagoonviz.core.scene import DATA_RESET, VIEW_EVENTS
@@ -59,6 +60,8 @@ from lagoonviz.gui.resources import resource_path
 from lagoonviz.gui.theme import COLORS, SERIES_COLORS
 
 log = logging.getLogger("lagoon.viewport")
+#: what :meth:`Viewport3D.start_line_drawing` is asked for to place gauges: no line
+GAUGES = "gauges"
 #: the river corridor being edited, drawn over everything
 HIGHLIGHT_SKETCH = "#ffd84a"
 #: how long playing waits for the Sea look's white water at a time [s]
@@ -120,6 +123,10 @@ class ViewportPlaceholder(QWidget):
     #: a line traced there: (purpose, [(x, y), ...]), or (purpose, None) when the
     #: tracing stopped without a line; never sent here
     lineDrawn = Signal(str, object)
+    #: gauges or a section are to be placed ("gauges", "section")
+    samplingWanted = Signal(str)
+    #: the probed point is wanted over time (item, point x y z)
+    probeOverTime = Signal(str, object)
     #: the model turned on the map (degrees, about the model point); never sent here
     modelTurned = Signal(float, object)
     #: what came of asking for the surroundings from maps; never sent here
@@ -347,6 +354,10 @@ class Viewport3D(QWidget):
     #: a line traced there point by point (start_line_drawing): (purpose, [(x, y),
     #: ...]), or (purpose, None) when the tracing stopped without a line
     lineDrawn = Signal(str, object)
+    #: gauges or a section are to be placed ("gauges", "section")
+    samplingWanted = Signal(str)
+    #: the probed point is wanted over time (item, point x y z)
+    probeOverTime = Signal(str, object)
     #: the model turned on the map with Shift + drag: degrees (counter-clockwise),
     #: about the model point (x, y)
     modelTurned = Signal(float, object)
@@ -494,6 +505,24 @@ class Viewport3D(QWidget):
         )
         self.probe_button.toggled.connect(self.set_probing)
         bar.addWidget(self.probe_button)
+        self.gauges_button = QToolButton()
+        self.gauges_button.setText("Gauges")
+        self.gauges_button.setAutoRaise(True)
+        self.gauges_button.setToolTip(
+            "Gauges after the run: click places on the result, their time series are read "
+            "from its outputs"
+        )
+        self.gauges_button.clicked.connect(lambda: self.samplingWanted.emit("gauges"))
+        bar.addWidget(self.gauges_button)
+        self.section_button = QToolButton()
+        self.section_button.setText("Section")
+        self.section_button.setAutoRaise(True)
+        self.section_button.setToolTip(
+            "A section after the run: draw a line on the result for the surface, bed and "
+            "velocity along it at every time, and the waves over place and time"
+        )
+        self.section_button.clicked.connect(lambda: self.samplingWanted.emit("section"))
+        bar.addWidget(self.section_button)
         # the view's turn about the vertical, in degrees (heading): dragged gradually
         # or typed
         turn_tip = (
@@ -556,6 +585,7 @@ class Viewport3D(QWidget):
         #: the first time, then where it was moved to
         self.probe_box = ProbeBox(self)
         self.probe_box.closed.connect(lambda: self.set_probing(False))
+        self.probe_box.overTime.connect(self.probeOverTime)
         self.probe_box.hide()
         self._probe_box_placed = False
         #: the attribution the background maps' sources ask for (© Kartverket, ...)
@@ -1586,6 +1616,10 @@ class Viewport3D(QWidget):
         "right click (or Alt + click) removes it · click the last point again or Enter "
         "to end · Backspace · Esc"
     )
+    GAUGE_HELP = (
+        "click to add · drag one to move it · right click (or Alt + click) removes it · "
+        "Enter, or a click on the last again, to read them · Backspace · Esc"
+    )
 
     def start_line_drawing(self, case_id: str = "", purpose: str = "river", points=None) -> None:
         """Clicks in the 2D top view trace a line point by point (upstream first for a
@@ -1602,7 +1636,7 @@ class Viewport3D(QWidget):
         self._tracing = {
             "case": case_id,
             "purpose": purpose,
-            "trace": LineTrace(points),
+            "trace": LineTrace(points, 1, joined=False) if purpose == GAUGES else LineTrace(points),
             "press": None,
             "grab": None,
         }
@@ -1611,9 +1645,12 @@ class Viewport3D(QWidget):
             self._trace_sketch()
         else:
             order = ", upstream first" if purpose == "river" else ""
-            self.statusMessage.emit(
-                f"Click the {purpose} point by point in the 2D view{order} · " + self.TRACE_HELP
-            )
+            if purpose == GAUGES:
+                text = "Click where the gauges are to be in the 2D view · " + self.GAUGE_HELP
+            else:
+                text = f"Click the {purpose} point by point in the 2D view{order} · "
+                text += self.TRACE_HELP
+            self.statusMessage.emit(text)
 
     def stop_line_drawing(self, quiet: bool = False) -> None:
         """Stop tracing (no line); ``lineDrawn(purpose, None)`` unless ``quiet``."""
@@ -1651,7 +1688,13 @@ class Viewport3D(QWidget):
         segments, dots = trace.sketch(pointer, self.SKETCH_Z)
         self._set_sketch(segments, dots, color=HIGHLIGHT_SKETCH, point_size=8.0)
         count = len(trace.points)
-        if count:
+        if count and not trace.joined:
+            x, y = (sampling.tidy(v) for v in trace.points[-1])
+            self.statusMessage.emit(
+                f"{count} gauge{'s' if count != 1 else ''}, the last at x = {x:.10g} m, "
+                f"y = {y:.10g} m · " + self.GAUGE_HELP
+            )
+        elif count:
             self.statusMessage.emit(
                 f"{self._tracing['purpose'].capitalize()}: {count} point"
                 f"{'s' if count != 1 else ''}, {trace.length(pointer):.1f} m · " + self.TRACE_HELP
@@ -1669,7 +1712,8 @@ class Viewport3D(QWidget):
             if self._tracing["trace"].done:
                 self._finish_line()
             else:
-                self.statusMessage.emit("Click two points at least, then Enter")
+                few = "one place" if self._tracing["trace"].fewest == 1 else "two points"
+                self.statusMessage.emit(f"Click {few} at least, then Enter")
             return True
         if key in ("Backspace", "Delete"):
             self._tracing["trace"].back()

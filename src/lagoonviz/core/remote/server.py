@@ -245,7 +245,7 @@ class Server:
         profiles = self._case(request).profiles[str(request["key"])]
         found = profiles.at(float(profiles.times[int(request["index"])]))
         lines = [
-            (n, line.y, np.asarray(line.x), np.asarray(line.eta), line.theory, line.axis)
+            (n, line.y, np.asarray(line.x), np.asarray(line.eta), line.theory, line.axis, line.path)
             for n, line in found.lines.items()
         ]
         return {"time": float(found.time), "lines": lines}

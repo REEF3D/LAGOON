@@ -190,6 +190,17 @@ class BuildingPart:
             )
             for kind, spec in KINDS.items()
         }
+        self.act_gauges = self._action(
+            "&Gauges after the run...",
+            self.place_gauges,
+            tip="Click places on the result: their time series are read from the outputs",
+        )
+        self.act_section = self._action(
+            "Se&ction after the run...",
+            self.draw_section,
+            tip="Draw a line on the result: the surface, bed, depth and velocity along it at "
+            "every time, and the waves over place and time",
+        )
         for kind in CHOOSE_DATA:  # automatic, or the output chosen
             menu = QMenu(KINDS[kind].label, self)
             menu.aboutToShow.connect(lambda k=kind, m=menu: self._fill_data_menu(k, m))
@@ -417,7 +428,11 @@ class BuildingPart:
         edit_menu.addAction(self.act_remove)
 
         add_menu = bar.addMenu("&Add")
-        for action in self.add_actions.values():
+        for kind, action in self.add_actions.items():
+            if kind == "gauge":  # (a point of its own, with nothing read there)
+                add_menu.addAction(self.act_gauges)
+                add_menu.addAction(self.act_section)
+                continue
             add_menu.addAction(action)
 
         view_menu = bar.addMenu("&View")

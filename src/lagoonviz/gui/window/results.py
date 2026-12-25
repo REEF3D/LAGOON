@@ -1,0 +1,209 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Architect: Hans Bihs
+"""Gauges and sections placed after the run: picked in the view, read, shown."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
+
+from lagoonviz.core import sampling
+from lagoonviz.gui.jobs import run_job
+
+
+class ResultsPart:
+    """A part of :class:`MainWindow` (module doc)."""
+
+    def _sampling_case(self) -> str | None:
+        """The case gauges and sections are placed in: the selected item's, else the
+        first with outputs to read from."""
+        data = self.session.data
+        cases = [i.id for i in self.session.scene if i.kind == "case"]
+        chosen = self.scene_tree.selected_id()
+        owner = data.case_item(chosen) if chosen else None
+        if owner is not None:
+            cases = [owner.id, *(c for c in cases if c != owner.id)]
+        return next((c for c in cases if sampling.sources(data.case(c))), None)
+
+    def place_gauges(self, *_args) -> None:
+        """Click places in the 2D view from above: their time series."""
+        self._place("gauges")
+
+    def draw_section(self, *_args) -> None:
+        """Draw a line in the 2D view from above; a flume is taken along its length."""
+        self._place("section")
+
+    def _place(self, kind: str) -> None:
+        case = self._sampling_case()
+        if case is None:
+            self.statusBar().showMessage("No outputs of a run to read from: open a case", 8000)
+            return
+        recipe = None
+        if kind == "section":
+            box = self._extent(case)
+            across = sampling.flume(box) if box else None
+            if across is not None:
+                ends = [(box[0], box[2]), (box[1], box[3])]
+                recipe = sampling.Recipe("section", sampling.put_in(ends, box))
+        self._sampling = {"case": case, "item": None, "kind": kind, "recipe": recipe}
+        if recipe is not None:
+            self._sampling_dialog(recipe)
+        else:
+            self._pick_places()
+
+    def _extent(self, case: str):
+        offered = sampling.sources(self.session.data.case(case))
+        try:
+            box = sampling.extent(offered[0]) if offered else None
+            return self.session.data.origin(case).written_box(box) if box else None
+        except (OSError, ValueError):
+            return None
+
+    def _pick_places(self, points=None) -> None:
+        if self.plots_mode or self.run_mode:
+            self.set_mode("results")
+        self._sampling["back"] = (self.viewport.two_d, getattr(self.viewport, "two_d_side", "top"))
+        flat = [p[:2] for p in points] if points else None
+        self.viewport.start_line_drawing(self._sampling["case"], self._sampling["kind"], flat)
+
+    def _places_picked(self, purpose: str, points) -> None:
+        wanted = getattr(self, "_sampling", None)
+        if wanted is None or purpose != wanted["kind"]:
+            return
+        two_d, side = wanted.pop("back", (True, "top"))
+        if not two_d or side != "top":
+            self.viewport.set_2d(two_d, side if two_d else None)
+        old = wanted["recipe"]
+        if points is None:
+            if old is None:
+                self._sampling = None
+                return
+            points = old.points
+        box = self._extent(wanted["case"])
+        if box is not None:
+            points = sampling.put_in(points, box)
+        if old is not None and old.in_volume:  # the heights as they were
+            heights = [p[2] for p in old.points]
+            points = [(*p[:2], heights[min(k, len(heights) - 1)]) for k, p in enumerate(points)]
+        recipe = sampling.Recipe(wanted["kind"], points)
+        if old is not None:
+            recipe.source, recipe.variables = old.source, old.variables
+            recipe.spacing, recipe.name = old.spacing, old.name
+        wanted["recipe"] = recipe
+        self._sampling_dialog(recipe)
+
+    def _sampling_dialog(self, recipe) -> None:
+        from lagoonviz.gui.sampling_dialog import SamplingDialog
+
+        wanted = self._sampling
+        if not recipe.name:
+            folder = self.session.data.case_folder(wanted["case"])
+            recipe.name = sampling.free_name(folder, recipe.kind)
+        dialog = SamplingDialog(self.session, wanted["case"], recipe, self)
+        self.sampling_dialog = dialog
+
+        def ended(result) -> None:
+            dialog.deleteLater()
+            if result == QDialog.Accepted:
+                self._sampling = None
+                self.read_sampling(dialog.recipe(), wanted["case"], wanted["item"])
+            elif dialog.again:
+                try:
+                    wanted["recipe"] = dialog.recipe()
+                except ValueError:
+                    pass  # (too few, or a number missing: those before)
+                self._pick_places(wanted["recipe"].points if wanted["recipe"] else None)
+            else:
+                self._sampling = None
+
+        dialog.finished.connect(ended)
+        dialog.open()
+
+    def _sampling_wanted(self, what: str, item_id: str) -> None:
+        """A button of the Properties: edit, update, save, delete."""
+        {
+            "edit": self.edit_sampling,
+            "update": lambda item: self.read_sampling(item=item),
+            "save": self.save_sampling,
+            "delete": self.delete_sampling,
+        }[what](item_id)
+
+    def edit_sampling(self, item_id: str) -> None:
+        """Placed gauges or a section changed: places, output, variables, name."""
+        recipe = self.session.sampling_recipe(item_id)
+        if recipe is None:
+            self.statusBar().showMessage("These are REEF3D's own: set in ctrl.txt", 8000)
+            return
+        case = self.session.data.case_item(item_id).id
+        self._sampling = {"case": case, "item": item_id, "kind": recipe.kind, "recipe": recipe}
+        self._sampling_dialog(recipe)
+
+    def read_sampling(self, recipe=None, case: str | None = None, item: str | None = None) -> None:
+        """Read the outputs in a worker thread, with progress, then show what was read."""
+        title = "Section" if recipe is not None and recipe.kind == "section" else "Gauges"
+        try:
+            job = self.session.sampling_job(recipe, case=case, item=item)
+        except ValueError as error:
+            self.statusBar().showMessage(f"{title} not read: {error}", 10000)
+            return
+
+        def finish(_result) -> None:
+            made = job.finish()
+            self.scene_tree.select(made)
+            self._show_plot_panel("changed", made)
+            text = f"{self.session.scene.get(made).name}: {len(job.times)} outputs read"
+            if job.notes:
+                text += " · " + " · ".join(job.notes)
+            self.statusBar().showMessage(text, 10000)
+
+        def failed(message: str) -> None:
+            self.statusBar().showMessage(f"{title} not read: {message}", 10000)
+
+        run_job(self, title, job.run, finish, failed)
+
+    def probe_over_time(self, item_id: str, point) -> None:
+        """A gauge where the Probe tool was clicked: on the surface it hit, or in the
+        volume for a slice or another cut."""
+        data = self.session.data
+        dataset = data.dataset(item_id) if item_id in self.session.scene else None
+        if dataset is None:
+            return
+        case = data.case_item(item_id).id
+        opened = data.case(case)
+        kind = self.session.scene.get(item_id).kind
+        place, source = tuple(point[:2]), ""
+        if dataset.role == "volume" and kind not in ("iso_surface", "iso_volume"):
+            place, source = tuple(point), dataset.key
+        elif dataset in sampling.sources(opened):
+            source = dataset.key
+        place = tuple(sampling.tidy(v) for v in place)
+        self.read_sampling(sampling.Recipe("gauges", [place], source), case)
+
+    def save_sampling(self, item_id: str, path: str = "") -> None:
+        """Placed gauges or a section as a CSV table."""
+        if not path:
+            name = self.session.scene.get(item_id).name
+            path, _ = QFileDialog.getSaveFileName(self, "Save table", f"{name}.csv", "CSV (*.csv)")
+        if not path:
+            return
+        try:
+            self.session.save_sampling(item_id, path)
+        except (OSError, ValueError) as error:
+            self.statusBar().showMessage(f"Not saved: {error}", 10000)
+            return
+        self.statusBar().showMessage(f"Saved {Path(path).name}", 6000)
+
+    def delete_sampling(self, item_id: str) -> None:
+        """The item and its file deleted, after asking (no undo)."""
+        path = self.session.sampling_file(item_id)
+        if path is None:
+            return
+        asked = QMessageBox.question(
+            self,
+            "Delete",
+            f"Delete {self.session.scene.get(item_id).name} and its file {path.name}? "
+            "It can be read again from the outputs, but this is not undone.",
+        )
+        if asked == QMessageBox.Yes:
+            self.session.remove_sampling(item_id)

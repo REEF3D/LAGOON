@@ -209,7 +209,8 @@ def places(found: dict, path) -> dict:
     where = of(path)
     if not where:
         return found
-    found = _as_asked_for(found, path)
+    if Path(path).parent.name != "LAGOON_Gauges":  # (those have all digits)
+        found = _as_asked_for(found, path)
     return {
         name: (*where.points(np.asarray(at[:2], np.float64)).tolist(), *at[2:])
         for name, at in found.items()

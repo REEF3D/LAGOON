@@ -5,7 +5,8 @@ QWidget
   Visible: checkbox '' on
   Case: choice 'first case' of ['first case', 'run [case-1]']
   Lines from: choice 'first' of ['first']
+  Plot: choice 'the line now' of ['the line now', 'over time']
   Lines: text ''
   Wave theory: checkbox '' on
   Lines in 3D: checkbox '' on
-  label '' (disabled)
+  label 'No free surface lines: draw a section on the result, or P 52 in ctrl.txt' (disabled)

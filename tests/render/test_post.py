@@ -169,8 +169,8 @@ def test_outputs_without_known_times(tmp_path):
     result = post_process(case, Recipe(times=[1.0], size="160x90"))
     assert result.files == ["view-output2.png"]  # not output 1 taken for 1 s
     assert any("times of the outputs are not known" in n for n in result.notes)
-    # the free surface at its own interval (P 182): its times, without the volume
-    (case / "ctrl.txt").write_text("P 30 5\nP 182 0.5\n")
+    # the free surface at its own interval (P 182), the volume at P 30: each at its times
+    (case / "ctrl.txt").write_text("P 30 0.25\nP 182 0.5\n")
     result = post_process(case, Recipe(times=[0.5, "end"], size="160x90"))
     assert result.files == ["view-t0.50s.png", "view-t1.00s.png"]
 

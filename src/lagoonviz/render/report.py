@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
+from lagoonviz.core.data.series import PLACED, default_columns
 from lagoonviz.core.report import (
     Block,
     Figure,
@@ -23,7 +24,10 @@ from lagoonviz.core.report import (
 )
 
 #: time series that come as figures, by their group, and how many of each
-SERIES = {"wave gauges": 1, "forces": 2, "VRANS forces": 1, "run-up": 1, "6DOF": 1, "sediment": 1}
+SERIES = {
+    "wave gauges": 1, PLACED: 1, "forces": 2, "VRANS forces": 1, "run-up": 1, "6DOF": 1,
+    "sediment": 1,
+}  # fmt: skip
 #: points of a line in a figure
 POINTS = 3000
 
@@ -66,7 +70,7 @@ def _lines(source, table) -> list[tuple[str, str, np.ndarray]]:
     from lagoonviz.core.motion import motion_name
 
     out = []
-    for column in table.names:
+    for column in default_columns(table) if source.group == PLACED else table.names:
         values = np.asarray(table.columns[column], float)
         values = np.where(np.abs(values) < 1e15, values, np.nan)
         name, unit = column, table.units.get(column, "")
