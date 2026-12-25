@@ -5,7 +5,8 @@
 *Add this view* makes a shot from the camera and the time shown; *Ends here* gives it the
 view and time shown as its end, so the camera travels there; *Goes with* puts it behind,
 beside or on board a floating body. Double-click a row, or *Look*,
-goes to its start; *Play* plays it in the 3D view with its camera. Kept with the session.
+goes to its start; *Play* plays it in the 3D view with its camera. *Suggest shots* finds
+shots from the results (lagoonviz.core.auto_film). Kept with the session.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
@@ -52,13 +54,17 @@ TIPS = (
 
 
 class ShotsDialog(QDialog):
-    def __init__(self, window: QWidget, session: Session, view_state, play, set_view) -> None:
+    def __init__(
+        self, window: QWidget, session: Session, view_state, play, set_view, film=None
+    ) -> None:
         """``view_state()``: the 3D view's camera now; ``play(on)``: plays or stops;
-        ``set_view(state)``: puts the 3D view's camera there."""
+        ``set_view(state)``: puts the 3D view's camera there; ``film()``: asks where to and
+        films the shots."""
         super().__init__(window)
         self.setWindowTitle("Shots for films")
         self.session = session
         self._view_state, self._play, self._set_view = view_state, play, set_view
+        self._film = film
         self._quiet = False
         self._range_before: tuple | None = None
         box = QVBoxLayout(self)
@@ -79,6 +85,9 @@ class ShotsDialog(QDialog):
         self.buttons: dict[str, QPushButton] = {}
         for row in (
             (
+                ("suggest", "Suggest shots", "Shots that suit this case, found from its results: "
+                 "an overview, along the structure or the shore, the largest wave from near, and "
+                 "back out. They take the place of those in the list"),
                 ("add", "Add this view", "A new shot from the camera and the time shown"),
                 ("ends", "Ends here", "The camera travels to the view, and the shot to the time, "
                  "shown now"),
@@ -94,6 +103,7 @@ class ShotsDialog(QDialog):
                 ("up", "Earlier", ""),
                 ("down", "Later", ""),
                 ("remove", "Remove", ""),
+                ("film", "Film them...", "Export the shots as one film"),
             ),
         ):  # fmt: skip
             line = QHBoxLayout()
@@ -152,7 +162,7 @@ class ShotsDialog(QDialog):
             f"{len(shots)} shot{'s' if len(shots) > 1 else ''}, {long:.1f} s. "
             "File → Export animation films them."
             if shots
-            else "Set the 3D view and the time, then Add this view."
+            else "Set the 3D view and the time, then Add this view; or Suggest shots."
         )
         self._enable()
 
@@ -191,7 +201,7 @@ class ShotsDialog(QDialog):
         shots, row = self.session.scene.shots, self.row
         one = shots[row] if 0 <= row < len(shots) else None
         for key, button in self.buttons.items():
-            button.setEnabled(key == "add" or one is not None)
+            button.setEnabled(key in ("add", "suggest") or one is not None)
         self.buttons["still"].setEnabled(one is not None and one["to"] is not None)
         self.buttons["up"].setEnabled(row > 0)
         self.buttons["down"].setEnabled(0 <= row < len(shots) - 1)
@@ -216,7 +226,12 @@ class ShotsDialog(QDialog):
             return  # (its menu does it)
         if key != "play":
             self.stop()
-        if key == "add":
+        if key == "suggest":
+            self.suggest()
+        elif key == "film":
+            if self._film is not None:
+                self._film()
+        elif key == "add":
             first, last = self._times()
             shots = session.scene.shots
             speed = shots[-1]["speed"] if shots else self._usual_speed()
@@ -245,6 +260,20 @@ class ShotsDialog(QDialog):
             session.remove_shot(row)
         elif key == "play":
             self.play() if self.buttons["play"].isChecked() else self.stop()
+
+    def suggest(self) -> int:
+        """Shots found from the results (lagoonviz.core.auto_film), in place of those there
+        are; how many."""
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            count = self.session.suggest_shots()
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.show_shots(0)
+        if not count:
+            self.summary.setText("No water in the results to film: set the 3D view and the time, "
+                                 "then Add this view.")  # fmt: skip
+        return count
 
     def _usual_speed(self) -> float:
         from lagoonviz.render.movie import film_speed

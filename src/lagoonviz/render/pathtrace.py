@@ -1678,7 +1678,8 @@ class WhiteWater:
                 self.reason = "the free surface has no velocity"
                 return None, None
         else:
-            wanted = [n for n in ("velocity", "breaking", "WL", "depth") if n in dataset.components]
+            names = ("velocity", "breaking", "WL", "depth", "wetdry")
+            wanted = [n for n in names if n in dataset.components]
             # placed as shown: a 2D case widened, the case with its mirror image
             raw = data.in_case_frame(self.item, dataset.read(index, wanted))
         return raw, data.placed(self.item, raw.points)  # exaggerated as drawn

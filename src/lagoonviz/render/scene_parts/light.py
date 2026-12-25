@@ -80,12 +80,18 @@ class LightPart:
             self._refresh_around()
         if self.films and before["clouds"] != options["clouds"]:
             self.refresh_surroundings()
-        if any(before[k] != options[k] for k in ("results", "lines", "loads")):
+        if any(before[k] != options[k] for k in ("results", "lines", "loads", "depths")):
             self._look_again()
         if self._spray is not None and not options["spray"]:
             self._spray.set(None)
         if self._rotors is not None and not options["rotor_wash"]:
             self._rotors.wash.set(None)
+
+    def _weather(self):
+        """The weather of the look now (lagoonviz.core.weather)."""
+        from lagoonviz.core.weather import weather
+
+        return weather(self.sea_options, self.preset.sky)
 
     def refresh_surroundings(self, quick: bool = False) -> None:
         """A cinematic look's surroundings again, with the sun's glow where the sun is
@@ -232,9 +238,10 @@ class LightPart:
         ships = {i: getattr(s.display, "ship", "") if wanted else "" for i, s in bodies}
         land = wanted and any(self.sea_options[k] for k in ("land", "trees", "houses"))
         rubble = wanted and self.sea_options["rubble"]
+        things = wanted and any(self.sea_options[k] > 0 for k in ("people", "cars", "debris"))
         quays = self.quays if wanted else []
         if self.scenery is None:
-            if not (land or rubble or quays or any(ships.values())):
+            if not (land or rubble or quays or things or any(ships.values())):
                 return
         view = self._surroundings_of()
         if view.group.parent is None:
@@ -246,7 +253,9 @@ class LightPart:
         preset = self.preset
         view.set_light(preset.env_intensity)
         view.time = self._water_time[0]
-        view.wind = float(self.sea_options["wind"])
+        weather = self._weather()
+        view.wind = float(self.sea_options["wind"]) * (1.0 + 1.6 * weather.storm)
+        view.season = weather.season
         view.wind_time = groves.wind_time(*self._water_time)
         view.set_surroundings(self._surroundings())
 
@@ -300,6 +309,21 @@ class LightPart:
             georef,
             float(self.sea_options["mountains"]),
             bool(self.sea_options["skerries"] and self.sea_options["ocean"]),
+        )
+        lead = max(seas, key=extent) if seas else None
+        view.update_crowd(
+            self._things if beds and lead is not None else None,
+            beds[0].display.positions if beds else None,
+            level,
+            quays,
+            (tuple(i for i, _ in solid), lambda: _keep_off(solid, ())),
+            float(self.sea_options["people"]),
+            float(self.sea_options["cars"]),
+        )
+        view.update_flotsam(
+            self._things if self.sea_options["debris"] > 0 else None,
+            lead.display.positions if lead is not None else None,
+            beds[0].display.positions if beds else None,
         )
         if maps and georef is None:
             view.report = "no maps without a georeference (Set-up > Map)"

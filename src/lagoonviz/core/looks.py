@@ -27,6 +27,7 @@ SKIES: tuple[str, ...] = (
     "rough",
     "overcast",
     "hazy",
+    "storm",
     "evening",
     "night",
 )
@@ -39,7 +40,7 @@ OWN_SKIES: dict[str, str] = {"harbour": "hazy"}
 #: what the Sea look draws besides the results: (label, tip, as by default). True or False
 #: is on or off, a number an amount (1: as by default, 0: none, at most as in SEA_MOST). The
 #: session keeps them (Scene.sea_look); films use them too
-SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
+SEA_OPTIONS: dict[str, tuple[str, str, bool | float | str]] = {
     "ocean": (
         "Background ocean",
         "The sea drawn on beyond the domain, out to the horizon; the waves at the domain's "
@@ -62,6 +63,18 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "Weathered paint",
         "Plates, joints, dirt and rust on bodies painted in several colours, and glass that "
         "mirrors. Off: even colours",
+        True,
+    ),
+    "rollers": (
+        "Rollers on breaking crests",
+        "White water that tumbles down the front of a wave, heaped on the surface where the "
+        "results mark it as breaking. Drawn, not computed: a grid's surface is smooth there",
+        True,
+    ),
+    "wet": (
+        "Wet shore",
+        "Sand, rock and walls are wet, dark and shining where the results had water, up to the "
+        "height it reached, and dry again. How fast they dry is drawn, not computed",
         True,
     ),
     "rapids": (
@@ -127,6 +140,53 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "heights from Copernicus, for a case with a georeference. Downloaded once, then kept. "
         "Off, or where nothing is to be had: made up",
         False,
+    ),
+    "mud": (
+        "Muddy water",
+        "How brown the water is and how little one sees through it, as in a flood; where it has "
+        "been it leaves silt on the ground and a line on walls. 0 %: clear",
+        0.0,
+    ),
+    "debris": (
+        "Flotsam",
+        "Planks, branches, crates and barrels that the water picks up; they drift with the "
+        "velocity of the run. Drawn: they do not act on the water. 100 %: some",
+        0.0,
+    ),
+    "people": (
+        "People",
+        "People on beaches, quays and in streets, some of them walking, to show how large things "
+        "are. Only where the run stays dry. 100 %: some",
+        0.0,
+    ),
+    "cars": (
+        "Parked cars",
+        "Cars along the buildings of the run and by drawn houses, where the run stays dry. "
+        "100 %: some",
+        0.0,
+    ),
+    "depths": (
+        "Water depth in colours up to",
+        "The water in the colours of its depth, from pale at none to dark at this depth, with "
+        "a colour bar, from the free surface and the bed. 0 m: off",
+        0.0,
+    ),
+    "season": (
+        "Season",
+        "Autumn: birches and broadleaf trees turn yellow and red. Winter: they are bare, snow lies "
+        "on spruces, land, roofs and quays above the water, and rain falls as snow",
+        "summer",
+    ),
+    "rain": (
+        "Rain",
+        "Rain in the air, its rings on the water, wet ground; snow in winter. The sky Storm brings "
+        "rain by itself. Drawn, not the run's weather",
+        0.0,
+    ),
+    "mist": (
+        "Mist",
+        "How short one sees: 9 km at a little, 200 m at 100 %. The sky Storm brings some",
+        0.0,
     ),
     "film": (
         "Film tones",
@@ -213,6 +273,8 @@ SEA_GROUPS: dict[str, tuple[str, ...]] = {
     "Water": (
         "ocean",
         "spray",
+        "rollers",
+        "wet",
         "rotor_wash",
         "rapids",
         "wake",
@@ -220,7 +282,7 @@ SEA_GROUPS: dict[str, tuple[str, ...]] = {
         "whitecaps",
         "spray_strength",
     ),
-    "Results": ("results", "lines", "loads", "forces"),
+    "Results": ("results", "lines", "loads", "forces", "depths"),
     "Surroundings": (
         "land",
         "grass",
@@ -232,17 +294,30 @@ SEA_GROUPS: dict[str, tuple[str, ...]] = {
         "real",
         "mountains",
     ),
-    "Picture": ("weathering", "camera", "film", "lens", "cloud_shadows", "clouds"),
+    "Flood, people and cars": ("mud", "debris", "people", "cars"),
+    "Weather and season": ("cloud_shadows", "clouds", "season", "rain", "mist"),
+    "Picture": ("weathering", "camera", "film", "lens"),
 }
 SEA_MOST: dict[str, float] = {
+    "mud": 1.0,
+    "debris": 3.0,
+    "people": 3.0,
+    "cars": 3.0,
+    "depths": 50.0,
+    "rain": 2.0,
+    "mist": 1.0,
     "results": 1.0,
     "ripples": 2.0,
     "whitecaps": 2.0,
     "spray_strength": 5.0,
     "mountains": 1500.0,
 }
+#: what the water is coloured by with its depth shown, and its colours
+DEPTHS, DEPTHS_COLOURS = "water depth", "ocean"
+#: options that are one of several
+SEA_CHOICES: dict[str, tuple[str, ...]] = {"season": ("summer", "autumn", "winter")}
 #: options that are not shares: their unit and the step they are set in
-SEA_UNITS: dict[str, tuple[str, float]] = {"mountains": ("m", 50.0)}
+SEA_UNITS: dict[str, tuple[str, float]] = {"mountains": ("m", 50.0), "depths": ("m", 1.0)}
 #: a look's own settings where they are others than the Sea look's
 OWN_OPTIONS: dict[str, dict[str, bool | float]] = {
     "harbour": {
@@ -269,7 +344,9 @@ LOOKS_OWN: tuple[str, ...] = (
 )
 
 
-def sea_options(changed: dict | None = None, look: str | None = None) -> dict[str, bool | float]:
+def sea_options(
+    changed: dict | None = None, look: str | None = None
+) -> dict[str, bool | float | str]:
     """All of :data:`SEA_OPTIONS`, with what was changed of them (for all looks, and under
     "looks" for one: ``{"ocean": False, "looks": {"sea": {"land": True}}}``); as ``look`` has
     them by itself (None: the Sea look). Land switched on brings grass, trees and houses,
@@ -287,6 +364,11 @@ def sea_options(changed: dict | None = None, look: str | None = None) -> dict[st
     if unknown:
         raise ValueError(f"unknown {', '.join(sorted(unknown))}: {', '.join(options)}")
     for name, value in given.items():
+        if name in SEA_CHOICES:
+            if value not in SEA_CHOICES[name]:
+                raise ValueError(f"{name}: one of {', '.join(SEA_CHOICES[name])}, got {value!r}")
+            options[name] = value
+            continue
         amount = not isinstance(options[name], bool)
         options[name] = min(max(float(value), 0.0), SEA_MOST[name]) if amount else bool(value)
     return options
@@ -311,6 +393,8 @@ def drawn_natural(
     colour bar either). ``options``: the look's (:func:`sea_options`); results shown on the
     water and tensions on the lines keep their variable."""
     if options is not None and look in SKY_LOOKS:
+        if kind in ("free_surface", "amr") and options["depths"] > 0:
+            return False
         if kind in ("free_surface", "amr") and (options["results"] > 0 or options["lines"]):
             return False
         if kind == "mooring" and options["loads"]:

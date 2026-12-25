@@ -225,6 +225,12 @@ class DisplaySurface:
     paint: np.ndarray | None = None
     #: (n, 4) the points of painted bodies at rest, and what they are made of
     rest: np.ndarray | None = None
+    #: water: all its triangles, those on dry land too, and which points have water (None:
+    #: all): the natural looks lay it out to the land (lagoonviz.core.shoreline)
+    whole: np.ndarray | None = None
+    wet: np.ndarray | None = None
+    #: how many times its heights are exaggerated in ``positions``
+    stretch: float = 1.0
 
 
 @dataclass
@@ -2824,6 +2830,7 @@ class DataManager:
             radii = 0.5 * sizes if sizes is not None else float(props.get("sphere_radius", 0.005))
             positions, triangles, normals, values = sphere_mesh(positions, radii, values)
             point_kind = False
+        ends = item.kind == "free_surface" and props.get("hide_dry", True)
         return DisplaySurface(
             item_id=item_id,
             positions=np.ascontiguousarray(positions, dtype=np.float32),
@@ -2854,7 +2861,19 @@ class DataManager:
             ship=_drawn_as(props),
             paint=self._paint(item, mesh) if values is None else None,
             rest=mesh.rest if values is None else None,
+            whole=mesh.triangles if ends else None,
+            wet=self._wet_points(mesh) if ends else None,
+            stretch=exaggeration,
         )
+
+    @staticmethod
+    def _wet_points(mesh: SurfaceMesh) -> np.ndarray | None:
+        """Which points of a free surface have water; None where all have."""
+        from lagoonviz.core.shoreline import wet_points
+
+        data = mesh.point_data
+        wet = wet_points(data.get("wetdry"), data.get("depth"), mesh.n_points)
+        return None if wet is None or wet.all() else wet
 
     def _solver_of(self, item_id: str) -> str:
         dataset = self.dataset(item_id)

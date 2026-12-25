@@ -61,6 +61,7 @@ SKIES = {
     "rough": Sky(cover=0.68, thick=1.6, haze=1.5, sun=1.15, heaped=True),
     "overcast": Sky(cover=1.0, thick=2.2, haze=2.0, sun=0.06),
     "hazy": Sky(cover=0.12, thick=0.5, haze=5.0, sun=0.7),
+    "storm": Sky(cover=1.0, thick=2.9, haze=2.6, sun=0.03, dark=0.70, light=0.66),
     "evening": Sky(0.30, 0.55, 1.6, 0.0, height=-0.035, dark=0.70, light=2.2, lamps=0.75, gone=1.0),
     "night": Sky(0.22, 0.6, 1.4, 0.10, dark=0.042, light=0.34, lamps=1.0, moon=True),
 }
@@ -329,6 +330,8 @@ def _cloud_layers(name: str, sun: tuple[float, float, float]) -> list[np.ndarray
     start = 1.0 - kind.cover
     if kind.cover >= 1.0:  # closed: only how thick it is differs
         depth = kind.thick * (0.55 + 0.9 * heaps * (0.4 + 0.6 * broad))
+        if name == "storm":  # torn, dark scud under brighter gaps
+            depth = kind.thick * (0.25 + 1.25 * (0.55 * heaps + 0.45 * broad) ** 1.6)
     else:
         depth = kind.thick * np.clip((heaps - start) / 0.38, 0.0, 1.0) ** 1.25
         depth *= 0.65 + 0.7 * broad

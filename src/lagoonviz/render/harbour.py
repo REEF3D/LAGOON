@@ -20,6 +20,7 @@ from lagoonviz.core import craft, land_light, rubble, skerries, surroundings
 from lagoonviz.core import scenery as made
 from lagoonviz.core import trees as woods
 from lagoonviz.core.mountains import lines
+from lagoonviz.render import figures_view
 from lagoonviz.render.groves import Grove
 
 log = logging.getLogger("lagoon.scenery")
@@ -52,6 +53,9 @@ _ROUGH = {
 }
 #: how much of a metal they are
 _METAL = {"metal": 0.85}
+
+#: what is kept clear of snow: ships and boats, lamps, glass
+_NO_SNOW = ("hull", "glass", "lamp", "pane", "gelcoat", "teak", "canvas", "metal", "timber")
 
 #: so many boats are drawn in full, those nearest to the camera and nearer than this [m]
 NEAR_BOATS, NEAR_BOAT = 40, 220.0
@@ -86,8 +90,10 @@ class Scenery:
         self.time = 0.0  # of the picture [s]: rotors turn
         #: the wind in the trees (0: none), and the time they move by
         self.wind, self.wind_time = 1.0, 0.0
+        self.season = "summer"
         self._fleets: dict = {}  # name -> where its boats are
         self._groves: dict = {}  # name -> its trees (lagoonviz.render.groves)
+        self._crowd = self._flotsam = None  # (lagoonviz.render.figures_view)
         self._sight = (None, None, 1.0)  # where from, which way and how wide the camera looks
         self._eye = None  # the camera's place
         self._glow = (None, None)  # which lamps are drawn, and the light on the ground
@@ -213,6 +219,7 @@ class Scenery:
         material.env_map = self._surroundings
         material.env_map_intensity = env * self.light
         material.env_share = env
+        material.takes_snow = detail not in _NO_SNOW
         material.set(detail=float(made.DETAILS.get(detail, -1)))
         self._materials.append(material)
         return material
@@ -632,6 +639,65 @@ class Scenery:
         self._show("trees", key, lambda: self._trees(planted))
         self._show("houses", key, lambda: [self._dressed(built)] if built else [])
         self._show("skerries", key, lambda: self._skerries(off_shore, colour))
+
+    def update_crowd(
+        self, picture, bed, level: float, quays, keep_off, people: float, cars: float
+    ) -> None:
+        """People and parked cars, so many of each (0: none), where the run's water never comes
+        to by a ``picture`` (a FoamPicture)."""
+        if picture is None or picture.highest is None or bed is None or not (people or cars):
+            if picture is None and (people or cars) and "crowd" in self._drawn:
+                self._crowd.move(self.wind_time)
+                return  # (its picture is on its way)
+            self.drop("crowd")
+            return
+        houses = self._have.get("land")
+        built = houses[1][2] if houses is not None and houses[1] is not None else None
+        places = getattr(built, "places", None) if self.shown("houses") is not None else None
+        land = self.ground if self.shown("land") is not None else None
+        key = (
+            self._as_before("bed", bed, _same_bed),
+            round(level, 1),
+            id(picture.highest),
+            repr(quays),
+            keep_off[0],
+            people,
+            cars,
+            id(land),
+            id(places),
+        )
+
+        def work():
+            tops = [(q["start"], q["end"], made.quay_top(q, bed, level)) for q in quays]
+            return figures_view.crowds(
+                bed, picture, keep_off[1](), land, level, tops, places, people, cars
+            )
+
+        found = self.made("crowd", key, work)
+        if found is None:
+            return
+
+        def build():
+            self._crowd = figures_view.Crowd(self, *found)
+            return [self._crowd.figures.group]
+
+        self._show("crowd", key, build)
+        self._crowd.move(self.wind_time)
+
+    def update_flotsam(self, picture, water, bed) -> None:
+        """What drifts on the ``water`` (its points) over the ``bed``, where a ``picture`` (a
+        FoamPicture) has it; None: nothing."""
+        if picture is None or picture.debris is None or water is None:
+            self.drop("flotsam")
+            return
+        xy, turns, kinds = picture.debris
+
+        def build():
+            self._flotsam = figures_view.Flotsam(self, kinds)
+            return [self._flotsam.figures.group]
+
+        self._show("flotsam", id(kinds), build)
+        self._flotsam.move(xy, turns, water, bed, self.wind_time)
 
     def light_maps(self, sun):
         """Where the ``sun`` comes to the land (:func:`lagoonviz.core.land_light.light_map`):

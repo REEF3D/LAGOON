@@ -5,7 +5,8 @@
 pygfx's physical material lights a surface by the sun, its shadow and the sky it mirrors.
 Outdoors by the sea there is more to it, added here to that material's own shader:
 
-- **wet** up to where the waves reach: darker and glossier, by the material (sand and
+- **wet** where the results had water, up to where it stood (:mod:`lagoonviz.render.wetness`),
+  else up to where the waves reach: darker and glossier, by the material (sand and
   stone drink water in, paint hardly). Only near water of the results (:func:`shore`): low
   land that is dry there stays dry;
 - **grass** on land above the beach, where it is wished for (the bed drawn as sand): in
@@ -42,6 +43,8 @@ WET_ELSE = 0.08
 
 #: how high over the still water grass begins, in shares of the water's largest depth
 BEACH_SHARE = 0.05
+#: and of the waves' height in the run
+BEACH_WAVES = 0.7
 
 _FUNCTIONS = """
 fn solid_hash(p: vec2<f32>) -> f32 {
@@ -254,6 +257,24 @@ fn solid_leaf(p: vec2<f32>, size: f32) -> f32 {
         least = min(least, length(own));
     }
     return least;
+}
+// how far a place on a face is from the nearest bare twig [m]; ``size``: about how long they are
+fn solid_twig(p: vec2<f32>, size: f32) -> f32 {
+    let q = p / size;
+    let cell = floor(q);
+    var least = 1.0;
+    for (var i = 0; i < 9; i++) {
+        let c = cell + vec2<f32>(f32(i % 3) - 1.0, f32(i / 3) - 1.0);
+        let h = solid_hash(c + 3.0);
+        let d = q - c - vec2<f32>(0.5) - 0.3 * vec2<f32>(cos(h * 40.0), sin(h * 71.0));
+        // (they reach upwards, more or less)
+        let to = vec2<f32>(1.3 * (h - 0.5) + 0.4 * sin(h * 91.0), 1.0);
+        let way = to / length(to);
+        let along = clamp(dot(d, way), -0.62, 0.62);
+        let bent = 0.10 * sin(4.0 * along + 40.0 * h);
+        least = min(least, length(d - way * along + bent * vec2<f32>(way.y, -way.x)));
+    }
+    return least * size;
 }
 // the light that shines out of a surface after sunset: lamps, lit rooms
 fn solid_shine(kind: i32, base: vec3<f32>, at: vec3<f32>, n: vec3<f32>, pixel: f32)
@@ -469,8 +490,36 @@ _CHANGES = (
     let solid_reach = max(u_material.wave_reach, 1e-6);
     let solid_edge = solid_noise(varyings.world_pos.xy / solid_reach * 0.7) - 0.5;
     let solid_at = (varyings.world_pos.xy - u_material.shore_box.xy) / u_material.shore_box.zw;
-    let solid_wet = u_material.has_sea * textureSampleLevel(t_shore, s_shore, solid_at, 0.0).r
+    let solid_near = u_material.has_sea * textureSampleLevel(t_shore, s_shore, solid_at, 0.0).r;
+    var solid_wet = solid_near
         * (1.0 - smoothstep(0.55, 1.0, solid_over / solid_reach + 0.5 * solid_edge));
+    var solid_drank = 0.0;
+    var solid_lace = 0.0;
+    var solid_film = 0.0;  // water that still stands on it: it mirrors
+    if (u_material.wet_box.z > 0.0) {
+        // where the results had water, and up to where (lagoonviz.render.wetness)
+        let there = (varyings.world_pos.xy - u_material.wet_box.xy) / u_material.wet_box.zw;
+        let was = textureSampleLevel(t_wet, s_wet, there, 0.0);
+        let inside = select(0.0, 1.0, all(there > vec2<f32>(0.0)) && all(there < vec2<f32>(1.0)));
+        let grain = solid_noise(varyings.world_pos.xy * 1.7) - 0.5;
+        let soft = 0.10 * solid_reach + 0.02;
+        let steep = 1.0 - abs(surface_normal.z);
+        let below = inside * smoothstep(-soft, soft,
+            was.g - solid_over + soft * (1.2 * solid_edge + (0.6 + 2.0 * steep) * grain));
+        // it dries in patches, thin places first
+        let patchy = 0.30 * (solid_noise(varyings.world_pos.xy * 0.31) - 0.5) + 0.16 * grain;
+        let damp = below * smoothstep(0.10, 0.42, was.r + patchy);
+        // (what stands in the water is damp a little over it at any time)
+        solid_wet = max(damp, 0.45 * solid_wet * (1.0 - inside * (1.0 - was.r)));
+        solid_film = damp * smoothstep(0.72, 0.97, was.r + 0.35 * patchy);
+        // out of the water it looks darker than in it; and lace of foam is left on it
+        solid_drank = damp * (1.0 - smoothstep(0.965, 0.995, was.r));
+        let lace_at = varyings.world_pos.xy * 2.3;
+        let lace = abs(solid_noise(lace_at) + 0.6 * solid_noise(2.7 * lace_at + 5.1) - 0.8);
+        let here = max(length(dpdx(lace_at)), length(dpdy(lace_at)));
+        solid_lace = solid_drank * clamp(1.6 * was.b, 0.0, 1.0) * (1.0 - smoothstep(0.4, 1.2, here))
+            * (1.0 - smoothstep(0.02 + 0.10 * was.b, 0.07 + 0.16 * was.b + here, lace));
+    }
     // grass above the beach
     let solid_xy = varyings.world_pos.xy - u_material.shore_box.xy;
     let solid_pixel = max(length(dpdx(solid_xy)), length(dpdy(solid_xy)));
@@ -495,7 +544,19 @@ _CHANGES = (
         let tufts = solid_laid(1, solid_xy, 5.0, fine_pixel);
         let tufts_light = 0.30 + 0.70 * tufts.z;
         let grass = mix(vec3<f32>(0.070, 0.125, 0.026), vec3<f32>(0.200, 0.190, 0.075), dry)
+            * mix(vec3<f32>(1.0), vec3<f32>(1.45, 0.98, 0.85), 0.8 * u_material.weather.z)
             * tufts_light * (1.0 + 0.7 * small);
+        // sand: grains, coarser patches, little ridges the wind and the last wave left
+        let ridges = solid_xy + 0.5 * vec2<f32>(small, large);
+        let sandy = solid_patches(solid_xy, 0.021, fine_pixel)
+            + 0.8 * solid_patches(solid_xy, 0.09, fine_pixel)
+            + 0.55 * solid_patches(solid_xy, 0.45, fine_pixel);
+        solid_ground *= 1.0 + 0.19 * sandy + 0.08 * small;
+        let shells = solid_noise(solid_xy * 17.0) * (1.0 - smoothstep(0.01, 0.05, fine_pixel));
+        solid_ground = mix(solid_ground, vec3<f32>(0.62, 0.58, 0.52),
+            0.5 * smoothstep(0.93, 0.97, shells));
+        let dune = 0.5 * sin(ridges.x * 21.0 + 5.0 * solid_patches(solid_xy, 1.1, fine_pixel))
+            * (1.0 - smoothstep(0.03, 0.12, fine_pixel)) * (1.0 - solid_film);
         // too steep for it: earth
         let steep = 1.0 - smoothstep(0.55, 0.75, up + 0.15 * small);
         if (u_material.alpine.x > 0.0) {
@@ -578,7 +639,8 @@ _CHANGES = (
             let earth = mix(grass, vec3<f32>(0.150, 0.110, 0.070) * near.w, steep);
             solid_ground = mix(solid_ground, bank, steep);
             solid_ground = mix(solid_ground, earth, solid_green);
-            solid_slope = mix(steep * near.xyz, vec3<f32>(tufts.xy, 0.0),
+            solid_slope = mix(steep * near.xyz + vec3<f32>((1.0 - steep) * (0.10 * dune
+                + 0.12 * sandy * vec2<f32>(0.7, 0.4)), 0.0), vec3<f32>(tufts.xy, 0.0),
                 solid_green * (1.0 - steep));
         }
     }
@@ -614,7 +676,18 @@ _CHANGES = (
             if (w.x > w.y && w.x > w.z) { on = own.yz; } else if (w.y > w.z) { on = own.xz; }
             // (far off whole sprays: what is as small as a pixel only flickers)
             let size = 0.115 * exp2(ceil(log2(max(solid_pixel * 3.0 / 0.115, 1.0))));
-            let open = mix(0.52, 0.74, smoothstep(0.03, 0.14, solid_pixel));
+            var open = mix(0.52, 0.74, smoothstep(0.03, 0.14, solid_pixel));
+            if (u_material.wind.w > 0.5 && u_material.weather.y > 0.5) {
+                // bare in winter: of the crown its twigs are left, from afar a haze
+                open = select(0.22, 0.46, u_material.wind.w > 1.5);
+                if (solid_pixel < 0.045) {
+                    let wide = max(0.0045, 0.45 * solid_pixel);
+                    let twigs = min(solid_twig(on, 0.34),
+                        solid_twig(vec2<f32>(on.y + 7.0, on.x), 0.17));
+                    if (twigs > wide) { discard; }
+                    open = 2.0;
+                }
+            }
             // (nor is one seen from its edge: a streak)
             let view_way = normalize(u_stdinfo.cam_transform_inv[3].xyz - varyings.world_pos);
             let edge_on = abs(dot(level_, view_way)) < 0.20 && solid_pixel < 0.2;
@@ -632,6 +705,21 @@ _CHANGES = (
         let made = solid_detail(i32(u_material.detail + 0.5), solid_ground, own.xyz / own.w,
             normalize(facing.xyz), solid_pixel);
         solid_ground = made.rgb;
+        if (i32(u_material.detail + 0.5) == 20) {
+            if (u_material.wind.w > 0.5) {
+                // autumn: each tree has got its own way, and each branch
+                let one = solid_noise(own.xy * 0.16 + 31.0);
+                let some = solid_noise(vec2<f32>(own.x + own.z, own.y - own.z) * 0.9);
+                let turned = clamp(1.5 * one + 0.5 * some - 0.25, 0.0, 1.0);
+                let bright = dot(solid_ground, vec3<f32>(0.5, 0.45, 0.05));
+                var gold = mix(vec3<f32>(2.9, 1.95, 0.22), vec3<f32>(2.7, 1.05, 0.16), turned);
+                gold = mix(gold, vec3<f32>(1.75, 0.60, 0.20), smoothstep(0.72, 1.0, turned));
+                let share = u_material.weather.z * smoothstep(0.0, 0.25, turned + 0.12);
+                solid_ground = mix(solid_ground, bright * gold, share);
+                let twigs = vec3<f32>(0.085, 0.062, 0.050) * (0.7 + 0.6 * some);
+                solid_ground = mix(solid_ground, twigs, u_material.weather.y);
+            }
+        }
         solid_glass = made.w;
         if (u_material.lamps > 0.0) {
             solid_light = solid_shine(i32(u_material.detail + 0.5), diffuse_color.rgb,
@@ -653,7 +741,68 @@ _CHANGES = (
     let solid_known = varyings.solid_part.w >= 0.0 && u_material.weathering > 0.5;
     if (solid_known) { solid_ground = solid_look.albedo; }
     $$ endif
-    let physical_albedo = solid_ground * (1.0 - u_material.wet * solid_wet);
+    // muddy water leaves silt where it has been, thickest at its highest line on a wall
+    if (u_material.mud > 0.0 && u_material.wet_box.z > 0.0) {
+        let there = (varyings.world_pos.xy - u_material.wet_box.xy) / u_material.wet_box.zw;
+        let size = vec2<f32>(textureDimensions(t_wet));
+        // (the highest of the places round it: a wall's own is dry)
+        var high = -3.0e4;
+        for (var k = 0; k < 9; k++) {
+            let at = there + 1.6 * vec2<f32>(f32(k % 3) - 1.0, f32(k / 3) - 1.0) / size;
+            high = max(high, textureSampleLevel(t_wet, s_wet, at, 0.0).a);
+        }
+        let ragged = 0.05 * (solid_noise(varyings.world_pos.xy * 2.1 + varyings.world_pos.z) - 0.5)
+            + 0.03 * (solid_noise(varyings.world_pos.xy * 9.0 + 3.0) - 0.5);
+        let under = high - solid_over + ragged;
+        let flat_ = abs(surface_normal.z);
+        let line = exp(-max(under, 0.0) / 0.10);
+        let cloudy = 0.7 + 0.6 * solid_noise(varyings.world_pos.xy * 0.6);
+        let silt = u_material.mud * smoothstep(-0.015, 0.02, under)
+            * clamp(mix(0.34 + 0.45 * line, 0.72, flat_) * cloudy, 0.0, 0.92);
+        solid_ground = mix(solid_ground, vec3<f32>(0.150, 0.108, 0.066), silt);
+    }
+    // rain: all is wet, water stands in the hollows of what is level and hard
+    let solid_kind = i32(u_material.detail + 0.5);
+    if (u_material.weather.x > 0.0) {
+        let much = clamp(u_material.weather.x * 1.6, 0.0, 1.0);
+        let level_ = smoothstep(0.96, 0.995, abs(surface_normal.z));
+        let hollow = solid_noise(varyings.world_pos.xy * 0.23)
+            + 0.5 * solid_noise(varyings.world_pos.xy * 0.71 + 9.0);
+        let hard = select(0.0, 1.0, u_material.grass_from <= 0.0 && solid_kind != 20
+            && solid_kind != 5);
+        solid_wet = max(solid_wet, 0.8 * much * (0.6 + 0.4 * abs(surface_normal.z)));
+        solid_film = max(solid_film, much * hard * level_ * smoothstep(0.72, 0.95, hollow));
+        solid_ground *= 1.0 - 0.22 * much * (1.0 - solid_drank);
+    }
+    // winter: snow on what looks up, not where waves come or where it is steep
+    var solid_snow = 0.0;
+    if (u_material.weather.y > 0.5) {
+        let uneven = solid_noise(varyings.world_pos.xy * 0.9)
+            + 0.5 * solid_noise(varyings.world_pos.xy * 3.7);
+        let up = surface_normal.z * select(-1.0, 1.0, surface_normal.z >= 0.0 || solid_kind < 0);
+        let above = smoothstep(0.35, 0.60, solid_over / solid_reach + 0.12 * (uneven - 0.75))
+            * smoothstep(0.7, 1.0, solid_over / max(0.55 * u_material.grass_from, 1e-3));
+        solid_snow = smoothstep(0.50, 0.78, up + 0.22 * (uneven - 0.75));
+        if (solid_kind == 20) {
+            // on needles in lumps, on twigs hardly
+            let lumps = solid_noise(varyings.world_pos.xy * 3.1 + 2.3 * varyings.world_pos.z);
+            solid_snow = 0.85 * smoothstep(0.42, 0.62, surface_normal.z + 0.8 * (lumps - 0.5));
+            solid_snow = mix(solid_snow, 0.35 + 0.35 * solid_snow,
+                smoothstep(0.1, 0.5, solid_pixel))
+                * (1.0 - 0.75 * step(0.5, u_material.wind.w));
+        } else if (solid_kind == 21 || solid_kind == 22) {
+            solid_snow *= 0.5;
+        }
+        solid_snow *= above * (1.0 - 0.9 * solid_wet) * u_material.weather.y;
+        let drift = 0.93 + 0.10 * (solid_noise(varyings.world_pos.xy * 0.21) - 0.5);
+        solid_ground = mix(solid_ground, vec3<f32>(0.70, 0.75, 0.83) * drift, solid_snow);
+        solid_slope *= 1.0 - 0.8 * solid_snow;
+    }
+    let solid_dark = u_material.wet * solid_wet * (1.0 + 0.45 * solid_drank);
+    // (earth and sand get richer in colour too)
+    let solid_rich = mix(solid_ground, solid_ground * solid_ground * 1.6, 0.35 * solid_drank
+        * min(2.5 * u_material.wet, 1.0));
+    let physical_albedo = mix(solid_rich * (1.0 - solid_dark), vec3<f32>(0.80), 0.8 * solid_lace);
 """,
     ),
     (
@@ -661,7 +810,8 @@ _CHANGES = (
         """
         if (u_material.grass_from > 0.0) {
             let up = select(-normal, normal, surface_normal.z > 0.0);
-            let across = solid_slope - dot(solid_slope, up) * up;
+            let across = (solid_slope - dot(solid_slope, up) * up)
+                * (1.0 - 0.85 * solid_film);
             normal = normalize(up - across);
         }
         if (solid_rough > 0.0) {
@@ -696,7 +846,13 @@ _CHANGES = (
         }
         $$ endif
         material.roughness = mix(material.roughness, 0.30, 1.3 * u_material.wet * solid_wet);
+        material.roughness = mix(material.roughness, 0.07, solid_film * (1.0 - solid_green)
+            * min(3.0 * u_material.wet, 1.0));
         material.roughness = mix(material.roughness, 0.08, solid_glass);
+        material.roughness = mix(material.roughness,
+            mix(0.32, 0.07, solid_film), select(0.0, 0.75, u_material.weather.x > 0.0)
+            * (1.0 - solid_green) * select(1.0, 0.25, solid_kind == 20));
+        material.roughness = mix(material.roughness, 0.92, solid_snow);
         // Punctual light""",
     ),
     (
@@ -713,7 +869,8 @@ _CHANGES = (
         let solid_sun = normalize(-u_directional_lights[0].direction.xyz);
         let through = max(-dot(normal, solid_sun), 0.0) + 0.25;
         reflected_light.indirect_diffuse += physical_albedo * vec3<f32>(1.25, 1.35, 0.55)
-            * srgb2physical(u_directional_lights[0].color.rgb) * through * solid_sky.x * 0.16;
+            * srgb2physical(u_directional_lights[0].color.rgb) * through * solid_sky.x * 0.16
+            * (1.0 - solid_snow);
     }
     $$ endif
     // light that comes back up from the water, on what looks down to it
@@ -917,6 +1074,7 @@ def solid_classes():
             gfx.MeshPhysicalMaterial.uniform_type,
             from_water="4xf4",
             shore_box="4xf4",
+            wet_box="4xf4",  # the map of what the water made wet (width 0: none)
             sea_level="f4",
             wave_reach="f4",
             wet="f4",
@@ -933,7 +1091,9 @@ def solid_classes():
             grove_eye="4xf4",  # trees: the camera's place; 0: none, 2: fades leaf by leaf
             grove_reach="4xf4",  # this version comes in from, to, goes from, to [m]
             grove_all="2xf4",  # all stand to so far [m]; how differently far they seem
-            wind="4xf4",  # where to (x, y), how strong
+            wind="4xf4",  # where to (x, y), how strong; a tree that loses its leaves: 1, 2
+            weather="4xf4",  # rain, winter, autumn, the time [s]
+            mud="f4",  # the water leaves silt
             wind_beats="4xf4",  # lagoonviz.render.groves.gusts
             **open_sky.UNIFORMS,
         )
@@ -944,10 +1104,13 @@ def solid_classes():
             super().__init__(*args, **kwargs)
             self._store.shore = _no_shore()
             self._store.glow = no_glow()
+            self._store.wet = no_glow()
             self._store.ground = ground_tiles()
             open_sky.nothing(self)
             self.set(wet=wet, has_sea=0.0, haze=1.0, wave_reach=1.0, detail=-1.0, glow_top=1.0)
-            self.set(glow_box=(0.0, 0.0, 1.0, 1.0), lamps=0.0, trees=0.0)
+            self.set(glow_box=(0.0, 0.0, 1.0, 1.0), lamps=0.0, trees=0.0, wet_box=0.0)
+            self.set(weather=0.0, mud=0.0)
+            self.takes_snow = True
 
         @property
         def shore(self):
@@ -958,6 +1121,12 @@ def solid_classes():
         def shore(self, texture) -> None:
             if self._store.shore is not texture:
                 self._store.shore = texture
+
+        def set_wet(self, box, texture) -> None:
+            """The map of what the water made wet, over ``box``."""
+            if self._store.wet is not texture:
+                self._store.wet = texture
+            self.uniform_buffer.data["wet_box"] = box
 
         @property
         def glow(self):
@@ -982,7 +1151,7 @@ def solid_classes():
             group = dict(result.get(3, {}))  # (after the physical material's own)
             first = max(group, default=-1) + 1
             bindings = {}
-            for name in ("shore", "glow"):
+            for name in ("shore", "glow", "wet"):
                 view = GfxTextureView(getattr(wobject.material._store, name), view_dim="2d")
                 bindings[first] = Binding(f"s_{name}", "sampler/filtering", sampler, "FRAGMENT")
                 bindings[first + 1] = Binding(f"t_{name}", "texture/auto", view, "FRAGMENT")

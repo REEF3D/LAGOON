@@ -985,7 +985,7 @@ def test_the_window_has_every_setting_of_the_looks(window):
     assert sorted(sum(SEA_GROUPS.values(), ())) == sorted(SEA_OPTIONS)
     window.set_viewport_look("harbour")
     dialog = window.show_sea_dialog()
-    assert set(dialog.boxes) | set(dialog.amounts) == set(SEA_OPTIONS)
+    assert set(dialog.boxes) | set(dialog.amounts) | set(dialog.choices) == set(SEA_OPTIONS)
     assert dialog.boxes["wake"].isChecked() and not dialog.boxes["real"].isChecked()
     # what came of asking for maps, while they are wanted
     window.viewport.mapReport.emit("OpenStreetMap not reached")
@@ -2111,3 +2111,34 @@ def test_the_side_panels_narrow_freely(window):
         assert dock.minimumSizeHint().width() < 200, key
     assert window.setup_panel.tabs.usesScrollButtons()
     assert window.docks["properties"].widget().widget() is window.properties
+
+
+def test_the_season_is_chosen_from_a_list(window):
+    window.set_viewport_look("sea")
+    dialog, scene = window.show_sea_dialog(), window.session.scene
+    box = dialog.choices["season"]
+    assert [box.itemData(k) for k in range(box.count())] == ["summer", "autumn", "winter"]
+    box.setCurrentIndex(2)
+    assert scene.sea_look["season"] == "winter"
+    window.session.set_sea_look(season="autumn")
+    assert box.currentData() == "autumn"
+    dialog.own.click()
+    assert box.currentData() == "summer" and "season" not in scene.sea_look
+
+
+def test_shots_are_suggested_and_filmed(window, reef3d_run, monkeypatch):
+    window.open_case(reef3d_run)
+    films = []
+    monkeypatch.setattr(window, "export_animation", lambda: films.append(True) or "film.mp4")
+    dialog = window.show_shots_dialog()
+    dialog.buttons["suggest"].click()
+    shots = window.session.scene.shots
+    assert len(shots) >= 3 and dialog.table.rowCount() == len(shots)
+    assert shots[0]["name"] == "Overview"
+    from PySide6.QtWidgets import QMessageBox
+
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: asked.append(a) or QMessageBox.No)
+    assert window.one_click_film() is None and not films and asked
+    monkeypatch.setattr(QMessageBox, "question", lambda *_a: QMessageBox.Yes)
+    assert window.one_click_film() == "film.mp4" and films

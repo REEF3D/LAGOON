@@ -99,11 +99,20 @@ follows softly, as if held by hand: over half a second for a kayak, some seconds
 *View → Go with a body* does the same in the 3D view, without shots; films, too, then follow
 unless they are made of shots.
 
+*Suggest shots* finds shots that suit the open case, and *File → One-click film...* does that and
+goes on to the export. LAGOON looks through some outputs of the run for the open sea, what stands
+in the water, and the time and place of the highest wave. It makes an overview, a view from low at
+the water, a flight along the structure or the shore, the largest wave from near, a shot beside a
+single body that floats, and one back out, 6 s each. In a flood the overview shows the whole
+run. The camera stays over the ground, the structures and the crests of the results; drawn trees
+and houses it does not know of. They are ordinary shots: change, move or remove them.
+
 Shots follow each other in the order of the table and need not be in the order of time. *File →
 Export animation* films them with *Cameras: the shots of View → Shots*; always smoothly, so
 also between the outputs, where the output times are in seconds. In a script and without a screen:
 
 ```python
+session.suggest_shots()                    # found from the results; or your own:
 session.add_shot(420, 520, speed=8, name="Bow", view=bow)      # without view: the camera now
 session.add_shot(520, 700, speed=16, view=above, to=quay, fade=0.5)
 session.add_shot(27, 40, view=low, follow={"item": "moving-1", "mount": "chase"})

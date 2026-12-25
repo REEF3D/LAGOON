@@ -19,6 +19,7 @@ import numpy as np
 
 from lagoonviz.core import trees
 from lagoonviz.core.scenery import standing
+from lagoonviz.core.weather import WIND
 
 #: to where each version is drawn [m]; nearer where so many trees of a shape are nearer
 REACH = (75.0, 230.0)
@@ -41,8 +42,6 @@ STRETCH = 0.15
 BEATS = (0.42, 1.9, 3.1, 7.3)
 #: from picture to picture they go on by at most so much of it [s]
 STEP_MOST = 0.1
-#: where to the wind blows, as the clouds go
-WIND = (0.96, 0.28)
 
 
 def gusts(time: float) -> tuple[float, float, float, float]:
@@ -85,10 +84,12 @@ class Grove:
         self.stretch = 1.0 + STRETCH * (2.0 * other - 1.0)
         #: (shape, version, throws shadows) -> its meshes
         self._parts: dict = {}
-        self._materials: list[dict] = [{} for _ in trees.LEVELS]
+        # by version, of those that keep their leaves and of those that lose them
+        self._materials: list[tuple[dict, dict]] = [({}, {}) for _ in trees.LEVELS]
         for shape in np.unique(self.shape):
             there = int((self.shape == shape).sum())
             kind, own = divmod(int(shape), trees.SHAPES)
+            bare = trees.KINDS[kind] in trees.LEAF_TREES
             # (some more than there are at once: they are chosen before the camera is there)
             for level, shadows, most in (
                 (0, False, 2 * MOST[0]),
@@ -97,7 +98,7 @@ class Grove:
                 (2, False, MOST_SMALL),
             ):
                 solids = trees.tree(trees.KINDS[kind], own, trees.LEVELS[level])
-                meshes = meshes_of(solids, min(there, most), self._materials[level])
+                meshes = meshes_of(solids, min(there, most), self._materials[level][bare])
                 for mesh in meshes:
                     # (the plain ones do for the full too; far off the light map has the land's)
                     mesh.cast_shadow = shadows
@@ -131,18 +132,24 @@ class Grove:
             (a * full, b * full, b * plain, plain),
             (a * plain, b * plain, 1e8, 2e8),
         )
-        for level, (materials, band) in enumerate(zip(self._materials, bands, strict=True)):
-            for material in materials.values():
+        for level, band in enumerate(bands):
+            for material in self._of(level):
                 # (the leaves of the small ones are too large to go one by one)
                 material.set(grove_eye=(*eye, 2.0 if level < 2 else 1.0), grove_reach=band)
                 material.set(grove_all=(ALL_TO, STRETCH))
 
+    def _of(self, level: int) -> list:
+        return [m for materials in self._materials[level] for m in materials.values()]
+
     def blow(self, time: float, strength: float) -> None:
         """The wind at a ``time`` (:func:`wind_time`), so strong (0: none)."""
         beats = gusts(time)
-        for materials in self._materials:
-            for material in materials.values():
-                material.set(wind=(*WIND, strength, 0.0), wind_beats=beats)
+        for level, both in enumerate(self._materials):
+            for bare, materials in enumerate(both):
+                for material in materials.values():
+                    # (the small ones have no twigs of their own: 2)
+                    leaf = bare * (2.0 if level == 2 else 1.0)
+                    material.set(wind=(*WIND, strength, leaf), wind_beats=beats)
 
     # ------------------------------------------------------------- which
     def look(self, eye, way, half: float) -> None:

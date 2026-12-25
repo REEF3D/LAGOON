@@ -206,6 +206,20 @@ class ViewPart:
         self.scene.set_shots([*self.scene.shots, new | {"fade": fade, "follow": follow}])
         return len(self.scene.shots) - 1
 
+    def suggest_shots(self, add: bool = False) -> int:
+        """Shots that suit the open case, found from its results
+        (:mod:`lagoonviz.core.auto_film`): an overview, a flight along the structure or the
+        shore, a close-up at the largest wave and others. They take the place of the shots
+        there are, or with ``add`` come after them. ``write_movie(session, path, shots=True)``
+        films them. Returns how many; 0 without water in the results. View state: not an undo
+        step."""
+        from lagoonviz.core.auto_film import suggest
+
+        found = suggest(self)
+        if found:
+            self.scene.set_shots([*(self.scene.shots if add else []), *found])
+        return len(found)
+
     def change_shot(self, number: int, **values) -> dict:
         """Change some values of a shot; returns it."""
         shots = [dict(s) for s in self.scene.shots]
@@ -305,7 +319,7 @@ class ViewPart:
 
     def set_sky(self, sky: str | None = None) -> None:
         """The sky of the Sea and Harbour looks: "clear", "fair", "cloudy", "overcast", "hazy",
-        "evening" or "night"
+        "storm" (with rain and mist), "evening" or "night"
         (None: the look's own, fair and hazy). It sets the clouds, the light on the scene
         and what the water mirrors. View state: not an undo step."""
         self.scene.set_sky(sky)
@@ -335,6 +349,16 @@ class ViewPart:
         mountains: float | None = None,
         skerries: bool | None = None,
         rapids: bool | None = None,
+        wet: bool | None = None,
+        rollers: bool | None = None,
+        mud: float | None = None,
+        debris: float | None = None,
+        people: float | None = None,
+        cars: float | None = None,
+        depths: float | None = None,
+        season: str | None = None,
+        rain: float | None = None,
+        mist: float | None = None,
         rubble: bool | None = None,
         rotor_wash: bool | None = None,
         whitecaps: float | None = None,
@@ -392,6 +416,16 @@ class ViewPart:
             "mountains": mountains,
             "skerries": skerries,
             "rapids": rapids,
+            "wet": wet,
+            "rollers": rollers,
+            "mud": mud,
+            "debris": debris,
+            "people": people,
+            "cars": cars,
+            "depths": depths,
+            "season": season,
+            "rain": rain,
+            "mist": mist,
             "rubble": rubble,
             "rotor_wash": rotor_wash,
             "whitecaps": whitecaps,

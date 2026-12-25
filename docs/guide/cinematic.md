@@ -104,6 +104,14 @@ gloss. Bodies in their default colour are painted hulls.
   waves. Seas, tides and quiet rivers have none by it. An estimate for the eye, made with NHFLOW
   and compared with photographs of the canoe course at Hohenlimburg: do not read air content or
   dissipation from it. CFD has its own criterion (above).
+- **The shore:** the water lies level up to the ground and into it, instead of ending in the
+  steps of the grid. Where it has been the sand is dark and shines, dries in patches over some
+  two minutes, and a wall is wet up to the last high water: *Wet shore*, on by itself, read from
+  the outputs. How fast it dries is drawn.
+- **Rollers on breaking crests:** where REEF3D says a crest breaks, white water is heaped on its
+  front and leans the way it goes; the light comes through the crest before it breaks. On by
+  itself. The heap is drawn, up to a quarter of the crest's height on top of the surface of the
+  results: measure waves without it (*Rollers on breaking crests* off, or any other look).
 - **Light on bodies, structures, stones and land:** wet and darker up to where the waves
   reach (sand and stone more than paint; a height from the waves' own, not a run-up from the
   results), light from the water on what faces down, darker corners, the haze of the air. The
@@ -115,7 +123,7 @@ gloss. Bodies in their default colour are painted hulls.
   colour of its own is painted in it (white boats are white, not mirrors of the sky).
 - **Sky:** computed from the light the air scatters, so a low sun turns it and the light on
   the scene warm. *View → Sun and sky...* sets the weather (clear, fair, cloudy, rough, overcast,
-  hazy, or the hours after sunset, see [Evening and night](#evening-and-night)): the clouds,
+  hazy, storm, or the hours after sunset, see [Evening and night](#evening-and-night)): the clouds,
   how strong the sun and its shadows are, and what the water mirrors. The weather is a picture
   and changes nothing in the results. Clouds stand still, unless *Moving clouds (films)* is on:
   then they go over the sky at 10 m/s with the run's time (some seconds more per picture).
@@ -375,6 +383,51 @@ session.set_sea_look(real=True)
 ```
 
 Path traced, the Harbour look is the Sea look's coast, without the surroundings.
+
+### Weather and seasons
+
+*View → Sea and Harbour look...*, group *Weather and season*; all of it is drawn and none of it
+is in the run:
+
+- The **sky Storm** (*View → Sun and sky...*) has low, dark, torn clouds, and brings rain and
+  mist by itself. On the water it puts streaks of foam along the wind and short crests that
+  break. These whitecaps are **not** the results: REEF3D's own breaking is the white water that
+  is there under any other sky too.
+- **Rain** (0 to 200 %) in the air, its rings on the water near the camera, wet ground with
+  puddles on quays and roads.
+- **Mist** (0 to 100 %): how short one sees, from 9 km down to 180 m.
+- **Season:** in *autumn* birches and broadleaf trees turn yellow and red, each its own way, and
+  the grass dries. In *winter* they are bare, snow lies on spruces, land, roofs and quays where
+  the waves do not come, and rain falls as snow.
+
+```python
+session.set_sky("storm")
+session.set_sea_look(rain=1.0, mist=0.3, season="winter")
+```
+
+### Floods, people and cars
+
+Group *Flood, people and cars*, all off by themselves:
+
+- **Muddy water** (0 to 100 %): brown, and one hardly sees into it. Where it has been it leaves
+  silt on the ground and a line on walls at the highest water so far, both from the results.
+- **Flotsam:** planks, branches, crates and barrels lie about on ground that is flooded later,
+  are picked up when the water comes, and drift with the **velocity of the run**. They are
+  drawn: they do not act on the water, on each other or on buildings.
+- **People** (1.75 m) stand and walk on beaches, quays and in streets, and **parked cars** stand
+  along buildings of the run and by drawn houses. They show how large things are. Only where the
+  run stays dry from its start to its end; nobody on roofs. They are no simulation of an
+  evacuation.
+- **Water depth in colours up to** (group *Results*): the water in the colours of its depth over
+  the bed, with a colour bar.
+
+They need the water's velocity in the results, as the foam does. The first picture reads up to 240
+outputs of the run.
+
+```python
+session.set_sea_look(mud=0.7, debris=1.0, people=1.0, cars=1.0)
+session.set_sea_look(depths=2.0)          # colours from 0 to 2 m
+```
 
 ## Path tracing with Blender
 

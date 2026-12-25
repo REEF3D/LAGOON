@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 from lagoonviz.core import Session
 from lagoonviz.core.kinds import KINDS
 from lagoonviz.core.looks import (
+    SEA_CHOICES,
     SEA_GROUPS,
     SEA_MOST,
     SEA_OPTIONS,
@@ -69,16 +70,19 @@ class SeaDialog(QDialog):
         self.boxes: dict[str, QCheckBox] = {}
         self.amounts: dict[str, QSpinBox] = {}
         self.sliders: dict[str, QSlider] = {}
+        self.choices: dict[str, QComboBox] = {}
         columns = QHBoxLayout()
         sides = [QVBoxLayout(), QVBoxLayout()]
-        for k, (title, names) in enumerate(SEA_GROUPS.items()):
+        for title, names in SEA_GROUPS.items():
             group = QGroupBox(title)
             column = QVBoxLayout(group)
             rows = QGridLayout()
             rows.setColumnStretch(1, 1)
             for name in names:
                 label, tip, own = SEA_OPTIONS[name]
-                if isinstance(own, bool):
+                if name in SEA_CHOICES:
+                    self._choice(rows, name, label, tip)
+                elif isinstance(own, bool):
                     check = self.boxes[name] = QCheckBox(label)
                     check.setToolTip(tip)
                     check.toggled.connect(lambda on, n=name: self._changed(n, on))
@@ -92,7 +96,7 @@ class SeaDialog(QDialog):
                 self.report.setEnabled(False)
                 self.report.hide()
                 column.addWidget(self.report)
-            sides[k // 2].addWidget(group)
+            sides[0 if title in ("Water", "Results", "Picture") else 1].addWidget(group)
         for side in sides:
             side.addStretch(1)
             columns.addLayout(side, 1)
@@ -155,6 +159,16 @@ class SeaDialog(QDialog):
         if self.session.scene.quays:
             self.session.remove_quay(self.quays.currentRow())
 
+    def _choice(self, rows: QGridLayout, name: str, label: str, tip: str) -> None:
+        box = self.choices[name] = QComboBox()
+        for value in SEA_CHOICES[name]:
+            box.addItem(value.capitalize(), value)
+        box.setToolTip(tip)
+        box.currentIndexChanged.connect(lambda _i: self._changed(name, box.currentData()))
+        row = rows.rowCount()
+        rows.addWidget(QLabel(label), row, 0)
+        rows.addWidget(box, row, 1, 1, 2)
+
     def _amount(self, rows: QGridLayout, name: str, label: str, tip: str) -> None:
         unit, step = SEA_UNITS.get(name, ("%", 10.0))
         share = 100 if unit == "%" else 1  # what the box shows of the value
@@ -209,6 +223,8 @@ class SeaDialog(QDialog):
         self.remove.setEnabled(bool(scene.quays))
         for name, check in self.boxes.items():
             check.setChecked(options[name])
+        for name, box in self.choices.items():
+            box.setCurrentIndex(box.findData(options[name]))
         for name, spin in self.amounts.items():
             spin.setValue(round(options[name] * (1 if name in SEA_UNITS else 100)))
         for widget in (self.amounts["spray_strength"], self.sliders["spray_strength"]):
