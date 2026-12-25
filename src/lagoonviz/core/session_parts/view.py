@@ -391,7 +391,8 @@ class ViewPart:
         helicopters; how many ``whitecaps`` break in the wind (0: none, as by default; 1: as
         at 16 m/s, at most 2); ``weathering``: plates, joints, dirt and rust on painted
         bodies; ``lens``: contrast, glow and grain of a film camera; ``buildings``: those
-        in the run's bed with windows and roofs (:mod:`lagoonviz.core.buildings`), and
+        in the run's bed and among its solids with windows and roofs
+        (:mod:`lagoonviz.core.buildings`, :mod:`lagoonviz.core.solid_buildings`), and
         ``streets`` between them (:mod:`lagoonviz.core.streets`). None: as it is.
         Returns all as they are then in the ``look`` (None: the Sea look). View state: not
         an undo step."""

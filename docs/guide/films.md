@@ -104,8 +104,10 @@ goes on to the export. LAGOON looks through some outputs of the run for the open
 in the water, and the time and place of the highest wave. It makes an overview, a view from low at
 the water, a flight along the structure or the shore, the largest wave from near, a shot beside a
 single body that floats, and one back out, 6 s each. In a flood the overview shows the whole
-run. The camera stays over the ground, the structures and the crests of the results; drawn trees
-and houses it does not know of. They are ordinary shots: change, move or remove them.
+run; one on land, far above the still water, is filmed where it runs through the town. The camera
+stays over the ground, the structures and the crests of the results, and over the roofs of the
+run's own buildings where these are drawn; drawn trees and the houses round the domain it does
+not know of. They are ordinary shots: change, move or remove them.
 
 Shots follow each other in the order of the table and need not be in the order of time. *File →
 Export animation* films them with *Cameras: the shots of View → Shots*; always smoothly, so

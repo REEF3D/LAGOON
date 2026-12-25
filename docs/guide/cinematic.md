@@ -426,6 +426,16 @@ Group *Flood, people and cars*, all off by themselves:
   two or three points; the drawn wall stands where it is half way up. On a coarse grid houses a
   cell apart become one: of the 60 houses of the Merewether flood (Newcastle, Australia, 2007)
   45 are drawn with cells of 2 m, 56 from its terrain with 1 m.
+
+  Houses that are **solids** and not part of the bed, as in NHFLOW and CFD runs with an STL or
+  with boxes from ctrl.txt, are drawn the same way: upright blocks with a level top that stand on
+  the land. Solids cut out of the grid's cells have outlines in steps; the drawn walls run
+  straight through these and enclose the same area, so they stand up to about a cell off the
+  solid. Wings get roofs of their own. Often such solids are columns through the whole domain,
+  whose height says nothing (in the Merewether case with NHFLOW they all end at 70 m): these get
+  one or two floors by the size of their footprint, which is **made up**. A height the run does
+  give is kept. Round tanks, piles, walls, piers, decks, rubble and solids in the colours of a
+  result stay as they were computed.
 - **Streets between them** (with the buildings, on by itself): carriageways with kerbs, manholes
   and patches, paving along the walls, front gardens at small houses, paved courtyards, and street
   lamps that light the road after sunset. A street lies half way between two blocks that are 8 to

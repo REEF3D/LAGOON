@@ -644,6 +644,8 @@ class FoamLayer(WhiteWater):
         moving = dt > 0 and a.points.shape == b.points.shape
         travel = b.points - a.points if moving else np.zeros_like(b.points)
         far = float(np.abs(travel[:, :2]).max()) if moving and len(travel) else 0.0
+        if not np.isfinite(far):  # (a body without a place)
+            return
         steps = int(min(max(math.ceil(far / (2 * self.canvas.cell)), 1), 12))
         before = None
         for k in range(steps + 1):

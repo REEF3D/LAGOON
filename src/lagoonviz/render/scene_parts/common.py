@@ -205,9 +205,26 @@ def _sun_direction(look: dict) -> np.ndarray:
 HIGHLIGHT = "#ffd23f"
 
 
-def _keep_off(solid, quays) -> np.ndarray:
-    """Points nothing is planted near: of the shown structures and bodies, on quays."""
-    points = [s.display.positions[:: max(len(s.display.positions) // 4000, 1)] for _, s in solid]
+def _plain_solid(shown) -> bool:
+    """A structure that may be a town: not of rocks, not coloured by a result."""
+    display = shown.display
+    return shown.kind == "structure" and display.values is None and display.material != "rock"
+
+
+def _keep_off(solid, quays, view=None, houses: bool = False) -> np.ndarray:
+    """Points nothing is planted near: of the shown structures and bodies, on quays. Those of
+    the houses drawn for solids (of the scenery ``view``) only with ``houses``: all over them."""
+    if view is None:
+        points = [
+            s.display.positions[:: max(len(s.display.positions) // 4000, 1)] for _, s in solid
+        ]
+    else:
+        points = [view.around(i, s.display) for i, s in solid]
+    if houses:
+        from lagoonviz.core import solid_buildings
+
+        at = solid_buildings.places(view.houses()[1])
+        points.append(np.column_stack([at, np.zeros(len(at))]))
     for q in quays:
         a, b = np.array(q["start"], float), np.array(q["end"], float)
         d = b - a
@@ -215,7 +232,10 @@ def _keep_off(solid, quays) -> np.ndarray:
         u, v = np.meshgrid(np.linspace(0, 1, 60), np.linspace(0, q["deep"], 20))
         at = a + u.reshape(-1, 1) * d + v.reshape(-1, 1) * left
         points.append(np.column_stack([at, np.zeros(len(at))]))
-    return np.concatenate(points) if points else np.zeros((0, 3))
+    if not points:
+        return np.zeros((0, 3))
+    points = np.concatenate(points)
+    return points[np.isfinite(points).all(axis=1)]
 
 
 def _label(text: str, where, color: str):

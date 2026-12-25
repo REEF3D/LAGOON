@@ -203,3 +203,90 @@ def test_a_flood_that_starts_on_dry_ground_has_the_runs_own_level(tmp_path, monk
         assert session.data.case_water_level(item.id) == pytest.approx(0.0, abs=1e-3)
     mesh = session.data.load(water.id, 0.0)
     assert session.data.still_water_level(water.id, mesh) == pytest.approx(0.0, abs=1e-3)
+
+
+#: houses of the beach town, as solids through the whole domain: along x and y
+BLOCKS = ((71.0, 89.0, 4.0, 14.0), (71.0, 89.0, 36.0, 48.0), (52.0, 60.0, 20.0, 30.0))
+
+
+@pytest.fixture(scope="module")
+def solid_town(tmp_path_factory):
+    """The beach with houses that are solids, no part of the bed, and a round tank."""
+    from reef3d_fixtures import write_piece
+
+    from lagoonviz.core.data.forcing import FORCING_VTP
+
+    root = beach_case.make(tmp_path_factory.mktemp("solids") / "town")
+    corners, square = [], [(0, 1, 2), (0, 2, 3), (4, 6, 5), (4, 7, 6)]
+    square += [(k, (k + 1) % 4, (k + 1) % 4 + 4) for k in range(4)]
+    square += [(k, (k + 1) % 4 + 4, k + 4) for k in range(4)]
+    for x0, x1, y0, y1 in BLOCKS:
+        ring = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        box = np.array([(*p, z) for z in (0.0, 60.0) for p in ring])
+        corners.append(box[square].reshape(-1, 3))
+    a = np.linspace(0, 2 * np.pi, 41)
+    rim = np.column_stack([92 + 5 * np.cos(a), 25 + 5 * np.sin(a)])
+    for z in (0.0, 18.0):
+        corners += [
+            np.array([(92, 25, z), (*p, z), (*q, z)])
+            for p, q in zip(rim[:-1], rim[1:], strict=True)
+        ]
+    for p, q in zip(rim[:-1], rim[1:], strict=True):
+        wall = np.array([(*p, 0.0), (*q, 0.0), (*q, 18.0), (*p, 18.0)])
+        corners.append(wall[[0, 1, 2, 0, 2, 3]])
+    points = np.concatenate(corners)
+    ctrl = root / "ctrl.txt"  # (SFLOW has none of these solids)
+    ctrl.write_text(ctrl.read_text().replace("A 10 2", "A 10 5"))
+    file = root / FORCING_VTP
+    file.parent.mkdir()
+    n = len(points)
+    write_piece(file, "PolyData", points, {}, np.arange(n), np.arange(3, n + 1, 3))
+    return root
+
+
+@gpu
+def test_houses_that_are_solids(solid_town):
+    look = {"eye": (62.0, 30.0, 16.0), "to": (80.0, 9.0, 14.0), "trees": True}
+    bare, view, session = _picture(solid_town, **look)
+    solid = next(i.id for i in session.scene if i.kind == "structure")
+    assert view.scene.scenery is None or solid not in view.scene.scenery.hides
+    built, view, session = _picture(solid_town, buildings=True, people=3.0, cars=2.0, **look)
+    scenery = view.scene.scenery
+    houses = scenery.houses()[1]
+    assert len(houses) == 3
+    assert all(h.top < 26.0 for h in houses)  # (not the 60 m of the columns)
+    assert solid in scenery.hides
+    assert scenery.shown(f"blocks {solid}") is not None
+    others = scenery.shown(f"others {solid}")  # the tank stays what it is
+    assert others is not None and len(others.children[0].geometry.indices.data) == 160
+    assert scenery.streets is not None
+    assert np.abs(built - bare).mean() > 8.0
+    people = scenery._crowd.people.at
+    assert len(people)
+    for x0, x1, y0, y1 in BLOCKS:
+        x, y = people[:, 0], people[:, 1]
+        assert not ((x > x0) & (x < x1) & (y > y0) & (y < y1)).any()
+    # exaggerated heights: the houses go with the ground, their walls as many times as high
+    for item in session.scene:
+        if item.kind in ("bathymetry", "structure", "free_surface"):
+            session.set_exaggeration(item.id, 2.0)
+    view.render(4.0)
+    assert [h.top for h in scenery.houses()[1]] == pytest.approx([h.top for h in houses], abs=0.05)
+    # the solids in one colour of a result, or without the option: as they were computed
+    session.set_sea_look(buildings=False)
+    view.render(4.0)
+    assert solid not in scenery.hides and not scenery.blocks
+    assert scenery.shown(f"blocks {solid}") is None and scenery.shown(f"others {solid}") is None
+
+
+def test_a_film_of_a_flood_among_solids_goes_over_the_roofs(solid_town):
+    from lagoonviz.core import auto_film
+
+    session = Session()
+    session.open_case(solid_town)
+    session.set_sea_look(buildings=True)
+    with_houses = auto_film.scout(session)
+    session.set_sea_look(buildings=False)
+    columns = auto_film.scout(session)
+    assert max(p[:, 2].max() for p in columns.ground) == pytest.approx(60.0)
+    assert max(p[:, 2].max() for p in with_houses.ground) < 32.0

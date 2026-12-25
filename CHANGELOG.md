@@ -17,6 +17,19 @@
 - The volume through a line says how uncertain it is when the flow sets in between the first two
   outputs.
 
+### Houses in NHFLOW and CFD runs
+
+- *Buildings of the run as houses* draws houses that are solids too, not only those in the bed:
+  walls, windows, doors, roofs, streets and people round them (`lagoonviz.core.solid_buildings`).
+  Outlines cut out of the grid's cells are drawn straight, as large as before; columns through
+  the whole domain get one or two floors by their size. All 60 houses of the Merewether case with
+  NHFLOW are drawn, as 51 buildings: some touch on its grid of 2 m.
+- Houses with wings (L, T and U shapes) have pitched roofs over each wing instead of a flat one.
+- *One-click film* of a flood on land stays by the town, 20 to 50 m over the water; it flew
+  100 m above it.
+- A long dam along the domain's edge is not taken for a building or for the land.
+- Fixed: solids with textures could not be drawn beside a ship of the same item.
+
 ### A real flood: Merewether 2007
 
 - Fixed: a run that starts on dry ground had the ground for its still water level (22.3 m instead

@@ -16,6 +16,7 @@ from lagoonviz.render.scene_parts.common import (
     _keep_off,
     _look_background,
     _map_up,
+    _plain_solid,
     _seen_from,
     _seen_on,
     _sun_direction,
@@ -267,7 +268,22 @@ class LightPart:
         level = self._water_level(max(seas, key=extent)) if seas else 0.0
         for item_id in list(view.hides - set(ships)):
             view.update_ships(item_id, None, None, level, "")
+        beds = [
+            s
+            for s in self._shown.values()
+            if s.kind == "bathymetry" and s.display is not None and s.mesh.visible
+        ]
+        beds.sort(key=extent, reverse=True)
+        found, first = True, not view.blocks
         for item_id, shown in bodies:
+            if built and beds and _plain_solid(shown) and not ships[item_id]:
+                ground = beds[0].display
+                houses = view.update_blocks(
+                    item_id, shown.mesh, shown.display, ground.positions, level, ground.stretched
+                )
+                found = found and houses is not None
+                if houses or (houses is None and item_id in view.blocks):
+                    continue
             view.update_ships(item_id, shown.mesh, shown.display, level, ships[item_id])
         view.update_doubles(
             [
@@ -276,12 +292,6 @@ class LightPart:
                 if s.kind in ("dem", "structure") and s.display is not None and s.mesh.visible
             ]
         )
-        beds = [
-            s
-            for s in self._shown.values()
-            if s.kind == "bathymetry" and s.display is not None and s.mesh.visible
-        ]
-        beds.sort(key=extent, reverse=True)
         view.update_quays(quays, level, beds[0].display.positions if beds else None)
         stony = beds[0].display if beds and rubble else None
         bed = beds[0] if beds and land else None
@@ -296,6 +306,9 @@ class LightPart:
             min((float(s.low[2]) for s in seas if s.low is not None), default=-np.inf),
             (tuple(i for i, _ in solid), lambda: _keep_off(solid, quays)),
         )
+        if first and not found:
+            return  # (land, streets and people go round the houses, once these are found)
+        told = view.houses()[0]
         maps = bed is not None and bool(self.sea_options["real"])
         georef = self.place(bed.display.item_id) if maps else None
         view.update_land(
@@ -304,7 +317,7 @@ class LightPart:
             bool(self.sea_options["land"]),
             bool(self.sea_options["trees"]),
             bool(self.sea_options["houses"]),
-            ((tuple(i for i, _ in solid), repr(quays)), lambda: _keep_off(solid, quays)),
+            ((tuple(i for i, _ in solid), repr(quays)), lambda: _keep_off(solid, quays, view)),
             None if bed is None else self._surface("bathymetry", bed.display)[0],
             quays,
             georef,
@@ -325,7 +338,7 @@ class LightPart:
             beds[0].display.positions if beds else None,
             level,
             quays,
-            (tuple(i for i, _ in solid), lambda: _keep_off(solid, ())),
+            ((tuple(i for i, _ in solid), told), lambda: _keep_off(solid, (), view, True)),
             float(self.sea_options["people"]),
             float(self.sea_options["cars"]),
             beds[0].display.stretched if beds else 1.0,

@@ -143,8 +143,9 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float | str]] = {
     ),
     "buildings": (
         "Buildings of the run as houses",
-        "Blocks that stand up from the land in the bed, as a town is put into a flood model, "
-        "with windows, doors and roofs. As high as the run's walls; what is on them is drawn",
+        "Blocks that stand up from the land, in the bed or as solids, as a town is put into a "
+        "flood model, with windows, doors and roofs. As high as the run's walls; columns through "
+        "the whole domain get one or two floors. What is on the walls is drawn",
         False,
     ),
     "streets": (
