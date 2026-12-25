@@ -183,6 +183,11 @@ class SceneRenderer(
         #: SFLOW's surfaces with the dents of the ships closed: (as given, as drawn, the
         #: bodies it was made with)
         self._dents: dict[str, tuple] = {}
+        #: water laid out to the land: item -> (as it came, as drawn); the bed under it
+        self._laid: dict[str, tuple] = {}
+        #: where the water breaks, and the rollers drawn there
+        self._front = self._roller = self._roller_of = None
+        self._ground = None
         self._forces = None
         self._under_way: list = []
         #: gives the georeference of an item's case, or None (for the surroundings from maps)
@@ -619,7 +624,9 @@ class SceneRenderer(
         self.fit_plan_depth()
         self.face_camera()
         self.apply_effects(renderer)
+        self._lay_shore()
         self._close_dents()
+        self._draw_rollers()
         if self._moving_sky is not None and self.sea:
             self._surroundings()  # as it is at this time
         self._update_scenery()

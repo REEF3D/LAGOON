@@ -53,7 +53,12 @@ class WaterPart:
         """The white water on the Sea look's water and the spray over it (a FoamPicture,
         None: none)."""
         if self._water is not None:
+            seas = [s for _, s in self._seas()]
+            if seas:  # (what counts where the water stands over)
+                lead = max(seas, key=lambda s: len(s.display.triangles))
+                self._water.wet_level = self._water_level(lead)
             self._water.set_foam(picture)
+        self._front = picture.front if picture is not None else None
         spray = picture.spray if picture is not None else None
         if self._spray is None and spray is not None and len(spray):
             from lagoonviz.render.spray import SprayView
@@ -78,7 +83,8 @@ class WaterPart:
 
         for item_id, shown in self._seas():
             display = shown.display
-            if shown.mesh.visible and self._tint(display) < 1 and FOAM_AMOUNTS.get(display.foam):
+            white = self._tint(display) < 1 and FOAM_AMOUNTS.get(display.foam)
+            if shown.mesh.visible and (white or self.sea_options["wet"]):
                 return item_id
         return None
 
@@ -152,10 +158,12 @@ class WaterPart:
         beds = [s.display.positions for s in self._shown.values() if s.kind == "bathymetry"]
         made = maker(
             display.positions,
-            display.triangles,
+            self._as_computed(shown),
             display.normals,
             self._water_level(shown),
             beds[0] if beds else None,
+            display.whole,
+            display.wet,
         )
         if made is None:
             self._remove_around(item_id)
@@ -255,6 +263,7 @@ class WaterPart:
             material = getattr(mesh, "material", None)
             if hasattr(material, "from_the_sea"):
                 material.shore = shore
+                material.set_wet(self._water.wet_box, self._water.wet)
                 open_sky.put(material)
                 material.set(
                     has_sea=1.0,
@@ -271,6 +280,7 @@ class WaterPart:
             green = max((self._grass_from(s, depth, alpine[0] > 0) for s in others), default=0.0)
             for material in scenery.materials:
                 rocky = getattr(material, "is_skerry", False)
+                material.set_wet(self._water.wet_box, self._water.wet)
                 open_sky.put(material)
                 material.set(
                     has_sea=1.0,
@@ -323,6 +333,12 @@ class WaterPart:
         wakes, places = self._wakes(cell)
         values.update(places)
         around = [mesh.material for _, mesh in self._around.values() if mesh is not None]
+        if self._roller is not None:
+            values_of_roller = values | {"roller": 1.0}
+            self._roller.material.pictures(*self._water.pictures)
+            self._roller.material.wakes(*wakes)
+            open_sky.put(self._roller.material)
+            self._roller.material.set(**values_of_roller)
         for material in (*(s.mesh.material for _, s in seas), *around):
             material.pictures(*self._water.pictures)
             material.wakes(*wakes)
@@ -384,17 +400,22 @@ class WaterPart:
 
         display = shown.display
         sand = shown.kind == "bathymetry" and display.values is None and not display.solid
-        return solids.BEACH_SHARE * depth if (self.sea_options["grass"] or rocky) and sand else 0.0
+        if not (self.sea_options["grass"] or rocky) or not sand:
+            return 0.0
+        # (nor where the run's waves come up to)
+        waves = self._water.waves if self._water is not None else 0.0
+        return max(solids.BEACH_SHARE * depth, min(solids.BEACH_WAVES * waves, 0.4 * depth))
 
     def _shore_map(self, lead: _Shown):
         """Where the results have water, for what gets wet (made again when it changes)."""
         from lagoonviz.render import solids
 
         made = self._shore
-        if made is None or made[0] is not lead.display.triangles:
-            box, near = solids.shore(lead.display.positions, lead.display.triangles)
+        triangles = self._as_computed(lead)
+        if made is None or made[0] is not triangles:
+            box, near = solids.shore(lead.display.positions, triangles)
             texture = gfx.Texture(near, dim=2, colorspace="physical")
-            made = self._shore = (lead.display.triangles, box, texture)
+            made = self._shore = (triangles, box, texture)
         return made[1:]
 
     def _foam_amount(self, lead: _Shown) -> float:
@@ -443,6 +464,87 @@ class WaterPart:
         for thing in hidden:
             thing.visible = False
         return hidden
+
+    def _draw_rollers(self) -> None:
+        """The rollers on the crests that break (:mod:`lagoonviz.core.rollers`)."""
+        from lagoonviz.core.rollers import roller
+
+        made, seas = None, [s for _, s in self._seas() if s.mesh.visible]
+        wanted = self.sea and not self.plan and not self.two_d and self.sea_options["rollers"]
+        if wanted and self._front is not None and seas and self._water is not None:
+            lead = max(seas, key=lambda s: len(s.display.triangles))
+            if self._foam_amount(lead) > 0:
+                geometry, waves = lead.mesh.geometry, self._water.waves
+                key = (self._front, self._water_time[0], lead.display.triangles)
+                if self._roller_of is not None and all(
+                    a is b or (i == 1 and a == b)
+                    for i, (a, b) in enumerate(zip(self._roller_of, key, strict=True))
+                ):
+                    made = self._roller
+                    if made is not None:
+                        made.visible = True
+                    return
+                self._roller_of = key
+                shape = roller(
+                    geometry.positions.data,
+                    geometry.normals.data,
+                    geometry.indices.data,
+                    self._front,
+                    waves,
+                    self._water_time[0],
+                )
+                if shape is not None:
+                    made = gfx.Mesh(
+                        gfx.Geometry(positions=shape[0], normals=shape[1], indices=shape[2]),
+                        self._sea_material(),
+                    )
+                    made.cast_shadow, made.receive_shadow = False, True
+        if made is None:
+            self._roller_of = None
+        if self._roller is not None:
+            self.scene.remove(self._roller)
+        self._roller = made
+        if made is not None:
+            self.scene.add(made)
+
+    def _as_computed(self, shown: _Shown) -> np.ndarray:
+        """The triangles of a water item where the results have water."""
+        for raw, made in self._laid.values():
+            if made is shown.display or made.triangles is shown.display.triangles:
+                return raw.triangles
+        return shown.display.triangles
+
+    def _lay_shore(self) -> None:
+        """The Sea and Harbour looks: the free surface goes on level to the land
+        (:mod:`lagoonviz.core.shoreline`)."""
+        if not self.sea or self.plan or self.two_d:
+            return
+        from lagoonviz.core import shoreline
+
+        beds = [s.display.positions for s in self._shown.values() if s.kind == "bathymetry"]
+        for item_id, shown in self._seas():
+            display = shown.display
+            if display is None or display.wet is None or display.whole is None:
+                self._laid.pop(item_id, None)
+                continue
+            known = self._laid.get(item_id)
+            if known is not None and known[1].triangles is display.triangles:
+                continue  # (it is)
+            if self._ground is None:
+                self._ground = shoreline.Ground()
+            ground = self._ground(display.positions, beds[0]) if beds else None
+            points, normals, triangles = shoreline.laid(
+                display.positions, display.normals, display.whole, display.wet, ground
+            )
+            made = replace(display, positions=points, normals=normals, triangles=triangles)
+            geometry = shown.mesh.geometry
+            _update_buffer(geometry, "positions", points)
+            _update_buffer(geometry, "normals", normals)
+            if not _update_buffer(geometry, "indices", triangles):
+                continue
+            shown.triangles = triangles  # (what the buffer has: the next one is another)
+            shown.display = made
+            self._laid[item_id] = (display, made)
 
     def _close_dents(self) -> None:
         """The Sea and Harbour looks: SFLOW's surface goes on under ships at the level around

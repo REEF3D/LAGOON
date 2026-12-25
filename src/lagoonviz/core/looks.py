@@ -43,6 +43,18 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "Off: the foam on the water stays",
         True,
     ),
+    "rollers": (
+        "Rollers on breaking crests",
+        "White water that tumbles down the front of a wave, heaped on the surface where the "
+        "results mark it as breaking. Drawn, not computed: a grid's surface is smooth there",
+        True,
+    ),
+    "wet": (
+        "Wet shore",
+        "Sand, rock and walls are wet, dark and shining where the results had water, up to the "
+        "height it reached, and dry again. How fast they dry is drawn, not computed",
+        True,
+    ),
     "rapids": (
         "White water in rapids",
         "Foam on standing waves and hydraulic jumps in fast, shallow flow, which the results do "
@@ -177,7 +189,7 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
 }
 #: the same in groups, as the settings' window shows them
 SEA_GROUPS: dict[str, tuple[str, ...]] = {
-    "Water": ("ocean", "spray", "rapids", "wake", "ripples", "spray_strength"),
+    "Water": ("ocean", "spray", "rollers", "wet", "rapids", "wake", "ripples", "spray_strength"),
     "Results": ("results", "lines", "loads", "forces"),
     "Surroundings": (
         "land",

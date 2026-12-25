@@ -222,10 +222,12 @@ class SeaAround:
         self._out: np.ndarray | None = None
         self._cell = 1.0
 
-    def __call__(self, positions, triangles, normals, level: float, bed=None):
+    def __call__(self, positions, triangles, normals, level: float, bed=None, whole=None, wet=None):
         """(positions, triangles, normals) of the sea around the surface, its inner edge
         on the surface's outer one; a flat sea around the surface and the ``bed`` (its
-        points) where that edge is no single loop (a coast, rivers); None for nothing."""
+        points) where that edge is no single loop (a coast, rivers); None for nothing.
+        ``whole``: the surface's triangles on dry land too, ``wet`` which points have water:
+        the shore inside the domain is no edge of it."""
         from lagoonviz.render.pathtrace import (
             outward_rings,
             rim_loop,
@@ -235,14 +237,14 @@ class SeaAround:
 
         p = np.asarray(positions, np.float64)
         if self._flat is not None and self._flat[0] == (len(positions), level):
-            return self._run_out(p, normals, level)
+            return self._run_out(p, normals, level, wet)
         if triangles is not self._triangles:
             self._triangles = triangles
             self._loop = rim_loop(p, triangles)
             self._edge = None
         loop = self._loop
         if loop is None or _folds_in(p[loop, :2]):
-            return self._flat_sea(p, triangles, normals, level, bed)
+            return self._flat_sea(p, triangles, normals, level, bed, whole, wet)
         xy = p[loop, :2]
         if self._edge is None or not np.array_equal(self._edge, xy):
             self._edge = xy
@@ -266,16 +268,17 @@ class SeaAround:
             n.reshape(-1, 3).astype(np.float32),
         )
 
-    def _flat_sea(self, p: np.ndarray, triangles, normals, level: float, bed):
-        wet = p[np.unique(np.asarray(triangles))]
-        points = wet if bed is None else np.concatenate([wet, np.asarray(bed, np.float64)])
+    def _flat_sea(self, p: np.ndarray, triangles, normals, level: float, bed, whole, wet):
+        points = p[np.unique(np.asarray(triangles))]
+        if bed is not None:
+            points = np.concatenate([points, np.asarray(bed, np.float64)])
         if not len(points):
             return None
         extent = max(float(np.nanmax(np.ptp(points[:, :2], axis=0))), 1e-6)
         cell = cell_size(p, triangles, share=0.99)
         q, faces = flat_sea(points, cell, level, REACH * extent)
         up = np.tile(np.array([0.0, 0.0, 1.0], np.float32), (len(q), 1))
-        edges, self._out = _rim(p, triangles)
+        edges, self._out = _rim(p, triangles if whole is None else whole)
         self._rim = np.unique(edges)
         a, b = np.searchsorted(self._rim, edges).T
         m = len(self._rim)
@@ -285,13 +288,15 @@ class SeaAround:
             strips += [np.stack([a + i, a + o, b + o], 1), np.stack([a + i, b + o, b + i], 1)]
         self._cell = cell
         self._flat = ((len(p), level), (q, np.concatenate(strips).astype(np.uint32), up))
-        return self._run_out(p, normals, level)
+        return self._run_out(p, normals, level, wet)
 
-    def _run_out(self, p: np.ndarray, normals, level: float):
+    def _run_out(self, p: np.ndarray, normals, level: float, wet=None):
         """The flat sea and, where a crest leaves the domain, its slope down to it: no gap
         between them."""
         q, faces, up = self._flat[1]
         top = np.nan_to_num(p[self._rim], nan=level)
+        if wet is not None:  # nothing runs out over dry land
+            top[~wet[self._rim], 2] = level
         n = np.nan_to_num(np.asarray(normals, np.float64)[self._rim])
         high = np.maximum(top[:, 2] - level, 0.0)
         wide = np.minimum(5.0 * high, 6.0 * self._cell)
@@ -668,7 +673,17 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         let part = abs(2.0 * ways.x - 1.0);
         let broad = foam_two(turn * q0 * 0.23, turn * q1 * 0.23, coarse, part).r;
         thick = max(thick * m.foam_amount, washed);
+        if (m.has_below > 0.5 && bed > -2.9e4 && inside) {
+            // the tongue that runs up a beach carries foam at its edge, the faster the more
+            let shallow = clamp(0.10 * m.wave_height, 0.02, 0.22);
+            let runs = smoothstep(0.25, 1.3, length(lies.gb) / sqrt(max(m.wave_height, 0.05)));
+            let edge = (1.0 - smoothstep(0.15 * shallow, shallow, down))
+                * (1.0 - smoothstep(2.0, 5.0, down / max(falls, 0.004)));
+            thick = max(thick, min(m.foam_amount, 1.2) * 0.62 * edge * (0.35 + 0.65 * runs)
+                * (0.55 + 0.9 * value_noise(p.xy / 1.9)));
+        }
         thick = clamp(thick * (0.55 + 0.9 * broad), 0.0, 1.0);
+        thick = max(thick, 0.90 * m.roller);
         if (thick > 0.01) {
             let one = foam_two(q0, q1, fine, part);
             let fresh = smoothstep(0.30, 0.75, thick);
@@ -687,6 +702,21 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
             let tilt = vec3<f32>(one.r - dx, one.r - dy, 0.0) * 2.2 * (1.0 - soft);
             let turned = dot(normalize(n0 + tilt), sun) / max(sun.z, 0.25);
             foam_light = 0.50 + 0.44 * lit * clamp(turned, 0.0, 1.35);
+            // near by the bubbles themselves, and streaks down a steep front
+            let nearest = clamp(fine + 3.3, 0.0, log2(size));
+            let bubbles = foam_two(q0 * 9.7, q1 * 9.7, nearest, part);
+            let sharp = 1.0 - smoothstep(4.0, 8.0, nearest);
+            foam_light *= 1.0 + sharp * (0.34 * (bubbles.r - 0.5) - 0.10 * bubbles.g);
+            if (m.roller > 0.5) {
+                // torn at its edges, and thin there
+                let tears = foam_two(q0 * 2.1, q1 * 2.1, clamp(fine + 1.1, 0.0, log2(size)), part);
+                let left = lies.a * 1.25 - 0.62 * (0.35 * broad + 0.65 * tears.g) - 0.10;
+                if (left < 0.0) { discard; }
+                foam = smoothstep(0.0, 0.16, left) * (0.86 + 0.14 * one.r);
+                foam_light = (0.32 + 0.16 * clamp(n0.z, 0.0, 1.0)
+                    + 0.52 * lit * clamp(turned, 0.0, 1.35))
+                    * (1.0 + sharp * (0.40 * (bubbles.r - 0.5) - 0.12 * bubbles.g));
+            }
         }
     }
 
@@ -753,6 +783,10 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     let into = mix(vec3<f32>(0.40, 0.68, 0.98), vec3<f32>(0.95, 1.50, 1.45), m.still);
     body *= mix(vec3<f32>(1.0), into, noon * abs(v.z));
     body *= m.daylight.rgb;
+
+    // a crest about to break is thin: the light behind it shines through, green
+    let leans = smoothstep(0.10, 0.34, 1.0 - abs(n0.z)) * smoothstep(0.55, 1.05, crest);
+    body += m.scatter.rgb * m.daylight.rgb * leans * (0.30 + 1.5 * behind) * light;
 
     // air beaten into it makes it pale and green
     let air = mix(vec3<f32>(0.02, 0.05, 0.05), vec3<f32>(0.03), m.still);
@@ -842,6 +876,19 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         shine *= 1.0 - foam;
         color = mix(color, vec3<f32>(0.93, 0.955, 0.97) * m.daylight.rgb * foam_light, 0.94 * foam);
         color += m.sun_color.rgb * shine;
+        if (m.has_below > 0.5 && bed > -2.9e4) {
+            // the film at its very edge runs between the grains: no straight line
+            let at = p.xy * 1.3;
+            let grain = 0.65 * value_noise(at) + 0.35 * value_noise(at * 4.7 + 3.0);
+            let film = 0.035 * clamp(m.wave_height, 0.05, 1.2) * (1.0 - 0.7 * foam);
+            let here = smoothstep(film * (1.5 * grain - 0.25), film * (1.5 * grain + 0.15), down);
+            if (here < 1.0 && falls < 0.7) {
+                let size = vec2<f32>(textureDimensions(t_below));
+                let seen = textureLoad(t_below,
+                    vec2<i32>(varyings.position.xy / size * size), 0).rgb;
+                color = mix(seen, color, here);
+            }
+        }
         color = mix(color, vec3<f32>(0.92, 0.94, 0.95) * m.daylight.rgb, 0.8 * line);
         // bright light runs into white softly
         let soft = 1.0 - exp(-(color - 0.55) / 0.45) * 0.45;
@@ -943,6 +990,7 @@ def water_classes():
             has_below="f4",
             tint="f4",  # coloured by a variable: how much of its colour (1: all)
             lines="2xf4",  # its contour lines: how many over the colour range, the first
+            roller="f4",  # 1: the white water heaped on a breaking crest
             wash="2xf4",  # white where it meets rock: down to this depth [m], its phase
             **open_sky.UNIFORMS,
         )
@@ -958,6 +1006,7 @@ def water_classes():
             self._store.wake0 = self._store.wake1 = foam
             open_sky.nothing(self)
             self.uniform_buffer.data["wash"] = 0.0
+            self.uniform_buffer.data["roller"] = 0.0
 
         @property
         def surroundings(self):
@@ -1123,6 +1172,10 @@ class WaterView:
         self.foam_box = (0.0, 0.0, 1.0, 1.0)
         self.foam_drift = (0.0, 0.0)
         self.has_foam = False
+        self.wet = self.no_picture  # what the water made wet
+        self.wet_box = (0.0, 0.0, 0.0, 0.0)
+        self.waves = 0.0  # their height in the run [m]
+        self.wet_level = 0.0  # the still water level its heights count from
         self.below: _Picture | None = None
         self.mirror: _Picture | None = None
         self._mirror_camera = _mirror_camera()
@@ -1137,6 +1190,7 @@ class WaterView:
         None for none."""
         import pygfx as gfx
 
+        self._set_wet(picture)
         self.has_foam = picture is not None and bool(picture.density.any())
         if not self.has_foam:
             return
@@ -1147,10 +1201,30 @@ class WaterView:
         texels = np.zeros((*density.shape, 4), np.float16) if new else self.foam.data
         texels[..., 0] = density
         texels[..., 1:3] = 0.0 if flow is None else flow
+        texels[..., 3] = 0.0 if picture.front is None else picture.front.field[..., 0]
         if new:
             self.foam = gfx.Texture(texels, dim=2, colorspace="physical")
         else:
             self.foam.update_full()
+
+    def _set_wet(self, picture) -> None:
+        import pygfx as gfx
+
+        if picture is None or picture.wet is None:
+            self.wet_box = (0.0, 0.0, 0.0, 0.0)
+            return
+        self.wet_box, wet = (*picture.low, *picture.size), picture.wet
+        self.waves = picture.waves
+        new = self.wet is self.no_picture or self.wet.data.shape[:2] != wet.shape[:2]
+        texels = np.zeros((*wet.shape[:2], 4), np.float16) if new else self.wet.data
+        texels[..., 0] = wet[..., 0]
+        # (over the still water: half floats are too coarse for heights over the sea of 1000 m)
+        texels[..., 1] = np.clip(wet[..., 1] - self.wet_level, -3.0e4, 3.0e4)
+        texels[..., 2] = picture.density
+        if new:
+            self.wet = gfx.Texture(texels, dim=2, colorspace="physical")
+        else:
+            self.wet.update_full()
 
     def wakes(self, ships: list) -> tuple[tuple, dict]:
         """(textures, uniforms) of the waves of ``ships``: up to two of (what the map was made

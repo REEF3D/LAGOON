@@ -39,8 +39,10 @@ import numpy as np
 from lagoonviz.core.data.manager import GAP
 from lagoonviz.core.looks import sea_options
 from lagoonviz.core.rapids import pattern_speed, white_water
+from lagoonviz.core.rollers import Front
 from lagoonviz.render.pathtrace import WhiteWater
 from lagoonviz.render.spray import Sources, Spray, fly, longest, shade, slowest, throw
+from lagoonviz.render.wetness import DRIES, Wetness
 
 G = 9.81
 #: the foam's strength and life by the free surface's "foam" setting
@@ -103,6 +105,13 @@ class FoamPicture:
     #: the water is taken anew
     phase: float = 0.0
     period: float = 1.0
+    #: what the water has made wet: how much and up to which height (rows, columns, 2) where
+    #: the density is (lagoonviz.render.wetness); None: not asked for
+    wet: np.ndarray | None = None
+    #: the waves' height in the run [m], for how high up a beach they come (0: not known)
+    waves: float = 0.0
+    #: where it breaks right now, and which way (lagoonviz.core.rollers)
+    front: Front | None = None
 
     @property
     def cell(self) -> float:
@@ -111,6 +120,7 @@ class FoamPicture:
     @property
     def bytes(self) -> int:
         size = self.density.nbytes + (self.flow.nbytes if self.flow is not None else 0)
+        size += self.wet.nbytes if self.wet is not None else 0
         return size + (150 * len(self.spray) if self.spray is not None else 0)
 
 
@@ -411,6 +421,7 @@ class FoamLayer(WhiteWater):
         self._twin: FoamLayer | None = None
         self._pool = None
         self._coming: dict = {}  # output -> what is being made
+        self._wetness: Wetness | None = None  # where the water has been
 
     def _output_step(self) -> float:
         return float(np.median(np.diff(self.outputs))) if len(self.outputs) > 1 else 0.0
@@ -969,7 +980,15 @@ class FoamLayer(WhiteWater):
         if step != self.step:  # smooth: the spray at its own pace
             self.step = step
             self._thrown.clear()
-        key = (time, self.sun, look.get("spray"), look.get("spray_strength"), step)
+        key = (
+            time,
+            self.sun,
+            look.get("spray"),
+            look.get("spray_strength"),
+            step,
+            look.get("wet"),
+            look.get("rollers"),
+        )
         if key in self._pictures:
             self._pictures.move_to_end(key)
             return self._pictures[key]
@@ -1001,7 +1020,83 @@ class FoamLayer(WhiteWater):
             self._drift(time),
             time / (DRIFT * self.life),
             DRIFT * self.life,
+            self._wet(time, status),
+            self._waves(),
+            self._front(time),
         )
+
+    def _waves(self) -> float:
+        """The waves' height in the run [m]."""
+        self._history()._speed()
+        return self._wetness.height
+
+    def _wet(self, time: float, status) -> np.ndarray | None:
+        """What the water has made wet by a time."""
+        if not self._look()["wet"]:
+            return None
+        return self._history().at(time, status)
+
+    def _history(self) -> Wetness:
+        if self._wetness is None:
+            life = DRIES * self.life / LIFE
+            self._wetness = Wetness(self.canvas, self.outputs, self._stood, life)
+        return self._wetness
+
+    def _front(self, time: float) -> Front | None:
+        """Where the water breaks at a time, on its way from output to output."""
+        from scipy.ndimage import gaussian_filter
+
+        if not self._look()["rollers"]:
+            return None
+        last = self._before(time)
+        now, k = self._output(last), int(np.searchsorted(self.outputs, last + 1e-9))
+        if now is None:
+            return None
+        dabs = [(*now[1], 0.0, 1.0)]
+        if self.session.data.smooth and time - last > 1e-6 and k < len(self.outputs):
+            after = float(self.outputs[k])
+            then = self._output(after) if after - last <= GAP * self._output_step() else None
+            if then is not None:
+                dt = after - last
+                s = (time - last) / dt
+                dabs = []
+                for (points, crest), gone, share in (
+                    (now[1], s * dt, 2 * (1 - s)),
+                    (then[1], (s - 1) * dt, 2 * s),
+                ):
+                    if len(points):
+                        crest, _ = now[0].followed(then[0], dt, points, crest)
+                        dabs.append((points, crest, gone, min(share, 1.0)))
+        cell, n = self.canvas.cell, np.array(self.canvas.shape[::-1])
+        field = np.zeros((*self.canvas.shape, 3), np.float32)
+        for points, crest, gone, share in dabs:
+            if not len(points):
+                continue
+            ij = np.floor((points + gone * crest - self.canvas.low) / cell).astype(int)
+            ok = ((ij >= 0) & (ij < n)).all(axis=1)
+            made = np.zeros_like(field)
+            np.add.at(made, (ij[ok, 1], ij[ok, 0]), np.column_stack([np.ones(ok.sum()), crest[ok]]))
+            wide = 1.1 * self.finest / cell
+            made = gaussian_filter(made, (wide, wide, 0), truncate=3.0)
+            much = made[..., 0]
+            crest_way = made[..., 1:] / np.maximum(much, 1e-9)[..., None]
+            # (1 where whole cells break, whatever their size)
+            much = np.clip(2.2 * much * (self.finest / cell) ** 2, 0.0, 1.0) * share
+            more = much > field[..., 0]
+            field[more] = np.concatenate([much[..., None], crest_way], -1)[more]
+        if not field[..., 0].any():
+            return None
+        return Front(tuple(map(float, self.canvas.low)), tuple(map(float, self.canvas.size)), field)
+
+    def _stood(self, time: float):
+        """(points, which of them have water) of the free surface at an output."""
+        from lagoonviz.core.shoreline import wet_points
+
+        raw, points = self.raw(time)
+        if raw is None or not len(points):
+            return None, None
+        data = raw.point_data
+        return points, wet_points(data.get("wetdry"), data.get("depth"), len(points))
 
     def _drift(self, time: float) -> np.ndarray | None:
         """The water's velocity over the canvas at a time, between two outputs where these

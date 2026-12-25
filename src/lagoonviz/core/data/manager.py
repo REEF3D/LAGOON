@@ -221,6 +221,10 @@ class DisplaySurface:
     ship: str = ""
     #: water: SFLOW's, whose surface under a ship lies as deep as her draft
     pressed: bool = False
+    #: water: all its triangles, those on dry land too, and which points have water (None:
+    #: all): the natural looks lay it out to the land (lagoonviz.core.shoreline)
+    whole: np.ndarray | None = None
+    wet: np.ndarray | None = None
 
 
 @dataclass
@@ -2820,6 +2824,7 @@ class DataManager:
             radii = 0.5 * sizes if sizes is not None else float(props.get("sphere_radius", 0.005))
             positions, triangles, normals, values = sphere_mesh(positions, radii, values)
             point_kind = False
+        ends = item.kind == "free_surface" and props.get("hide_dry", True)
         return DisplaySurface(
             item_id=item_id,
             positions=np.ascontiguousarray(positions, dtype=np.float32),
@@ -2848,7 +2853,18 @@ class DataManager:
             foam=str(props.get("foam", "medium")),
             pressed=item.kind == "free_surface" and self._solver_of(item_id) == "SFLOW",
             ship=_drawn_as(props),
+            whole=mesh.triangles if ends else None,
+            wet=self._wet_points(mesh) if ends else None,
         )
+
+    @staticmethod
+    def _wet_points(mesh: SurfaceMesh) -> np.ndarray | None:
+        """Which points of a free surface have water; None where all have."""
+        from lagoonviz.core.shoreline import wet_points
+
+        data = mesh.point_data
+        wet = wet_points(data.get("wetdry"), data.get("depth"), mesh.n_points)
+        return None if wet is None or wet.all() else wet
 
     def _solver_of(self, item_id: str) -> str:
         dataset = self.dataset(item_id)

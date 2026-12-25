@@ -335,6 +335,8 @@ class ViewPart:
         mountains: float | None = None,
         skerries: bool | None = None,
         rapids: bool | None = None,
+        wet: bool | None = None,
+        rollers: bool | None = None,
         rubble: bool | None = None,
     ) -> dict[str, bool | float]:
         """What the Sea and Harbour looks draw besides the results: the ``ocean`` round the domain
@@ -384,6 +386,8 @@ class ViewPart:
             "mountains": mountains,
             "skerries": skerries,
             "rapids": rapids,
+            "wet": wet,
+            "rollers": rollers,
             "rubble": rubble,
         }
         given = {name: value for name, value in given.items() if value is not None}
