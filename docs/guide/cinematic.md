@@ -415,6 +415,13 @@ session.set_sea_look(rain=1.0, mist=0.3, season="winter")
 
 Group *Flood, people and cars*, all off by themselves:
 
+- **Buildings of the run as houses:** blocks that stand up from the land in the bed, as a town is
+  put into a flood model, get walls with windows and doors, and roofs. Lamps are lit in some rooms
+  after sunset. The walls stand where the bed's walls come down to the ground and are as high as
+  they are, so the water stands at them as in the run; windows, doors and roofs are drawn. LAGOON
+  takes for a building what goes down steeply on (nearly) all sides, is about level on top or as
+  high over the land everywhere, 2.6 to 90 m wide and on land. Quays, cliffs, rocks, hills, walls
+  and piers stay as they are. Terraced houses of different heights are houses of their own.
 - **Muddy water** (0 to 100 %): brown, and one hardly sees into it. Where it has been it leaves
   silt on the ground and a line on walls at the highest water so far, both from the results.
 - **Flotsam:** planks, branches, crates and barrels lie about on ground that is flooded later,
@@ -432,7 +439,7 @@ They need the water's velocity in the results, as the foam does. The first pictu
 outputs of the run.
 
 ```python
-session.set_sea_look(mud=0.7, debris=1.0, people=1.0, cars=1.0)
+session.set_sea_look(buildings=True, mud=0.7, debris=1.0, people=1.0, cars=1.0)
 session.set_sea_look(depths=2.0)          # colours from 0 to 2 m
 ```
 

@@ -397,6 +397,7 @@ def planted(found: Map, land, level: float, keep_off=None, seed: int = 4) -> np.
         way = np.concatenate([_along(line, 6.0) for line, _ in found.roads])
         xy = xy[_clear_of(xy, way, 7.0)]
     xy = xy[_clear_of(xy, keep_off, 26.0)]
+    xy = xy[_clear_of(xy, land.built, 10.0)]
     m = len(xy)
     return np.column_stack(
         [xy, level + land.at(xy, land.height) - 0.3, r.triangular(5, 10, 20, m),
@@ -435,6 +436,9 @@ def triangulated(ring: np.ndarray) -> np.ndarray:
             if cross(a, b, c) <= 1e-12:
                 continue
             others = p[[q for q in left if q not in (i, j, m)]]
+            # (where an outline is cut open to a courtyard two corners lie in one place)
+            same = (others[:, None] == p[[i, j, m]][None]).all(2).any(1) if len(others) else []
+            others = others[~np.asarray(same, bool)]
             if len(others):
                 inside = (
                     (_side(a, b, others) >= 0) & (_side(b, c, others) >= 0)
@@ -467,6 +471,7 @@ def built(found: Map, land, level: float, keep_off=None, seed: int = 5):
     keep = land.at(at, land.height) > 0.2 if len(at) else np.zeros(0, bool)
     if len(at):
         keep &= _clear_of(at, keep_off, 14.0)
+        keep &= _clear_of(at, land.built, 3.0)
     order = np.flatnonzero(keep)
     order = order[np.argsort(np.hypot(*(at[order] - middle).T), kind="stable")][:MOST_BUILDINGS]
     for k in order:

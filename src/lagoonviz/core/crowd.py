@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from lagoonviz.core import figures
+from lagoonviz.core import buildings, figures
 
 #: none where the water of the run comes closer to the ground than this [m]
 CLEAR = 0.25
@@ -23,8 +23,6 @@ STEEP, CAR_STEEP = 0.22, 0.09
 MOST_PEOPLE, MOST_CARS = 160, 90
 #: a wall: ground that is so much higher [m] within so far [m] of a place
 WALL, BESIDE = 2.4, 9.0
-#: a building in the bed is no larger than this one way [m]
-SMALL = 48.0
 
 
 @dataclass
@@ -132,37 +130,13 @@ def ground_of(bed, highest, level: float = -np.inf, keep_off=None) -> Ground | N
 
 
 def _roofs(p, level: float, cell: float) -> np.ndarray:
-    """Which points (n, 3) are roofs of buildings in the bed: small and high, with walls down
-    to land."""
-    from scipy.ndimage import binary_dilation, grey_opening, label, minimum_filter
-
-    step = max(cell, 1.0)
-    low = p[:, :2].min(axis=0)
-    ij = np.floor((p[:, :2] - low) / step).astype(int)
-    shape = tuple(ij.max(axis=0) + 1)
-    if max(shape) > 4000 or step > 0.4 * SMALL:
+    """Which points (n, 3) are roofs of buildings in the bed."""
+    made = buildings.raised(p, level, cell)
+    if made is None or not made.count:
         return np.zeros(len(p), bool)
-    z = np.full(shape, np.nan)
-    z[ij[:, 0], ij[:, 1]] = p[:, 2]
-    holes = np.isnan(z)
-    if holes.any():
-        from scipy.ndimage import distance_transform_edt
-
-        z = z[tuple(distance_transform_edt(holes, return_indices=True)[1])]
-    # (the sea counts as level with the shore: a quay is no roof)
-    z = np.maximum(z, level)
-    size = int(np.ceil(SMALL / step)) | 1
-    high = z - grey_opening(z, size=(size, size), mode="nearest") > 0.6 * WALL
-    parts, count = label(high)
-    if not count:
-        return np.zeros(len(p), bool)
-    # its rim: how many of its places there go down as a wall
-    inner = high & ~binary_dilation(~high)
-    rim = high & ~inner
-    falls = z - minimum_filter(z, size=5) > WALL
-    walls = np.bincount(parts[rim], falls[rim], minlength=count + 1)
-    share = walls / np.maximum(np.bincount(parts[rim], minlength=count + 1), 1)
-    return ((share > 0.5) & (np.arange(count + 1) > 0))[parts[ij[:, 0], ij[:, 1]]]
+    ij = np.round((p[:, :2] - made.low) / made.step).astype(int)
+    ij = np.clip(ij, 0, np.array(made.parts.shape) - 1)
+    return made.parts[ij[:, 0], ij[:, 1]] > 0
 
 
 def _way(ground: Ground, tree, good, at, r, long: float) -> np.ndarray:
@@ -252,7 +226,8 @@ def cars(ground: Ground | None, much: float = 1.0, seed: int = 12, beside=None):
         away = np.hypot(*(ground.points[:, :2] - ground.wall).T)
         good = ground.dry & (ground.slope < CAR_STEEP) & (ground.sea > 4.0)
         with np.errstate(invalid="ignore"):
-            good &= (away > 2.0) & (away < 5.5)
+            # (a building's drawn wall stands a cell off the bed's high points)
+            good &= (away > 1.1 + 0.95 * ground.cell) & (away < 5.0 + 0.95 * ground.cell)
         spots = r.permutation(np.flatnonzero(good))
         n = int(round(min(len(spots) * ground.cell**2 / 130.0, MOST_CARS) * much))
         for k in spots:

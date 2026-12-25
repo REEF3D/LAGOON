@@ -141,6 +141,12 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float | str]] = {
         "Off, or where nothing is to be had: made up",
         False,
     ),
+    "buildings": (
+        "Buildings of the run as houses",
+        "Blocks that stand up from the land in the bed, as a town is put into a flood model, "
+        "with windows, doors and roofs. As high as the run's walls; what is on them is drawn",
+        False,
+    ),
     "mud": (
         "Muddy water",
         "How brown the water is and how little one sees through it, as in a flood; where it has "
@@ -294,7 +300,7 @@ SEA_GROUPS: dict[str, tuple[str, ...]] = {
         "real",
         "mountains",
     ),
-    "Flood, people and cars": ("mud", "debris", "people", "cars"),
+    "Flood, people and cars": ("buildings", "mud", "debris", "people", "cars"),
     "Weather and season": ("cloud_shadows", "clouds", "season", "rain", "mist"),
     "Picture": ("weathering", "camera", "film", "lens"),
 }

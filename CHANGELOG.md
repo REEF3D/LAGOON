@@ -17,6 +17,16 @@
 - Fixed: a free surface written at an interval of its own (P 182) was shown at wrong times when
   the run left no run log.
 
+### Buildings of flooded towns
+
+- *Buildings of the run as houses* (Sea and Harbour looks, group *Flood, people and cars*): the
+  blocks in a flood model's bed are drawn with windows, doors and roofs, brick, plaster, shops and
+  halls, with lit rooms at night, silt up to the highest water and snow on the roofs. Their walls
+  stand and end where the run's do (`lagoonviz.core.buildings`,
+  `session.set_sea_look(buildings=True)`).
+- Drawn trees and houses keep off the buildings of the run, and the land beyond the domain goes on
+  from the ground beside a building at its edge, not from its roof.
+
 ### Cases in full UTM coordinates, exaggerated heights
 
 - A case far from (0, 0) looks as one near it, in every look: LAGOON counts its coordinates from a

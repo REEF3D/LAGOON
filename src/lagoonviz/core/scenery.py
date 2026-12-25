@@ -44,6 +44,8 @@ DETAILS = {
     "foliage": 20,
     "bark": 21,
     "birch": 22,
+    "facade": 23,
+    "gravel": 24,
 }
 #: the light of lamps (linear): sodium on masts and in streets, floodlights, red ones on
 #: what stands high, a ship's side lights
@@ -85,6 +87,9 @@ class Solid:
     points: np.ndarray
     normals: np.ndarray
     colors: np.ndarray
+    #: (n, 3, 4) what else the renderer wants to know of the corners ("facade":
+    #: lagoonviz.core.buildings), or None
+    rest: np.ndarray | None = None
 
 
 class Solids(dict):
@@ -126,7 +131,7 @@ class Builder:
         out[..., 1] = s * p[..., 0] + c * p[..., 1]
         return out + at if moved else out
 
-    def add(self, points, color, detail: str = "paint", normals=None) -> None:
+    def add(self, points, color, detail: str = "paint", normals=None, rest=None) -> None:
         p = self._placed(np.asarray(points, float).reshape(-1, 3, 3))
         if normals is None:
             n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
@@ -145,7 +150,10 @@ class Builder:
             p[turned] = p[turned][:, ::-1]
             normals[turned] = normals[turned][:, ::-1]
         colors = np.broadcast_to(np.asarray(color, float), (len(p), 3))
-        self.parts.setdefault(detail, []).append((p, normals, colors))
+        made = (p, normals, colors)
+        if rest is not None:
+            made += (np.asarray(rest, float).reshape(-1, 3, 4),)
+        self.parts.setdefault(detail, []).append(made)
 
     def lamp(self, at, color=SODIUM, shine: float = 6.0, reach: float = 0.0) -> None:
         """A lamp, lit in the evening and at night."""
@@ -842,6 +850,7 @@ class Land:
     far: Land | None = None  # what lies past it, with mountains only
     tops: float = 0.0  # how high the mountains are [m]; 0: none
     stretched: float = 1.0  # the heights are drawn so many times as high as they are
+    built: np.ndarray | None = None  # (n, 2) points on the buildings in the run's bed
 
     def at(self, xy: np.ndarray, what: np.ndarray) -> np.ndarray:
         from scipy.ndimage import map_coordinates
@@ -1019,6 +1028,7 @@ def trees(land: Land, level: float, keep_off=None, seed: int = 4) -> np.ndarray:
         likely *= np.clip((STEEPEST_WOOD - land.at(xy, _slope(land))) / 0.35, 0, 1)
     keep = (shore > 14) & (height > 1.2) & (r.random(len(xy)) < likely)
     keep[keep] &= _clear_of(xy[keep], keep_off, 26.0)
+    keep[keep] &= _clear_of(xy[keep], land.built, 10.0)
     if keep.sum() > MOST_TREES:
         keep[keep] &= r.random(keep.sum()) < 0.99 * MOST_TREES / keep.sum()
     xy, height = xy[keep][:MOST_TREES], height[keep][:MOST_TREES]
@@ -1190,6 +1200,7 @@ def houses(land: Land, level: float, keep_off=None, seed: int = 5) -> dict[str, 
     town = land.at(xy, _noise(land.height.shape, 260.0 / land.cell, 21))
     keep = (shore > 48) & (height > 1.5) & (r.random(n) < np.clip(0.9 * (town - 0.2), 0.02, 0.9))
     keep[keep] &= _clear_of(xy[keep], keep_off, 60.0)
+    keep[keep] &= _clear_of(xy[keep], land.built, 26.0)
     if land.tops:  # wooden houses where it is not steep, low down
         n = 40000
         xy = land.low + r.random((n, 2)) * size
@@ -1198,6 +1209,7 @@ def houses(land: Land, level: float, keep_off=None, seed: int = 5) -> dict[str, 
         keep = (shore > 24) & (height > 2.0) & (height < 110) & (slope < 0.34)
         keep &= r.random(n) < np.clip(0.55 * (town + 0.1), 0.03, 0.6)
         keep[keep] &= _clear_of(xy[keep], keep_off, 60.0)
+        keep[keep] &= _clear_of(xy[keep], land.built, 26.0)
         xy, height, slope = xy[keep], height[keep], slope[keep]
         some = np.sort(r.permutation(len(xy))[:MOST_HOUSES])
         for (x, y), h, s in zip(xy[some], height[some], slope[some], strict=True):

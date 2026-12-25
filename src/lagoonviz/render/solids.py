@@ -185,6 +185,11 @@ fn solid_detail(kind: i32, base: vec3<f32>, at: vec3<f32>, n: vec3<f32>, pixel: 
         let rough = 1.0 - smoothstep(0.4, 2.2, at.z - floor(at.z / 40.0) * 40.0);
         c *= 0.86 + 0.2 * solid_noise(vec2<f32>(along * 22.0, at.z * 3.0));
         c = mix(c, vec3<f32>(0.025, 0.022, 0.020), smoothstep(0.66, 0.78, scars) * 0.9);
+    } else if (kind == 24) {  // a level roof: gravel on felt, puddles that dried, seams
+        c *= 0.66 + 0.60 * solid_fbm(at.xy * 0.35, 5);
+        c *= 1.0 + 0.34 * (solid_noise(at.xy * 19.0) - 0.5) * (1.0 - smoothstep(0.02, 0.08, pixel));
+        c *= 1.0 - 0.20 * solid_lines(at.x, 5.0, 0.06, pixel);
+        c *= 1.0 - 0.25 * smoothstep(0.60, 0.85, solid_noise(at.xy * 0.33 + 4.0));
     } else if (kind == 18) {  // timber out in the weather: grey, cracked, green at the water
         let grain = vec2<f32>(dot(at.xy, vec2<f32>(9.0, 7.0)), at.z * 0.6);
         let lying = vec2<f32>(at.y * 9.0 + at.z * 9.0, at.x * 0.7);
@@ -435,6 +440,202 @@ fn solid_worn(r: vec3<f32>, face: vec3<f32>, code: f32, paint: vec3<f32>, pixel:
             }
         }
     }
+    return out;
+}
+"""
+
+#: walls of buildings with their windows and doors (lagoonviz.core.buildings.packed)
+_FACADES = """
+struct Facade { color: vec3<f32>, glass: f32, light: vec3<f32>, tilt: vec2<f32> };
+// how much of a pixel lies between -half_ and half_
+fn facade_in(x: f32, half_: f32, pixel: f32) -> f32 {
+    let p = max(pixel, 1e-4);
+    return clamp((half_ - abs(x)) / p + 0.5, 0.0, 1.0) * min(2.0 * half_ / p, 1.0);
+}
+fn facade_box(at: vec2<f32>, half_: vec2<f32>, pixel: f32) -> f32 {
+    return facade_in(at.x, half_.x, pixel) * facade_in(at.y, half_.y, pixel);
+}
+// ``view``: to the eye in the wall's own frame (along it, up, out of it)
+fn solid_facade(part: vec4<f32>, base: vec3<f32>, view: vec3<f32>, pixel: f32, lit: f32) -> Facade {
+    var out: Facade;
+    let u = part.x;
+    let v = part.y;
+    let kind = floor(part.z / 1000.0 + 1e-4);
+    // (to the centimetre: what is the same all over a wall comes with a little noise)
+    let long_ = round(100.0 * (part.z - 1000.0 * kind)) * 0.01;
+    let door_here = kind > 3.5;
+    let style = i32(kind - select(0.0, 4.0, door_here) + 0.5);
+    let packed = -part.w - 1.0;
+    let floors = max(floor(packed / 256.0 + 1e-4), 1.0);
+    let high = round(100.0 * (packed - 256.0 * floors)) * 0.01;
+    let each = high / floors;
+    let scale = each / 3.0;  // (heights drawn exaggerated: windows with them)
+    var pitch = 2.7;
+    if (style == 1) { pitch = 2.5; }
+    if (style == 2) { pitch = 3.0; }
+    if (style == 3) { pitch = 5.5; }
+    let bays = max(floor((long_ - 0.5) / pitch + 0.004), 1.0);
+    let bay = long_ / bays;
+    let i = clamp(floor(u / bay), 0.0, bays - 1.0);
+    let j = clamp(floor(v / each), 0.0, floors - 1.0);
+    let x = u - (i + 0.5) * bay;
+    let y = v - j * each;
+    let wall_own = floor(long_ * 3.0 + 0.01) + 17.0 * kind;
+    let own = solid_hash(vec2<f32>(i + 3.0 * wall_own, j + 7.0));
+    // the opening: half its width, its sill and its head
+    var half_ = min(0.52, 0.34 * bay);
+    var sill = 0.95 * scale;
+    var head = 2.35 * scale;
+    var frame = vec3<f32>(0.60, 0.59, 0.56);
+    if (style == 1) { frame = vec3<f32>(0.55, 0.54, 0.51); }
+    var shop = false;
+    if (style == 2 && j < 0.5) {  // shops, wide panes
+        half_ = 0.5 * bay - 0.35;
+        sill = 0.45 * scale;
+        head = 2.65 * scale;
+        frame = vec3<f32>(0.055, 0.060, 0.065);
+        shop = true;
+    }
+    if (style == 3) {  // a hall: a band of windows high up
+        half_ = 0.5 * bay - 0.55;
+        sill = 0.68 * each;
+        head = 0.86 * each;
+        frame = vec3<f32>(0.22, 0.23, 0.24);
+    }
+    let middle = floor(0.5 * bays);
+    var is_door = door_here && j < 0.5 && abs(i - middle) < 0.5;
+    if (is_door) {
+        half_ = select(0.62, min(1.9, 0.5 * bay - 0.4), style == 3);
+        sill = 0.0;
+        head = select(2.25 * scale, 0.72 * each, style == 3);
+    }
+    let there = select(1.0, 0.0, bay < 1.5 || v < 0.0 || long_ < 1.6);
+    let centre = 0.5 * (sill + head);
+    let size = vec2<f32>(half_, 0.5 * (head - sill));
+    let near = 1.0 - smoothstep(0.05, 0.16, pixel);
+    // ---- the wall
+    var wall = base;
+    let worn = solid_fbm(vec2<f32>(u * 0.35 + wall_own, v * 0.22), 4);
+    if (style == 1) {
+        let row = floor(v / 0.077);
+        let brick = vec2<f32>(u / 0.25 + 0.5 * fract(row * 0.5) * 2.0, v / 0.077);
+        let one = solid_hash(floor(brick) + wall_own);
+        let joint = max(solid_lines(v, 0.077, 0.011, pixel),
+            solid_lines(u + 0.125 * fract(row * 0.5) * 2.0, 0.25, 0.011, pixel));
+        wall *= mix(1.0, 0.78 + 0.44 * one, 1.0 - smoothstep(0.03, 0.12, pixel));
+        wall = mix(wall, vec3<f32>(0.40, 0.38, 0.34), 0.55 * joint);
+        wall *= 0.80 + 0.36 * worn;
+    } else if (style == 3) {
+        wall *= 0.80 + 0.32 * worn;
+        wall *= 1.0 - 0.16 * solid_lines(u, 0.33, 0.12, pixel);
+    } else {
+        wall *= 0.84 + 0.28 * worn;
+        wall *= 1.0 + 0.10 * (solid_noise(vec2<f32>(u, v) * 23.0) - 0.5) * near;
+    }
+    // a course between the floors, a band under the eaves, a plinth of stone
+    if (style != 3) {
+        let course = facade_in(v - each * max(round(v / each), 1.0), 0.07, pixel)
+            * step(0.6 * each, v) * step(v, high - 0.5 * each);
+        wall *= 1.0 + 0.16 * course * f32(style != 1);
+    }
+    let plinth = 1.0 - smoothstep(0.42 * scale - pixel, 0.42 * scale, v);
+    wall = mix(wall, vec3<f32>(0.235, 0.225, 0.21) * (0.75 + 0.5 * worn), plinth);
+    // dirt runs down from the sills, damp comes up from the ground, shade under the eaves
+    let runs = solid_noise(vec2<f32>(u * 5.0, v * 0.5));
+    wall *= 1.0 - 0.13 * runs * smoothstep(0.0, 0.7, there)
+        * facade_in(x, half_ + 0.1, pixel) * smoothstep(sill - 1.0, sill, y) * step(y, sill);
+    wall *= 1.0 - 0.26 * exp(-max(v, 0.0) / 0.55) * (0.5 + worn);
+    wall *= 1.0 - 0.42 * exp(-abs(high - v) / 0.40);
+    out.color = wall;
+    out.glass = 0.0;
+    out.light = vec3<f32>(0.0);
+    out.tilt = vec2<f32>(0.0);
+    if (there < 0.5) { return out; }
+    // ---- the opening, set back into the wall
+    let at = vec2<f32>(x, y - centre);
+    let open_ = facade_box(at, size, pixel);
+    let round_ = facade_box(at, size + 0.13, pixel) - open_;
+    var trim = frame;
+    if (style == 1) { trim = base * 1.25; }
+    if (style != 3 && !shop) { out.color = mix(out.color, trim * (0.9 + 0.2 * worn), round_); }
+    let ledge = facade_box(at + vec2<f32>(0.0, size.y + 0.05), vec2<f32>(half_ + 0.16, 0.05),
+        pixel);
+    if (!is_door) {
+        out.color = mix(out.color, vec3<f32>(0.42, 0.41, 0.39), ledge);
+        // (its shadow under it)
+        let under = -(at.y + size.y + 0.10);
+        out.color *= 1.0 - 0.45 * facade_in(x, half_ + 0.16, pixel) * step(0.0, under)
+            * exp(-max(under, 0.0) / 0.09) * near;
+    }
+    if (open_ <= 0.0) { return out; }
+    let deep = select(0.17, 0.10, shop) * near;
+    let back = at - deep * view.xy / max(view.z, 0.12);
+    let seen = facade_box(back, size, pixel);  // of what lies at the back; else its cheeks
+    let cheek = wall * select(0.52, 0.80, abs(back.y) > size.y && back.y < 0.0);
+    var inside = vec3<f32>(0.0);
+    var glass = 1.0;
+    var glow = vec3<f32>(0.0);
+    if (is_door) {
+        glass = 0.0;
+        let tone = solid_hash(vec2<f32>(wall_own, 5.0));
+        inside = mix(vec3<f32>(0.10, 0.055, 0.030), vec3<f32>(0.035, 0.070, 0.060),
+            step(0.5, tone));
+        if (tone > 0.8) { inside = vec3<f32>(0.16, 0.03, 0.025); }
+        if (style == 3) { inside = vec3<f32>(0.20, 0.21, 0.22); }
+        let panel = abs(vec2<f32>(abs(back.x) - 0.5 * half_, abs(back.y) - 0.45 * size.y))
+            - vec2<f32>(0.32 * half_, 0.32 * size.y);
+        let groove = 1.0 - smoothstep(0.012, 0.030 + pixel, abs(max(panel.x, panel.y)));
+        inside *= (1.0 - 0.5 * groove * near) * (0.85 + 0.3 * worn);
+        if (style != 3 && back.y > 0.62 * size.y) {  // a light over it
+            inside = vec3<f32>(0.022, 0.028, 0.032);
+            glass = 1.0;
+            glow = vec3<f32>(1.0, 0.62, 0.30) * 0.8;
+        }
+    } else {
+        // panes in their frame, a mullion and a transom
+        let bar = select(0.035, 0.03, shop);
+        var panes = facade_box(back, size - 0.07, pixel);
+        if (!shop && style != 3) {
+            panes *= 1.0 - facade_in(back.x, bar, pixel);
+            panes *= 1.0 - facade_in(back.y - 0.38 * size.y, 0.8 * bar, pixel);
+        } else {
+            let n = max(round(2.0 * half_ / 1.6), 1.0);
+            let w = 2.0 * half_ / n;
+            let q = back.x + half_;
+            panes *= 1.0 - facade_in(q - w * round(q / w), bar, pixel);
+        }
+        // behind it: a dark room, curtains here and there, blinds, goods
+        var room = vec3<f32>(0.020, 0.024, 0.028) * (0.8 + 0.9 * own);
+        let cloth = solid_hash(vec2<f32>(i * 1.7 + wall_own, j * 3.1 + 11.0));
+        if (!shop && style != 3 && cloth < 0.55) {
+            let folds = 0.85 + 0.15 * sin(back.x * 62.0) * near;
+            let drawn_ = select(0.30, 0.62, cloth < 0.18);
+            let hangs = smoothstep(size.x * (1.0 - drawn_) - 0.03, size.x * (1.0 - drawn_) + 0.03,
+                abs(back.x));
+            room = mix(room, vec3<f32>(0.20, 0.19, 0.17) * folds, 0.75 * hangs);
+        } else if (!shop && cloth > 0.86) {
+            let down = size.y * (1.0 - 1.6 * fract(own * 7.0));
+            room = mix(room, vec3<f32>(0.24, 0.23, 0.21), 0.8 * step(down, back.y));
+        } else if (shop) {
+            let goods = solid_noise(vec2<f32>(back.x * 2.3 + 9.0 * i + wall_own, back.y * 3.0));
+            room = mix(room, vec3<f32>(0.10, 0.08, 0.06) * (0.4 + own),
+                smoothstep(0.45, 0.75, goods)
+                    * (1.0 - smoothstep(-size.y, 0.5 * size.y, back.y)));
+        }
+        inside = mix(frame * 0.85, room, panes);
+        glass = panes;
+        let draw = solid_hash(vec2<f32>(i + 31.0 * j + wall_own, 2.0 + j));
+        let tone = mix(vec3<f32>(1.0, 0.45, 0.14), vec3<f32>(1.0, 0.70, 0.40), fract(draw * 37.0));
+        let on = f32(draw < select(0.40, 0.75, shop));
+        glow = tone * on * panes * (0.45 + 1.0 * fract(draw * 91.0))
+            * select(1.0, 0.55, cloth < 0.18) * (0.75 + 0.35 * back.y / size.y);
+    }
+    // the head of the opening throws its shadow on it
+    inside *= 1.0 - 0.45 * exp(-max(size.y - back.y, 0.0) / 0.12) * near;
+    let what = mix(cheek, inside, seen);
+    out.color = mix(out.color, what, open_);
+    out.glass = open_ * seen * glass;
+    out.light = lit * open_ * seen * glow;
     return out;
 }
 """
@@ -727,6 +928,19 @@ _CHANGES = (
         }
     }
     $$ if weathered
+    if (i32(u_material.detail + 0.5) == 23) {
+        let along = normalize(vec3<f32>(-surface_normal.y, surface_normal.x, 0.0));
+        let eye = normalize(u_stdinfo.cam_transform_inv[3].xyz - varyings.world_pos);
+        let own = vec2<f32>(varyings.solid_part.x, varyings.solid_part.y);
+        let foot = max(length(dpdx(own)), length(dpdy(own)));
+        let least = min(length(dpdx(own)), length(dpdy(own)));
+        let made = solid_facade(varyings.solid_part, diffuse_color.rgb,
+            vec3<f32>(dot(eye, along), eye.z, abs(dot(eye, surface_normal))),
+            max(0.35 * foot, least), min(u_material.lamps, 1.0));
+        solid_ground = made.color;
+        solid_glass = made.glass;
+        solid_light = made.light;
+    }
     let solid_r = varyings.solid_part.xyz;
     let solid_dx = dpdx(solid_r);
     let solid_dy = dpdy(solid_r);
@@ -1178,7 +1392,8 @@ def solid_classes():
             code = super().get_code()
             for line, instead in _CHANGES:
                 code = code.replace(line, instead, 1)
-            functions = open_sky.WGSL + _FUNCTIONS + (_WEATHER if self["weathered"] else "")
+            functions = open_sky.WGSL + _FUNCTIONS
+            functions += _WEATHER + _FACADES if self["weathered"] else ""
             code = code.replace(_SHADOWS, _soft_edged_shadows(), 1)
             return code.replace("@fragment", functions + "\n@fragment", 1)
 

@@ -236,12 +236,13 @@ class LightPart:
             and s.mesh.visible
         ]
         ships = {i: getattr(s.display, "ship", "") if wanted else "" for i, s in bodies}
+        built = wanted and bool(self.sea_options["buildings"])
         land = wanted and any(self.sea_options[k] for k in ("land", "trees", "houses"))
         rubble = wanted and self.sea_options["rubble"]
         things = wanted and any(self.sea_options[k] > 0 for k in ("people", "cars", "debris"))
         quays = self.quays if wanted else []
         if self.scenery is None:
-            if not (land or rubble or quays or things or any(ships.values())):
+            if not (land or rubble or quays or things or built or any(ships.values())):
                 return
         view = self._surroundings_of()
         if view.group.parent is None:
@@ -310,6 +311,11 @@ class LightPart:
             float(self.sea_options["mountains"]),
             bool(self.sea_options["skerries"] and self.sea_options["ocean"]),
             1.0 if bed is None else bed.display.stretched,
+        )
+        view.update_buildings(
+            beds[0].display.positions if beds and built else None,
+            level,
+            beds[0].display.stretched if beds else 1.0,
         )
         lead = max(seas, key=extent) if seas else None
         view.update_crowd(

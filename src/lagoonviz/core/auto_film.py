@@ -80,6 +80,16 @@ def _points(session, item_id: str, time: float):
     return (points, mesh) if ok.any() else (None, None)
 
 
+def _roofed(session, bed: np.ndarray, level: float) -> np.ndarray:
+    """The bed with the roofs that are drawn on its buildings, where they are."""
+    from lagoonviz.core import buildings
+    from lagoonviz.core.looks import sea_options
+
+    if not any(sea_options(session.scene.sea_look, k)["buildings"] for k in ("sea", "harbour")):
+        return bed
+    return buildings.roofed(bed, level)
+
+
 def _thinned(points: np.ndarray, most: int = 60000) -> np.ndarray:
     points = points[np.isfinite(points).all(axis=1)]
     return points[:: max(len(points) // most, 1)]
@@ -179,7 +189,7 @@ def scout(session) -> Facts | None:
     facts.floods = len(wets) > 2 and wets[-1] > FLOODS * wets[0]
     # what stands in the water, and the bed
     beds = [_points(session, i, last)[0] for i in _items(session, ("bathymetry",))]
-    beds = [_thinned(b) for b in beds if b is not None]
+    beds = [_thinned(_roofed(session, b, level)) for b in beds if b is not None]
     solid = [
         (i, _points(session, i, first)[0])
         for i in _items(session, ("structure", "body", "moving", "dem"))
@@ -273,13 +283,13 @@ class _Camera:
         """The camera's two ends, lifted where the way would go through something or the
         ground hides what it looks at."""
         eye0, eye1, at0, at1 = (np.array(v, float) for v in (eye0, eye1, at0, at1))
-        s = np.linspace(0, 1, 15)[:, None]
+        s = np.linspace(0, 1, 61)[:, None]
         path = eye0 + s * (eye1 - eye0)
         lift = float(np.max(self.over(path[:, :2]) - path[:, 2]))
         if lift > 0:
             eye0[2], eye1[2] = eye0[2] + lift, eye1[2] + lift
         for eye, at in ((eye0, at0), (eye1, at1)):
-            part = np.linspace(0.05, 0.7, 14)[:, None]
+            part = np.linspace(0.05, 0.7, 40)[:, None]
             ray = eye + part * (at - eye)
             need = (self.over(ray[:, :2]) - self.margin - ray[:, 2]) / (1.0 - part[:, 0])
             if need.max() > 0:

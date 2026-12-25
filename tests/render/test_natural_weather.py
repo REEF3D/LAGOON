@@ -103,10 +103,67 @@ def test_people_stand_on_the_dry_ground(folder):
     _, view, session = _picture(folder, people=3.0)
     people = view.scene.scenery._crowd.people
     assert len(people)
-    # (the water comes to x = 60 at the second output)
-    assert people.at[:, 0].min() > 60
+    # (the water comes to x = 60 at the second output, not onto the terrace)
+    assert np.all((people.at[:, 0] > 60) | (people.at[:, 1] > 40))
     ground = beach_case.bed(people.at[:, 0], people.at[:, 1])
     assert np.abs(people.at[:, 2] - ground).max() < 0.4
     session.set_sea_look(people=0.0)
     view.render(4.0)
     assert view.scene.scenery is None or view.scene.scenery.shown("crowd") is None
+
+
+def _town(x, y):
+    """The beach with a street of blocks on it, where no water comes to."""
+    ground = 5.0 + x / 10.0
+    for a, b, size, high in ((78, 12, 14, 7.0), (78, 34, 14, 10.0), (54, 24, 12, 9.0)):
+        ground = np.where((abs(x - a) < size / 2) & (abs(y - b) < size / 2), 10.0 + high, ground)
+    return ground
+
+
+@pytest.fixture(scope="module")
+def town(tmp_path_factory):
+    before, beach_case.bed = beach_case.bed, _town
+    try:
+        return beach_case.make(tmp_path_factory.mktemp("town") / "town")
+    finally:
+        beach_case.bed = before
+
+
+@gpu
+def test_buildings_of_the_run_have_windows_only_when_asked_for(town):
+    look = {"eye": (62.0, 30.0, 14.0), "to": (78.0, 12.0, 13.0), "grass": False}
+    bare, view, _ = _picture(town, **look)
+    assert view.scene.scenery is None or view.scene.scenery.shown("buildings") is None
+    built, view, session = _picture(town, buildings=True, **look)
+    assert view.scene.scenery.shown("buildings") is not None
+    assert np.abs(built - bare).mean() > 4.0
+    # at night there is light in some
+    night, _, _ = _picture(town, sky="night", buildings=True, **look)
+    dark, _, _ = _picture(town, sky="night", **look)
+    glow = night[..., 0] - night[..., 2]
+    assert glow.max() > 60 > (dark[..., 0] - dark[..., 2]).max()
+    # exaggerated heights: the walls go with the bed
+    bed = next(i for i in session.scene if i.kind == "bathymetry")
+    session.set_exaggeration(bed.id, 2.0)
+    view.render(4.0)
+    drawn = view.scene.scenery.shown("buildings")
+    assert drawn is not None
+    session.set_sea_look(buildings=False)
+    view.render(4.0)
+    assert view.scene.scenery is None or view.scene.scenery.shown("buildings") is None
+
+
+@gpu
+def test_people_keep_off_the_walls(town):
+    from lagoonviz.core import buildings
+
+    _, view, _ = _picture(town, buildings=True, people=3.0)
+    x, y = np.meshgrid(np.arange(0, 101, 2.0), np.arange(0, 61, 2.0), indexing="ij")
+    bed = np.column_stack([x.ravel(), y.ravel(), _town(x, y).ravel()])
+    walls = [b.outline for b in buildings.find(bed, beach_case.LEVEL)]
+    assert len(walls) == 3
+    people = view.scene.scenery._crowd.people.at
+    assert len(people)
+    for ring in walls:
+        low, high = ring.min(0), ring.max(0)
+        assert not np.all((people[:, :2] > low) & (people[:, :2] < high), axis=1).any()

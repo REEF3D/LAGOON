@@ -16,7 +16,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from lagoonviz.core import craft, land_light, rubble, skerries, surroundings
+from lagoonviz.core import buildings, craft, land_light, rubble, skerries, surroundings
 from lagoonviz.core import scenery as made
 from lagoonviz.core import trees as woods
 from lagoonviz.core.mountains import lines
@@ -50,6 +50,8 @@ _ROUGH = {
     "bark": 0.95,
     "ground": 0.95,  # as the domain's own bed has it: no seam between them
     "birch": 0.8,
+    "facade": 0.88,
+    "gravel": 0.95,
 }
 #: how much of a metal they are
 _METAL = {"metal": 0.85}
@@ -238,6 +240,8 @@ class Scenery:
                 normals=solid.normals.reshape(-1, 3),
                 colors=np.repeat(solid.colors, 3, 0),  # (linear light, as vertex colours are)
             )
+            if solid.rest is not None:
+                geometry.rest = gfx.Buffer(solid.rest.reshape(-1, 4))
             if materials is None:
                 material = self._material(detail)
             elif (material := materials.get(detail)) is None:
@@ -590,10 +594,16 @@ class Scenery:
             if georef is not None:
                 low, high = np.nanmin(bed, axis=0), np.nanmax(bed, axis=0)
                 found = surroundings.load(georef, (low[0], high[0], low[1], high[1]))
-            land = made.survey(bed, level, beyond, quays, 0.0 if found else mountains)
+            # (the land goes on beyond the domain without the buildings at its edge)
+            bare = np.array(bed, float)
+            bare[:, 2] = level + (bare[:, 2] - level) / stretched
+            bare, built_on = buildings.without(bare, level)
+            bare[:, 2] = level + (bare[:, 2] - level) * stretched
+            whole = bare if len(built_on) else bed
+            land = made.survey(whole, level, beyond, quays, 0.0 if found else mountains)
             if land is None:
                 return None
-            land.stretched = stretched
+            land.stretched, land.built = stretched, built_on
             if found:
                 land = surroundings.on_land(found, land, level, quays)
             planted = built = None
@@ -643,6 +653,25 @@ class Scenery:
         self._show("trees", key, lambda: self._trees(planted))
         self._show("houses", key, lambda: [self._dressed(built)] if built else [])
         self._show("skerries", key, lambda: self._skerries(off_shore, colour))
+
+    def update_buildings(self, bed, level: float, stretched: float = 1.0) -> None:
+        """The buildings in the ``bed`` (its points; None: none are drawn), whose heights are
+        drawn ``stretched`` times, with walls, windows and roofs
+        (:mod:`lagoonviz.core.buildings`)."""
+        if bed is None:
+            self.drop("buildings")
+            return
+        key = (self._as_before("bed", bed, _same_bed), round(level, 1), stretched)
+
+        def work():
+            ground = np.array(bed, float)
+            ground[:, 2] = level + (ground[:, 2] - level) / stretched
+            return buildings.dressed(buildings.find(ground, level), level, stretched)
+
+        found = self.made("buildings", key, work)
+        if found is None:
+            return
+        self._show("buildings", key, lambda: [self._dressed(found)] if found else [])
 
     def update_crowd(
         self,
