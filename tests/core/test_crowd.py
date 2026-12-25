@@ -129,3 +129,22 @@ def test_flotsam_starts_where_the_flood_will_be():
     assert len(xy) > 50 and xy[:, 0].max() < 120
     assert (xy[:, 0] > 20).mean() > 0.7
     assert len(debris.starts((0.0, 0.0), 2.0, first & False, ever & False, 1.0)) == 0
+
+
+def test_cars_beside_houses_stand_in_no_building():
+    from lagoonviz.core import scenery
+
+    n = 200
+    land = scenery.Land(
+        np.zeros(2),
+        5.0,
+        np.full((n, n), 4.0, np.float32),
+        np.zeros((n, n), bool),
+        np.full((n, n), 900.0, np.float32),
+    )
+    built = scenery.houses(land, 0.0)
+    places = built.places
+    assert len(places) > 20
+    walls = np.concatenate([built[k].points.reshape(-1, 3) for k in ("boards", "shed")])
+    away = np.hypot(*(walls[:, None, :2] - places[None, :, :2]).T)
+    assert away.min() > 2.7  # (half the longest car)

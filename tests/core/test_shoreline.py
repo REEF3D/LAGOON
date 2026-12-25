@@ -77,3 +77,13 @@ def test_rollers_lean_forward_where_it_breaks_and_only_there():
     assert 0 < np.abs(later - p).max() < 0.25  # it moves, but does not jump
     calm = rollers.Front(front.low, front.size, 0 * field)
     assert rollers.roller(points, normals, triangles, calm, 2.0, 5.0) is None
+
+
+def test_beside_a_wall_the_height_is_that_of_its_foot():
+    from lagoonviz.core.shoreline import Heights
+
+    x, y = np.meshgrid(np.arange(0, 20.0), np.arange(0, 10.0), indexing="ij")
+    ground = np.column_stack([x.ravel(), y.ravel(), np.where(x > 10, 8.0, 0.05 * x).ravel()])
+    look = Heights()
+    at = look(ground, np.array([[4.5, 5.2], [10.4, 5.2], [15.0, 5.0]]))
+    assert abs(at[0] - 0.225) < 0.02 and at[1] < 0.6 and at[2] == 8.0

@@ -1156,13 +1156,22 @@ def cabin(b: Builder, x: float, y: float, z: float, deeper: float) -> None:
         _house(b, -wide / 2, -w / 2, z, deeper, wide, w, 1, wall, np.array(roof), 0.42)
 
 
-def _with_places(solids: Solids, homes, land: Land, level: float) -> Solids:
-    """A house's car stands beside it, where it is flat."""
+def _with_places(solids: Solids, homes, land: Land, level: float, sheds=()) -> Solids:
+    """A house's car stands beside it, where it is flat and nothing else stands (``sheds``:
+    x0, x1, y0, y1 of each)."""
     homes = np.asarray(homes, float).reshape(-1, 2)
     a = np.random.default_rng(77).uniform(0, 2 * np.pi, len(homes))
-    at = homes + 12.5 * np.column_stack([np.cos(a), np.sin(a)])
+    at = homes + 14.5 * np.column_stack([np.cos(a), np.sin(a)])
     height = land.at(at, land.height)
     flat = (land.at(at, _slope(land)) < 0.09) & (height > 1.2)
+    if len(homes):  # (the longest house is 20 m)
+        away = np.hypot(*(at[:, None] - homes[None]).T).T
+        flat &= (away > 13.0).all(axis=1)
+    for x0, x1, y0, y1 in sheds:
+        flat &= ~(
+            (at[:, 0] > x0 - 3.5) & (at[:, 0] < x1 + 3.5)
+            & (at[:, 1] > y0 - 3.5) & (at[:, 1] < y1 + 3.5)
+        )  # fmt: skip
     solids.places = np.column_stack([at, level + height])[flat].astype(np.float32)
     return solids
 
@@ -1193,12 +1202,13 @@ def houses(land: Land, level: float, keep_off=None, seed: int = 5) -> dict[str, 
             _wooden_house(b, x, y, level + h - 0.6 - 6.0 * s, 6.0 * s)
         return _with_places(b.solids(), xy[some], land, level)
     xy, height, shore = xy[keep][:MOST_HOUSES], height[keep], shore[keep]
-    homes = []
+    homes, sheds = [], []
     for (x, y), h, s in zip(xy, height, shore, strict=False):
         z = level + h - 1.0
         if s > 500 and r.random() < 0.55:  # sheds, blocks
             wide, w = r.uniform(25, 110), r.uniform(18, 55)
             high = r.choice([7, 9, 12, 15, 22, 34], p=[0.25, 0.3, 0.22, 0.13, 0.07, 0.03])
+            sheds.append((x, x + wide, y, y + w))
             c = np.array((0.42, 0.41, 0.39)) * r.uniform(0.55, 1.15)
             c = c if r.random() < 0.75 else np.array((0.27, 0.14, 0.10))
             b.box(x, x + wide, y, y + w, z, z + high, c, "shed" if high < 14 else "windows")
@@ -1214,4 +1224,4 @@ def houses(land: Land, level: float, keep_off=None, seed: int = 5) -> dict[str, 
             _house(b, -wide / 2, -w / 2, z, 0.2, wide, w, floors, wall, roof, 0.50)
         if r.random() < 0.45:  # a street lamp
             b.lamp((x - 5.0, y - 5.0, z + 7.5), SODIUM, 5.0)
-    return _with_places(b.solids(), homes, land, level)
+    return _with_places(b.solids(), homes, land, level, sheds)

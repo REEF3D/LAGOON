@@ -19,6 +19,8 @@ import numpy as np
 UNDER = 0.02
 #: rings of points around the wet ones that it goes on to
 RINGS = 2
+#: ground that differs so much from one point to the next is a wall [m]
+WALL = 1.2
 
 
 def wet_points(wetdry, depth, n: int) -> np.ndarray | None:
@@ -104,7 +106,8 @@ class Ground:
 
 class Heights:
     """The height of a surface (points, m, 3) at places (n, 2): from the three points
-    nearest to each; which ones these are is kept while the points stay where they are."""
+    nearest to each; which ones these are is kept while the points stay where they are. Beside
+    a wall, where these lie more than :data:`WALL` apart, it is that of the lowest."""
 
     def __init__(self) -> None:
         self._key: tuple | None = None
@@ -125,4 +128,7 @@ class Heights:
         away, near = away.reshape(len(xy), -1), near.reshape(len(xy), -1)
         z = points[self._known[near], 2]
         share = np.where(np.isfinite(z), 1.0 / np.maximum(away, 1e-4) ** 2, 0.0)
-        return (np.nan_to_num(z) * share).sum(axis=1) / np.maximum(share.sum(axis=1), 1e-12)
+        height = (np.nan_to_num(z) * share).sum(axis=1) / np.maximum(share.sum(axis=1), 1e-12)
+        lowest = np.where(np.isfinite(z), z, np.inf).min(axis=1)
+        wall = np.isfinite(lowest) & (np.nan_to_num(z, nan=-np.inf).max(axis=1) > lowest + WALL)
+        return np.where(wall, lowest, height)
