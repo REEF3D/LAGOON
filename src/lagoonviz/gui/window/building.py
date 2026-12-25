@@ -403,6 +403,11 @@ class BuildingPart:
         self.shots_dialog = None
         self.act_reset_layout = self._action("&Reset layout", self.reset_layout)
         self.act_about = self._action("&About LAGOON", self.about)
+        self.act_first_run = self._action(
+            "&First run...",
+            self.start_first_run,
+            tip="From a small case to a figure in about five minutes, step by step",
+        )
         self.act_profile = self._action(
             "Record a &performance report",
             self.toggle_profile,
@@ -546,6 +551,7 @@ class BuildingPart:
         view_menu.addAction(self.act_reset_layout)
 
         help_menu = bar.addMenu("&Help")
+        help_menu.addAction(self.act_first_run)
         help_menu.addAction(self.act_profile)
         help_menu.addAction(self.act_about)
 

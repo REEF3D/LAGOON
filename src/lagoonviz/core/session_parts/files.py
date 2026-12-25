@@ -35,6 +35,7 @@ class FilesPart:
         self._outputs.clear()
         self.path = path
         self._origin = path
+        self._mark_cases_without_results()
 
     def reset(self) -> None:
         """Start an empty session."""
@@ -43,6 +44,7 @@ class FilesPart:
         self._outputs.clear()
         self.path = None
         self._origin = None
+        self._without_results.clear()
 
     # ------------------------------------------------------------- scripts
     def record_output(self, code: str) -> None:

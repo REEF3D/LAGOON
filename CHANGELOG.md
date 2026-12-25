@@ -14,6 +14,16 @@
 - An arrow shows where the discharge is positive; two runs can be compared through the same line.
   Scripts: `session.add_discharge`, `session.add_balance`.
 
+### A guided first run
+
+- *Help → First run…*, offered once when LAGOON starts for the first time: a strip above the view
+  leads from a small case (a dam break against a column, or waves in a flume) through set-up, run and
+  results to a figure, in about five minutes. It follows what is there, so steps done by hand count;
+  it says what to do when REEF3D is not found or the run fails.
+- Fixed: a case set up in LAGOON and then run had no water, bed or gauges in the results until it
+  was opened again. They are there now with *Open in Results*, *Reload* and while a run is followed,
+  and in a session saved before the run.
+
 ### Results on the real map
 
 - *File → Export to map…*: water, bed, highest depths, bed changes or the difference of two runs

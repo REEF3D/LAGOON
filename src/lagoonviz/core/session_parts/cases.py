@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from lagoonviz.core.commands import AddItem, OpenCase, SetMode
+from lagoonviz.core.commands import AddItem, Batch, OpenCase, SetMode, SetVisible
 from lagoonviz.core.coupling import model_folders, read_coupled
 from lagoonviz.core.data import origin
 from lagoonviz.core.data.reef3d import ROLE_LABELS, ROLES, plic_marker_phi
@@ -17,7 +17,7 @@ from lagoonviz.core.data.setup import has_inputs, reads_geo_dat
 from lagoonviz.core.kinds import KINDS
 from lagoonviz.core.remote import is_remote
 from lagoonviz.core.remote import parse as parse_address
-from lagoonviz.core.scene import MODES
+from lagoonviz.core.scene import MODE_KINDS, MODES
 from lagoonviz.core.session_parts.common import (
     POROUS_LOOK,
     _new_draft,
@@ -73,6 +73,33 @@ class CasesPart:
                     "0) and its cells are smaller: the grid cannot be shown as it is. Take a round "
                     "number off the coordinates in DIVEMesh and make it the georeference's origin"
                 )
+        children = self._shown_first(case)
+        command = OpenCase(path, name, children)
+        if name is None:
+            given = Path(path.rpartition(":")[2] if is_remote(path) else path).expanduser()
+            if given.name == "REEF3D_Case":  # REEF3D's run log folder opens its case
+                given = Path(case.path)
+            command.case.name = given.name or str(path)
+            command.label = f"Open {command.case.name}"
+        self.stack.execute(command)
+        assert command.item_id is not None
+        if case.setup_only:
+            self._without_results.add(command.item_id)
+        if case.setup_only and self.scene.mode != "setup":
+            self.set_mode("setup")  # nothing has run: work on its set-up
+        elif not case.setup_only and self.scene.mode == "setup":
+            # results opened while working on a set-up (e.g. the case set up in LAGOON,
+            # then run): the set-up leaves results out, so show them
+            self.set_mode("results")
+        # a run restarted in the same folder may start later: begin where it has data
+        first = self.data.first_time(command.item_id)
+        if first is not None and self.scene.time < first:
+            self.set_time(first)
+        return command.item_id
+
+    def _shown_first(self, case) -> list[AddItem]:
+        """The items a case opens with: what of its outputs, set-up and maps is shown, and
+        what is there, switched off."""
         children = []
         # CFD with mesh refinement: the free surface REEF3D writes (P 180) is the level
         # set's zero on level 0 alone; the iso-surface of the refined volume has the
@@ -200,26 +227,62 @@ class CasesPart:
                 AddItem("profile", profiles.name, {"source": profiles.key}, visible=False)
             )
         children += self._background_for(case)
-        command = OpenCase(path, name, children)
-        if name is None:
-            given = Path(path.rpartition(":")[2] if is_remote(path) else path).expanduser()
-            if given.name == "REEF3D_Case":  # REEF3D's run log folder opens its case
-                given = Path(case.path)
-            command.case.name = given.name or str(path)
-            command.label = f"Open {command.case.name}"
-        self.stack.execute(command)
-        assert command.item_id is not None
-        if case.setup_only and self.scene.mode != "setup":
-            self.set_mode("setup")  # nothing has run: work on its set-up
-        elif not case.setup_only and self.scene.mode == "setup":
-            # results opened while working on a set-up (e.g. the case set up in LAGOON,
-            # then run): the set-up leaves results out, so show them
-            self.set_mode("results")
-        # a run restarted in the same folder may start later: begin where it has data
-        first = self.data.first_time(command.item_id)
-        if first is not None and self.scene.time < first:
-            self.set_time(first)
-        return command.item_id
+        return children
+
+    def _mark_cases_without_results(self) -> None:
+        """After a session was loaded: its cases that show nothing of a run (saved while
+        they were set up) get the results they have by now."""
+        self._without_results.clear()
+        there = [i for i in self.scene if i.kind == "case"]
+        for owner in there:
+            if is_remote(str(owner.properties.get("path", ""))):
+                continue  # (not waited for here)
+            kinds = {
+                i.kind
+                for i in self.scene
+                if str(i.properties.get("case", "")) == owner.id
+                or (len(there) == 1 and i is not owner)
+            }
+            if "setup" in kinds and kinds <= {*MODE_KINDS, "basemap", "bathymetry", "structure"}:
+                self._without_results.add(owner.id)
+        if self._without_results:
+            self._show_first_results()
+
+    def _show_first_results(self, case_id: str | None = None) -> list[str]:
+        """After a reload: a case opened before it had results (set up in LAGOON, then run)
+        gets the items it would open with now: its water, bed, gauges, ... Nothing for a
+        case that shows results already, or did. One undo step; the items added."""
+        added: list[AddItem] = []
+        hidden: list[str] = []
+        for owner in [i for i in self.scene if i.kind == "case"]:
+            if case_id and owner.id != case_id:
+                continue
+            case = self.data.case(owner.id)
+            if owner.id not in self._without_results or case is None or case.setup_only:
+                continue
+            self._without_results.discard(owner.id)
+            mine = [
+                i for i in self.scene if i.kind != "case" and self.data.case_item(i.id) is owner
+            ]
+            for child in self._shown_first(case):
+                if child.kind in (*MODE_KINDS, "basemap"):
+                    continue
+                key = str(child.properties.get("dataset", "") or "")
+                same = [i for i in mine if i.kind == child.kind]
+                shown = [d.key for i in same if (d := self.data.dataset(i.id)) is not None]
+                if key in shown if key else child.kind in {i.kind for i in same}:
+                    continue
+                if child.kind in ("bathymetry", "structure"):  # DIVEMesh's: now the run's
+                    hidden += [i.id for i in same if i.visible]
+                child.properties["case"] = owner.id
+                added.append(child)
+        if not added:
+            return []
+        off = [SetVisible(self.scene, i, False) for i in dict.fromkeys(hidden)]
+        # (a script opens the case with its results: nothing is left to add then)
+        script = f"session.reload({case_id!r})" if case_id else "session.reload()"
+        self.stack.execute(Batch([*added, *off], script, "Show the results"))
+        return [child.item_id for child in added if child.item_id]
 
     def _background_for(self, case) -> list[AddItem]:
         """The background map a georeferenced case opens with: as its folder keeps

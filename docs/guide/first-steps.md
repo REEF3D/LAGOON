@@ -4,6 +4,24 @@ This walks through one run from opening it to a figure and a film. Any REEF3D
 case folder does; the pictures show a small wave flume with three wave gauges and
 a moored floating box.
 
+## A first run, guided
+
+*Help → First run…* leads from nothing to a figure in about five minutes; LAGOON offers it by itself
+when it starts for the first time. A strip above the 3D view says what to do and has the button for
+it:
+
+1. **Choose**: a dam break against a column (NHFLOW), or waves in a flume (FNPF). The case goes to
+   `~/LAGOON`, or a folder of yours.
+2. **Set-up**: the case before it runs. Nothing has to be changed.
+3. **Run**: DIVEMesh makes the grid and REEF3D computes the case, in less than a minute on one core.
+   The strip tells how far it is.
+4. **Results**: the water in the 3D view.
+5. **Figure**: the wave gauges, and a figure of them as a PDF.
+
+The buttons are the window's own commands, so you can do a step by hand as well, and close the strip
+at any time (✕). The case is an ordinary one: change a value and run it again. REEF3D and DIVEMesh
+must be on the computer; when LAGOON does not find them, the strip asks where they are.
+
 ## Open the run
 
 Start LAGOON and choose *File → Open case…* (++ctrl+shift+o++), then the folder

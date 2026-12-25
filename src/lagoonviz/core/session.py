@@ -90,6 +90,8 @@ class Session(
         self.stack.subscribe(self._on_stack)
         #: background map item -> (its case folder, its case item), to keep it there
         self._map_folders: dict = {}
+        #: cases opened before they had results: these are shown once they are there
+        self._without_results: set[str] = set()
         self._maps_removed: list = []
         self.scene.subscribe(self._remember_maps)
         #: where the last geo.dat came from (make_geo_dat): file name or web sources

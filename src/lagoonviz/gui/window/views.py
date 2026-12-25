@@ -412,6 +412,8 @@ class ViewsPart:
                     dock.hide()
             self.docks["timeline"].show()
             self.toolbar.hide()
+            if self.first_run is not None:
+                self.first_run.hide()
             self.statusBar().hide()
             self.timeline.exit_full_screen.show()
             # the player takes only the height it needs, without its title bar
@@ -428,6 +430,8 @@ class ViewsPart:
             dock.setMaximumHeight(QWIDGETSIZE_MAX)
             self.timeline.exit_full_screen.hide()
             self.toolbar.show()
+            if self.first_run is not None:
+                self.first_run.show()
             self.statusBar().show()
             for name in shown:
                 self.docks[name].show()

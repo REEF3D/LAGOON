@@ -68,6 +68,8 @@ def main(argv: list[str] | None = None) -> int:
             window.open_session(path)
         else:
             window.open_case(path)
+    elif not args.dev_remote:
+        window.offer_first_run()
     _quit_on_ctrl_c(app, window)
     try:
         return app.exec()

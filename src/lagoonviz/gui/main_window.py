@@ -91,6 +91,8 @@ class MainWindow(
         self.settings = settings if settings is not None else QSettings()
         self.dirty = False
         self.closed = False
+        #: the strip that leads through a first run, while it is open
+        self.first_run = None
         #: ask before discarding unsaved changes (tests and batch tools switch this off)
         self.ask_before_discard = True
 

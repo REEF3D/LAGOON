@@ -486,8 +486,10 @@ class ItemsPart:
     def reload(self, case_id: str | None = None) -> list[str]:
         """Read the case folders again, keeping the scene, the time and the camera
         (new results of a running simulation). An item whose dataset the case no
-        longer has shows its current one (:meth:`_follow_datasets`). Not an undo step."""
+        longer has shows its current one (:meth:`_follow_datasets`). Not an undo step,
+        but for the first results of a case set up here (:meth:`_show_first_results`)."""
         paths = self.data.reload(case_id)
         self._follow_datasets(case_id)
+        self._show_first_results(case_id)
         self.scene.data_changed()
         return paths

@@ -154,6 +154,37 @@ class ModesPart:
             for path in missing:
                 self.open_case(path)
 
+    # ------------------------------------------------------------- the first run
+    def start_first_run(self, *_args):
+        """Help → First run: a strip that leads from a small case to a figure
+        (:mod:`lagoonviz.gui.first_run`)."""
+        from lagoonviz.gui.first_run import SEEN_KEY, FirstRun
+
+        self.settings.setValue(SEEN_KEY, True)
+        if self.first_run is None:
+            if self.full_screen:
+                self.toggle_full_screen(False)
+            self.first_run = FirstRun(self)
+            self.addToolBarBreak(Qt.TopToolBarArea)
+            self.addToolBar(Qt.TopToolBarArea, self.first_run)
+            self.first_run.show()
+        return self.first_run
+
+    def end_first_run(self) -> None:
+        strip, self.first_run = self.first_run, None
+        if strip is not None:
+            self.removeToolBar(strip)
+            strip.deleteLater()
+
+    def offer_first_run(self) -> bool:
+        """The strip by itself when LAGOON starts for the first time on this computer."""
+        from lagoonviz.gui.first_run import SEEN_KEY
+
+        if self.settings.contains(SEEN_KEY) or self.settings.contains("window/geometry"):
+            return False
+        self.start_first_run()
+        return True
+
     def _make_plots_editor(self):
         """The figure editor as the 2D plots page; the last figure comes back."""
         try:
