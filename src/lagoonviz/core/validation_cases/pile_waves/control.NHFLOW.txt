@@ -1,0 +1,13 @@
+// the tutorial's flume in NHFLOW: shorter behind the cylinder, 8 cells over its diameter
+B 10 0.0 14.0 0.0 3.0 0.0 0.505
+B 2 448 96 10
+
+C 11 6
+C 12 3
+C 13 3
+C 14 7
+C 15 21
+C 16 3
+
+M 10 6
+M 20 2

@@ -31,6 +31,7 @@ ROLES = {
     "seastate": "seastate",  # SEASTATE's maps of the sea state (Hs, Tp, dir, ...)
     "maxima": "seastate",  # SFLOW's maxima of the run (P 112): a map too
     "tidal": "seastate",  # NHFLOW's tidal and long-run statistics (P 160)
+    "water_surface": "iso_surface",  # CFD's free surface as REEF3D cut it (P 180), in a store
     "cpm_bed": "bathymetry",  # the bed of CFD's CPM sediment model (its bedload layer)
     "rocks": "dem",  # rocks for the eye on porous (VRANS) structures: LAGOON_rocks.npz
     "boats": "dem",  # boats for the eye in a harbour: LAGOON_boats.npz (as the rocks)
@@ -78,10 +79,14 @@ OBJECT_SHOWN = (
     "ice",
     "rods",
     "particles",
+    "water_surface",
     "cpm_bed",
 )
 #: roles whose files are drawn as they are (no merging of MPI pieces)
-PLAIN_ROLES = ("body", "mooring", "net", "membrane", "structure", "dem", "ice", "rods", "particles")
+PLAIN_ROLES = (
+    *("body", "mooring", "net", "membrane", "structure", "dem", "ice", "rods", "particles"),
+    "water_surface",
+)
 #: roles whose outputs have their own interval: their times come from the files
 OWN_TIME_ROLES = ("dem", "ice", "rods", "particles", "membrane")
 #: roles whose cell data (one value per floe or rod) is shown on their points
@@ -117,6 +122,7 @@ ROLE_LABELS = {
     "ice": "ice floes",
     "rods": "rod trees",
     "particles": "particles",
+    "water_surface": "free surface (P 180)",
     "cpm_bed": "CPM bed",
     "amr": "free surface AMR",
     "amr_blocks": "AMR blocks",

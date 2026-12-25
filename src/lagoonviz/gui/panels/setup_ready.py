@@ -65,6 +65,13 @@ class ReadyPage(QWidget):
             "Many runs from this case: a table of the values that vary (Run mode)"
         )
         self.campaign_button.clicked.connect(self._campaign)
+        self.grids_button = QPushButton("Grid study…")
+        self.grids_button.setObjectName("readyGrids")
+        self.grids_button.setToolTip(
+            "The same case on three grids: the order of convergence and the error of the grid "
+            "(Run mode)"
+        )
+        self.grids_button.clicked.connect(lambda: self._in_run_mode("new_grid_study"))
         self.copy_button = QPushButton("Copy the REEF3D command")
         self.copy_button.setToolTip(
             "The command that starts REEF3D in the case folder, for a terminal"
@@ -79,12 +86,16 @@ class ReadyPage(QWidget):
         for button in (self.save_button, self.divemesh_button, self.check_button):
             buttons.addWidget(button)
         buttons.addStretch(1)
-        buttons.addWidget(self.campaign_button)
-        buttons.addWidget(self.run_button)
+        runs = QHBoxLayout()
+        runs.setContentsMargins(0, 0, 0, 0)
+        for button in (self.run_button, self.campaign_button, self.grids_button):
+            runs.addWidget(button)
+        runs.addStretch(1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.view, 1)
         layout.addLayout(buttons)
+        layout.addLayout(runs)
         run = QHBoxLayout()
         run.setContentsMargins(0, 0, 0, 0)
         run.addWidget(self.command, 1)
@@ -98,6 +109,7 @@ class ReadyPage(QWidget):
 
     def refresh(self) -> None:
         """Check the case's saved input files and show what was found."""
+        from lagoonviz.core.coupling import coupled_above, read_coupled
         from lagoonviz.gui.panels.setup_editor import report_html
 
         case = self.panel.case_id
@@ -108,6 +120,7 @@ class ReadyPage(QWidget):
             self.copy_button,
             self.run_button,
             self.campaign_button,
+            self.grids_button,
         ):
             button.setEnabled(has_case)
         unsaved = self.session.inputs_modified(case) if has_case else []
@@ -137,6 +150,10 @@ class ReadyPage(QWidget):
         if getattr(there, "address", None) is not None:  # a case on another computer
             folder = there.folder
             where = f"on {there.address.host} in {folder}"
+        elif (above := coupled_above(folder)) is not None:  # a model of a coupled run
+            folder = above
+            launch = read_coupled(above).command()
+            where = f"in {folder}, for all its models together"
         self.command.setText(f"Then, in a terminal {where}: <code>{launch}</code>")
         self._launch = f'cd "{folder}" && {launch}'
 

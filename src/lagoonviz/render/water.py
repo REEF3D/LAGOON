@@ -35,6 +35,8 @@ from functools import lru_cache
 
 import numpy as np
 
+from lagoonviz.render import open_sky
+
 #: the ripples' tile: texels across, grid cells across, and at most this many metres
 RIPPLE_TEXELS = 256
 RIPPLE_CELLS = 24.0
@@ -508,16 +510,25 @@ def _rim(p: np.ndarray, triangles) -> tuple[np.ndarray, np.ndarray]:
 
 def _folds_in(xy: np.ndarray) -> bool:
     """An outline with bays (a coast, a harbour): rings going out from it would cross and
-    lie over the domain. Its area against that of its convex hull."""
+    lie over the domain. Its area against that of its convex hull, and how deep a bay goes
+    in: a long shallow one along a coast is little area, and its rings cross all the same."""
     from scipy.spatial import ConvexHull, QhullError
 
     x, y = xy[:, 0], xy[:, 1]
     area = 0.5 * abs(float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y)))
     try:
-        return area < 0.985 * ConvexHull(xy).volume  # (in 2D: its area)
+        hull = ConvexHull(xy)
     except (QhullError, ValueError):
         return True
+    if area < 0.985 * hull.volume:  # (in 2D: its area)
+        return True
+    # (how far inside each corner lies: its distance to the nearest side of the hull)
+    inside = -(xy @ hull.equations[:, :2].T + hull.equations[:, 2]).max(axis=1)
+    return float(inside.max()) > BAY_DEPTH * float(np.ptp(xy, axis=0).max())
 
+
+#: a bay is deep past this share of the domain's extent
+BAY_DEPTH = 0.01
 
 #: the flat sea around a footprint: at most so many squares across it
 FOOTPRINT_CELLS = 384
@@ -657,6 +668,28 @@ fn foam_two(a: vec2<f32>, b: vec2<f32>, level: f32, part: f32) -> vec2<f32> {
     return clamp(0.5 + mix(one, two, part) / whole, vec2<f32>(0.0), vec2<f32>(1.0));
 }
 
+// how much more or less light the ripples throw on the bed under them: they bend the sun's
+// rays together or apart (``deep``: how far below them it lies)
+fn ripple_focus(at: vec2<f32>, tile: f32, slope: f32, deep: f32, foot: f32) -> f32 {
+    let size = f32(textureDimensions(t_ripples).x);
+    var bent = 0.0;
+    var fine = 1.0;
+    let turn = mat2x2<f32>(0.8, -0.6, 0.6, 0.8);
+    var q = at / tile;
+    for (var k = 0; k < 2; k++) {
+        let e = max(foot * fine / tile, 1.0 / size);
+        let level = clamp(log2(e * size), 0.0, log2(size));
+        let dx = textureSampleLevel(t_ripples, s_ripples, q + vec2<f32>(e, 0.0), level).x
+            - textureSampleLevel(t_ripples, s_ripples, q - vec2<f32>(e, 0.0), level).x;
+        let dy = textureSampleLevel(t_ripples, s_ripples, q + vec2<f32>(0.0, e), level).y
+            - textureSampleLevel(t_ripples, s_ripples, q - vec2<f32>(0.0, e), level).y;
+        bent += (dx + dy) / (2.0 * e * tile / fine) * select(0.6, 1.0, k == 0);
+        q = (turn * q) * 2.7 + vec2<f32>(0.29, 0.18);
+        fine = 2.7;
+    }
+    return exp(clamp(0.25 * deep * slope * bent, -0.7, 1.3));
+}
+
 fn hash2(p: vec2<f32>) -> f32 {
     let q = fract(p * vec2<f32>(0.1031, 0.1030));
     let r = q + dot(q, q.yx + 33.33);
@@ -707,13 +740,21 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     let q3 = (turn3 * q1) * 8.3 + vec2<f32>(0.61, 0.47);
     let level3 = clamp(log2(max(foot * 8.3 * texels / m.ripple_tile, 1.0)), 0.0, last);
     let r3 = textureSampleLevel(t_ripples, s_ripples, q3, level3);
+    // and from very near a fourth: what the breeze draws on all of them
+    let turn4 = mat2x2<f32>(0.90, 0.44, -0.44, 0.90);
+    let q4 = (turn4 * q1) * 23.0 + vec2<f32>(0.13, 0.77);
+    let level4 = clamp(log2(max(foot * 23.0 * texels / m.ripple_tile, 1.0)), 0.0, last);
+    let r4 = textureSampleLevel(t_ripples, s_ripples, q4, level4);
     let gust = 0.65 + 0.7 * value_noise(p.xy / m.ripple_tile * vec2<f32>(0.51, 0.37));
     let strength = m.ripple_slope * gust;
-    var slope = strength
-        * (r1.xy + 0.42 * (transpose(turn) * r2.xy) + 0.34 * (transpose(turn3) * r3.xy));
-    var lost = strength * strength * (max(r1.z - dot(r1.xy, r1.xy), 0.0)
-        + 0.176 * max(r2.z - dot(r2.xy, r2.xy), 0.0)
-        + 0.116 * max(r3.z - dot(r3.xy, r3.xy), 0.0));
+    // near by the small ones make the picture, far off the long ones
+    let close = select(1.0 - smoothstep(12.0, 160.0, distance), 0.0, parallel);
+    let share = mix(vec4<f32>(1.0, 0.42, 0.34, 0.20), vec4<f32>(0.42, 0.50, 0.62, 0.62), close);
+    var slope = strength * (share.x * r1.xy + share.y * (transpose(turn) * r2.xy)
+        + share.z * (transpose(turn3) * r3.xy) + share.w * (transpose(turn4) * r4.xy));
+    var lost = strength * strength * dot(share * share, max(vec4<f32>(
+        r1.z - dot(r1.xy, r1.xy), r2.z - dot(r2.xy, r2.xy),
+        r3.z - dot(r3.xy, r3.xy), r4.z - dot(r4.xy, r4.xy)), vec4<f32>(0.0)));
     // the waves of ships under way that the grid does not have
     var wake = vec3<f32>(0.0);
     if (m.wake_gone.x > 0.0) {
@@ -749,6 +790,8 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         }
     }
     $$ endif
+    let lit_near = lit;  // (a variable's colours are lit without the shadows of land and clouds)
+    lit *= solid_open(p.xy, p.z).x;
 
     // white water: how much lies here, and its pattern: patches where it is fresh, lace
     // where it is old; finer than a pixel it is an even veil of as much white
@@ -756,11 +799,27 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     var foam_light = 0.0;
     var thick = 0.0;
     var small_caps = 0.0;  // white by whitecaps, not by the breaking waves of the results
-    if (m.foam_amount > 0.0 && above) {
+    var washed = 0.0;
+    let bed = textureLoad(t_below, vec2<i32>(varyings.position.xy), 0).a;
+    let down = p.z - m.level - bed;
+    let falls = length(vec2<f32>(dpdx(down), dpdy(down)))
+        / max(length(vec4<f32>(dpdx(p.xy), dpdy(p.xy))), 1e-6);
+    if (m.wash.x > 0.0 && above) {
+        // where the sea beyond the results meets rock: it runs up and drains off
+        if (m.has_below > 0.5 && bed > -2.9e4 && down > -0.5) {
+            let slow = value_noise(p.xy / 19.0);
+            let run = 0.5 + 0.5 * sin(m.wash.y + 9.0 * slow + 2.0 * down);
+            let reach = m.wash.x * (0.10 + 1.3 * value_noise(p.xy / 7.3 + 3.1) * (0.4 + 0.8 * run));
+            // (not on a bank that is as shallow far out)
+            washed = 0.55 * (1.0 - smoothstep(0.15 * reach, reach, down))
+                * (1.0 - smoothstep(4.0, 9.0, down / max(falls, 0.01)));
+        }
+    }
+    if ((m.foam_amount > 0.0 || washed > 0.0) && above) {
         let at = (p.xy - m.foam_box.xy) / m.foam_box.zw;
         let inside = all(at >= vec2<f32>(0.0)) && all(at <= vec2<f32>(1.0));
         let lies = textureSampleLevel(t_foam, s_foam, at, 0.0);
-        thick = select(0.0, lies.r, inside);
+        thick = select(0.0, lies.r, inside && m.foam_amount > 0.0);
         if (m.caps_amount > 0.0) {
             // whitecaps: the tile twice, turned a little and shifted, in turn by patches, so
             // that it is not seen to repeat; more of them on the crests of the long waves
@@ -788,14 +847,15 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
             + sin(0.35 * place.y - 0.23 * place.x + 2.0) + sin(0.19 * place.x + 0.12 * place.y));
         let ways = fract(vec2<f32>(phase, phase + 0.5));
         let turns = floor(vec2<f32>(phase, phase + 0.5));
-        let carried = lies.gb * m.foam_drift.y / m.foam_tile;
+        let carried = select(vec2<f32>(0.0), lies.gb, inside) * m.foam_drift.y / m.foam_tile;
         // (each time from a little further on, or a steady stream would show a loop)
         let from_ = 0.8 * (fract(turns * 0.618) - 0.5);
         let q0 = place - (ways.x - 0.5 + from_.x) * carried;
         let q1 = place - (ways.y - 0.5 + from_.y) * carried;
         let part = abs(2.0 * ways.x - 1.0);
         let broad = foam_two(turn * q0 * 0.23, turn * q1 * 0.23, coarse, part).r;
-        thick = clamp(thick * m.foam_amount * (0.55 + 0.9 * broad), 0.0, 1.0);
+        thick = max(thick * m.foam_amount, washed);
+        thick = clamp(thick * (0.55 + 0.9 * broad), 0.0, 1.0);
         if (thick > 0.01) {
             let one = foam_two(q0, q1, fine, part);
             let fresh = smoothstep(0.30, 0.75, thick);
@@ -875,6 +935,11 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         + m.scatter.rgb * relief
         * ((0.04 + 0.50 * crest * crest) * (0.45 + 0.55 * behind) * light + 0.03);
 
+    // under a high sun one looks deep into it: bluer and darker than where light grazes it
+    let noon = smoothstep(0.45, 0.95, sun.z) * m.sun_color.g;
+    // (green, not black, in a harbour)
+    let into = mix(vec3<f32>(0.40, 0.68, 0.98), vec3<f32>(0.95, 1.50, 1.45), m.still);
+    body *= mix(vec3<f32>(1.0), into, noon * abs(v.z));
     body *= m.daylight.rgb;
 
     // air beaten into it makes it pale and green
@@ -890,7 +955,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     $$ else
     let shown = u_material.color;
     $$ endif
-    let matt = 0.52 + 0.50 * max(dot(n, sun), 0.0) * lit;
+    let matt = 0.52 + 0.50 * max(dot(n, sun), 0.0) * lit_near;
     // (after sunset a tint is as dark as the water it is on; at 100 % the colours are given)
     let hour = select(1.0 - 0.72 * m.lamps, 1.0, m.tint > 0.999);
     body = mix(body, srgb2physical(shown.rgb) * matt * hour, m.tint);
@@ -926,10 +991,20 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         // the item's opacity: how clear the water is (it never becomes a film in the air)
         clear = pow(clear, vec3<f32>(max(u_material.opacity, 0.05)));
         if (under.a < -2.9e4) { clear = vec3<f32>(0.0); }
+        // the ripples' net of light on a shallow bed
+        let net = noon * lit * smoothstep(0.05, 0.4, down) * (1.0 - smoothstep(3.0, 7.0, down));
+        if (net > 0.01) {
+            let where_ = p.xy + inside.xy * path;
+            let focus = ripple_focus(where_, m.ripple_tile, m.ripple_slope, clamp(down, 0.3, 2.5),
+                foot);
+            under = vec4<f32>(under.rgb * mix(1.0, focus, 0.85 * net), under.a);
+        }
         body = body * (1.0 - clear) + under.rgb * clear;
     }
 
-    var fresnel = (0.03 + 0.97 * pow(1.0 - nv, 5.0)) * (1.0 - 0.35 * rough);
+    // (a small wave's far side, seen flatly, is behind the wave before it: not all mirror)
+    let seen_at = mix(nv, clamp(dot(n0, v), 0.05, 1.0), 0.55 * close);
+    var fresnel = (0.03 + 0.97 * pow(1.0 - seen_at, 5.0)) * (1.0 - 0.35 * rough);
     $$ if use_map
     // softly coloured: the colours show through the mirror images too
     fresnel *= select(1.0 - 0.5 * m.tint, 1.0, m.tint > 0.999);
@@ -940,13 +1015,15 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         // the sun's glitter (GGX), broader where the ripples are finer than a pixel
         let h = normalize(v + sun);
         let nh = max(dot(n, h), 0.0);
-        let alpha = 0.055 + 0.20 * rough;
+        // (from high up a sun overhead only leaves scattered specks: spread over the waves)
+        let far = noon * smoothstep(0.10, 0.60, foot);
+        let alpha = 0.055 + 0.20 * rough + 0.14 * far;
         let a2 = alpha * alpha;
         let dn = nh * nh * (a2 - 1.0) + 1.0;
         let facing = 0.02 + 0.98 * pow(1.0 - max(dot(v, h), 0.0), 5.0);
         let glint = a2 / (PI * dn * dn) * facing * 0.25 / max(nv, 0.08)
             * max(dot(n, sun), 0.0) / max(sun.z, 0.1);
-        var shine = lit * min(glint * 1.5, 5.0) * (1.0 - 0.45 * rough);
+        var shine = lit * min(glint * 1.5, 5.0) * (1.0 - 0.45 * rough) * (1.0 - 0.6 * far);
         $$ if use_map
         shine *= 1.0 - 0.7 * m.tint;  // its colours stay readable
         $$ endif
@@ -1057,6 +1134,8 @@ def water_classes():
             has_below="f4",
             tint="f4",  # coloured by a variable: how much of its colour (1: all)
             lines="2xf4",  # its contour lines: how many over the colour range, the first
+            wash="2xf4",  # white where it meets rock: down to this depth [m], its phase
+            **open_sky.UNIFORMS,
         )
 
         def __init__(self, sky, ripples, mirror, below, foam, pattern, caps, **kwargs):
@@ -1069,6 +1148,8 @@ def water_classes():
             self._store.pattern = pattern
             self._store.wake0 = self._store.wake1 = foam
             self._store.caps = caps
+            open_sky.nothing(self)
+            self.uniform_buffer.data["wash"] = 0.0
 
         @property
         def surroundings(self):
@@ -1134,12 +1215,13 @@ def water_classes():
             caps = GfxTextureView(store.caps, view_dim="2d")
             bindings.append(Binding("t_caps", "texture/auto", caps, "FRAGMENT"))
             bindings = dict(enumerate(bindings))
+            bindings.update(open_sky.bindings(wobject.material, len(bindings)))
             self.define_bindings(2, bindings)
             result[2] = bindings
             return result
 
         def get_code(self):
-            return _VERTEX + _FRAGMENT
+            return _VERTEX + _FRAGMENT.replace("@fragment", open_sky.WGSL + "\n@fragment", 1)
 
     class CapturePass(EffectPass):
         """Puts a picture of the scene into a texture of the water's."""

@@ -380,29 +380,18 @@ def on_land(found: Map, land, level: float, quays=()):
 def planted(found: Map, land, level: float, keep_off=None, seed: int = 4) -> np.ndarray:
     """(n, 5) trees (as :func:`lagoonviz.core.scenery.trees`) where the map has woods, parks and
     single trees, and a few elsewhere; none on roads, in buildings or water."""
-    from lagoonviz.core.scenery import MOST_TREES, _clear_of
+    from lagoonviz.core.scenery import _clear_of, planting
 
     r = np.random.default_rng(seed)
-    ny, nx = land.height.shape
     woods = mask(land.height.shape, land.low, land.cell, found.woods)
     built = mask(
         land.height.shape, land.low, land.cell, [([b.outline], []) for b in found.buildings]
     )
-    size = np.array([nx - 1, ny - 1]) * land.cell
-    j, i = np.nonzero(land.inside)
-    middle = land.low + land.cell * np.array([i.mean(), j.mean()])
-    half = 0.5 * land.cell * max(np.ptp(i), np.ptp(j), 1)
-    n = 160000
-    reach = half + (0.5 * float(size.max()) - half) * r.random(n) ** 1.9
-    reach = np.where(r.random(n) < 0.3, half * np.sqrt(r.random(n)), reach)
-    side, along = r.integers(0, 4, n), r.uniform(-1, 1, n)
-    x = np.where(side < 2, along * reach, np.where(side == 2, reach, -reach))
-    y = np.where(side < 2, np.where(side == 0, reach, -reach), along * reach)
-    xy = middle + np.column_stack([x, y])
-    likely = np.maximum(land.at(xy, woods), 0.022)
+    xy = planting(land, r)
+    likely = np.maximum(0.95 * land.at(xy, woods), 0.008)
     keep = (land.at(xy, land.shore) > 6) & (land.at(xy, land.height) > 0.6)
-    keep &= (r.random(n) < likely) & (land.at(xy, built) < 0.2)
-    xy = np.concatenate([found.trees, xy[keep]])[:MOST_TREES]
+    keep &= (r.random(len(xy)) < likely) & (land.at(xy, built) < 0.2)
+    xy = np.concatenate([found.trees, xy[keep]])
     xy = xy[(land.at(xy, land.height) > 0.3)]
     if found.roads:
         way = np.concatenate([_along(line, 6.0) for line, _ in found.roads])

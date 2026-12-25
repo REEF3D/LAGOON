@@ -1046,6 +1046,33 @@ def test_sun_dialog_moves_the_light(window):
     dialog.close()
 
 
+def test_the_time_of_day(window):
+    """View > Sun and sky: a clock in place of the two sliders."""
+    dialog, session = window.show_sun_dialog(), window.session
+    dialog.look = lambda: "sea"
+    dialog.show_sun()
+    assert dialog.hour_row.isHidden() and not dialog.azimuth.parentWidget().isHidden()
+    dialog.clock.click()
+    assert session.scene.clock.hour == 18.0 and dialog.hour.label.text() == "18:00"
+    assert not dialog.hour_row.isHidden() and dialog.azimuth.parentWidget().isHidden()
+    assert dialog.until_row.isHidden() and "sun is" in dialog.note.text()
+    dialog.hour.setValue(12 * 12)
+    assert session.scene.clock.hour == 12.0 and dialog.latitude.value() == 60.0
+    assert session.scene.clock.latitude is None  # as the case has it
+    dialog.latitude.setValue(70.0)
+    assert session.scene.clock.latitude == 70.0 and "does not rise or set" in dialog.note.text()
+    dialog.goes.setCurrentIndex(dialog.goes.findData("until"))
+    dialog.until.setValue(6 * 12)
+    assert session.scene.clock.until == 30.0 and dialog.until.label.text() == "06:00 next day"
+    night = dialog.sky.model().item(dialog.sky.findData("night"))
+    assert not night.isEnabled()  # the clock says when it is
+    dialog.goes.setCurrentIndex(dialog.goes.findData("real"))
+    assert session.scene.clock.real and session.scene.clock.until is None
+    dialog.own.click()
+    assert session.scene.clock is None and not dialog.clock.isChecked() and night.isEnabled()
+    dialog.close()
+
+
 def test_timeline_play_range_and_repeat(window, tmp_path):
     from PySide6.QtCore import QPoint
     from PySide6.QtTest import QTest
@@ -1146,14 +1173,36 @@ def test_smooth_playing(window, tmp_path, monkeypatch):
 
     dialog = ExportAnimationDialog(window, session, str(tmp_path), (640, 360))
     settings = dialog.settings()
-    assert settings["smooth"] == pytest.approx(0.5) and not dialog.every.isEnabled()
-    assert dialog.summary.text().startswith("126 pictures, 5.04 s")
-    dialog.smooth.setChecked(False)
-    assert dialog.settings()["smooth"] is None and dialog.every.isEnabled()
-    assert dialog.summary.text().startswith("6 frames")
+    assert settings["smooth"] == pytest.approx(0.5) and dialog.every.isHidden()
+    assert dialog.summary.text().startswith("5.04 s of video: 126 pictures from 6 outputs")
+    assert dialog.speed.words.currentText() == "Slow motion, 2 × slower"
+    assert dialog.part.text() == "0 s to 2.5 s" and dialog.notes.isHidden()
+    # speed, words and length go together
+    dialog.speed.words.setCurrentIndex(dialog.speed.words.findText("Real speed"))
+    dialog.speed.words.activated.emit(dialog.speed.words.currentIndex())
+    assert dialog.settings()["smooth"] == 1.0 and dialog.length.value() == pytest.approx(2.5)
+    dialog.length.setValue(10.0)
+    assert dialog.settings()["smooth"] == pytest.approx(0.25, abs=0.002)
+    assert dialog.length.value() == pytest.approx(10.0, abs=0.1)
+    dialog.speed.setValue(0.3)
+    assert dialog.speed.words.currentText() == "Slow motion, 3.33 × slower"
+    dialog.by_output.setChecked(True)
+    assert dialog.settings()["smooth"] is None and not dialog.every.isHidden()
+    assert dialog.speed.isHidden() and dialog.length.isHidden()
+    assert dialog.summary.text() == "0.24 s of video: 6 pictures, 12 × the real speed"
     dialog.smooth.setChecked(True)
     dialog.engine.setCurrentIndex(1)  # Cycles films: one picture per output
-    assert dialog.settings()["smooth"] is None and dialog.smooth.isHidden()
+    assert dialog.settings()["smooth"] is None and dialog.by_output.isChecked()
+    assert not dialog.smooth.isEnabled() and "Cycles" in dialog.notes.text()
+    dialog.engine.setCurrentIndex(0)  # and back: as chosen before
+    assert dialog.settings()["smooth"] == pytest.approx(0.3)
+
+    # the menu of the button: a speed in words, which also switches it on
+    timeline.smooth_button.setChecked(False)
+    timeline._offer_speeds()
+    slow = next(a for a in timeline.speeds.actions() if "4 × slower" in a.text())
+    slow.trigger()
+    assert timeline.smooth and timeline.speed.value() == 0.25
 
     timeline.smooth_button.setChecked(False)
     assert data.smooth == 0.0 and not timeline.fps.isHidden()
@@ -1182,7 +1231,7 @@ def test_smooth_playing_of_a_surge(window, tmp_path):
     assert dialog.speed.value() == 2000.0 and export.isEnabled()
     dialog.speed.setValue(1.0)
     assert "too many. 2000 ×" in dialog.summary.text() and not export.isEnabled()
-    dialog.smooth.setChecked(False)
+    dialog.by_output.setChecked(True)
     assert export.isEnabled()
     # a speed of one's own stays while the run is the same, and goes with it
     timeline.speed.setValue(500.0)
@@ -1192,6 +1241,39 @@ def test_smooth_playing_of_a_surge(window, tmp_path):
     session.remove_item(next(i.id for i in session.scene if i.kind == "case"))
     timeline.update_range()
     assert timeline.speed.value() == 1.0
+
+
+def test_what_a_smooth_film_needs_is_said(window, tmp_path):
+    """Too few outputs for the waves, a single output: said before, not after."""
+    from reef3d_fixtures import make_run
+
+    from lagoonviz.gui.export_movie import ExportAnimationDialog
+
+    run = make_run(tmp_path / "run", frames=6, print_interval=0.5, volume=False)
+    with open(run / "ctrl.txt", "a") as ctrl:
+        ctrl.write("B 90 1\nB 92 2\nB 93 0.1 1.5\nF 60 2.0\n")
+    window.open_case(run)
+    timeline = window.timeline
+    timeline.smooth_button.setChecked(True)
+    assert "3 outputs per wave" in window.statusBar().currentMessage()
+    dialog = ExportAnimationDialog(window, window.session, str(tmp_path), (640, 360))
+    assert dialog.smooth.isChecked() and "P 30 0.25" in dialog.notes.text()
+    dialog.by_output.setChecked(True)
+    assert dialog.notes.isHidden()
+    # as the last film of the run
+    timeline.smooth_button.setChecked(False)
+    window.last_film = {"smooth": 0.5, "fps": 30.0, "fit": 1.0}
+    again = ExportAnimationDialog(window, window.session, str(tmp_path), (640, 360))
+    assert again.settings()["smooth"] == 0.5 and again.settings()["fps"] == 30.0
+
+    session = window.session
+    session.remove_item(next(i.id for i in session.scene if i.kind == "case"))
+    window.open_case(make_run(tmp_path / "one", frames=1, print_interval=0.5, volume=False))
+    assert not timeline.smooth_button.isEnabled()
+    assert "only one output" in timeline.smooth_button.toolTip()
+    dialog = ExportAnimationDialog(window, session, str(tmp_path), (640, 360))
+    assert not dialog.smooth.isEnabled() and dialog.by_output.isChecked()
+    assert "only one output" in dialog.notes.text()
 
 
 def test_playing_never_hangs(window, tmp_path, monkeypatch):

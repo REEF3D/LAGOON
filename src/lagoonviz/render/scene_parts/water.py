@@ -48,8 +48,6 @@ class WaterPart:
         """The time of the data shown and that between its outputs: the Sea look's
         ripples move with it."""
         self._water_time = (float(time), interval)
-        if self._moving_sky is not None:
-            self._moving_sky.at(self._water_time[0])
 
     def set_sea_waves(self, waves) -> None:
         """The waves of the sea around the domain (a
@@ -141,9 +139,11 @@ class WaterPart:
             self._water = WaterView()
         return self._water.material(self._surroundings())
 
-    def _surroundings(self):
+    def _surroundings(self, fresh: bool = False, quick: bool = False):
         """The cube map of what is around in the look: the background, and what the
-        materials mirror."""
+        materials mirror. As it was made last, until a ``fresh`` one is asked for
+        (:meth:`refresh_surroundings`) or the look or its sky are others; ``quick``: a coarse
+        one."""
         from lagoonviz.render.cinematic import (
             MovingSky,
             environment_texture,
@@ -152,17 +152,24 @@ class WaterPart:
             with_sun,
         )
 
-        preset, sun = self.preset, sun_key(self.sun_direction)
-        # (clouds with a body take too long to be made for every picture)
-        moves = self.films and self.sea_options["clouds"] and not is_heaped(preset.sky)
-        if not moves or preset.environment != "clouds":
-            self._moving_sky = None
-            return environment_texture(preset.name, sun=sun, sky=preset.sky)
-        preset = with_sun(preset, sun)
-        if self._moving_sky is None or self._moving_sky.preset != preset:
-            self._moving_sky = MovingSky(preset)
-            self._moving_sky.at(self._water_time[0])
-        return self._moving_sky.texture
+        preset, sun = self.preset, sun_key(self.sky_sun)
+        clouds = preset.environment == "clouds"
+        # (clouds with a body stand: they take too long to be made for every picture)
+        drifts = self.sea_options["clouds"] and not is_heaped(preset.sky)
+        if clouds and self.films and (drifts or self.clock_moves):
+            preset = with_sun(preset, sun)
+            if self._moving_sky is None:
+                self._moving_sky = MovingSky(preset)
+            self._moving_sky.at(self._water_time[0] if drifts else 0.0, preset)
+            return self._moving_sky.texture
+        self._moving_sky = None
+        what = (preset.name, preset.sky)
+        if not fresh and self._sky_made is not None and self._sky_made[0] == what:
+            return self._sky_made[1]
+        size = preset.sky_size // 4 if quick and clouds else None
+        texture = environment_texture(preset.name, size, sun=sun, sky=preset.sky)
+        self._sky_made = (what, texture)
+        return texture
 
     def _seas(self) -> list[tuple[str, _Shown]]:
         """The items drawn as the sea."""
@@ -270,6 +277,8 @@ class WaterPart:
         ]
         scenery = self.scenery if self.scenery is not None and self.scenery.group.visible else None
         top = max(scenery.measure(), level) if scenery is not None else level
+        if scenery is not None:
+            scenery.look_from(*_sight(self.camera, renderer.logical_size))
         self._focus_shadow(renderer, level)
         beds = [s.low[2] for s in others if s.kind == "bathymetry"]
         depth = max(level - float(min(beds)), 1e-3 * extent) if beds else 0.1 * extent
@@ -283,9 +292,10 @@ class WaterPart:
             clear = min(clear, river[3])
         absorb = water.ABSORB if river is None else water.RIVER_ABSORB
         colour, strength, tint, around = scene_light(self.preset)
-        sun = np.asarray(colour) ** 2.2 * strength / self.preset.sun
+        stop = self.preset.exposure
+        sun = np.asarray(colour) ** 2.2 * strength / self.preset.sun * stop
         # the light in the water: the sun's and the sky's, 1 in the look's own light
-        sky_light = np.asarray(tint) ** 2.2 * around / self.preset.ambient
+        sky_light = np.asarray(tint) ** 2.2 * around / self.preset.ambient * stop
         dull = 0.45 * (1.0 - min(strength / self.preset.sun, 1.0))  # grey under clouds
         deep, light = (c + (float(np.mean(c)) - c) * dull for c in (deep, light))
         daylight = 0.55 * sun * max(self.sun_direction[2], 0.0) ** 0.3 / 0.7625 + 0.45 * sky_light
@@ -298,13 +308,16 @@ class WaterPart:
             haze = max(haze, water.MOUNTAIN_HAZE)
             if not self.sea_options["grass"]:
                 alpine = (1.0, alpine[1])  # nothing but rock
+        open_sky = self._open_sky(level)
         box, shore = self._shore_map(lead)
+        woods = float(scenery is not None and scenery.shown("trees") is not None)
         solid = [(s.mesh, self._grass_from(s, depth, alpine[0] > 0)) for s in others]
         solid += [(mesh, 0.0) for mesh in self._stand.values()]
         for mesh, grass_from in solid:
             material = getattr(mesh, "material", None)
             if hasattr(material, "from_the_sea"):
                 material.shore = shore
+                open_sky.put(material)
                 material.set(
                     has_sea=1.0,
                     shore_box=box,
@@ -315,19 +328,23 @@ class WaterPart:
                     grass_from=grass_from,
                     weathering=float(self.sea_options["weathering"]),
                     alpine=alpine if grass_from > 0 else (0.0, 0.0),
+                    trees=woods,
                 )
         if scenery is not None:
             green = max((self._grass_from(s, depth, alpine[0] > 0) for s in others), default=0.0)
             for material in scenery.materials:
                 rocky = getattr(material, "is_skerry", False)
+                open_sky.put(material)
                 material.set(
                     has_sea=1.0,
+                    shore_box=box,  # (the ground's pattern goes on from the domain's)
                     sea_level=level,
                     wave_reach=0.25 * wave_height,
                     haze=haze,
                     from_water=(*(0.45 * light * daylight), 1.0),
                     grass_from=green if getattr(material, "is_land", False) else 0.0,
                     alpine=alpine if getattr(material, "is_land", False) else (0.0, 0.0),
+                    trees=woods,
                 )
                 if rocky:
                     tufts = skerries.TREE_LINE if self.sea_options["grass"] else 1.0
@@ -359,7 +376,7 @@ class WaterPart:
             * water.ripple_slope(tile)
             * (river[2] if river is not None else 1.0),
             still=0.0 if river is None else 1.0,
-            lamps=sky_lamps(self.preset.sky) if scenery is not None else 0.0,
+            lamps=sky_lamps(self.preset.sky, self.sky_sun) if scenery is not None else 0.0,
             haze=haze,
             mirror_height=max([s.high[2] - level for s in others] + [top - level]),
             relief=water.relief_gain(lead.display.normals),
@@ -376,18 +393,43 @@ class WaterPart:
         for material in (*(s.mesh.material for _, s in seas), *around):
             material.pictures(*self._water.pictures)
             material.wakes(*wakes)
+            open_sky.put(material)
             material.set(**values)
+        if scenery is not None and scenery.ground is not None and river is None:
+            turn = math.fmod(self._water_time[0], 6.3 * 64) / 6.3 * 2 * math.pi
+            for material in around:
+                material.set(wash=(float(np.clip(0.55 * wave_height, 0.25, 1.6)), turn))
         for _, shown in seas:
             shown.mesh.material.set(
                 tint=self._tint(shown.display), lines=self._lines_of(shown.display)
             )
+
+    def _open_sky(self, level: float):
+        """The shadows of the land round the results and of the clouds, for this draw."""
+        from lagoonviz.render.open_sky import OpenSky
+        from lagoonviz.render.sky import hours
+
+        if self._open is None:
+            self._open = OpenSky()
+        scenery = self.scenery if self.scenery is not None and self.scenery.group.visible else None
+        sun = self.sun_direction
+        kind = max(hours(self.preset.sky, self.sky_sun), key=lambda one: one[2])[0]
+        # (after sunset nothing throws one, but the moon)
+        by_day = kind.gone < 1 and self.preset.sky != "night"
+        maps = scenery.light_maps(sun) if scenery is not None and by_day else None
+        self._open.set_land(maps, level)
+        dark = 0.72 * min(kind.thick, 1.0) * (1.0 - kind.gone) * (0.6 if kind.moon else kind.sun)
+        dark = dark if self.sea_options["cloud_shadows"] else 0.0
+        drift = self._moving_sky.drift if self._moving_sky is not None else (0.0, 0.0)
+        self._open.set_clouds(self.preset.sky, sun, dark if by_day else 0.0, drift)
+        return self._open
 
     def _light_lamps(self, meshes: list, level: float) -> None:
         """The scenery's lamps, lit after sunset, and what they throw on all that is solid."""
         from lagoonviz.render import solids
         from lagoonviz.render.sky import lamps as sky_lamps
 
-        lit = sky_lamps(self.preset.sky)
+        lit = sky_lamps(self.preset.sky, self.sky_sun)
         self.scenery.set_lamps(lit)
         made = self.scenery.glow(level)
         materials = [getattr(mesh, "material", None) for mesh in meshes]
@@ -579,3 +621,19 @@ class WaterPart:
             ]
             tops = self.scenery.ship_tops() if self.scenery is not None else []
             self._forces.update(bodies, tops)
+
+
+def _sight(camera, size):
+    """(place, way, half its angle to the side [rad]) of the ``camera``; one without
+    perspective, or that has no size yet, sees all round."""
+    m = np.asarray(camera.world.matrix, float)
+    way = -m[:3, 2] / max(float(np.linalg.norm(m[:3, 2])), 1e-12)
+    fov = float(getattr(camera, "fov", 0.0) or 0.0)
+    if fov <= 0:
+        return m[:3, 3], way, math.pi
+    try:
+        camera.set_view_size(*size)
+        half = math.atan(1.0 / float(camera.projection_matrix[0, 0]))
+    except (AttributeError, ZeroDivisionError, ValueError):
+        half = math.pi
+    return m[:3, 3], way, half

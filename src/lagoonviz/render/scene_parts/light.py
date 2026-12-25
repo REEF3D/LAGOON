@@ -31,16 +31,32 @@ class LightPart:
         a moment; while a slider moves, :meth:`refresh_surroundings` once it rests)."""
         if direction is None:
             self.sun_override = None
-            self.sun_direction = _sun_direction(STYLES[self.style_name])
         else:
             d = np.asarray(direction, float)
             self.sun_override = d / max(float(np.linalg.norm(d)), 1e-12)
-            self.sun_direction = self.sun_override
+        self._aim_light()
         self._light()
         self._shadow_fit = None
         self._fit_shadow()
         if surroundings:
             self.refresh_surroundings()
+
+    @property
+    def sky_sun(self) -> np.ndarray:
+        """Towards the sun itself, which is below the horizon at night: what the sky is made
+        for. ``sun_direction``: where the scene's light comes from, then the moon."""
+        if self.sun_override is not None:
+            return self.sun_override
+        return _sun_direction(STYLES[self.style_name])
+
+    def _aim_light(self) -> None:
+        from lagoonviz.render.sky import light_from
+
+        sun, preset = self.sky_sun, self.preset
+        if sun[2] < 0.03:
+            made = preset is not None and preset.environment == "clouds"
+            sun = light_from(preset.sky if made else "fair", sun)
+        self.sun_direction = sun
 
     def set_sky(self, sky: str | None) -> None:
         """The Sea look's weather (lagoonviz.core.looks.SKIES; None: its own): the light,
@@ -48,6 +64,7 @@ class LightPart:
         if sky == self.sky_override:
             return
         self.sky_override = sky
+        self._aim_light()
         self._light()
         self.refresh_surroundings()
 
@@ -70,19 +87,20 @@ class LightPart:
         if self._rotors is not None and not options["rotor_wash"]:
             self._rotors.wash.set(None)
 
-    def refresh_surroundings(self) -> None:
+    def refresh_surroundings(self, quick: bool = False) -> None:
         """A cinematic look's surroundings again, with the sun's glow where the sun is
-        now: the background and what the materials reflect (the glint on the water)."""
+        now: the background and what the materials reflect (the glint on the water).
+        ``quick``: coarse ones, while the sun moves."""
         preset = self.preset
         if preset is None or preset.background is not None and not self._shown:
             return
         from lagoonviz.render.cinematic import around_intensity
 
-        texture = self._surroundings()
+        texture = self._surroundings(True, quick)
         if preset.background is None:
             self.scene.remove(self.background)
             self.background = _look_background(
-                STYLES[self.style_name], self.sun_direction, preset.sky, texture
+                STYLES[self.style_name], self.sky_sun, preset.sky, texture
             )
             self.scene.add(self.background)
         for shown in self._shown.values():
@@ -150,7 +168,20 @@ class LightPart:
         if corners is None or getattr(self.sun, "shadow", None) is None:
             return
         low, high = corners
-        seen = _seen_on(self.camera, renderer.logical_size, level, low, high)
+        plane = level
+        ground = self.scenery.ground if self.scenery and self.scenery.group.visible else None
+        if ground is not None:  # houses, trees and rocks near the camera throw theirs too
+            size = ground.cell * (np.array(ground.height.shape[::-1]) - 1)
+            low, high = low.copy(), high.copy()
+            low[:2] = np.minimum(low[:2], ground.low)
+            high[:2] = np.maximum(high[:2], ground.low + size)
+            # on the land the camera is over, not on the water behind it
+            eye = np.asarray(self.camera.world.position, float)
+            steps = np.stack(np.meshgrid(*2 * [np.arange(-2, 3)]), -1).reshape(-1, 2)
+            spots = eye[:2] + 25.0 * steps
+            here = float(np.mean(ground.at(spots, ground.height)))
+            plane = level + float(np.clip(here, 0.0, max(eye[2] - level - 2.0, 0.0)))
+        seen = _seen_on(self.camera, renderer.logical_size, plane, low, high)
         if seen is None:
             return
         a, b = seen
@@ -162,6 +193,11 @@ class LightPart:
         box_low, box_high = low.copy(), high.copy()
         box_low[:2] = np.maximum(low[:2], middle - wide)
         box_high[:2] = np.minimum(high[:2], middle + wide)
+        if ground is not None:  # as high as the land is there, with a tree or a house on it
+            i0, j0 = np.floor((box_low[:2] - ground.low) / ground.cell).astype(int)
+            i1, j1 = np.ceil((box_high[:2] - ground.low) / ground.cell).astype(int) + 1
+            top = float(ground.height[max(j0, 0) : j1, max(i0, 0) : i1].max(initial=0.0))
+            box_high[2] = max(float(corners[1][2]), level + top + 20.0)
         if (box_high[:2] - box_low[:2] > 0).all():
             self._fit_shadow((box_low, box_high), (low, high))
 
@@ -183,7 +219,7 @@ class LightPart:
     def _update_scenery(self) -> None:
         """What stands round the results in the Sea and Harbour looks, as the options, the
         items and the quays of the session want it."""
-        from lagoonviz.render import solids
+        from lagoonviz.render import groves, solids
 
         wanted = self.sea and not self.plan and not self.two_d and solids.available()
         bodies = [
@@ -208,8 +244,10 @@ class LightPart:
             view.hides.clear()
             return
         preset = self.preset
-        view.light = preset.env_intensity
+        view.set_light(preset.env_intensity)
         view.time = self._water_time[0]
+        view.wind = float(self.sea_options["wind"])
+        view.wind_time = groves.wind_time(*self._water_time)
         view.set_surroundings(self._surroundings())
 
         def extent(s) -> float:  # of several cases the largest one counts
@@ -221,6 +259,13 @@ class LightPart:
             view.update_ships(item_id, None, None, level, "")
         for item_id, shown in bodies:
             view.update_ships(item_id, shown.mesh, shown.display, level, ships[item_id])
+        view.update_doubles(
+            [
+                (i, s.display)
+                for i, s in self._shown.items()
+                if s.kind in ("dem", "structure") and s.display is not None and s.mesh.visible
+            ]
+        )
         beds = [
             s
             for s in self._shown.values()
@@ -310,12 +355,14 @@ class LightPart:
             s.has_values
             and s.mesh.visible
             and not (s.kind == "mooring" and self.sea_options["loads"])
+            # (a mound of stones is one, grey by the size of its stones)
+            and not (s.kind == "structure" and s.display.material in ("rock", "concrete"))
             and not (self._is_sea(s.mesh.material) and self._tint(s.display) < 1)
             for s in self._shown.values()
         )
-        wanted = self.sea and self.sea_options["film"] and not coloured
-        wanted = wanted and not self.plan and not self.two_d
-        kept = tuple(p for p in passes if p is not self._film)
+        shown = self.sea and not coloured and not self.plan and not self.two_d
+        wanted = shown and self.sea_options["film"]
+        kept = tuple(p for p in passes if p is not self._film and p is not self._camera)
         if wanted:
             if self._film is None:
                 from lagoonviz.render.harbour import film_class
@@ -323,6 +370,15 @@ class LightPart:
                 self._film = film_class()()
             at = 1 if self._corners is not None and kept[:1] == (self._corners,) else 0
             kept = (*kept[:at], self._film, *kept[at:])
+        # (the film camera has a curve and a glow of its own)
+        if shown and self.sea_options["camera"] and not self.sea_options["lens"]:
+            if self._camera is None:
+                from lagoonviz.render.harbour import camera_class
+
+                self._camera = camera_class()()
+            self._camera.set(0.0 if wanted else 1.0)  # (film tones have a curve of their own)
+            at = 1 if self._corners is not None and kept[:1] == (self._corners,) else 0
+            kept = (*kept[:at], self._camera, *kept[at:])
         if kept != passes:
             renderer.effect_passes = kept
         return kept

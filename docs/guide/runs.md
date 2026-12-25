@@ -102,6 +102,16 @@ from the volume's own cells.
 With `P 18` REEF3D writes the blocks into the LAGOON store as well (`P 18 1`:
 instead of the files); LAGOON reads them from there the same way.
 
+A CFD run **without refinement** that writes its **free surface at its own outputs**
+(`P 180`, usually far more often than the volume) opens with that surface from the store:
+*Free surface*, an iso-surface item (`phi` at 0) that is read, not cut, coloured by the
+velocity on it. The one cut from the volume is in the scene too, *Free surface (from the
+volume)*, switched off: its colours can come from the water below the interface band, and a
+path traced film has the water under it; in a smooth film it moves between its outputs too,
+the surface of `P 180` goes from output to output. In a tank that is shaken or tilted it is the other
+way round, as REEF3D's surface does not move with the tank. The `.vtp` files of `P 180`
+(`REEF3D_CFD_FSF`) are for ParaView; LAGOON does not read them.
+
 **NHFLOW's direct forcing solids** (A 581 - A 589 in ctrl.txt) are a *Structures*
 item of the case: NHFLOW's file of them (`REEF3D_NHFLOW_FORCING_VTP`, with an STL
 and DIVEMesh's solids), or, before a run or when ctrl.txt was changed since, the
@@ -224,10 +234,29 @@ A run is a small script in the case's `LAGOON_Run` folder (`run.sh`, its output
 `run.log`, that of the run before `run-before.log`, its exit code `exit`), started on
 its own: it goes on when LAGOON closes, and the queue (kept in LAGOON's application
 data, `runs.json`) finds it again when LAGOON opens. Two LAGOON windows show the same
-queue. *Stop* tells REEF3D to end and kills it when it has not after 10 s. The Mac stays
-awake while a run goes on (`caffeinate`). *Programs…* says where REEF3D, DIVEMesh and
+queue. *Stop* tells REEF3D to end; one that writes checkpoints saves where it is first (at
+most 90 s; *Stop now* does not wait), another is killed when it has not ended after 10 s. The
+Mac stays awake while a run goes on (`caffeinate`). *Programs…* says where REEF3D, DIVEMesh and
 mpirun are: found on the PATH, in `~/Codelite` (`REEF3D/bin`, `DIVEMesh/bin`) or
 Homebrew's `/opt/homebrew/bin`, or chosen once.
+
+### Start later, stop early, go on
+
+- **At a set time or by night.** *Schedule…* starts the queue's runs at a day and time, only
+  between two times of the day (20:00 and 07:00, say), or both. A right click on a waiting
+  card, *Not before…*, does it for one run. Runs that have started go on. LAGOON has to stay
+  open; it keeps the Mac awake while runs wait for their time.
+- **Ended once settled.** *End it once it has settled* (right click on a card; for a campaign
+  *End its runs once they have settled* on its card) ends a run when its gauges, forces and
+  body motions change by less than 2 %: with regular waves the last five periods against the
+  five before, once the waves have passed the last gauge; in a flow the last fifth of the
+  time against the fifth before, once the water has passed through. It counts as finished.
+  Irregular waves, a single wave and a decay test do not settle and run to their end.
+- **Further than planned.** *Go on…* takes a run that has ended, or was stopped, from where it
+  is to a later time; the gauges and outputs are continued. For this LAGOON adds a line to
+  the `ctrl.txt` of single runs (`P 48 0 1e9`) with which REEF3D saves its whole state at the
+  end, in `REEF3D_Checkpoint`. *Schedule…* switches that off; runs of campaigns do not keep
+  it, and a coupled run cannot go on. *Run again* starts from the beginning.
 
 ### Campaigns: many runs from one case
 
@@ -249,6 +278,9 @@ case and a table of the values that vary:
    `1 to 3 step 0.5`, `5 from 1 to 3`) and makes a run of every combination. Or type
    them, paste cells from Excel, or read a CSV or Excel file whose first line names the
    parameters (*From file…*).
+
+   *Suggested* has the campaigns that suit a scenario: the response curve of a floating box
+   over the wave period, the transmission of a breakwater over its crest height.
 
 Every run is checked as it would be made: *Check* says how many cells it has, what the
 input check finds, and whether it needs more processes than the Mac has cores. Below the
@@ -284,7 +316,10 @@ gives a row per run with its parameters and the numbers chosen, and below it a p
 Finished runs come in by themselves while the others go on.
 
 - LAGOON starts with what the runs wrote: the wave height at up to three gauges, the
-  reflection coefficient, the largest force of each force box, the run-up.
+  reflection coefficient, the largest force of each force box, the run-up, a floating body's
+  motions. The runs of a *Moored floating box* also start with its response per wave
+  amplitude (`RAO_heave`, `RAO_surge`) and per wave slope (`RAO_pitch`), those of a *Decay
+  test* with the natural period (`heave_Tn`) and the damping ratio (`heave_zeta`).
 - *Add number…*: any statistic (mean, significant or largest wave height, period,
   maximum, mean, standard deviation, …) of any time series REEF3D wrote (wave gauges,
   forces, run-up gauges, floating bodies, probes), the reflection and the spurious waves,
@@ -306,6 +341,110 @@ Finished runs come in by themselves while the others go on.
   figure…* PDF, SVG or PNG, *Copy* puts the table on the clipboard.
 
 What is chosen stays in the campaign's folder (`results.json`).
+
+### Campaigns that look for a goal
+
+*Goal…* in the campaign dialog takes a question instead of a table: *the lowest crest above the
+water between 0 and 0.3 m for which the wave height behind it over the incident one is at most
+0.1*, or *the wave period at which the amplitude in heave is largest*.
+
+1. Choose the parameter and its range, the number that counts (LAGOON lists what the case will
+   write: heights and transmission, reflection, forces, motions, scour, run-up), what is wanted
+   of it, how close the answer has to be, and the most runs.
+2. LAGOON starts with three runs over the range (five for a largest or smallest value). When
+   they have finished, it chooses the next from their results, until the answer is known to the
+   tolerance. LAGOON has to be open for this; it goes on with it when it is opened again.
+3. The campaign's results say what has been found, with the run on the other side of the
+   limit: *Crest above the water 0.152 m: … is 0.097 (at 0.147 m it is 0.102)*.
+
+This takes for granted that the number goes one way over the range, or has one peak. The plot
+shows whether it does. When a run that is needed fails, the search stops and says so.
+
+### Grid studies
+
+*Grid study…* (in *Ready to run?* and in the campaign dialog) runs the case on three grids
+or more and says how large the grid's error is:
+
+1. Choose how many grids, how far apart (1.5 times from one to the next) and which is the
+   finest: the case's own, or finer ones. LAGOON says how much work that is together.
+2. All directions change alike, the layers in z too. A 2D case stays one cell wide, its
+   gauges in the middle of the cell. The time step follows through `N 47`.
+3. In the results, plot a number over `dx`. Below the plot stand the observed order of
+   convergence, the value without grid error and the uncertainty of the finest grid; the
+   dashed line is the fit, its open point the value for dx → 0.
+
+The grid can vary together with other parameters: *a line per* wave height gives an order for
+each. The method is that of Eça and Hoekstra (2014); with three grids it is the grid
+convergence index (Celik et al. 2008). Where the values do not converge one way, LAGOON says so
+and gives three times their range. Grids of several blocks, of a river corridor or with the
+extent from `geo.dat` cannot be scaled.
+
+```python
+campaign = Campaign("~/runs/flume")
+campaign.grid_study(grids=3, ratio=1.5)
+campaign.create()
+```
+
+### A case as a report
+
+*File → Case report…*, or *Report…* beside a run in the Run mode, writes a case as a Word or
+PDF file for a project report or a paper's appendix:
+
+- what the case is, and its sketch with zones, structures and gauges
+- the settings in plain words, by the areas of the Guided set-up, each with its command;
+  settings that do not count in this case are left out
+- what the input check says, and the grid
+- how the run went: REEF3D's version, the computing time, warnings; then the main numbers and
+  the time series of gauges, forces and motions
+- if you want them: the 3D view as it is now, and the input files
+
+The Word file uses Word's own heading and caption styles, so it takes on the look of the
+document it is pasted into. From a terminal: [`lagoon-report`](../reference/cli.md#lagoon-report).
+
+### Validation: cases with a known answer
+
+*Validation…* in the Run mode has cases whose answer is known. REEF3D runs them, LAGOON holds
+the results against the reference and says how far off they are:
+
+| Case | Compared with | Solvers |
+|---|---|---|
+| Regular waves along a flume | Stokes' wave theory | FNPF, NHFLOW, CFD |
+| Dam break onto water | Stoker's exact solution (1957) | SFLOW, NHFLOW |
+| Run-up of a solitary wave | Synolakis' law (1987) | NHFLOW |
+| Wave force on a large cylinder | diffraction theory (MacCamy and Fuchs 1954) | NHFLOW |
+| Level before a broad-crested weir | critical flow over the crest | SFLOW, NHFLOW, CFD |
+| Wave forces on a cylinder | measurements of REEF3D's tutorial 11.14 | CFD, NHFLOW |
+| Breaking wave forces on a cylinder | measurements of tutorial 11.15 | CFD, NHFLOW |
+
+1. Tick the cases; the quick ones, together a few minutes, are ticked already. *Create and
+   queue* makes them as a campaign.
+2. Its *Results* have a row per number: REEF3D's, the reference, the difference and what it
+   may be. A click shows the curves, the reference broad and grey, REEF3D's on it.
+3. After a change of REEF3D, *Run these again…* runs the same cases anew. *beside* then puts an
+   earlier validation next to it: *Moved* is how far each difference has moved.
+
+What the differences may be are LAGOON's own limits for these grids, not a judgement of the
+solver: a finer grid comes closer.
+
+**Your own cases.** *My cases…* takes a folder with a case folder for each: `control.txt`,
+`ctrl.txt`, the measured data as text or CSV (time, value) and a `validation.json`:
+
+```json
+{
+  "title": "Force on my pile",
+  "source": "my flume, 2026",
+  "solver": "NHFLOW",
+  "compare": [
+    {"name": "Force", "series": "Force box 1", "column": "Fx", "unit": "N",
+     "data": "force.csv", "waves": true, "limit": 15}
+  ]
+}
+```
+
+`series` and `column` are named as in the plots (*Wave gauges*, `P1`). With `waves` the mean
+height from trough to crest counts, else the largest value; `limit` is in %. The measured
+series is moved in time to be in step with the run, unless `"shift": false`. For several
+solvers give a list and `ctrl.NHFLOW.txt`, `control.NHFLOW.txt` beside `ctrl.txt`.
 
 **Reflection and spurious waves** are those of the [wave tank
 analysis](plots.md#wave-tanks-in-a-batch): $K_r$ and its spread, the incident height, the

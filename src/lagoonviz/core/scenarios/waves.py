@@ -30,6 +30,22 @@ from lagoonviz.core.scenarios.base import (
     wavenumber,
 )
 
+#: a slope that comes out of the water, for FNPF
+_FNPF_BEACH = [
+    _line("A 343", [1], "the shoreline stays where it is"),
+    _line("A 341", [3.0], "waves damped along it, over 3 cells"),
+    _line("A 350", [1], "wave breaking: viscosity in the breaking cells"),
+    _line("A 351", [3], "breaking found in shallow and deep water"),
+    _line("A 352", [3], "and the surface filtered there"),
+]
+FNPF_SHORELINE = (
+    "FNPF keeps the shoreline where it is and damps the waves there: no run-up "
+    "(NHFLOW and CFD have it)"
+)
+FNPF_SOLITARY = (
+    "needs a REEF3D later than 24 December 2026: before, FNPF made solitary waves a quarter as high"
+)
+
 
 @dataclass
 class WaveFlume(Scenario):
@@ -606,13 +622,7 @@ class WavesOnBeach(WaveFlume):
                 )
             )
         if self.solver == "FNPF":
-            found.append(
-                (
-                    "note",
-                    "FNPF keeps the shoreline where it is and damps the waves there: no run-up "
-                    "(NHFLOW and CFD have it)",
-                )
-            )
+            found.append(("note", FNPF_SHORELINE))
         if self.slope < 5 and self.solver != "CFD":
             found.append(("warning", f"a slope of 1:{self.slope:g} is steep for {self.solver}"))
         return found
@@ -654,13 +664,7 @@ class WavesOnBeach(WaveFlume):
             _line("B 96", [_nice(generation, 3), 0.0], "length of the generation zone [m]"),
         ]
         if self.solver == "FNPF":
-            lines += [
-                _line("A 343", [1], "the shoreline stays where it is"),
-                _line("A 341", [3.0], "waves damped along it, over 3 cells"),
-                _line("A 350", [1], "wave breaking: viscosity in the breaking cells"),
-                _line("A 351", [3], "breaking found in shallow and deep water"),
-                _line("A 352", [3], "and the surface filtered there"),
-            ]
+            lines += _FNPF_BEACH
         elif self.solver == "NHFLOW":
             lines += [
                 _line("A 550", [1], "wave breaking: viscosity in the breaking cells"),
@@ -703,8 +707,7 @@ class SolitaryWave(Scenario):
         "One long wave, as a tsunami is studied in a flume: along a level bed and up a slope, "
         "or along a level flume."
     )
-    # (not FNPF: REEF3D's solitary waves have no velocity potential, B 92 9 and 10)
-    solvers: ClassVar[tuple[str, ...]] = ("SFLOW", "NHFLOW", "CFD")
+    solvers: ClassVar[tuple[str, ...]] = ("SFLOW", "FNPF", "NHFLOW", "CFD")
 
     # --------------------------------------------------------------- the wave
     @property
@@ -736,6 +739,10 @@ class SolitaryWave(Scenario):
         length = self.wavelength
         end = self.slope * self.top() if self.slope > 0 else length
         return length, self.test_section * length, end
+
+    def courant(self) -> float:
+        # FNPF at 1 loses some of a high wave's height along the flume
+        return 0.5 if self.solver == "FNPF" else super().courant()
 
     def toe(self) -> float:
         return _nice(self.zones()[0] + self.zones()[1], 4)
@@ -790,7 +797,7 @@ class SolitaryWave(Scenario):
         return Grid((0.0, length, 0.0, width, 0.0, height), (nx, ny, layers))
 
     def time_step(self) -> float:
-        return RULES["courant"][self.solver] * self.grid().dx / max(self.speed(), 1e-9)
+        return self.courant() * self.grid().dx / max(self.speed(), 1e-9)
 
     # --------------------------------------------------------------- facts
     def own_facts(self) -> list[tuple[str, str]]:
@@ -829,6 +836,10 @@ class SolitaryWave(Scenario):
             found.append(("warning", "fewer than 3 cells over the wave height"))
         if 0 < self.slope < 5 and self.solver != "CFD":
             found.append(("warning", f"a slope of 1:{self.slope:g} is steep for {self.solver}"))
+        if self.solver == "FNPF":
+            found.append(("note", FNPF_SOLITARY))
+            if self.slope > 0:
+                found.append(("note", FNPF_SHORELINE))
         return found
 
     # --------------------------------------------------------------- files
@@ -873,14 +884,16 @@ class SolitaryWave(Scenario):
             _line("A 10", [SOLVER_CODES[self.solver]], f"REEF3D::{self.solver}"),
             "// the wave",
             _line("B 90", [1], "waves on"),
-            _line("B 92", [9], "solitary wave, 1st order"),
+            _line("B 92", [10], "solitary wave, 3rd order")
+            if self.solver == "FNPF"
+            else _line("B 92", [9], "solitary wave, 1st order"),
             _line(
                 "B 91",
                 [self.height, _nice(self.wavelength, 4)],
                 "wave height [m], length that holds the wave [m]",
             ),
             _line("B 98", [2], "generation: relaxation zone"),
-            _line("B 99", [0 if self.slope > 0 else (2 if self.solver == "CFD" else 1)],
+            _line("B 99", [0 if self.slope > 0 else {"CFD": 2, "FNPF": 4}.get(self.solver, 1)],
                   "no numerical beach" if self.slope > 0 else "numerical beach"),
             _line("B 96", [_nice(generation, 3), beach], "generation zone and beach [m]"),
             "// the water",
@@ -892,6 +905,9 @@ class SolitaryWave(Scenario):
                 _line("I 12", [1], "start with the hydrostatic pressure"),
                 _line("B 50", [0.0001], "wall roughness ks [m]"),
             ]
+        elif self.solver == "FNPF":
+            if self.slope > 0:
+                lines += _FNPF_BEACH
         elif self.solver == "NHFLOW":
             lines += [
                 _line("A 550", [1], "wave breaking: viscosity in the breaking cells"),
@@ -1217,3 +1233,14 @@ class WavesOnBreakwater(WaveFlume):
 
     def result_gauges(self) -> tuple[int, ...]:
         return 1, 5  # before and behind it
+
+    def suggested(self) -> list[tuple[str, dict[str, str]]]:
+        crests = ", ".join(f"{_nice(f * self.height, 3):g}" for f in (-0.5, 0.0, 0.5, 1.0, 1.5))
+        periods = ", ".join(f"{_nice(f * self.period, 3):g}" for f in (0.7, 0.85, 1.0, 1.2, 1.5))
+        return [
+            ("Transmission over the crest height", {"Crest above the water": crests}),
+            ("Reflection over the wave period", {"Wave period": periods}),
+        ]
+
+    def result_formulas(self) -> dict[str, str]:
+        return {"Kt": "H_P5 / H"}

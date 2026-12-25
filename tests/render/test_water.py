@@ -280,6 +280,11 @@ def test_an_outline_with_bays_gets_the_flat_sea_not_rings():
     at = q[faces].mean(axis=1)
     over = (at[:, 0] > 1.5) & (at[:, 0] < 18) & (at[:, 1] > 1.5) & (at[:, 1] < 18.5)
     assert not over.any()
+    # a long shallow bay along a coast: little area, and the rings crossed all the same
+    shallow = middle[:, 1] < 0.6 * np.sin(np.pi * np.clip(middle[:, 0] / 30.0, 0, 1)) ** 2
+    sea = SeaAround()
+    q, faces, _ = sea(points, triangles[~shallow], normals, 3.0)
+    assert sea._flat is not None
 
 
 def test_natural_colours_only_for_the_default_ones():

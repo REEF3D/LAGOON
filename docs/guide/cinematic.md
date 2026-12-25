@@ -108,16 +108,26 @@ gloss. Bodies in their default colour are painted hulls.
   reach (sand and stone more than paint; a height from the waves' own, not a run-up from the
   results), light from the water on what faces down, darker corners, the haze of the air. The
   shadows are aimed at what you see from near, so a boat throws its shadow in a harbour a
-  kilometre long.
+  kilometre long. Mountains shade the land and the water behind them as far as the sun is low.
+- **High sun:** the view stops down for it as a camera does, so white decks, sand and grass
+  keep their shape at noon; the sea is deeper blue where one looks down into it, and the ripples
+  draw a net of light on a shallow bed. The same holds for the other natural looks. A body with a
+  colour of its own is painted in it (white boats are white, not mirrors of the sky).
 - **Sky:** computed from the light the air scatters, so a low sun turns it and the light on
   the scene warm. *View → Sun and sky...* sets the weather (clear, fair, cloudy, rough, overcast,
   hazy, or the hours after sunset, see [Evening and night](#evening-and-night)): the clouds,
   how strong the sun and its shadows are, and what the water mirrors. The weather is a picture
   and changes nothing in the results. Clouds stand still, unless *Moving clouds (films)* is on:
-  then they go over the sky at 10 m/s with the run's time (about a second more per picture).
+  then they go over the sky at 10 m/s with the run's time (some seconds more per picture).
+  They stand in space, with sides in the light and grey bases, and throw their shadows on land
+  and sea where the sky has them (*Cloud shadows*, on by itself). Water coloured by a variable
+  at 100 % keeps its colours: no shadow of a cloud or a mountain lies on them.
   The *rough* sky has clouds with a body, marched through on the GPU: heaps lit by the sun
-  over a dark base. They take some seconds to make, are kept for the next time
-  and stand still in films.
+  over a dark base. They take some seconds to make, are kept for the next time, stand still
+  in films and throw no shadows on the sea.
+- **Camera look:** on by itself. A little more contrast, a crisp picture, and bright light that
+  glows, as a camera has it. Not while an item is coloured by its values,
+  nor with *Film camera*, which has all of that itself.
 - **Background ocean:** the sea goes on from the domain to the horizon, the waves at the
   domain's edge dying out in it. For a run with an irregular sea (B 92 31) it has waves of
   its own: the components REEF3D wrote to `REEF3D_Log-Wave`, added up at the time shown, out
@@ -205,7 +215,12 @@ water, spray, sun and sky work as in the Sea look. It also draws surroundings:
 - **Land beyond the domain:** where the bed is land at the domain's edge, it goes on, with a
   winding shore and low hills. Not around domains smaller than 250 m, such as flumes.
 - **Trees** and **houses**, each switched by itself, on that land and on the land in the domain,
-  away from structures, bodies and quays.
+  away from structures, bodies and quays. The trees are single ones with trunk, limbs and leaves:
+  broadleaf trees and birches at a flat coast, spruces, birches and pines with mountains. Those
+  near the camera are drawn in full, those farther off simpler, and only where the camera looks;
+  coming nearer, one fades into the other. *Wind in the trees* lets them sway with the run's time,
+  in films and while it plays: a light breeze that is drawn, not the run's wind.
+  They are made up, not surveyed. If a computer turns the view slowly, switch *Trees* off first.
 - **Ships:** *Bodies drawn as* in the window below (or in a body's Properties) gives every long
   hull among the bodies paint, a deck, a deckhouse and cargo: *container ship*, *tanker* or
   *bulk carrier*. Found are hulls of 45 m and more that float; buoys, caissons and small boats
@@ -261,7 +276,22 @@ session.set_sea_look(results=0.45, lines=True, loads=True, forces=True)
 
 ### Evening and night
 
-Two more skies in *View → Sun and sky...*: in the *evening* the sun has just set where the
+*Time of day* in *View → Sun and sky...* puts the sun where it is at an hour of a day, and the
+sky, the light and the lamps of the Sea and Harbour looks follow: a low warm sun, dusk, the blue
+hour, night with a full moon across from the sun, dawn. The hours are **solar time**: at 12:00
+the sun is in the south. A case with a [georeference](maps.md) knows its latitude and where north
+is; without one it lies at 60° N with north towards +y. In films and while playing the clock
+*stands still*, *goes on until* another hour that it reaches at the end of the run (a time lapse),
+or goes *as fast as the run*, for a storm surge over days. The other looks take the direction of
+the light from it, too. In a script:
+
+```python
+session.set_time_of_day(17.5, date=(3, 20))              # half past five, on 20 March
+session.set_time_of_day(4, date=(6, 1), until=22)        # a film through the day
+session.set_time_of_day(0, date=(8, 7), real=True)       # with the run's own seconds
+```
+
+Without a clock there are two more skies: in the *evening* the sun has just set where the
 slider has it, its glow over the horizon; at *night* the moon stands in the sun's place. Lamps
 are lit then: on the terminals' masts and cranes, in streets, on ships (with their side lights,
 red to port and green to starboard) and in windows, with long streaks of light on the water.
@@ -284,7 +314,10 @@ real ones are.
 *Bodies drawn as* (or *Drawn as* in a body's Properties) also has:
 
 - **Sailing yachts:** every small hull (4 to 45 m) becomes a yacht as long and wide as she is;
-  with a mast if the run's geometry has one on her, else a motor boat.
+  with a mast if the run's geometry has one on her, else a motor boat. The 40 nearest to the
+  camera are drawn in full, with cockpit, rigging, rails and fenders. An item with the same
+  boats as they lay at the start (such as *Boats (static)* of a marina) is left out while they
+  are drawn.
 - **Wind turbines:** one stands on every pile or floater that comes out of the water, on the
   middle column of several. The rotor follows from the size of the pile or floater (240 m for
   a pile of 10 m), its tips go at 80 m/s and it faces -x. The body itself stays visible.
@@ -313,11 +346,11 @@ session.set_sea_look(mountains=1000)
 ### Skerries
 
 *Skerries* puts low rocky islands in front of the coast, the skjærgård: bare rock with heath and a
-few pines, some cabins, and a lighthouse that is lit in the evening. They go with mountains and
-with a flat coast. They keep clear of the domain and leave a wide lane open straight out to sea,
-so the run's waves stay in view. They are drawn only: no wave breaks on them or is sheltered by
-them. They need land at the domain's edge and the background ocean, and with *Surroundings from
-maps* there are only the real islands.
+few pines, some cabins, and a lighthouse that is lit in the evening. They go with mountains and with
+a flat coast. They keep clear of the domain and leave a wide lane open straight out to sea, so the
+run's waves stay in view. They are drawn only: no wave breaks on them or is sheltered by them. Foam
+lies where the sea beyond the domain meets rock. They need land at the domain's edge and the
+background ocean, and with *Surroundings from maps* there are only the real islands.
 
 ```python
 session.set_sea_look(mountains=900, skerries=True)

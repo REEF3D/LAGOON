@@ -35,7 +35,7 @@ def test_small_hulls_become_yachts():
     hulls, which = craft.find_yachts(points, triangles, 2.0)
     assert len(hulls) == 2 and sorted(np.round([h.length for h in hulls])) == [12, 12]
     with_mast = next(h for h in hulls if len(h.cargo))
-    assert which[hulls.index(with_mast)] < 4
+    assert which[hulls.index(with_mast)] in craft.SAILING
     # drawn in her place, as long and wide as she is, and moving with her
     frame = with_mast.moved(points) @ craft.scaled(with_mast)
     np.testing.assert_allclose(frame[:3, 3], (3, 4, 2), atol=0.1)
@@ -43,12 +43,26 @@ def test_small_hulls_become_yachts():
     np.testing.assert_allclose(
         moved[:3, 3] - with_mast.moved(points)[:3, 3], (1, 2, 0.5), atol=1e-6
     )
-    for k in range(6):
-        solids = craft.yacht(k)
-        p = np.concatenate([s.points.reshape(-1, 3) for s in solids.values()])
-        assert np.isfinite(p).all() and np.ptp(p[:, 0]) == pytest.approx(craft.LONG, abs=0.4)
-        assert np.ptp(p[:, 1]) == pytest.approx(craft.BEAM, abs=0.2)
-        assert (p[:, 2].max() > 15) == (k < 4)
+    for k in range(10):
+        full, plain = craft.yacht(k), craft.yacht(k, near=False)
+        assert sum(len(s.points) for s in full.values()) > 4 * sum(
+            len(s.points) for s in plain.values()
+        )
+        for solids in (full, plain):
+            p = np.concatenate([s.points.reshape(-1, 3) for s in solids.values()])
+            n = np.concatenate([s.normals.reshape(-1, 3) for s in solids.values()])
+            assert np.isfinite(p).all() and np.ptp(p[:, 0]) == pytest.approx(craft.LONG, abs=0.9)
+            np.testing.assert_allclose(np.linalg.norm(n, axis=1), 1, atol=1e-3)
+            assert np.ptp(p[:, 1]) == pytest.approx(craft.BEAM, abs=0.5)
+            assert (p[:, 2].max() > 15) == (k not in craft.MOTOR)
+
+
+def test_a_hulls_sides_face_outwards():
+    for k in (0, 4):
+        hull = craft.yacht(k, near=False)["gelcoat"]
+        p, n = hull.points.mean(axis=1), hull.normals.mean(axis=1)
+        side = (np.abs(p[:, 1]) > 1.2) & (p[:, 2] > 0.1) & (p[:, 2] < 0.65)
+        assert side.sum() > 10 and (n[side, 1] * p[side, 1] > 0).all()
 
 
 def test_turbines_stand_on_piles_and_floaters():

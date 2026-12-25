@@ -94,6 +94,8 @@ class Preset:
     sky_size: int = 256  # texels across a face of the surroundings' cube map
     #: a made sky's weather (lagoonviz.render.sky.SKIES); the light follows it
     sky: str = DEFAULT_SKY
+    #: what the 3D view's light is dimmed to under a high sun (:func:`exposed`)
+    exposure: float = 1.0
     extra: dict = field(default_factory=dict)
 
 
@@ -128,9 +130,10 @@ SEA = Preset(
     ground="#5d7f92",  # the far sea in the haze
     sun_direction=LOOK_SUNS["sea"],
     sun_color="#fff0d8",
-    sun=2.9,
-    ambient=0.45,
-    headlamp=0.3,
+    sun=4.7,
+    ambient=0.20,
+    headlamp=0.08,
+    env_intensity=0.52,
     water_color="#2b7a80",
     water_roughness=0.05,
     contours="#e8eef5",
@@ -311,6 +314,18 @@ def look_colour(preset: Preset | None, kind: str, color, material: str = "", vie
     return None
 
 
+#: the brightest paint there is, as an sRGB share: fresh white gives back four fifths of the
+#: light, and a whole white one would show no shape in the sun
+WHITEST = 0.91
+
+
+def paint(color: str) -> str:
+    """A colour chosen for a body, as paint: white no whiter than paint is."""
+    if not (isinstance(color, str) and len(color) == 7 and color.startswith("#")):
+        return color
+    return "#" + "".join(f"{round(255 * min(c, WHITEST)):02x}" for c in _rgb(color))
+
+
 # ======================================================================== environments
 def _rgb(color: str) -> np.ndarray:
     color = color.lstrip("#")
@@ -473,42 +488,47 @@ def environment_faces(preset: Preset, size: int = 256) -> np.ndarray:
 
 
 class MovingSky:
-    """The surroundings of a look with clouds, drawn anew as these move over: a cube texture
-    whose faces :meth:`at` a time are computed above the horizon only."""
+    """The surroundings of a look with clouds, drawn anew as these move over or the sun goes on:
+    one cube texture whose faces are computed :meth:`at` a time."""
 
     def __init__(self, preset: Preset) -> None:
         import pygfx as gfx
 
-        self.preset, n = preset, preset.sky_size
+        n = preset.sky_size
+        self.drift = (0.0, 0.0)  # how far they have gone (x, y; in cloud heights)
+        self.preset: Preset | None = None
         self.texture = gfx.Texture(
-            environment_faces(preset, n), dim=2, size=(n, n, 6), generate_mipmaps=True
+            np.zeros((6, n, n, 4), np.uint8), dim=2, size=(n, n, 6), generate_mipmaps=True
         )
-        d = cube_directions(n).astype(np.float32)
-        self._over = [d[k][d[k][..., 2] >= 0] for k in range(6)]
-        self._where = [d[k][..., 2] >= 0 for k in range(6)]
-        self._drift = (0.0, 0.0)
+        self._d = cube_directions(n).astype(np.float32)
 
-    def at(self, time: float) -> None:
-        """The clouds as they are at a time [s] of the run."""
+    def at(self, time: float, preset: Preset) -> None:
+        """The clouds as they are at a time [s] of the run, under the preset's sun."""
+        from lagoonviz.render.sky import CLOUD_HEIGHT
+
         far = CLOUD_SPEED / CLOUD_HEIGHT * float(time)
         drift = (round(0.94 * far, 5), round(0.34 * far, 5))
-        if drift == self._drift:
+        if drift == self.drift and preset == self.preset:
             return
-        self._drift = drift
+        # (below the horizon only the sun and the weather count)
+        same = self.preset == preset
+        self.drift, self.preset = drift, preset
+        clouded_colours(self._d[:, :1, :1], preset)  # what all faces share, made once
         from concurrent.futures import ThreadPoolExecutor
 
         def face(k: int) -> None:
-            if len(self._over[k]):
-                seen = clouded_colours(self._over[k], self.preset, drift=drift)
-                self.texture.data[k][self._where[k]] = _to_uint8(seen)
+            over = self._d[k][..., 2] >= 0 if same else np.ones(self._d.shape[1:3], bool)
+            if over.any():
+                seen = clouded_colours(self._d[k][over], preset, drift=drift)
+                self.texture.data[k][over] = _to_uint8(seen)
 
-        with ThreadPoolExecutor(6) as pool:
+        with ThreadPoolExecutor(1 if is_heaped(preset.sky) else 6) as pool:
             list(pool.map(face, range(6)))
         self.texture.update_full()
 
 
-#: how fast the clouds go [m/s], and how high they are [m]
-CLOUD_SPEED, CLOUD_HEIGHT = 10.0, 1100.0
+#: how fast the clouds go [m/s]
+CLOUD_SPEED = 10.0
 
 
 def uses_picture(preset: Preset) -> bool:
@@ -735,7 +755,7 @@ def _kept_faces(preset: Preset, size: int) -> np.ndarray:
     from lagoonviz.render import cloudscape, sky
 
     made_by = b"".join(Path(m.__file__).read_bytes() for m in (cloudscape, sky))
-    what = f"{preset.sun_direction} {preset.sky} {preset.ground} {size}".encode()
+    what = f"{preset.sun_direction} {preset.sky} {preset.ground} {preset.haze} {size}".encode()
     name = hashlib.sha256(made_by + what).hexdigest()[:20]
     folder = Path(tempfile.gettempdir()) / "lagoon-skies"
     file = folder / f"{name}.npy"
@@ -757,6 +777,39 @@ def _kept_faces(preset: Preset, size: int) -> np.ndarray:
     except OSError:
         pass
     return faces
+
+
+#: how far the 3D view stops down for the brighter ground under a high sun (1: all the way),
+#: and how much of the sky's light a clear noon loses against the sun's: the darks stay dark
+STOP_DOWN, NOON_FILL = 0.80, 0.30
+
+
+def exposed(preset: Preset) -> Preset:
+    """The preset with its light as a camera would take it: a sun higher than the look's own
+    puts far more light on everything level (twice as much from overhead), and white decks,
+    sand and grass ran into one flat bright tone. A lower sun, dusk and night are as they
+    are."""
+
+    def level(one: Preset) -> tuple[float, float, float]:
+        _, sun, _, around = scene_light(one)
+        z = one.sun_direction[2] / float(np.linalg.norm(one.sun_direction))
+        return z, sun * max(z, 0.0) / np.pi, around + 0.5 * one.env_intensity
+
+    own_z, own_sun, own_sky = level(replace(preset, sun_direction=LOOK_SUNS[preset.name]))
+    z, sun, sky = level(preset)
+    if z <= own_z or sun + sky <= own_sun + own_sky:
+        return preset
+    high = (z - own_z) / max(1.0 - own_z, 1e-6) * min(sun / max(own_sun, 1e-6), 1.0)
+    fill = 1.0 - NOON_FILL * high
+    stop = min(((own_sun + own_sky) / (sun + fill * sky)) ** STOP_DOWN, 1.0)
+    return replace(
+        preset,
+        sun=preset.sun * stop,
+        ambient=preset.ambient * stop * fill,
+        headlamp=preset.headlamp * stop * fill,
+        env_intensity=preset.env_intensity * stop * fill,
+        exposure=stop,
+    )
 
 
 @lru_cache(maxsize=5)  # (25 MB each for the Sea look)
@@ -809,6 +862,11 @@ def pbr_material(surface: str, preset: Preset):
     if preset.water == "sea" and solids.available():
         wet = solids.WET.get(surface, solids.WET_ELSE)
         material = solids.solid_classes()[0](wet=wet, **kwargs)
+        weathered = {"wood": "timber", "rock": "boulder"}.get(surface)
+        if weathered:
+            from lagoonviz.core.scenery import DETAILS
+
+            material.set(detail=float(DETAILS[weathered]))
     else:
         material = gfx.MeshPhysicalMaterial(**kwargs)
     if s.clearcoat:

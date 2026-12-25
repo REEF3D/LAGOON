@@ -21,7 +21,10 @@ from lagoonviz.core.scenarios import (
     ChannelPier,
     ChannelWeir,
     DamBreak,
+    DecayTest,
+    FloatingBox,
     IrregularWaves,
+    PierScour,
     RiverReach,
     SolitaryWave,
     WavesOnBeach,
@@ -93,6 +96,24 @@ def test_a_solitary_wave():
     level = SolitaryWave(slope=0.0).files()
     assert "S 61" not in level["control.txt"] and "B 99 1" in level["ctrl.txt"]
     assert any(level == "error" for level, _ in SolitaryWave(height=0.45).findings())
+
+
+def test_a_solitary_wave_in_fnpf(tmp_path):
+    """The third-order wave with its own length, the active beach; what REEF3D it needs."""
+    level = SolitaryWave(solver="FNPF", slope=0.0)
+    ctrl = ControlFile("ctrl.txt", level.files()["ctrl.txt"])
+    assert ctrl.int("B 92", 0) == 10 and ctrl.int("B 99", 0) == 4 and ctrl.value("N 47") == 0.5
+    assert any("REEF3D later" in text for _, text in level.findings())
+    assert "A 343 1" in SolitaryWave(solver="FNPF").files()["ctrl.txt"]  # up the slope
+    folder = level.write(tmp_path / "flume")
+    problems = {f.where: f.level for f in check_case(folder).problems if f.level != "error"}
+    assert problems.get("B 92") == "note" and not {"B 99", "B 91"} & set(problems)
+    path = folder / "ctrl.txt"
+    length = f"{ctrl.values('B 91')[1]:g}"
+    text = path.read_text().replace("B 99 4", "B 99 1").replace(length, f"{2 * float(length):g}")
+    path.write_text(text)
+    problems = {f.where: f.level for f in check_case(folder).problems}
+    assert problems.get("B 99") == "warning" and problems.get("B 91") == "warning"
 
 
 def test_waves_on_a_beach():
@@ -215,3 +236,55 @@ def test_a_campaign_of_rivers_makes_each_its_bed(tmp_path):
     campaign = Campaign(folder, "own")
     vary(campaign, {"Discharge": "10, 20"})
     assert all((run / "geo.dat").read_text() == own for run in campaign.create())
+
+
+def test_what_a_scenario_suggests_makes_a_campaign(tmp_path):
+    for name, kind in SCENARIOS.items():
+        for solver in kind.solvers:
+            made = kind(solver=solver)
+            for number, (title, values) in enumerate(made.suggested()):
+                folder = made.write(tmp_path / f"{name}_{solver}_{number}")
+                campaign = Campaign(folder)
+                for parameter in values:
+                    campaign.add_column(parameter)
+                assert title and campaign.combine(values) >= 3
+                assert not campaign.problems()
+                assert not campaign.check(0).errors, (name, solver, campaign.check(0).errors)
+
+
+def test_floating_boxes():
+    box = FloatingBox(solver="NHFLOW")
+    ctrl = ControlFile("ctrl.txt", box.files()["ctrl.txt"])
+    x0, x1, _y0, y1, z0, z1 = ctrl.values("X 110")
+    assert x1 - x0 == pytest.approx(box.length) and z1 - z0 == pytest.approx(box.box_height)
+    assert box.depth - z0 == pytest.approx(box.draft)
+    # it floats at that draft, and the springs hold it at the period asked for
+    assert ctrl.value("X 21") * (z1 - z0) == pytest.approx(1000 * box.draft, rel=1e-3)
+    springs = ctrl.all("X 312")
+    assert [s[1] for s in springs] == pytest.approx([x0, x1])
+    assert all(s[4] == s[5] == box.depth and s[7] > 0 for s in springs)
+    stiffness = sum(s[6] for s in springs) / y1
+    mass = 1.5 * 1000 * box.length * box.draft
+    assert 2 * math.pi * math.sqrt(mass / stiffness) == pytest.approx(box.surge_period, rel=0.01)
+    near = FloatingBox(period=box.pitch_period)
+    assert any("natural period in pitch" in text for _l, text in near.findings())
+    assert FloatingBox(box_height=1.5, draft=0.1).findings()[-1][0] == "error"  # turns over
+    turned = DecayTest(motion="pitch", offset=5.0)
+    ctrl = ControlFile("ctrl.txt", turned.files()["ctrl.txt"])
+    assert ctrl.values("X 11") == [0, 0, 0, 0, 1, 0] and ctrl.values("X 101") == [0, 5, 0]
+    assert DecayTest(offset=0.0).findings()[0][0] == "error"
+
+
+def test_scour():
+    pier = PierScour()
+    assert 0.4 < pier.shields / pier.critical_shields < 1.0  # clear water
+    # Soulsby's curve: about 0.03 for 1 mm sand, 0.055 for gravel
+    assert pier.critical_shields == pytest.approx(0.032, abs=0.003)
+    assert PierScour(grain=30.0).critical_shields == pytest.approx(0.055, abs=0.002)
+    control = ControlFile("control.txt", pier.files()["control.txt"])
+    ctrl = ControlFile("ctrl.txt", pier.files()["ctrl.txt"])
+    assert control.values("B 10")[4] <= -pier.expected_scour  # sand to dig in
+    assert ctrl.value("S 57") == 0.0 and ctrl.value("S 19") == 7200
+    assert ctrl.value("B 50") == pytest.approx(3 * ctrl.value("S 20"))
+    wide = ControlFile("ctrl.txt", PierScour(diameter=0.5, length=3.0).files()["ctrl.txt"])
+    assert all(0 < x < 3.0 for x, _y in wide.all("P 51"))

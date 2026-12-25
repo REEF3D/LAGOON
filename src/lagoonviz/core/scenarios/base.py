@@ -222,6 +222,15 @@ class Scenario:
         """The wave gauges a campaign's results start with; empty: the first three."""
         return ()
 
+    def suggested(self) -> list[tuple[str, dict[str, str]]]:
+        """Campaigns that suit it: (name, {parameter: its values as the dialog of all
+        combinations takes them})."""
+        return []
+
+    def result_formulas(self) -> dict[str, str]:
+        """Columns worked out from the others that its campaigns' results start with."""
+        return {}
+
     def control_lines(self) -> list[str]:
         raise NotImplementedError
 
@@ -229,6 +238,10 @@ class Scenario:
         raise NotImplementedError
 
     # --------------------------------------------------------------- common
+    def courant(self) -> float:
+        """The Courant number of the time step (N 47)."""
+        return RULES["courant"][self.solver]
+
     def time_step(self) -> float:
         grid = self.grid()
         size = grid.cube if grid.cube else min(grid.dx, (grid.domain[5] - grid.domain[4]))
@@ -338,7 +351,7 @@ def _time_lines(scenario: Scenario) -> list[str]:
     return [
         "// time",
         _line("N 41", [scenario.end_time()], "simulated time [s]"),
-        _line("N 47", [RULES["courant"][scenario.solver]], "Courant number of the time step"),
+        _line("N 47", [scenario.courant()], "Courant number of the time step"),
     ]
 
 

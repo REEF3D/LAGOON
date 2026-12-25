@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QSlider,
     QSpinBox,
     QStyle,
@@ -44,9 +45,11 @@ from PySide6.QtWidgets import (
 
 from lagoonviz.core.data.manager import GAP, BackgroundLoader
 from lagoonviz.core.playback import Pacer, fitting_speed, span
+from lagoonviz.core.smooth import advice, speeds, why_not
 from lagoonviz.gui.bridge import SessionBridge
 from lagoonviz.gui.icons import icon
 from lagoonviz.gui.perf import PERF
+from lagoonviz.gui.smooth import SpeedBox
 from lagoonviz.gui.theme import COLORS
 
 log = logging.getLogger("lagoon.timeline")
@@ -264,29 +267,9 @@ class ClickSlider(QSlider):
 
 
 SMOOTH_TIP = (
-    "Smooth: play at the real speed, the water and what moves drawn between the "
-    "outputs too (only drawn: a pause shows the nearest output)"
+    "Smooth playing: at the real speed, or another one from the arrow's menu, with the "
+    "motion between the outputs drawn too (only drawn: a pause shows the nearest output)"
 )
-NO_TIMES = (
-    "\nNot here: this run has a single output, or the times of its outputs are not known "
-    "(set the case's Output interval)"
-)
-
-
-class SpeedBox(QDoubleSpinBox):
-    """How many times the real speed: 0.25 ×, 1 ×, 2000 ×."""
-
-    def __init__(self, suffix: str = " ×") -> None:
-        super().__init__()
-        self.setRange(0.001, 999_999.0)
-        self.setDecimals(3)
-        self.setStepType(QDoubleSpinBox.AdaptiveDecimalStepType)
-        self.setKeyboardTracking(False)  # (not at 2 on the way to 2000)
-        self.setValue(1.0)
-        self.setSuffix(suffix)
-
-    def textFromValue(self, value: float) -> str:  # noqa: N802 (Qt naming)
-        return f"{value:g}".replace(".", self.locale().decimalPoint())
 
 
 class TimelinePanel(QWidget):
@@ -347,7 +330,13 @@ class TimelinePanel(QWidget):
         self.smooth_button = tool("smooth", SMOOTH_TIP, None)
         self.smooth_button.setCheckable(True)
         self.smooth_button.toggled.connect(self._toggle_smooth)
-        self.speed = SpeedBox()
+        self.smooth_button.setText("Smooth")
+        self.smooth_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.smooth_button.setPopupMode(QToolButton.MenuButtonPopup)
+        self.speeds = QMenu(self.smooth_button)
+        self.speeds.aboutToShow.connect(self._offer_speeds)
+        self.smooth_button.setMenu(self.speeds)
+        self.speed = SpeedBox(" × real speed")
         self.speed.valueChanged.connect(lambda _: self._set_smooth())
         self._fit = 1.0  # the speed that suits the outputs, set when these change
         self.speed.hide()
@@ -479,7 +468,8 @@ class TimelinePanel(QWidget):
             button.setEnabled(self.steps.size > 1)
         can = self.steps.size > 1 and unit == "s"  # (its speed is in seconds)
         self.smooth_button.setEnabled(can)
-        self.smooth_button.setToolTip(SMOOTH_TIP if can or not n else SMOOTH_TIP + NO_TIMES)
+        missing = f"\nNot here: {why_not(self.session)}" if n and not can else ""
+        self.smooth_button.setToolTip(SMOOTH_TIP + missing)
         if not can:
             self.smooth_button.setChecked(False)
         self._fit_speed()
@@ -704,7 +694,10 @@ class TimelinePanel(QWidget):
             self._set_smooth()
         else:
             self.timer.stop()
+            note = self.session.data.between_note() if self.session.data.between else ""
             self._rest()
+            if note:
+                self.statusMessage.emit(f"Smooth playing: {note}")
             if self.loader is not None:
                 self.loader.cancel_ahead()  # the frames read ahead that have not started
 
@@ -837,7 +830,25 @@ class TimelinePanel(QWidget):
         self.pacer.reset()
         self._set_smooth()
         if on:
-            self.statusMessage.emit(f"Smooth playing at {self._speed_text()}")
+            self.statusMessage.emit(
+                " ".join([f"Smooth playing at {self._speed_text()}.", *advice(self.session)])
+            )
+
+    def _offer_speeds(self) -> None:
+        """The menu of the smooth button: the speeds in words."""
+        self.speeds.clear()
+        for value, name in speeds(self._fit):
+            action = self.speeds.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(self.smooth and abs(self.speed.value() / value - 1) < 1e-6)
+            action.triggered.connect(lambda _, v=value: self.play_smoothly(v))
+
+    def play_smoothly(self, speed: float) -> None:
+        """Smooth playing at a speed (chosen in the menu: also switched on by it)."""
+        self.speed.setValue(speed)
+        if self.smooth_button.isChecked():
+            self.statusMessage.emit(f"Smooth playing at {self._speed_text()}.")
+        self.smooth_button.setChecked(True)
 
     def _fit_speed(self) -> None:
         """The speed that suits the outputs, when these are others than before: the real

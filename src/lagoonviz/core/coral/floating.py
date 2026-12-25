@@ -44,6 +44,7 @@ from lagoonviz.core.coral.monopile import (
     rna_outline,
     rotor_findings,
     rotor_lines,
+    tower_drag_lines,
     tower_lines,
     tube,
     wave_lines,
@@ -348,6 +349,7 @@ class Floating(Turbine):
             lines += rotor_lines(
                 self.rotor, n, rna, files, sorted(self.tower, key=lambda s: s.z), tower_body=ptfm
             )
+            lines += tower_drag_lines(self, lines)
         if first:
             lines.append(f"beam_sensor {n}_twr element {first}.e0")
         waves = wave_lines(self, standalone)

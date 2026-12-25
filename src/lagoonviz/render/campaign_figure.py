@@ -29,6 +29,7 @@ def campaign_figure(groups, x: tuple[str, str], y: tuple[str, str], spec: Figure
         figure = _figure(spec, 65.0)
         ax = figure.subplots()
         for k, group in enumerate(groups):
+            fitted = group.fit is not None and group.fit.kind != "none"
             ax.plot(
                 group.x,
                 group.y,
@@ -37,9 +38,20 @@ def campaign_figure(groups, x: tuple[str, str], y: tuple[str, str], spec: Figure
                 markersize=4.5,
                 markeredgecolor="white",
                 markeredgewidth=0.4,
-                linestyle="-" if group.line else "none",
+                linestyle="-" if group.line and not fitted else "none",
                 label=group.label,
             )
+            if fitted:  # over the cell size: the fit, down to its value without grid error
+                xs, ys = group.fit.curve()
+                ax.plot(xs, ys, color=COLOURS["light"][k], linestyle="--", linewidth=0.8)
+                ax.plot(
+                    xs[:1],
+                    ys[:1],
+                    color=COLOURS["light"][k],
+                    marker="o",
+                    markersize=4.5,
+                    markerfacecolor="white",
+                )
         ax.set_xlabel(_label(*x))
         ax.set_ylabel(_label(*y))
         ax.margins(0.06)

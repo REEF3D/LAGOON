@@ -12,8 +12,9 @@ REEF3D, so it is only drawn. Plots, values and everything read off stay with the
 - **Bodies, stones, lines, nets** (:func:`moved_between`): each point on the smooth curve
   through the two outputs before and the two after.
 
-An output that is no picture of the same points as the next one (particles born, a surface
-that is cut anew at every output, as CFD's) has nothing between: it stays until the next.
+What is cut anew at every output, as CFD's free surface, is cut from the volume between them
+(:mod:`lagoonviz.core.data.volume_between`). An output that is no picture of the same points as
+the next one (particles born) has nothing between: it stays until the next.
 """
 
 from __future__ import annotations

@@ -95,6 +95,44 @@ class FilesPart:
         )
         return case_id
 
+    def new_coupled_case_dialog(self) -> str | None:
+        """File → New coupled case: a CFD box in an FNPF case (gui.coupling_dialog), both
+        opened, the box's case in the set-up."""
+        from lagoonviz.gui.coupling_dialog import CouplingDialog
+
+        cases = [
+            str(folder)
+            for item in self.session.scene
+            if item.kind == "case"
+            and (folder := self.session.data.case_folder(item.id)) is not None
+            and not self.session.inputs_modified(item.id)
+        ]
+        dialog = CouplingDialog(cases, self._last_dir(), self)
+        self._coupling_dialog = dialog  # (for tests and scripts while it is open)
+        if dialog.exec() != QDialog.Accepted:
+            return None
+        return self.open_coupled_case(dialog.target())
+
+    def open_coupled_case(self, folder) -> str | None:
+        """A coupled case, just made: its models opened, the box's set-up shown."""
+        case_id = self.open_case(folder)
+        if case_id is None:
+            return None
+        self._remember_dir(str(Path(folder).parent))
+        panel = self.setup_panel
+        panel.refresh()
+        self.docks["setup"].show()
+        self.docks["setup"].raise_()
+        panel.case_box.setCurrentIndex(max(panel.case_box.findData(case_id), 0))
+        panel.tabs.setCurrentWidget(panel.guided)
+        panel.guided.select("ready")
+        self.statusBar().showMessage(
+            f"New coupled case {Path(folder).name}. Run REEF3D (Ready to run?) runs its models "
+            "together",
+            15000,
+        )
+        return case_id
+
     def new_case_from_map_dialog(self) -> str | None:
         """File → New case from map: where (a place name or latitude, longitude), then
         a draft case there, with a map, in the set-up's 2D view and the Map tab."""
@@ -271,6 +309,72 @@ class FilesPart:
         from lagoonviz.gui.export_figure import export_figure
 
         return export_figure(self)
+
+    def case_report_dialog(self, folder: str | Path | None = None) -> Path | None:
+        """File → Case report: an open case, or the one in ``folder``."""
+        from lagoonviz.gui.report_dialog import ReportDialog
+
+        cases = {}
+        if folder:
+            cases[str(Path(folder).resolve())] = Path(folder).name
+        for item in self.session.scene:
+            if item.kind == "case":
+                there = self.session.data.case_folder(item.id)
+                if there is not None and any(
+                    (Path(there) / name).is_file() for name in ("ctrl.txt", "control.txt")
+                ):
+                    cases.setdefault(str(Path(there).resolve()), item.name)
+        if not cases:
+            QMessageBox.information(self, "Case report", "Open a case first (File › Open case).")
+            return None
+        view = not self.run_mode and self.viewport.canvas_snapshot() is not None
+        dialog = ReportDialog([(name, f) for f, name in cases.items()], view, self)
+        if dialog.exec() != QDialog.Accepted:
+            return None
+        return self.write_case_report(
+            dialog.case.currentData(),
+            dialog.target(),
+            dialog.parts(),
+            dialog.title.text().strip(),
+            dialog.with_view,
+        )
+
+    def write_case_report(self, folder, path, parts=None, title="", view=False) -> Path | None:
+        """The report of a case written; None (and said why) when it cannot be."""
+        import tempfile
+
+        from lagoonviz.core.report import Parts
+        from lagoonviz.gui.report_writer import write_report
+
+        parts = parts or Parts()
+        unsaved = [
+            item.id
+            for item in self.session.scene
+            if item.kind == "case"
+            and self.session.data.case_folder(item.id) is not None
+            and Path(self.session.data.case_folder(item.id)).resolve() == Path(folder).resolve()
+            and self.session.inputs_modified(item.id)
+        ]
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            with tempfile.TemporaryDirectory(prefix="lagoon-view-") as place:
+                snapshot = self.viewport.canvas_snapshot() if view else None
+                if snapshot is not None:
+                    pixels = np.ascontiguousarray(np.asarray(snapshot[1])[..., :4], dtype=np.uint8)
+                    height, width = pixels.shape[:2]
+                    image = QImage(pixels.data, width, height, 4 * width, QImage.Format_RGBA8888)
+                    file = Path(place) / "view.png"
+                    image.convertToFormat(QImage.Format_RGB888).save(str(file), "PNG")
+                    parts.views = [(file, "The 3D view")]
+                made = write_report(folder, path, parts, title)
+        except (OSError, ValueError) as error:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "The report was not written", str(error))
+            return None
+        QApplication.restoreOverrideCursor()
+        more = " (as the files are saved: there are edits that are not)" if unsaved else ""
+        self.statusBar().showMessage(f"Report written to {made}{more}", 10000)
+        return made
 
     def open_wave_analysis(self):
         """View → Wave analysis, over the Plots panel's time window."""

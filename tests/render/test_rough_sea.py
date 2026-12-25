@@ -109,3 +109,31 @@ def test_weathered_paint_and_the_film_camera_are_drawn(tmp_path):
         pictures.append(np.asarray(canvas.draw())[..., :3].astype(float))
     assert pictures[0].mean() > 20
     assert pictures[1].std() > 2 * pictures[0][30:90, 30:90].std()  # joints, streaks, rust
+
+
+@gpu
+def test_the_rough_sky_grows_dark_after_sunset():
+    from lagoonviz.render import cloudscape, sky
+
+    if cloudscape.clouds(np.array([[0.0, 0.0, 1.0]]), (0.6, 0.2, 0.5), 0.5) is None:
+        pytest.skip("no GPU makes these clouds")
+    angle = np.radians(np.arange(0, 360, 12))
+    d = np.concatenate(
+        [np.stack([np.cos(angle), np.sin(angle), np.full(30, np.tan(e))], 1) for e in (0.2, 0.9)]
+    )
+    d /= np.linalg.norm(d, axis=1)[:, None]
+    seen = []
+    for height in (20.0, -2.5, -7.0, -14.0):
+        sun = np.array([np.cos(np.radians(height)), 0.0, np.sin(np.radians(height))])
+        seen.append(np.clip(sky.sky_picture(d, sun, "rough", 0.0), 0, 1).mean(axis=0))
+    noon, dusk, late, night = seen
+    assert noon.mean() > 1.3 * dusk.mean() > 1.3 * late.mean()
+    assert late.max() < 0.35 and night.max() < 0.35  # (its clouds were as fire)
+
+
+def test_the_film_camera_takes_the_place_of_the_camera_look():
+    from lagoonviz.core.looks import SEA_GROUPS, SEA_OPTIONS
+
+    named = [name for group in SEA_GROUPS.values() for name in group]
+    assert sorted(named) == sorted(set(named)) and set(named) <= set(SEA_OPTIONS)
+    assert {"camera", "lens", "weathering", "cloud_shadows"} <= set(named)

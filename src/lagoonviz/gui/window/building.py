@@ -76,6 +76,12 @@ class BuildingPart:
             tip="Start a wave flume or an open channel from a few values: LAGOON writes "
             "control.txt and ctrl.txt and checks them",
         )
+        self.act_new_case_coupled = self._action(
+            "New cou&pled case...",
+            self.new_coupled_case_dialog,
+            tip="A CFD box in the waves of an FNPF case: both cases written, checked against "
+            "each other and run together",
+        )
         self.act_new_case = self._action(
             "&New case...",
             self.new_case_dialog,
@@ -227,6 +233,11 @@ class BuildingPart:
             tip="The plots, the free surface lines or the 3D view as a paper figure "
             "(PDF, SVG, PNG)",
         )
+        self.act_report = self._action(
+            "Case &report...",
+            self.case_report_dialog,
+            tip="A case as a Word or PDF file: sketch, settings, checks and main results",
+        )
         self.act_figure_editor = self._action(
             "Figure &editor...",
             self.open_figure_editor,
@@ -365,6 +376,7 @@ class BuildingPart:
         file_menu = bar.addMenu("&File")
         file_menu.addAction(self.act_open_case)
         file_menu.addAction(self.act_new_case_scenario)
+        file_menu.addAction(self.act_new_case_coupled)
         file_menu.addAction(self.act_new_case)
         file_menu.addAction(self.act_new_case_map)
         file_menu.addAction(self.act_open_file)
@@ -382,6 +394,7 @@ class BuildingPart:
         file_menu.addAction(self.act_clean_up)
         file_menu.addSeparator()
         file_menu.addAction(self.act_export_script)
+        file_menu.addAction(self.act_report)
         file_menu.addAction(self.act_export_figure)
         file_menu.addAction(self.act_figure_editor)
         file_menu.addAction(self.act_export_image)

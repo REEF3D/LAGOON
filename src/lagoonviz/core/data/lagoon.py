@@ -1131,6 +1131,60 @@ class StoreParticleDataset(Dataset):
         return Piece(kind, points, connectivity, offsets, None, data)
 
 
+class StoreWaterSurface(StoreParticleDataset):
+    """CFD's free surface as REEF3D cut it from the level set at its own outputs (P 180,
+    a particle set with the role ``water_surface``): other triangles at every output, all
+    facing the water. It is shown as what it is, the iso-surface of ``phi`` at 0, read
+    instead of cut from the volume."""
+
+    def _describe(self, first: Frame) -> tuple[str, dict[str, int]]:
+        kind, components = super()._describe(first)
+        return kind, {**components, "elevation": 1, "phi": 1}
+
+    def _plain_piece(self, path: Path, arrays: list[str] | None, cell_data: bool) -> Piece:
+        stored = self.particles.point_fields
+        names = list(self.components) if arrays is None else arrays
+        piece = super()._plain_piece(path, [n for n in names if n in stored], cell_data)
+        if "elevation" in names and "elevation" not in stored:
+            piece.point_data["elevation"] = np.array(piece.points[:, 2], np.float32)
+        if "phi" in names and "phi" not in stored:
+            piece.point_data["phi"] = np.zeros(len(piece.points), np.float32)
+        return piece
+
+    def volume_lines(self):
+        """The grid lines (x, y, z) of the run's volume, which the surface was cut on; None
+        without one."""
+        for output in self.store.outputs.values():
+            if output.grid == "cartesian" and output.z is not None and len(output.z) > 1:
+                return output.x, output.y, output.z
+        return None
+
+    def read_iso(self, index, variable, value, variables=None, *args, **options) -> SurfaceMesh:
+        """phi at 0: the surface itself; lines of its other variables, as on any surface."""
+        if variable == "phi" and float(value) == 0.0:
+            return self.read(index, self._arrays(variables))
+        return super().read_iso(index, variable, value, variables, *args, **options)
+
+    def read_iso_volume(self, index, variable, *args, **options) -> SurfaceMesh:
+        if variable == "phi":
+            raise ValueError("the surface alone is in this output, not the water under it")
+        return super().read_iso_volume(index, variable, *args, **options)
+
+    def bounds(self, index: int = 0) -> tuple[np.ndarray, np.ndarray]:
+        """Of the first output from ``index`` on that has a surface."""
+        for t in range(index, len(self)):
+            points = self.particles.positions(t)
+            if len(points):
+                return points.min(axis=0), points.max(axis=0)
+        return np.zeros(3, np.float32), np.zeros(3, np.float32)
+
+
+def particle_dataset(store: Store, particles: ParticleSet) -> StoreParticleDataset:
+    """The dataset of a particle set: particles or objects, or CFD's free surface."""
+    surface = particles.info.get("role") == "water_surface"
+    return (StoreWaterSurface if surface else StoreParticleDataset)(store, particles)
+
+
 class StoreAmrDataset(Dataset):
     """An AMR surface of a store (SPEC 11): the leaf surface of each output's grids."""
 
@@ -1396,7 +1450,7 @@ def store_datasets(path: str | Path) -> list[Dataset]:
         if len(output.times)
     ]
     datasets += [StoreBodyDataset(store, bodies) for bodies in store.bodies.values() if len(bodies)]
-    datasets += [StoreParticleDataset(store, p) for p in store.particles.values() if len(p)]
+    datasets += [particle_dataset(store, p) for p in store.particles.values() if len(p)]
     datasets += [amr_dataset(store, a) for a in store.amr.values() if len(a) and a.dims != 3]
     return datasets
 

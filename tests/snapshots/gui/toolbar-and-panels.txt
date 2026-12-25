@@ -41,7 +41,7 @@ button 'Play' [ ] tip='Play / pause (Space in the viewport)'
 button '' tip='Next frame' (disabled)
 button '' tip='End of the play range' (disabled)
 button '' [x] tip='Repeat: play the range again and again (off: stop at its end)'
-button '' [ ] tip='Smooth: play at the real speed, the water and what moves drawn between the outputs too (only drawn: a pause shows the nearest output)' (disabled)
+button 'Smooth' [ ] tip="Smooth playing: at the real speed, or another one from the arrow's menu, with the motion between the outputs drawn too (only drawn: a pause shows the nearest output)" (disabled)
 button '' tip='Camera keyframe: the 3D view at this time (Ctrl+K)'
 button '' [ ] tip='Follow the camera path through the keyframes' (disabled)
 slider in [0, 1000]

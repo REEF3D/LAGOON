@@ -17,6 +17,14 @@ How a running case is going comes from its run log and main log
     job.state, queue.progress(job).fraction, queue.log_tail(job)
     queue.stop(job)         # told to end; the next steps see it ended (or kill it)
 
+A coupled run (core.coupling: a folder with one case folder per model, B 92 62) is one
+job: its models' grids, then all of them side by side in one mpirun; how it goes is that
+of the model that takes its waves from the others.
+
+Runs can wait for a time of the day (:meth:`RunQueue.start_at`, :meth:`RunQueue.only_between`),
+end once they have settled (:meth:`RunQueue.until_steady`, core.steady) and go on later from
+the checkpoint REEF3D leaves (:meth:`RunQueue.go_on`).
+
 What it keeps to:
 
 - **One queue, several windows.** Every change is made under a lock on the queue's
@@ -66,7 +74,9 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
+from lagoonviz.core.coupling import coupled_above, model_folders, read_coupled
 from lagoonviz.core.divemesh_run import find_divemesh
 from lagoonviz.core.nwt import POST_FOLDER, RESULT_FILE, Recipe, Result, read_result
 
@@ -98,6 +108,15 @@ STOP_GRACE = 10.0
 DISK_NEEDED, DISK_LOW = 200e6, 2e9
 #: a post-processing that takes longer than this is ended [s]
 POST_LIMIT = 3600.0
+#: REEF3D's folder of checkpoints (P 48), the line that makes it keep one at the end of a
+#: run, and the one that makes a run go on from it (gone again once the run has ended)
+CHECKPOINTS = "REEF3D_Checkpoint"
+KEEP = "P 48 0 1e9 // LAGOON: a checkpoint at the end, so that the run can go on later"
+GO_ON = "// LAGOON: goes on from the checkpoint"
+#: a run that saves where it is before it stops has so long for it [s]
+SAVE_GRACE = 90.0
+#: how often a running case is looked at whether it has settled [s]
+LOOK_EVERY = 20.0
 #: a campaign is held when this many of its runs in a row failed
 FAILURES = 3
 MPIRUN_PLACES = ("/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin")
@@ -262,6 +281,17 @@ def _sysctl(name: str) -> str:
 
 
 # ======================================================================== runs
+class Facts(NamedTuple):
+    """What the queue knows of a case from its files."""
+
+    solver: str
+    processes: int
+    cells: int
+    #: a coupled run (core.coupling): the folder in it that is followed, its module
+    model: str = ""
+    model_solver: str = ""
+
+
 @dataclass
 class Job:
     """A run in the queue: a case folder and how it is going."""
@@ -300,14 +330,44 @@ class Job:
     post_pid: int = 0
     post_token: str = ""
     post_started: float = 0.0
+    #: a coupled run (its folder has one per model, core.coupling): the model that is
+    #: followed, the one that takes its waves from the others, and its module
+    model: str = ""
+    model_solver: str = ""
+    #: not started before this time (0: when its turn comes)
+    not_before: float = 0.0
+    #: ended once its gauges and forces change by less than this [%] (core.steady; 0: it
+    #: runs to its end), and what that found
+    steady: float = 0.0
+    settled: str = ""
+    #: told to stop, it first saves where it is (a checkpoint, P 48)
+    saving: bool = False
 
     @property
     def folder(self) -> Path:
         return Path(self.case)
 
     @property
+    def results(self) -> Path:
+        """The case folder whose logs, gauges and results count: the job's own, that of
+        the model followed in a coupled run."""
+        return self.folder / self.model if self.model else self.folder
+
+    @property
+    def facts(self) -> Facts:
+        return Facts(self.solver, self.processes, self.cells, self.model, self.model_solver)
+
+    def take(self, facts: Facts) -> None:
+        self.solver, self.processes, self.cells, self.model, self.model_solver = facts
+
+    @property
     def run_folder(self) -> Path:
         return self.folder / RUN_FOLDER
+
+    @property
+    def can_go_on(self) -> bool:
+        """Whether REEF3D left a checkpoint in its folder to go on from."""
+        return not self.model and (self.folder / CHECKPOINTS / "latest").is_file()
 
     @property
     def log(self) -> Path:
@@ -353,6 +413,18 @@ class RunQueue:
         self.machine = machine or Machine.local()
         self.jobs: list[Job] = []
         self.paused = False
+        #: no run is started before this time (0: at once), and only between these times
+        #: of the day [minutes after midnight] ([]: at any time)
+        self.not_before = 0.0
+        self.hours: list[int] = []
+        #: a single run leaves a checkpoint at its end, so that it can go on (P 48)
+        self.keep_checkpoints = True
+        self._awake: subprocess.Popen | None = None
+        self._looked: dict[str, float] = {}
+        #: the campaigns that look for a goal: how many runs the last step added (0: it
+        #: has ended); taken out by who has told of it
+        self.goals: dict[str, int] = {}
+        self._no_goal: set[str] = set()  # campaigns without one, or whose has ended
         #: how many cores the runs may take together (None: the Mac's usual_cores)
         self.core_limit: int | None = None
         #: campaigns (their folders) of which no run is started, and why
@@ -468,6 +540,14 @@ class RunQueue:
             jobs.append(job)
         self.jobs = jobs
         self.paused = bool(data.get("paused", False))
+        clock = data.get("clock") if isinstance(data.get("clock"), dict) else {}
+        try:
+            self.not_before = float(clock.get("not_before", 0.0))
+            self.hours = [int(m) % 1440 for m in clock.get("hours", [])][:2]
+        except (TypeError, ValueError):
+            self.not_before, self.hours = 0.0, []
+        self.hours = self.hours if len(self.hours) == 2 else []
+        self.keep_checkpoints = bool(data.get("checkpoints", True))
         campaigns = data.get("campaigns")
         campaigns = campaigns if isinstance(campaigns, dict) else {}
         self.held = {f: str(c["held"]) for f, c in campaigns.items() if c.get("held")}
@@ -497,6 +577,8 @@ class RunQueue:
         data = {
             "version": 2,
             "paused": self.paused,
+            "clock": {"not_before": self.not_before, "hours": self.hours},
+            "checkpoints": self.keep_checkpoints,
             "cores": self.core_limit,
             "campaigns": {
                 f: {"held": self.held.get(f, ""), "released": self._released.get(f, 0.0)}
@@ -527,11 +609,11 @@ class RunQueue:
         is, one that has run waits again."""
         from lagoonviz.core.remote import refuse_to_write
 
-        folder = Path(case).expanduser().resolve()
+        folder = run_folder_of(case)
         refuse_to_write(folder / "ctrl.txt")  # (a case on another computer runs there)
-        if not (folder / "ctrl.txt").is_file():
+        if not (folder / "ctrl.txt").is_file() and not model_folders(folder):
             raise FileNotFoundError(f"{folder} has no ctrl.txt")
-        solver, processes, cells = self._case_facts(folder)
+        facts = self._case_facts(folder)
         with self._locked():
             known = self.of_case(folder)
             if known is not None:
@@ -541,11 +623,9 @@ class RunQueue:
             job = Job(
                 str(folder),
                 name=name or folder.name,
-                solver=solver,
-                processes=processes,
-                cells=cells,
                 machine=self.machine.name,
             )
+            job.take(facts)
             self.jobs.append(job)
         return job
 
@@ -555,19 +635,19 @@ class RunQueue:
         is in the queue stays as it is. ``ValueError`` without results in the folder."""
         from lagoonviz.core.remote import refuse_to_write
 
-        folder = Path(case).expanduser().resolve()
+        folder = run_folder_of(case)
         known = self.of_case(folder)
         if known is not None:
             return known
         refuse_to_write(folder / "ctrl.txt")
-        if not (folder / "ctrl.txt").is_file():
+        if not (folder / "ctrl.txt").is_file() and not model_folders(folder):
             raise FileNotFoundError(f"{folder} has no ctrl.txt")
         if not has_results(folder):
             raise ValueError(f"{folder.name} has no results (REEF3D_… folders)")
         with self._locked():
             for job in self.add_many([folder]):
                 try:
-                    last = max(p.stat().st_mtime for p in folder.glob("REEF3D_*"))
+                    last = max(p.stat().st_mtime for p in job.results.glob("REEF3D_*"))
                 except (OSError, ValueError):
                     last = time.time()
                 job.state, job.progress, job.ended = "done", 1.0, last
@@ -581,18 +661,14 @@ class RunQueue:
         jobs = []
         for case in cases:
             folder = Path(case).expanduser().resolve()
-            solver, processes, cells = self._case_facts(folder)
-            jobs.append(
-                Job(
-                    str(folder),
-                    name=folder.name,
-                    solver=solver,
-                    processes=processes,
-                    cells=cells,
-                    machine=self.machine.name,
-                    campaign=str(Path(campaign).expanduser().resolve()) if campaign else "",
-                )
+            job = Job(
+                str(folder),
+                name=folder.name,
+                machine=self.machine.name,
+                campaign=str(Path(campaign).expanduser().resolve()) if campaign else "",
             )
+            job.take(self._case_facts(folder))
+            jobs.append(job)
         with self._locked():
             there = {j.case for j in self.jobs}
             jobs = [j for j in jobs if j.case not in there]
@@ -642,27 +718,35 @@ class RunQueue:
         """Several changes written as one: ``with queue.together(): ...``."""
         return self._locked()
 
-    def _case_facts(self, folder: Path) -> tuple[str, int, int]:
-        """(solver, processes, cells) of a case, read again when its files change."""
+    def _case_facts(self, folder: Path) -> Facts:
+        """What there is to know of a case, read again when its files change."""
         from lagoonviz.core.data.setup import read_setup
 
         stamps = []
-        for name in ("ctrl.txt", "control.txt"):
+        models = model_folders(folder)
+        for path in [p / n for p in models or [folder] for n in ("ctrl.txt", "control.txt")]:
             try:
-                stat = (folder / name).stat()
-                stamps.append((stat.st_mtime_ns, stat.st_size))
+                stat = path.stat()
+                stamps.append((str(path), stat.st_mtime_ns, stat.st_size))
             except OSError:
                 stamps.append(None)
         kept = self._facts.get(str(folder))
         if kept is not None and kept[0] == stamps:
             return kept[1]
-        setup = read_setup(folder)
-        processes = max(setup.ctrl.int("M 10", 1), 1) if setup.ctrl else 1
-        cells = 0
-        if setup.cells is not None:
-            nx, ny, nz = setup.cells
-            cells = int(nx * ny * (1 if setup.solver == "SFLOW" else nz))
-        facts = (setup.solver, processes, cells)
+        if models:
+            coupled = read_coupled(folder)
+            main = coupled.main
+            facts = Facts(
+                coupled.label, coupled.processes, coupled.cell_count, main.name, main.solver
+            )
+        else:
+            setup = read_setup(folder)
+            processes = max(setup.ctrl.int("M 10", 1), 1) if setup.ctrl else 1
+            cells = 0
+            if setup.cells is not None:
+                nx, ny, nz = setup.cells
+                cells = int(nx * ny * (1 if setup.solver == "SFLOW" else nz))
+            facts = Facts(setup.solver, processes, cells)
         self._facts[str(folder)] = (stamps, facts)
         return facts
 
@@ -716,13 +800,179 @@ class RunQueue:
         with self._locked():
             if job.state in ("running", "waiting"):
                 return
-            self._drop_post(job)
-            job.state, job.message, job.exit_code = "waiting", "", None
-            job.started = job.ended = job.stopping = 0.0
-            job.pid, job.token, job.tree = 0, "", []
-            job.time = job.progress = None
-            self.jobs = [j for j in self.jobs if j.id != job.id] + [job]
+            _no_more_going_on(job.folder)  # (from the beginning)
+            self._again(job)
         self._status.pop(job.id, None)
+
+    def go_on(self, job: Job, end: float | None = None) -> None:
+        """A run that has ended back in the queue, to go on from REEF3D's checkpoint, to
+        the simulated time ``end`` (written into N 41). ValueError when it cannot."""
+        if job.state in ("running", "waiting"):
+            raise ValueError(f"{job.name} has not ended")
+        if job.model:
+            raise ValueError("a coupled run cannot go on: it runs again from the beginning")
+        if not job.can_go_on:
+            raise ValueError("REEF3D left no checkpoint (P 48) to go on from")
+        ctrl = _ctrl(job.folder)
+        was, reached = ctrl.value("N 41"), self.progress(job).time or 0.0
+        if end is not None:
+            if end <= reached:
+                raise ValueError(f"it is at {reached:g} s already")
+            ctrl.set("N 41", [end])
+        elif was is not None and was <= reached + 1e-6:
+            raise ValueError(f"it has reached its end time (N 41, {was:g} s): give a later one")
+        text = ctrl.text()
+        ctrl.set_text(text + ("" if text.endswith("\n") else "\n") + f"I 45 1 {GO_ON}\n")
+        ctrl.write()
+        with self._locked():
+            self._again(job)
+        self._status.pop(job.id, None)
+
+    def _again(self, job: Job) -> None:
+        """An ended job at the end of the waiting ones."""
+        self._drop_post(job)
+        job.state, job.message, job.exit_code = "waiting", "", None
+        job.started = job.ended = job.stopping = 0.0
+        job.pid, job.token, job.tree = 0, "", []
+        job.time = job.progress = None
+        job.settled, job.saving = "", False
+        self.jobs = [j for j in self.jobs if j.id != job.id] + [job]
+
+    # --------------------------------------------------------------- the clock
+    def start_at(self, when: float = 0.0) -> None:
+        """Start no run before this time (seconds since 1970; 0: at once)."""
+        with self._locked():
+            self.not_before = float(when)
+
+    def only_between(self, start: int | None = None, end: int | None = None) -> None:
+        """Start runs only between two times of the day, in minutes after midnight
+        (22 * 60, 6 * 60: at night); None: at any time. The running ones go on."""
+        with self._locked():
+            self.hours = [int(start), int(end)] if start is not None and end is not None else []
+
+    def opens(self, now: float | None = None) -> float:
+        """When the clock lets runs start: 0 now, else the time (seconds since 1970)."""
+        now = time.time() if now is None else now
+        when = max(now, self.not_before)
+        if self.hours and self.hours[0] != self.hours[1]:
+            start, end = self.hours
+            day = time.localtime(when)
+            minute = day.tm_hour * 60 + day.tm_min
+            inside = start <= minute < end if start < end else minute >= start or minute < end
+            if not inside:
+                ahead = 1 if minute >= start else 0
+                when = time.mktime(
+                    (day.tm_year, day.tm_mon, day.tm_mday + ahead, start // 60, start % 60, 0,
+                     0, 0, -1)
+                )  # fmt: skip
+        return 0.0 if when <= now else when
+
+    def postpone(self, job: Job, when: float = 0.0) -> None:
+        """Do not start a waiting job before this time (0: when its turn comes)."""
+        with self._locked():
+            job.not_before = float(when)
+            if job.state == "waiting":
+                job.message = ""
+
+    def _stay_awake(self) -> None:
+        """A Mac that waits for the clock with runs in the queue must not go to sleep: they
+        would not start. (While a run goes on, its own script sees to it.)"""
+        if sys.platform != "darwin":
+            return
+        now = time.time()
+        waits = not self.paused and any(
+            j.state == "waiting" and (self.opens(now) or j.not_before > now) for j in self.jobs
+        )
+        going = self._awake is not None and self._awake.poll() is None
+        if waits and not going:
+            try:
+                self._awake = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+            except OSError:
+                self._awake = None
+        elif going and not waits:
+            self._awake.terminate()
+            self._awake.wait(timeout=5)
+            self._awake = None
+
+    # --------------------------------------------------------------- goals
+    def _follow_goals(self) -> None:
+        """The next runs of the campaigns that look for a goal (core.goal), once the ones
+        there are have ended."""
+        if self.paused:
+            return
+        for folder, jobs in self.campaigns().items():
+            if folder in self.held or folder in self._no_goal:
+                continue
+            if any(j.state in ("waiting", "running") for j in jobs):
+                continue
+            from lagoonviz.core.goal import GOAL, Goal, advance
+
+            if not (Path(folder) / GOAL).is_file():
+                self._no_goal.add(folder)
+                continue
+            with self._alone_in(Path(folder)) as alone:
+                if not alone:  # another window does it
+                    continue
+                goal = Goal.load(folder)
+                if goal is None or goal.ended:
+                    self._no_goal.add(folder)
+                    continue
+                try:
+                    new = advance(folder)
+                    added = self.add_many(new, folder)
+                    if added and all(j.steady for j in jobs):  # as those before them
+                        self.until_steady(*added, tolerance=jobs[0].steady)
+                except Exception as error:  # noqa: BLE001 - said on the campaign's card
+                    log.exception("the goal of %s", folder)
+                    self.hold_campaign(folder, f"its goal cannot go on: {error}")
+                    continue
+                self.goals[folder] = len(new)
+
+    @contextmanager
+    def _alone_in(self, folder: Path):
+        """Whether no other window works in a campaign's folder now, held meanwhile."""
+        try:
+            handle = open(folder / ".lagoon.lock", "a")  # noqa: SIM115 - closed below
+        except OSError:
+            yield False
+            return
+        try:
+            if fcntl is not None:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield True
+        except BlockingIOError:
+            yield False
+        finally:
+            handle.close()
+
+    # --------------------------------------------------------------- settled runs
+    def until_steady(self, *jobs: Job, tolerance: float = 2.0) -> None:
+        """End these runs once their gauges and forces change by less than ``tolerance``
+        % (core.steady); 0: let them run to their end."""
+        with self._locked():
+            for job in jobs:
+                job.steady = float(tolerance)
+
+    def _look_whether_settled(self) -> None:
+        """End the running jobs that have settled and were to be ended then."""
+        from lagoonviz.core.steady import settled
+
+        for job in list(self.jobs):
+            if job.state != "running" or not job.steady or job.stopping:
+                continue
+            if time.time() - self._looked.get(job.id, 0.0) < LOOK_EVERY:
+                continue
+            self._looked[job.id] = time.time()
+            try:
+                yes, why = settled(job.results, job.steady)
+            except Exception:  # noqa: BLE001 - files being written must not stop the queue
+                log.debug("not looked at whether %s has settled", job.case, exc_info=True)
+                continue
+            if yes:
+                with self._locked():
+                    if job.state == "running" and not job.stopping:
+                        job.settled = f"steady: {why}"
+                self.stop(job)
 
     def pause(self, on: bool) -> None:
         """Start no more runs (the running ones go on), or go on."""
@@ -776,31 +1026,39 @@ class RunQueue:
                     if job.state == "done" and self.post_after:
                         job.post, job.post_message = "waiting", ""
             self.posted = self._step_posts(commands, posts)
+        self._look_whether_settled()
+        self._follow_goals()
         changed += self._start_waiting()
+        self._stay_awake()
         return changed
 
     def _start_waiting(self) -> list[Job]:
         changed: list[Job] = []
         blocked = ""
+        if self.opens():
+            self.blocked = ""
+            return changed
         with self._locked(write=False):
             waiting = [j for j in self.jobs if j.state == "waiting"]
         for job in waiting:
             if self.paused or self.busy_cores() >= self.cores:
                 break
-            if job.campaign in self.held:
+            if job.campaign in self.held or job.not_before > time.time():
                 continue
             # ---- as its files are now, without holding the queue
             problem = hold = before = ""
-            grid = looked_at = False
-            facts = (job.solver, job.processes, job.cells)
+            grid: list[str] = []
+            looked_at = False
+            facts = job.facts
             try:
                 facts = self._case_facts(job.folder)
-                if self._fits(facts[1]):
+                if self._fits(facts.processes):
                     looked_at = True
-                    problem, hold, grid = self._before(job, facts[1])
+                    problem, hold, grid = self._before(job, facts.processes)
                     if not problem and not hold:
-                        before = _last_run(job.folder, facts[0])
-                elif not job.message and facts == (job.solver, job.processes, job.cells):
+                        followed = job.folder / facts.model if facts.model else job.folder
+                        before = _last_run(followed, facts.model_solver or facts.solver)
+                elif not job.message and facts == job.facts:
                     continue
             except FileNotFoundError:
                 problem = f"{job.folder} is not there (moved, deleted, or its disk not connected)"
@@ -826,9 +1084,9 @@ class RunQueue:
                     self._hold_failing(job)
                     changed.append(job)
                     continue
-                job.solver, job.processes, job.cells = facts
+                job.take(facts)
                 job.message = hold
-                if hold or not looked_at or not self._fits(facts[1]):
+                if hold or not looked_at or not self._fits(facts.processes):
                     continue
                 job.before = before
                 try:
@@ -853,6 +1111,7 @@ class RunQueue:
 
     def release_campaign(self, folder: str) -> None:
         """A held campaign goes on; the failures so far no longer count."""
+        self._no_goal.discard(folder)
         with self._locked():
             self.held.pop(folder, None)
             self._released[folder] = time.time()
@@ -874,38 +1133,48 @@ class RunQueue:
                 f": {last[-1].message}" if same else ""
             )
 
-    def _before(self, job: Job, processes: int) -> tuple[str, str, bool]:
-        """(why the run cannot be, why it has to wait, whether its grid is to be made)."""
+    def _before(self, job: Job, processes: int) -> tuple[str, str, list[str]]:
+        """(why the run cannot be, why it has to wait, the folders in it whose grid is
+        to be made: "." its own, those of a coupled run's models)."""
         folder = job.folder
         if fcntl is None:
-            return "the Run mode starts runs on macOS and Linux", "", False
-        if not (folder / "ctrl.txt").is_file():
+            return "the Run mode starts runs on macOS and Linux", "", []
+        coupled = read_coupled(folder)
+        if coupled is None and not (folder / "ctrl.txt").is_file():
             raise FileNotFoundError(folder)
         if processes > self.machine.cores:
             return (
                 f"it needs {processes} processes (M 10), {self.machine.name} has "
                 f"{self.machine.cores} cores: M 10 {self.machine.cores} or less, in ctrl.txt "
-                "and control.txt",
+                "and control.txt"
+                + (" (of all its models together)" if coupled is not None else ""),
                 "",
-                False,
+                [],
             )
         if not os.access(folder, os.W_OK):
-            return f"{folder} cannot be written to", "", False
+            return f"{folder} cannot be written to", "", []
         try:
             free = shutil.disk_usage(folder).free
         except OSError:
             free = None
         if free is not None and free < DISK_NEEDED:
-            return f"the disk is full ({free / 1e6:.0f} MB free)", "", False
+            return f"the disk is full ({free / 1e6:.0f} MB free)", "", []
         missing = self.programs.missing(processes)
-        grid = False
+        grid: list[str] = []
         if not missing:
-            if _running_in(folder):
-                return "", "REEF3D is running in this folder already, started elsewhere", False
-            problems, grid = _before_run(folder)
+            problems = []
+            folders = [m.folder for m in coupled.models] if coupled is not None else [folder]
+            for path in folders:
+                if _running_in(path):
+                    return "", "REEF3D is running in this folder already, started elsewhere", []
+                wrong, to_make = _before_run(path)
+                name = f"{path.name}/" if coupled is not None else ""
+                problems += [name + problem for problem in wrong]
+                if to_make:
+                    grid.append(path.name if coupled is not None else ".")
             if problems:
                 return "the input check stops it: " + "; ".join(problems), "", grid
-            missing = self.programs.missing(processes, grid)
+            missing = self.programs.missing(processes, bool(grid))
         if missing:
             where = "they are" if len(missing) > 1 else "it is"
             return (
@@ -915,12 +1184,14 @@ class RunQueue:
             )
         return "", "", grid
 
-    def _launch(self, job: Job, grid: bool) -> None:
+    def _launch(self, job: Job, grid: list[str]) -> None:
         job.run_folder.mkdir(exist_ok=True)
         for old in ("exit", "stage"):
             (job.run_folder / old).unlink(missing_ok=True)
         if job.log.is_file():  # the output of the run before, kept once
             job.log.replace(job.run_folder / "run-before.log")
+        if not job.model and (job.steady or (self.keep_checkpoints and not job.campaign)):
+            _leave_checkpoint(job.folder)
         script = job.run_folder / "run.sh"
         script.write_text(_script(job, self.programs, grid))
         script.chmod(0o755)
@@ -942,19 +1213,39 @@ class RunQueue:
         job.pid, job.state = process.pid, "running"
 
     def stop(self, job: Job) -> None:
-        """Tell a running job to end: its process group (DIVEMesh, mpirun, which ends
-        REEF3D's processes). It is *stopped* once they are gone, seen by the next steps;
-        what has not gone after STOP_GRACE is killed. What it wrote stays."""
+        """Tell a running job to end. REEF3D is asked to save where it is and to stop at the
+        end of its time step, when it writes checkpoints (P 48): it can go on later. Else,
+        and when told a second time, its process group ends at once (DIVEMesh, mpirun,
+        which ends REEF3D's processes). It is *stopped* once they are gone, seen by the
+        next steps; what has not gone after STOP_GRACE (SAVE_GRACE when it saves) is
+        killed. What it wrote stays."""
         with self._locked():
             if job.state != "running":
                 return
+            again = bool(job.stopping)
             if not job.stopping:
                 job.stopping = time.time()
                 job.message = "stopping"
             if job.mark not in _commands({job.pid}).get(job.pid, ""):
                 return  # not ours (any more): the next step says how it ended
             job.tree = _family(job.pid)
+            solver = [
+                pid
+                for pid, command in job.tree
+                if str(self.programs.reef3d) in command and " -np " not in command  # (mpirun)
+            ]
+            if solver and not again and not job.model and _writes_checkpoints(job.folder):
+                job.saving, job.message = True, "stopping: it saves where it is"
+                for pid in solver:
+                    _signal(pid, signal.SIGUSR1, group=False)
+                return
+            if again and job.saving:
+                job.saving, job.stopping = False, time.time()
             _signal(job.pid, signal.SIGTERM)
+
+    def saves(self, job: Job) -> bool:
+        """Whether a running job saves where it is when it is stopped."""
+        return not job.model and _writes_checkpoints(job.folder)
 
     def _follow(self, job: Job, commands: dict[int, str]) -> bool:
         """Whether a running job has ended (then its state and message are set)."""
@@ -965,7 +1256,7 @@ class RunQueue:
         left = [pid for pid, command in job.tree if commands.get(pid) == command]
         exit_file = job.run_folder / "exit"
         if job.stopping and (alive or left):
-            if time.time() - job.stopping > STOP_GRACE:
+            if time.time() - job.stopping > (SAVE_GRACE if job.saving else STOP_GRACE):
                 if alive:
                     _signal(job.pid, signal.SIGKILL)
                 for pid in left:
@@ -988,8 +1279,16 @@ class RunQueue:
         seen = self.progress(job)
         job.time, job.progress, job.exit_code = seen.time, seen.fraction, code
         status = self.status(job)
-        if job.stopping:
-            job.state, job.message, job.ended = "stopped", "stopped in LAGOON", time.time()
+        if job.stopping:  # (told to stop, it ended well: its exit file says what it is)
+            job.ended = time.time()
+            if job.settled:
+                job.state, job.message, job.progress = "done", job.settled, 1.0
+                exit_file.write_text("0 steady\n")
+                if job.campaign:  # (it is not to go on: a checkpoint takes room)
+                    shutil.rmtree(job.folder / CHECKPOINTS, ignore_errors=True)
+            else:
+                job.state, job.message = "stopped", "stopped in LAGOON"
+                exit_file.write_text("130 stopped\n")
         elif code == 0 and status is not None and status.state == "stopped":
             job.state = "failed"  # its run log says so
             job.message = f"REEF3D ended: {status.ended or 'not finished'}"
@@ -1002,7 +1301,9 @@ class RunQueue:
             )
         else:
             job.state, job.message = "failed", _why(job, code)
-        job.stopping, job.tree = 0.0, []
+        job.stopping, job.tree, job.saving = 0.0, [], False
+        if not job.model:
+            _no_more_going_on(job.folder)
         return True
 
     # --------------------------------------------------------------- post-processing
@@ -1040,12 +1341,12 @@ class RunQueue:
 
     def result(self, job: Job) -> Result | None:
         """What the post-processing of a job found, None before it is done."""
-        return read_result(job.folder) if job.post == "done" else None
+        return read_result(job.results) if job.post == "done" else None
 
     def _post_there(self, job: Job) -> None:
         """A post-processing made before (by lagoon-post, or another queue) counts."""
         try:
-            made = (job.folder / POST_FOLDER / RESULT_FILE).stat().st_mtime
+            made = (job.results / POST_FOLDER / RESULT_FILE).stat().st_mtime
         except OSError:
             return
         if made >= job.ended - 2.0:
@@ -1082,7 +1383,7 @@ class RunQueue:
         recipe = job.run_folder / "post.json"
         recipe.write_text(json.dumps(self.recipe.to_dict(), indent=1))
         job.post_token = f"lagoon-post-{uuid.uuid4().hex[:12]}"
-        command = [*post_command(), str(job.folder), "--recipe", str(recipe)]
+        command = [*post_command(), str(job.results), "--recipe", str(recipe)]
         nice = shutil.which("nice")  # (the runs go first)
         with open(job.run_folder / "post.log", "w") as output:
             process = subprocess.Popen(
@@ -1108,7 +1409,7 @@ class RunQueue:
                 pass
         job.post_pid, job.post_token = 0, ""
         try:  # (file systems keep times to the second or two)
-            made = (job.folder / POST_FOLDER / RESULT_FILE).stat().st_mtime
+            made = (job.results / POST_FOLDER / RESULT_FILE).stat().st_mtime
         except OSError:
             made = 0.0
         if not why and made > job.post_started - 2.0:
@@ -1118,7 +1419,7 @@ class RunQueue:
         said = lines[-1].strip() if lines else ""
         job.post = "failed"
         job.post_message = (
-            why or said.removeprefix(f"{job.folder.name}: ") or "it was killed (out of memory?)"
+            why or said.removeprefix(f"{job.results.name}: ") or "it was killed (out of memory?)"
         )
 
     def _drop_post(self, job: Job) -> None:
@@ -1145,7 +1446,7 @@ class RunQueue:
             from lagoonviz.core.run_monitor import run_status
 
             try:
-                status = run_status(job.folder, job.solver)
+                status = run_status(job.results, job.model_solver or job.solver)
             except Exception:  # noqa: BLE001 - a log just being written must not stop the queue
                 log.exception("the logs of %s", job.case)
                 status = None
@@ -1171,7 +1472,7 @@ class RunQueue:
             seen = _from_output(self.log_tail(job, 400))
             if seen is not None:
                 out.iteration, out.time = seen
-                end, iterations = _ends(job.folder)
+                end, iterations = _ends(job.results)
                 out.end = end
                 parts = []
                 if end:
@@ -1204,7 +1505,7 @@ class RunQueue:
     def gauge(self, job: Job) -> tuple[str, list[float], list[float]] | None:
         """(name, times, free surface) of the case's middle wave gauge (P 51) over the
         last part of this run; None without gauges."""
-        for path in sorted(job.folder.glob("REEF3D_*WSF/*WSF-HG.dat")):
+        for path in sorted(job.results.glob("REEF3D_*WSF/*WSF-HG.dat")):
             try:
                 if path.stat().st_mtime < job.started - 1.0:
                     continue  # an earlier run's
@@ -1241,11 +1542,56 @@ class RunQueue:
         return None
 
 
+def _ctrl(folder: Path):
+    from lagoonviz.core.data.controlfile import ControlFile
+
+    return ControlFile.read(folder / "ctrl.txt")
+
+
+def _writes_checkpoints(folder: Path) -> bool:
+    try:
+        return any((v or 0) > 0 for v in _ctrl(folder).values("P 48") or [])
+    except (OSError, ValueError):
+        return False
+
+
+def _leave_checkpoint(folder: Path) -> None:
+    """P 48 into a case's ctrl.txt when it has none: a checkpoint at the end."""
+    try:
+        ctrl = _ctrl(folder)
+        if "P 48" not in ctrl:
+            text = ctrl.text()
+            ctrl.set_text(text + ("" if text.endswith("\n") else "\n") + KEEP + "\n")
+            ctrl.write()
+    except OSError as error:  # a file that may only be read: it runs all the same
+        log.warning("no checkpoint for %s: %s", folder, error)
+
+
+def _no_more_going_on(folder: Path) -> None:
+    """Take out the line that made a run go on: the next one starts from the beginning."""
+    try:
+        path = folder / "ctrl.txt"
+        text = path.read_text(encoding="utf-8", errors="surrogateescape")
+        lines = [line for line in text.splitlines(keepends=True) if GO_ON not in line]
+        if "".join(lines) != text:
+            path.write_text("".join(lines), encoding="utf-8", errors="surrogateescape")
+    except OSError:
+        pass
+
+
+def run_folder_of(case: str | Path) -> Path:
+    """The folder a case runs in: its own, or that of the coupled run it is a model of
+    (its models only run together)."""
+    folder = Path(case).expanduser().resolve()
+    return coupled_above(folder) or folder
+
+
 def has_results(folder: str | Path) -> bool:
     """Whether a case has run before: a new run writes over its results."""
     return any(
         path.is_dir() and any(path.iterdir())
-        for path in Path(folder).glob("REEF3D_*")
+        for case in model_folders(folder) or [Path(folder)]
+        for path in case.glob("REEF3D_*")
         if path.name not in ("REEF3D_Case", "REEF3D_Log", "REEF3D_Log-Wave")
     )
 
@@ -1346,9 +1692,10 @@ def _before_run(folder: Path) -> tuple[list[str], bool]:
     return problems, grid
 
 
-def _script(job: Job, programs: Programs, grid: bool) -> str:
-    """The shell script of a run: DIVEMesh when the grid is to be made, then REEF3D
-    (with mpirun for more than one process); the exit code into LAGOON_Run/exit."""
+def _script(job: Job, programs: Programs, grid: list[str]) -> str:
+    """The shell script of a run: DIVEMesh in the folders whose grid is to be made, then
+    REEF3D (with mpirun for more than one process; the models of a coupled run side by
+    side in one mpirun); the exit code into LAGOON_Run/exit."""
     q = shlex.quote
     exit_file, stage = q(f"{RUN_FOLDER}/exit"), q(f"{RUN_FOLDER}/stage")
     lines = [
@@ -1361,14 +1708,22 @@ def _script(job: Job, programs: Programs, grid: bool) -> str:
         lines.append("caffeinate -i -w $$ >/dev/null 2>&1 &")
     if programs.mpirun is not None:  # (a Mac app from the Finder has a short PATH)
         lines.append(f"PATH={q(str(programs.mpirun.parent))}:$PATH; export PATH")
-    if grid:
+    for name in grid:
+        run = q(str(programs.divemesh))
+        what = "the grid"
+        if name != ".":  # a model of a coupled run
+            run, what = f"(cd {q(name)} && {run})", f"the grid of {name}"
         lines += [
             f"echo divemesh > {stage}",
-            'echo "LAGOON: DIVEMesh makes the grid"',
-            f"{q(str(programs.divemesh))} || code=$?",
+            f"echo {q(f'LAGOON: DIVEMesh makes {what}')}",
+            f"{run} || code=$?",
             f'if [ "$code" != 0 ]; then echo "$code divemesh" > {exit_file}; exit "$code"; fi',
         ]
-    if job.processes > 1 or programs.mpirun is not None:
+    coupled = read_coupled(job.folder)
+    if coupled is not None:
+        flags = "".join(f"{flag} " for flag in _mpi_flags(str(programs.mpirun)))
+        run = coupled.command(str(programs.mpirun), flags, str(programs.reef3d))
+    elif job.processes > 1 or programs.mpirun is not None:
         flags = "".join(f"{flag} " for flag in _mpi_flags(str(programs.mpirun)))
         run = f"{q(str(programs.mpirun))} {flags}-np {job.processes} {q(str(programs.reef3d))}"
     else:

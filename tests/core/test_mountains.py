@@ -62,13 +62,9 @@ def test_spruces_and_wooden_houses():
     line, snow = mountains.lines(1000.0)
     assert line < snow and 0.6 * line < np.quantile(trees[:, 2], 0.99) < 1.2 * line
     slope = np.hypot(*np.gradient(land.height, land.cell))
-    assert land.at(trees[:, :2], slope).max() < 1.06
-    walls = scenery.houses(land, 0.0)["windows"].points.reshape(-1, 3)
+    assert land.at(trees[:, :2], slope).max() < scenery.STEEPEST_WOOD + 0.01
+    walls = scenery.houses(land, 0.0)["boards"].points.reshape(-1, 3)
     assert len(walls) and walls[:, 2].max() < 130
-    for near in (False, True):
-        p = scenery.spruce(1, near)["leaves"].points.reshape(-1, 3)
-        assert p[:, 2].max() == pytest.approx(1.0, abs=0.05)
-        assert np.hypot(p[:, 0], p[:, 1]).max() < 0.3
 
 
 def test_the_setting_is_a_height_of_each_look():

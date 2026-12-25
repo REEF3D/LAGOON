@@ -197,6 +197,30 @@ def test_the_sky_glows_where_the_sun_is():
     assert _brightness(sample(faces, old)[0]) < 250
 
 
+def test_a_high_sun_does_not_burn_out_the_view():
+    """The 3D view stops down for it as a camera does; the look's own sun, a lower one and
+    dusk are as they were."""
+    from lagoonviz.render.cinematic import exposed, paint, scene_light, with_sun
+
+    def level(preset, degrees):
+        a = np.radians(degrees)
+        one = exposed(with_sun(preset, (np.cos(a), 0.0, np.sin(a))))
+        return one, scene_light(one)[1] * np.sin(a)
+
+    for preset in PRESETS.values():
+        assert exposed(preset) is preset
+        stops = [level(preset, d)[0].exposure for d in (5, 20, 40, 60, 80, 89)]
+        assert all(b <= a + 0.02 for a, b in zip(stops, stops[1:], strict=False))
+        assert 0.6 < stops[-1] <= 1.0
+    own, noon = level(PRESETS["sea"], 24.0), level(PRESETS["sea"], 85.0)
+    assert own[0].exposure > 0.99 and noon[1] < 1.6 * own[1]  # (2.1 times as light before)
+    # the sun against the sky's light: the darks stay dark
+    assert noon[1] / noon[0].env_intensity > 2.5 * own[1] / own[0].env_intensity
+    dusk = with_sun(PRESETS["sea"], (1.0, 0.0, -0.05))
+    assert exposed(dusk) is dusk
+    assert paint("#ffffff") == "#e8e8e8" and paint("#204060") == "#204060"
+
+
 def test_agx_as_blender_shows_light():
     from lagoonviz.render.cinematic import agx
 

@@ -103,3 +103,59 @@ def test_clouds_move():
     assert np.abs(here - there).max() > 0.05
     clear = [sky.sky_picture(d, SUN, "clear", drift=at) for at in ((0, 0), (0.4, 0.1))]
     np.testing.assert_array_equal(*clear)
+
+
+def test_heaped_clouds_have_a_lit_side_and_a_dark_base():
+    sun = tuple(round(float(v), 3) for v in np.array(SUN) / np.linalg.norm(SUN))
+    dense, lit, near = sky._cloud_volume("cloudy", sun)[0]
+    assert dense.shape == lit.shape == (sky.HEAP_LEVELS, sky.HEAP_TEXELS + 1, sky.HEAP_TEXELS + 1)
+    np.testing.assert_array_equal(dense[:, 0], dense[:, -1])  # the tile goes on
+    body = dense > 0.5
+    low, high = (float(lit[part][body[part]].mean()) for part in (slice(1, 4), slice(9, 14)))
+    assert high > 1.3 * low
+    assert not (dense[:, :-1, :-1] > 0.01).any(axis=0)[~near].any()
+    # the sky shows between them, and each is hidden or not
+    d = cinematic.cube_directions(48)[2].reshape(-1, 3).astype(np.float32)
+    d = d[d[:, 2] > 0.3]
+    hidden, light = sky._heaped(d, np.array(sun), "cloudy", (0.0, 0.0))
+    assert 0.3 < hidden.mean() < 0.8 and hidden.min() == 0 and hidden.max() > 0.95
+    assert (light >= 0).all() and (light <= 1).all()
+
+
+def test_clouds_shade_the_ground_under_them():
+    shadow = sky.cloud_shadow("fair")
+    assert shadow.shape == (256, 256, 1) and 0.1 < (shadow > 0.4).mean() < 0.4
+    x, y, share = sky.shadow_place(SUN)
+    # a place whose way to the sun goes through what is seen in the sun's direction from it
+    k = 1.0 / (SUN[2] / np.linalg.norm(SUN) + 0.05)
+    seen = SUN[0] / np.linalg.norm(SUN) * k + 1.3
+    assert x == pytest.approx(seen / sky.CLOUD_TILE % 1.0)
+    # a tile's width on, the same
+    assert share * sky.CLOUD_HEIGHT * sky.CLOUD_TILE == pytest.approx(1.0)
+    moved = sky.shadow_place(SUN, (0.5, 0.0))
+    assert (x - moved[0]) % 1.0 == pytest.approx(0.5 / sky.CLOUD_TILE) and moved[1] == y
+
+
+def test_from_day_to_night_in_one_piece():
+    d = cinematic.cube_directions(24)[[0, 2]].reshape(-1, 3).astype(np.float32)
+    d = d[d[:, 2] > 0.05]
+    before = None
+    for height in np.arange(4.0, -16.0, -0.5):
+        sun = direction_of(200.0, float(height))
+        kinds = sky.hours("fair", sun)
+        assert sum(share for _, _, share in kinds) == pytest.approx(1.0)
+        seen = np.clip(sky.sky_picture(d, sun, "fair", 0.0), 0, 1).mean()
+        light = cinematic.scene_light(cinematic.with_sun(cinematic.SEA, sun))
+        now = np.array([seen, light[3], sky.lamps("fair", sun)])
+        if before is not None:  # no step anywhere
+            assert (np.abs(now - before) < (0.09, 0.05, 0.2)).all(), height
+        before = now
+        assert sky.light_from("fair", sun)[2] > 0  # never from below
+    assert before[2] == 1.0 and before[0] < 0.2
+    # then the full moon shines, across from the sun
+    moon = sky.light_from("fair", direction_of(200.0, -30.0))
+    np.testing.assert_allclose(moon, direction_of(20.0, 30.0), atol=1e-6)
+    # what is set by hand stays as it was: day above the horizon, evening, night
+    for name, height in (("fair", 5.0), ("evening", 20.0), ("night", 20.0)):
+        ((kind, _, share),) = sky.hours(name, direction_of(0.0, height))
+        assert kind is sky.SKIES[name] and share == 1.0

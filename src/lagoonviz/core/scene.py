@@ -150,6 +150,9 @@ class Scene:
         #: where the sun is: (azimuth, elevation) in degrees, azimuth from +x towards
         #: +y, elevation above the horizon; None: where the look puts it
         self.sun: tuple[float, float] | None = None
+        #: the time of day that puts the sun where it is then (lagoonviz.core.daytime.Clock),
+        #: in place of ``sun``; None: no clock
+        self.clock = None
         #: the sky of the Sea look (lagoonviz.core.looks.SKIES); None: the look's own
         self.sky: str | None = None
         #: what the Sea look draws besides the results (lagoonviz.core.looks.SEA_OPTIONS):
@@ -321,7 +324,13 @@ class Scene:
         if sun is not None:
             azimuth, elevation = (float(v) for v in sun)
             sun = (azimuth % 360.0, min(max(elevation, -90.0), 90.0))
-        self.sun = sun
+        self.sun, self.clock = sun, None
+        self._notify("sun", None)
+
+    def set_clock(self, clock) -> None:
+        """A :class:`lagoonviz.core.daytime.Clock` that says where the sun is, or None;
+        observers get "sun"."""
+        self.clock = clock
         self._notify("sun", None)
 
     def set_sky(self, sky: str | None) -> None:
@@ -418,6 +427,7 @@ class Scene:
             "camera_path": self.camera_path,
             "follow": copy.deepcopy(self.follow),
             "sun": list(self.sun) if self.sun is not None else None,
+            "clock": self.clock.to_dict() if self.clock is not None else None,
             "sky": self.sky,
             "sea_look": copy.deepcopy(self.sea_look),
             "quays": copy.deepcopy(self.quays),
@@ -472,8 +482,10 @@ class Scene:
                 self.follow = None
         sun = data.get("sun")
         self.sun = (float(sun[0]), float(sun[1])) if isinstance(sun, list | tuple) else None
+        from lagoonviz.core.daytime import clock_from
         from lagoonviz.core.looks import SEA_OPTIONS, SKIES
 
+        self.clock = clock_from(data.get("clock"))
         sky = data.get("sky")
         self.sky = sky if sky in SKIES else None
         look = data.get("sea_look") or {}

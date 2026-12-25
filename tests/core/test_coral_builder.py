@@ -178,6 +178,17 @@ def test_the_rotor_from_openfast_idling_and_operating(tmp_path):
     assert "body owt_nac" in idling and "end2 owt_nac" in idling
     assert "rpm 0.5 pitch 90 generator none" in idling and "controller" not in idling
     assert "wind steady U 30" in idling
+    # the wind's drag on the tower, AeroDyn's TwrCd (0.5) on the tower's stations
+    assert r.tower_cd == 0.5 and "tower drag Cd 0.5" in " ".join(notes)
+    drag = next(line for line in idling.splitlines() if line.startswith("wind_drag "))
+    towers = [ln.split()[1] for ln in idling.splitlines() if ln.startswith("member owt_tower")]
+    assert drag.split()[1] == "owt_twrdrag" and all(f"member {t}" in drag for t in towers)
+    stations = sorted(model.tower, key=lambda s: s.z)
+    assert f" table {len(stations)} {stations[0].z:.6g} {stations[0].D:.6g} 0.5 " in drag
+    assert "wind_drag" not in parked
+    r.tower_cd = 0.0
+    assert "wind_drag" not in model.text(f1=0.3)
+    r.tower_cd = 0.5
     r.mode, r.wind = "operating", 12.0
     text = model.text(f1=0.3, files="/case")
     rotor = next(line for line in text.splitlines() if line.startswith("rotor "))
@@ -339,3 +350,20 @@ def test_the_script_line_makes_the_same_model(flume):
     other.open_case(flume)
     eval(script, {"session": other})  # noqa: S307 - the recorded line
     assert other.coral_model() == model
+
+
+def test_the_tower_drag_of_every_turbine():
+    from lagoonviz.core.coral.floating import Floating
+    from lagoonviz.core.coral.jacket import Jacket
+    from lagoonviz.core.coral.monopile import Monopile, tower_drag_lines
+
+    for cls in (Monopile, Floating, Jacket):
+        model = cls.example()
+        model.rotor.wind = 11.4
+        written = model.text(f1=0.3).splitlines()
+        towers = [ln.split()[1] for ln in written if ln.startswith(f"member {model.name}_tower")]
+        drag = tower_drag_lines(model, written)
+        assert towers and len(drag) == 1, cls.__name__
+        assert drag[0].count(" member ") == len(towers) and " table " in drag[0]
+        model.rotor.wind = 0.0
+        assert not tower_drag_lines(model, written)  # no wind, no drag

@@ -242,6 +242,67 @@ class ViewPart:
             )
         )
 
+    def set_time_of_day(
+        self,
+        hour: float | None = None,
+        date: tuple[int, int] | None = None,
+        latitude: float | None = None,
+        until: float | None = None,
+        real: bool = False,
+    ) -> None:
+        """Put the sun where it is at an ``hour`` (solar time: 17.5 is half past five, at 12 it
+        is in the south) of a ``date`` (month, day; None: midsummer) at a ``latitude`` (None:
+        the case's, by its georeference, which also says where north is; else 60 degrees and
+        +y). In the Sea and Harbour looks the light, the sky and the lamps are those of the
+        hour, from dawn to night with a full moon. ``until``: the hour at the end of the run
+        (past 24: on the next day), so a film goes through the day; ``real``: the clock goes
+        with the run's own seconds. ``hour`` None: no clock. :meth:`set_sun` ends it too.
+        View state: not an undo step."""
+        from lagoonviz.core.daytime import Clock
+
+        if hour is None:
+            self.scene.set_clock(None)
+            return
+        month, day = date if date is not None else (6, 21)
+        self.scene.set_clock(
+            Clock(
+                float(hour),
+                int(month),
+                int(day),
+                None if latitude is None else float(latitude),
+                None if until is None else float(until),
+                bool(real),
+            )
+        )
+        if self.scene.sky in ("evening", "night"):  # the clock says when it is
+            self.scene.set_sky(None)
+
+    def place_on_earth(self) -> tuple[float, float | None]:
+        """(north, latitude) of the first case that lies somewhere: north as degrees from +x
+        towards +y; (90, None) without a georeference."""
+        for item in self.scene:
+            if item.kind != "case":
+                continue
+            try:
+                north = self.data.backgrounds.north(item.id)
+                georef = self.data.georef(item.id)
+                if north is None or georef is None:
+                    continue
+                from lagoonviz.core.geo.crs import transformer
+
+                _, latitude = transformer(georef.crs, "EPSG:4326")(*georef.to_world(0.0, 0.0))
+                return math.degrees(math.atan2(north[1], north[0])), float(latitude)
+            except Exception:  # noqa: BLE001 (a bad georef.json: as without one)
+                continue
+        return 90.0, None
+
+    def hour_of_day(self) -> float | None:
+        """The hour the clock shows at the session's time; None without a clock."""
+        if self.scene.clock is None:
+            return None
+        start, end, _ = self.data.time_range()
+        return self.scene.clock.hour_at(self.scene.time, start, end)
+
     def set_sky(self, sky: str | None = None) -> None:
         """The sky of the Sea and Harbour looks: "clear", "fair", "cloudy", "overcast", "hazy",
         "evening" or "night"
@@ -258,11 +319,14 @@ class ViewPart:
         spray_strength: float | None = None,
         land: bool | None = None,
         trees: bool | None = None,
+        wind: bool | None = None,
         film: bool | None = None,
         results: float | None = None,
         lines: bool | None = None,
         loads: bool | None = None,
         forces: bool | None = None,
+        camera: bool | None = None,
+        cloud_shadows: bool | None = None,
         clouds: bool | None = None,
         wake: bool | None = None,
         real: bool | None = None,
@@ -282,13 +346,16 @@ class ViewPart:
         and houses unless these are switched off), ``grass`` on land above the beach,
         ``trees``, ``houses``, and the ``film`` tones (the last five by themselves in the Harbour
         look only; with ``look``, "sea" or "harbour", they are set for that look alone);
+        ``wind`` moves the trees with the run's time;
         how strong the ``ripples`` are, the short waves drawn on the water (0: none, 1: as
         by default, at most 2), and how high the spray is thrown, its ``spray_strength``
         (the same, at most 5). ``results`` (0 to 1) tints the realistic water by the free
         surface's variable, ``lines`` draws its contour lines and ``loads`` colours the
         mooring lines by their tension; ``forces`` draws the water's force on each
-        floating body as an arrow; ``clouds`` move over the sky in films; ``wake``: the ship
-        waves that the grid is too coarse for, from linear theory; ``real``: the
+        floating body as an arrow; ``camera``: contrast and glow as in a photograph;
+        ``cloud_shadows`` lie on land and sea where the sky has
+        clouds; ``clouds`` move over the sky in films; ``wake``: the ship waves that the
+        grid is too coarse for, from linear theory; ``real``: the
         surroundings from map data (:mod:`lagoonviz.core.surroundings`), for a case with a
         georeference; ``mountains``: how high they are behind that land [m], as along the
         Norwegian coast (0: a flat coast, at most 1500); ``skerries``: low rocky islands in
@@ -310,12 +377,15 @@ class ViewPart:
             "spray_strength": spray_strength,
             "land": land,
             "trees": trees,
+            "wind": wind,
             "houses": houses,
             "film": film,
             "results": results,
             "lines": lines,
             "loads": loads,
             "forces": forces,
+            "camera": camera,
+            "cloud_shadows": cloud_shadows,
             "clouds": clouds,
             "wake": wake,
             "real": real,
@@ -427,8 +497,11 @@ class ViewPart:
         return layout(self.scene.legend)
 
     def sun_angles(self, look: str | None = None) -> tuple[float, float]:
-        """(azimuth, elevation) of the sun in degrees: the session's, else the look's."""
-
+        """(azimuth, elevation) of the sun in degrees: the session's (by the clock at its
+        time, below the horizon at night), else the look's."""
+        if self.scene.clock is not None:
+            start, end, _ = self.data.time_range()
+            return self.scene.clock.sun(self.scene.time, start, end, *self.place_on_earth())
         if self.scene.sun is not None:
             return self.scene.sun
         x, y, z = sun_vector(look)
@@ -436,9 +509,9 @@ class ViewPart:
 
     def sun_direction(self) -> tuple[float, float, float] | None:
         """The unit vector towards the session's sun, or None (the look's own)."""
-        if self.scene.sun is None:
+        if self.scene.sun is None and self.scene.clock is None:
             return None
-        return direction_of(*self.scene.sun)
+        return direction_of(*self.sun_angles())
 
     def set_camera(self, state: dict[str, Any] | None) -> None:
         """Remember the 3D view (saved with the session). View state: not an undo step."""

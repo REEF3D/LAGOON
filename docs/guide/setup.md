@@ -17,7 +17,8 @@ empty files:
 - **Irregular waves**: a sea state, JONSWAP or Pierson-Moskowitz, with its Hs, Tp and
   number of waves; FNPF, NHFLOW or CFD.
 - **Solitary wave**: one long wave along a level bed and up a slope (run-up), or along
-  a level flume; SFLOW, NHFLOW or CFD.
+  a level flume; SFLOW, FNPF, NHFLOW or CFD. FNPF needs a REEF3D later than
+  24 December 2026.
 - **Waves on a beach**: regular waves that shoal, break and run up a plane slope; the
   kind of breaker and the run-up expected; FNPF, NHFLOW or CFD.
 - **Waves on a pile**: a vertical cylinder in regular waves, the force on it beside
@@ -36,6 +37,13 @@ empty files:
   depth. SFLOW or NHFLOW. For a real river use *Map* and *River corridor*.
 - **Dam break**: a column of water let go in a tank, with a block in its way if wanted:
   the quickest first run; SFLOW, NHFLOW or CFD.
+- **Decay test of a floating box**: a box lifted (heave) or turned (pitch) in still water
+  and let go, for its natural period and damping; FNPF, NHFLOW or CFD.
+- **Moored floating box in waves**: a pontoon on soft springs, how it surges, heaves and
+  pitches, with gauges for what it reflects and lets through; FNPF, NHFLOW or CFD.
+- **Scour around a pier**: a round pier in a sand bed and the hole the flow digs around it
+  over some hours; the sand's Shields number and the depth to expect (HEC-18) are said
+  before the run; NHFLOW or CFD (in 3D: hours to days).
 
 As the values are typed, *What you get* shows what LAGOON works out: the
 wavelength (dispersion relation), the wave theory (linear, Stokes or cnoidal, by
@@ -57,6 +65,45 @@ session.new_case_from_scenario("channel_weir", "~/runs/weir", discharge=0.2, hei
 A value that does not count with the others (the layers in CFD, the peak enhancement of
 a Pierson-Moskowitz spectrum) is not asked. Any of the values can vary in a campaign
 (*Campaign…*, [Runs](runs.md)): a river's bed, a breakwater's crest, the seed of a sea.
+
+## A CFD box in FNPF waves
+
+*File → New coupled case…* sets up two models that run together: FNPF makes the waves over the
+whole length, and a CFD (or NHFLOW) box takes them from it where the detail is needed
+(`B 92 62`).
+
+1. Choose the FNPF case: one that is open, a folder, or a *New flume…* from a scenario. The
+   case itself stays as it is; a copy goes into the coupled case.
+2. Drag the box in the sketch, or by its ends. FNPF's generation zone and beach are grey: the
+   box belongs between them.
+3. Everything that says *worked out* can stay: the cell size, the air above the water, the
+   zones at the box's ends.
+4. *Create* makes one folder with `fnpf/` and `cfd/` in it, checked against each other, and opens
+   both. Put the structure into the box in its own set-up; the bed and the structures of the
+   FNPF case are in it already.
+5. *Run REEF3D* on either of them runs both together, as one card in the Run mode.
+
+| Setting | What it does |
+|---|---|
+| Width | 0: a 2D box. A wide box in a 2D FNPF case gets the same waves at every y |
+| Waves driven at the sides | for a box narrower than the FNPF domain: zones along its sides with FNPF's waves |
+| Way back | FNPF follows the CFD inside the box: what a structure reflects goes on into FNPF |
+| Box starts at | the box starts at that time of FNPF, with the waves that are there |
+
+Campaigns are of single cases; they do not vary a coupled one yet.
+
+A coupled case made by hand works the same: a folder with one case folder per model, at least
+one with `B 92 62` and the others FNPF. The order for REEF3D (`I 246`) is that of its `run.sh`;
+without one, the FNPF models come first. *Ready to run?* checks that the models fit: the times
+(`N 41`, `I 241`), the water level, whether the box lies in FNPF's domain and clear of its
+zones, the feedback box.
+
+```python
+from lagoonviz.core.coupling import CouplingSpec
+
+CouplingSpec("~/runs/flume", x_start=8, x_end=20, width=1.2).write("~/runs/pile")
+session.open_case("~/runs/pile")  # opens both models
+```
 
 ## Ready to run?
 
@@ -385,7 +432,9 @@ lines for a reference turbine).
   efficiency, the torque law's K, ROSCO's pitch gains). *Rotor* chooses
   **parked** (one rigid body), **idling** (blades feathered at 90°, no generator
   torque) or **operating** (the controller's torque and pitch), with the wind at
-  the hub and its shear. The rotor's files are copied into the case's
+  the hub and its shear. In the wind the tower takes its drag (*Tower drag Cd*,
+  CORAL's `wind_drag` on the tower's diameters; from OpenFAST AeroDyn's TwrCd, 0
+  with TwrAero off). The rotor's files are copied into the case's
   `coral_files` folder with coral.txt (one undo step). A tip-speed limited rotor
   (IEA 15 and 22 MW) takes K = 0.82 P/Ω³, below DISCON's, so that CORAL's torque
   law reaches the rated power at the rated speed.

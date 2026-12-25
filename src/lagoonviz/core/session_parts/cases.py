@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from lagoonviz.core.commands import AddItem, OpenCase, SetMode
+from lagoonviz.core.coupling import model_folders, read_coupled
 from lagoonviz.core.data.reef3d import ROLE_LABELS, ROLES, plic_marker_phi
 from lagoonviz.core.data.setup import has_inputs, reads_geo_dat
 from lagoonviz.core.kinds import KINDS
@@ -38,8 +39,21 @@ class CasesPart:
         (control.txt, ctrl.txt, geo.dat): DIVEMesh's solids and a "Case set-up" item
         with the domain, the kinds of its sides, relaxation zones, gauges and probes. A
         case with results and input files gets that item too, switched off.
+
+        The folder of a coupled run (core.coupling: a case folder per model in it) opens
+        all its models; the id returned is that of the one that takes its waves from
+        the others.
         """
         path = os.fspath(path)
+        if not is_remote(path) and model_folders(path):
+            coupled = read_coupled(path)
+            opened = {}
+            for model in coupled.models:
+                title = (
+                    f"{Path(path).name} {model.name}" if name is None else f"{name} {model.name}"
+                )
+                opened[model.name] = self.open_case(model.folder, title)
+            return opened[coupled.main.name]
         if is_remote(path):  # on another computer: ssh://user@host/folder
             path = str(parse_address(path))
             self.data.forget_error(path)
@@ -51,7 +65,14 @@ class CasesPart:
         # set's zero on level 0 alone; the iso-surface of the refined volume has the
         # refined cells (shown instead, the P 180 surface there, switched off)
         refined = _refined_cfd_volume(case)
-        for role, dataset in case.main_datasets().items():
+        main = case.main_datasets()
+        # CFD's free surface at its own outputs (P 180), read instead of cut from the volume.
+        # Not in a refined run (level 0 alone), nor in a tank that moves (it does not)
+        water, volume = main.get("water_surface"), main.get("volume") or case.main_volume()
+        leads = water is not None and refined is None
+        if volume is not None and getattr(getattr(volume, "output", None), "moving", False):
+            leads = False
+        for role, dataset in main.items():
             kind = ROLES[role]
             props: dict[str, Any] = {}
             if sum(d.role == role for d in case.datasets.values()) > 1 or role in (
@@ -77,6 +98,15 @@ class CasesPart:
                     props["colormap"] = seastate.DEFAULT_COLORMAP
                 if kind == "seastate" and "wave_direction" in dataset.components:
                     props["vectors_of"] = "wave_direction"
+            if role == "water_surface":
+                props = {"dataset": dataset.key, "iso_by": "phi", "iso_value": 0.0}
+                props["variable"] = variable
+                alone = volume is None
+                title = "Free surface (P 180)" if refined is None else "Free surface (level 0)"
+                if leads or alone:
+                    title = "Free surface"
+                children.append(AddItem(kind, title, props, visible=leads or alone))
+                continue
             if kind == "amr_blocks":  # there, switched off: a tick shows them
                 children.append(AddItem(kind, None, props, visible=False))
                 continue
@@ -109,7 +139,8 @@ class CasesPart:
                     free["dataset"] = props["dataset"]
                 if "velocity" in dataset.components:
                     free["variable"] = "velocity"
-                children.append(AddItem("iso_surface", "Free surface", free))
+                title = "Free surface (from the volume)" if leads else "Free surface"
+                children.append(AddItem("iso_surface", title, free, visible=not leads))
                 continue
             # beside the CFD's bed, the DEM
             label = {
@@ -124,9 +155,9 @@ class CasesPart:
                 props["material"] = "wood"  # pontoon decks and piles
             children.append(AddItem(kind, label, props))
         for dataset in case.run_maps():  # over the water, switched off: a tick shows them
-            name = ROLE_LABELS[dataset.role]
+            title = ROLE_LABELS[dataset.role]
             props = {"dataset": dataset.key, "variable": dataset.default_variable()}
-            children.append(AddItem("seastate", name[0].upper() + name[1:], props, visible=False))
+            children.append(AddItem("seastate", title[0].upper() + title[1:], props, visible=False))
         volume = case.main_volume()
         if volume is not None:  # in the scene, switched off: a tick shows it
             props = {}

@@ -23,7 +23,7 @@ stars, and the glow of a town on the haze. :attr:`Sky.lamps` says how strongly l
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 import numpy as np
@@ -47,6 +47,10 @@ class Sky:
     moon: bool = False
     #: clouds with a body (lagoonviz.render.cloudscape), where a GPU is there to make them
     heaped: bool = False
+    #: how far the sun is gone (0: day, 1: only its glow is left)
+    gone: float = 0.0
+    #: how far the clouds are out of its glow, in the shadow of the earth
+    shade: float = 0.0
 
 
 #: by the names of :data:`lagoonviz.core.looks.SKIES`
@@ -57,7 +61,7 @@ SKIES = {
     "rough": Sky(cover=0.68, thick=1.6, haze=1.5, sun=1.15, heaped=True),
     "overcast": Sky(cover=1.0, thick=2.2, haze=2.0, sun=0.06),
     "hazy": Sky(cover=0.12, thick=0.5, haze=5.0, sun=0.7),
-    "evening": Sky(0.30, 0.55, 1.6, 0.0, height=-0.035, dark=0.70, light=2.2, lamps=0.75),
+    "evening": Sky(0.30, 0.55, 1.6, 0.0, height=-0.035, dark=0.70, light=2.2, lamps=0.75, gone=1.0),
     "night": Sky(0.22, 0.6, 1.4, 0.10, dark=0.042, light=0.34, lamps=1.0, moon=True),
 }
 #: the moon's light and that of a town on the haze and on the clouds from below, against
@@ -67,9 +71,87 @@ MOONLIGHT, TOWN = np.array([0.70, 0.86, 1.18]), np.array([1.0, 0.56, 0.24])
 AFTERGLOW = np.array([0.62, 0.92, 1.34])
 
 
-def lamps(name: str) -> float:
+#: the sun's heights [degrees]: under a weather's sky it is day above the first, its glow
+#: alone is left at the second, night begins at the third and is there at the fourth
+DUSK = (1.0, -2.5, -6.0, -13.0)
+
+
+def _smooth(x: float) -> float:
+    x = min(max(float(x), 0.0), 1.0)
+    return x * x * (3.0 - 2.0 * x)
+
+
+def _height_of(sun) -> float:
+    """The sun's height over the horizon in degrees."""
+    flat = float(np.hypot(sun[0], sun[1]))
+    return float(np.degrees(np.arctan2(float(sun[2]), flat)))
+
+
+def hours(name: str, sun) -> list[tuple[Sky, np.ndarray, float]]:
+    """What a sky is made of with the ``sun`` as high as it is: (kind of sky, where its light
+    comes from, share). One by day; with the sun going down under a weather's sky its glow
+    comes, then the night with a full moon, across from the sun."""
+    kind = SKIES[name]
+    sun = np.asarray(sun, float) / max(float(np.linalg.norm(sun)), 1e-12)
+    height = _height_of(sun)
+    if kind.lamps or height >= DUSK[0]:  # (evening and night are what they are)
+        return [(kind, sun, 1.0)]
+    gone = _smooth((DUSK[0] - height) / (DUSK[0] - DUSK[1]))
+    night = _smooth((DUSK[2] - height) / (DUSK[2] - DUSK[3]))
+    evening = SKIES["evening"]
+    fading = np.exp(min(height - DUSK[1], 0.0) / 9.0)
+    out = []
+    if night < 1:
+        dusk = replace(
+            kind,
+            haze=kind.haze * (1.0 + 0.4 * gone),
+            sun=kind.sun * (1.0 - _smooth((0.6 - height) / 1.4)),
+            height=float(np.radians(max(height, -5.7))),
+            dark=(1.0 + (evening.dark - 1.0) * gone) * fading,
+            light=(1.0 + (evening.light - 1.0) * gone) * fading**0.5,
+            shade=_smooth((-1.8 - height) / 3.2),
+            lamps=0.85 * _smooth((DUSK[0] - height) / 5.0),
+            gone=gone,
+        )
+        out.append((dusk, sun, 1.0 - night))
+    if night > 0:
+        dark = SKIES["night"]
+        moonlit = replace(
+            dark,
+            dark=1.35 * dark.dark,
+            light=1.35 * dark.light,
+            cover=kind.cover,
+            thick=kind.thick * 0.8,
+            haze=dark.haze * max(kind.haze, 1.0),
+            sun=dark.sun * kind.sun,
+            heaped=kind.heaped,
+        )
+        out.append((moonlit, moon_at(sun), night))
+    return out
+
+
+def moon_at(sun) -> np.ndarray:
+    """Where the full moon stands: across from the sun, over the horizon."""
+    moon = -np.asarray(sun, float)
+    moon[2] = max(moon[2], 0.14)
+    return moon / np.linalg.norm(moon)
+
+
+def light_from(name: str, sun) -> np.ndarray:
+    """Where the light on the scene comes from: the sun, not lower than it can shine, or at
+    night the moon."""
+    if SKIES[name].lamps:
+        return np.asarray(sun, float)
+    kind, way, _ = max(hours(name, sun), key=lambda one: one[2])
+    way = np.array(way, float)
+    if way[2] < 0.03:
+        way[2] = 0.03
+    return way / np.linalg.norm(way)
+
+
+def lamps(name: str, sun=(0.0, 0.0, 1.0)) -> float:
     """How strongly lamps are lit under a sky: 0 by day, 1 at night."""
-    return SKIES[name].lamps
+    return float(sum(kind.lamps * share for kind, _, share in hours(name, sun)))
 
 
 def _where(sun, kind: Sky) -> np.ndarray:
@@ -272,11 +354,178 @@ def _cloud_layers(name: str, sun: tuple[float, float, float]) -> list[np.ndarray
     return layers
 
 
+#: how high the clouds are [m]
+CLOUD_HEIGHT = 1100.0
+
+#: heaped clouds as they stand: how high they rise over their bases (in heights of these),
+#: the levels and the texels across the tile they are kept on, and the steps through them
+HEAP, HEAP_LEVELS, HEAP_TEXELS, HEAP_STEPS = 0.42, 16, 512, 32
+
+
+def _coarser(field: np.ndarray) -> np.ndarray:
+    """A field on the tile (levels, n, n) at half its texels."""
+    k, n = field.shape[0], field.shape[1] // 2
+    return field.reshape(k, n, 2, n, 2).mean(axis=(2, 4))
+
+
+@lru_cache(maxsize=3)
+def _cloud_shapes(name: str) -> np.ndarray:
+    """How dense the clouds of a sky are in space, over their tile (levels, n, n)."""
+    from scipy.fft import irfftn, rfftn
+    from scipy.ndimage import gaussian_filter, zoom
+
+    kind, n, levels = SKIES[name], HEAP_TEXELS, HEAP_LEVELS
+    heaps, broad = _cloud_noise()
+    k = n / heaps.shape[0]
+    heaps, broad = (zoom(f, k, order=1, mode="grid-wrap", grid_mode=True) for f in (heaps, broad))
+    heaps = gaussian_filter(heaps, 3.0, mode="wrap")  # (what is smaller, the lumps have)
+    # lumps upon lumps, as seamless as the tile
+    f = np.sqrt(
+        (np.fft.fftfreq(2 * levels)[:, None, None] * 2 * levels * 7.0) ** 2
+        + (np.fft.fftfreq(n)[None, :, None] * n) ** 2
+        + (np.fft.rfftfreq(n)[None, None, :] * n) ** 2
+    ).astype(np.float32)
+    f[0, 0, 0] = 1.0
+    white = np.random.default_rng(13).standard_normal((2 * levels, n, n)).astype(np.float32)
+    made = rfftn(white, workers=-1) * f**-2.45 * (1.0 - np.exp(-((f / 24.0) ** 4)))
+    lumps = irfftn(made, s=white.shape, workers=-1)[:levels]
+    lumps /= lumps.std()
+    # flat below, heaped where the noise is high
+    t = np.clip((heaps - (1.0 - kind.cover) + 0.03) / 0.34, 0.0, 1.0)
+    top = t**0.75 * (0.45 + 0.55 * broad)
+    z = ((np.arange(levels) + 0.5) / levels)[:, None, None]
+    body = top - 0.9 * z - 0.05 + 0.17 * lumps * np.minimum(5.0 * t, 1.0) * (0.5 + 0.5 * z)
+    dense = np.clip(body / 0.22, 0.0, 1.0) * np.clip(z / 0.12, 0.0, 1.0)
+    return (dense * dense * (3 - 2 * dense) * min(kind.thick, 1.0)).astype(np.float32)
+
+
+@lru_cache(maxsize=3)
+def _cloud_volume(name: str, sun: tuple[float, float, float]) -> list[tuple]:
+    """The clouds of a sky in space, over their tile: [(how dense, how much of the sun's light
+    comes there, where there are any)], fine to coarse; levels from their bases up, a row and
+    a column more than the tile, so it goes on."""
+    from scipy.ndimage import maximum_filter
+
+    dense = _cloud_shapes(name)
+    levels, n, _ = dense.shape
+    z = ((np.arange(levels) + 0.5) / levels)[:, None, None]
+    # the way of the light down through them, level by level from the top
+    flat = max(float(np.hypot(sun[0], sun[1])), 1e-6)
+    slant = min(flat / max(sun[2], 0.12), 4.0)
+    rise = HEAP / levels
+    shift = np.array([sun[1], sun[0]]) / flat * slant * rise * n / CLOUD_TILE
+    way = rise * np.hypot(1.0, slant)
+    depth = np.zeros_like(dense)
+    for i in range(levels - 2, -1, -1):
+        depth[i] = _moved(depth[i + 1] + way * dense[i + 1], shift)
+    lit = 0.80 * np.exp(-11.0 * depth) + 0.20 * np.exp(-2.5 * depth)
+    lit = (lit * (0.80 + 0.20 * z)).astype(np.float32)
+    out = []
+    for _ in range(5):
+        near = maximum_filter(dense.max(axis=0) > 0.01, size=5, mode="wrap")
+        pads = ((0, 0), (0, 1), (0, 1))
+        # (light where there is no cloud does not count, but blends in at the edges)
+        out.append((*(np.pad(field, pads, mode="wrap") for field in (dense, lit)), near))
+        weight = _coarser(dense)
+        lit = _coarser(lit * (dense + 1e-3)) / (weight + 1e-3)
+        dense = weight
+    return out
+
+
+def _moved(field: np.ndarray, shift: np.ndarray) -> np.ndarray:
+    """A field on the tile (n, n) as it is ``shift`` texels further on."""
+    i, j = (int(np.floor(v)) for v in shift)
+    f, g = shift[0] - i, shift[1] - j
+    a = np.roll(field, (-i, -j), (0, 1))
+    b = np.roll(a, -1, 0)
+    a = a * (1 - g) + np.roll(a, -1, 1) * g
+    b = b * (1 - g) + np.roll(b, -1, 1) * g
+    return a * (1 - f) + b * f
+
+
+def _heaped(
+    d: np.ndarray, sun: np.ndarray, name: str, drift: tuple[float, float]
+) -> tuple[np.ndarray, np.ndarray]:
+    """As :func:`_clouds`, of clouds that stand in space: seen from below, their sides in the
+    light, one behind the other."""
+    from scipy.ndimage import map_coordinates
+
+    volume = _cloud_volume(name, tuple(round(float(v), 3) for v in sun))
+    k = 1.0 / (d[:, 2] + 0.05)
+    foot = 0.0009 * k * k * HEAP_TEXELS / CLOUD_TILE
+    level = np.clip(np.round(np.log2(np.maximum(foot, 1.0))), 0, len(volume) - 1).astype(int)
+    hidden, light = np.zeros(len(d), np.float32), np.zeros(len(d), np.float32)
+    # each way starts a little elsewhere: no steps show
+    start = 0.25 + 0.5 * np.random.default_rng(5).random(len(d), np.float32)
+    step = HEAP / HEAP_STEPS
+    for i, (dense, lit, near) in enumerate(volume):
+        mine = np.flatnonzero(level == i)
+        if not len(mine):
+            continue
+        n = near.shape[0]
+        per = n / CLOUD_TILE
+        ox, oy = 1.3 - drift[0], 4.1 - drift[1]
+        kx, ky = d[mine, 0] * k[mine] * per, d[mine, 1] * k[mine] * per
+        # those that meet a cloud at all
+        meets = np.zeros(len(mine), bool)
+        for z in np.linspace(0.0, 1.0, 9):
+            x = np.floor(kx * (1 + HEAP * z) + ox * per - 0.5).astype(int) % n
+            y = np.floor(ky * (1 + HEAP * z) + oy * per - 0.5).astype(int) % n
+            meets |= near[y, x]
+        mine, kx, ky = mine[meets], kx[meets], ky[meets]
+        if not len(mine):
+            continue
+        passed = np.ones(len(mine), np.float32)
+        seen = np.zeros(len(mine), np.float32)
+        thick = np.minimum(step * k[mine], 0.25) * 30.0
+        for m in range(HEAP_STEPS):
+            z = (m + start[mine]) * step
+            at = [
+                np.clip(z / HEAP * HEAP_LEVELS - 0.5, 0, HEAP_LEVELS - 1),
+                (ky * (1 + z) + oy * per - 0.5) % n,
+                (kx * (1 + z) + ox * per - 0.5) % n,
+            ]
+            there = map_coordinates(dense, at, order=1, mode="nearest")
+            some = np.flatnonzero((there > 1e-3) & (passed > 0.02))
+            if not len(some):
+                continue
+            left = passed[some] * np.exp(-thick[some] * there[some])
+            shine = map_coordinates(lit, [v[some] for v in at], order=1, mode="nearest")
+            seen[some] += (passed[some] - left) * shine
+            passed[some] = left
+        hidden[mine] = 1.0 - passed
+        light[mine] = seen / np.maximum(1.0 - passed, 1e-4)
+    return hidden, light
+
+
+def cloud_shadow(name: str, texels: int = 256) -> np.ndarray:
+    """(n, n, 1) of the clouds' tile: how much of the sun they take from what is under them."""
+    from scipy.ndimage import gaussian_filter
+
+    hidden = _cloud_layers(name, (0.0, 0.0, 1.0))[0][0]
+    n = hidden.shape[0]
+    step = n / texels
+    soft = gaussian_filter(hidden, 0.8 * step, mode="wrap")
+    at = (np.arange(texels) * step).astype(int)
+    return soft[np.ix_(at, at)][..., None].astype(np.float16)
+
+
+def shadow_place(sun, drift: tuple[float, float] = (0.0, 0.0)) -> tuple[float, float, float]:
+    """(x, y, share): a place on the ground, times ``share`` and moved by x and y, is where on
+    the clouds' tile its way to the ``sun`` goes through them (as :func:`_clouds` has them)."""
+    sun = np.asarray(sun, float) / max(float(np.linalg.norm(sun)), 1e-12)
+    k = 1.0 / (max(float(sun[2]), 0.0) + 0.05)
+    x, y = sun[0] * k + 1.3 - drift[0], sun[1] * k + 4.1 - drift[1]
+    return x / CLOUD_TILE % 1.0, y / CLOUD_TILE % 1.0, 1.0 / (CLOUD_HEIGHT * CLOUD_TILE)
+
+
 def _clouds(
     d: np.ndarray, sun: np.ndarray, name: str, drift: tuple[float, float] = (0.0, 0.0)
 ) -> tuple[np.ndarray, np.ndarray]:
     """(how much clouds hide, how lit they are) in directions ``d`` above the horizon, the
     clouds gone by ``drift`` (x, y; in cloud heights)."""
+    if 0 < SKIES[name].cover < 1:
+        return _heaped(d, sun, name, drift)
     from scipy.ndimage import map_coordinates
 
     layers = _cloud_layers(name, tuple(round(float(v), 3) for v in sun))
@@ -343,12 +592,33 @@ def sky_picture(
     d = np.asarray(d, np.float32)
     shape = d.shape
     d = d.reshape(-1, 3)
-    kind = SKIES[name]
+    out = 0.0
+    for kind, way, share in hours(name, sun):
+        out = out + share * _picture(d, way, name, kind, light, drift, seed, cover)
+    return out.reshape(shape)
+
+
+def _after_sunset(kind: Sky, facing: np.ndarray, strong, around: np.ndarray):
+    """How strongly the sun lights clouds, and the light of the sky on them, as they are once
+    it is gone: only those above its glow catch it, then none."""
+    if not kind.gone:
+        return strong, around
+    strong = strong * (1.0 + kind.gone * (0.06 + 0.60 * facing**5 - 1.0)) * (1.0 - kind.shade)
+    around = around * (1.0 + kind.gone * (AFTERGLOW * 0.62 - 1.0))
+    dull = around.mean() * np.array([0.40, 0.52, 0.78])
+    return strong, around + kind.shade * (dull - around)
+
+
+def _picture(
+    d, sun, name: str, kind: Sky, light: float, drift, seed: float = 3.0, cover: float | None = None
+) -> np.ndarray:
+    """:func:`sky_picture` of one ``kind`` of sky, for directions (n, 3)."""
     sun = _where(sun, kind)
     gain = exposure(float(sun[2]), kind.haze)
     rgb = _air(d, sun, kind.haze)
-    if kind.height is not None:  # (away from the glow: light scattered many times)
-        rgb = rgb * (1.0 + (AFTERGLOW - 1.0) * np.clip(d[:, 2] / 0.30, 0.0, 1.0)[:, None])
+    if kind.gone:  # (away from the glow: light scattered many times)
+        blue = kind.gone * np.clip(d[:, 2] / 0.30, 0.0, 1.0)
+        rgb = rgb * (1.0 + (AFTERGLOW - 1.0) * blue[:, None])
     direct = sunlight(float(np.arcsin(np.clip(sun[2], -1, 1))), kind.haze)
     facing = np.clip(d @ sun, 0.0, 1.0)
     heaped = None
@@ -361,9 +631,11 @@ def sky_picture(
         around = around[12:].mean(axis=(0, 1))
         around = 0.5 * around + 0.5 * around.mean()
         given, through = heaped
+        hidden = 1.0 - through
+        strong, around = _after_sunset(kind, facing, np.full(len(d), 0.135), around)
         rgb = (
             rgb * through[:, None]
-            + direct * (0.135 * given[:, :1])
+            + direct * (strong[:, None] * given[:, :1])
             + around * (0.60 * given[:, 1:])
         )
     elif kind.cover > 0:
@@ -375,9 +647,7 @@ def sky_picture(
         around = 0.45 * around + 0.55 * grey
         ahead = 1.0 + 1.6 * facing**12  # bright edges around the sun
         strong = 0.115 * max(float(sun[2]), 0.12) ** 0.35 * (0.8 if kind.cover >= 1 else 1.0)
-        if kind.height is not None:  # the sun is gone: only those above its glow catch it
-            strong = strong * (0.06 + 0.60 * facing**5)
-            around = around * AFTERGLOW * 0.62
+        strong, around = _after_sunset(kind, facing, strong, around)
         cloud = direct * (strong * lit * ahead)[:, None] + around * (0.55 + 0.75 * lit)[:, None]
         # far clouds go under in the haze at the horizon
         near = np.clip((d[:, 2] - 0.004) / 0.10, 0.0, 1.0)
@@ -408,19 +678,26 @@ def sky_picture(
     share = kind.sun if kind.cover < 1 else 0.0
     if kind.moon:  # (as wide as the sun, but not a fire: no glow to speak of)
         glow, share, colour = 0.10 * facing**24 + 0.25 * facing**400, 0.8, np.array([0.9, 0.97, 1])
-    seen = seen + (light * share * (glow + 1.2 * t))[:, None] * colour
-    return seen.reshape(shape)
+    return seen + (light * share * (glow + 1.2 * t))[:, None] * colour
 
 
 def daylight(sun_z: float, name: str = "fair") -> tuple[np.ndarray, np.ndarray]:
-    """(sun, sky): the light of the sun and of the sky on the scene, red, green and blue,
-    against that of the look's own sun (24 degrees, fair weather: 1, 1, 1)."""
-    ours, theirs = _light(sun_z, name), _light(0.4067, "fair")
-    return ours[0] / theirs[0].max(), ours[1] / theirs[1].mean()
+    """(sun, sky): the light of the sun (or the moon) and of the sky on the scene, red, green
+    and blue, against that of the look's own sun (24 degrees, fair weather: 1, 1, 1)."""
+    theirs = _light(0.4067, SKIES["fair"])
+    direct, around = np.zeros(3), np.zeros(3)
+    sun = np.array([np.sqrt(max(1.0 - sun_z * sun_z, 0.0)), 0.0, sun_z])
+    parts = hours(name, sun)
+    most = max(share for _, _, share in parts)
+    for kind, way, share in parts:
+        ours = _light(float(way[2]), kind)
+        around = around + share * ours[1]
+        if share == most:  # (one light at a time, none while they change over)
+            direct = ours[0] * (2.0 * share - 1.0 if len(parts) > 1 else 1.0)
+    return direct / theirs[0].max(), around / theirs[1].mean()
 
 
-def _light(sun_z: float, name: str) -> tuple[np.ndarray, np.ndarray]:
-    kind = SKIES[name]
+def _light(sun_z: float, kind: Sky) -> tuple[np.ndarray, np.ndarray]:
     if kind.height is not None:
         sun_z = float(np.sin(kind.height))
     elevation = round(float(np.arcsin(np.clip(sun_z, -1.0, 1.0))), 4)
@@ -434,6 +711,8 @@ def _light(sun_z: float, name: str) -> tuple[np.ndarray, np.ndarray]:
             sky = sky * 0.62
     if kind.moon:
         direct, sky = direct.mean() * MOONLIGHT, sky * MOONLIGHT
-    elif kind.height is not None:  # the glow where the sun went down
-        direct, sky = 0.20 * sky.mean() * np.array([1.0, 0.70, 0.52]), sky * AFTERGLOW
+    elif kind.gone:  # the glow where the sun went down
+        glow = 0.20 * sky.mean() * np.array([1.0, 0.70, 0.52])
+        direct = direct + kind.gone * (glow - direct)
+        sky = sky * (1.0 + kind.gone * (AFTERGLOW - 1.0))
     return direct, sky

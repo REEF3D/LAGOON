@@ -135,8 +135,11 @@ def test_land_goes_on_beyond_the_domain_and_a_flume_has_none():
     assert np.hypot(*(planted[:, :2] - keep[0, :2]).T).min() >= 26
     assert (land.at(planted[:, :2], land.shore) > 0).all()  # none in the water
     assert np.array_equal(planted, scenery.trees(land, LEVEL, keep))
-    near = scenery.near_ones(planted, land)
-    assert near.sum() == min(scenery.NEAR_TREES, len(planted))
+    # as dense as a wood where there is one, in no grid
+    from scipy.spatial import cKDTree
+
+    away = cKDTree(planted[:, :2]).query(planted[:, :2], k=2)[0][:, 1]
+    assert 0.5 * scenery.IN_WOODS < np.median(away) < 1.2 * scenery.IN_WOODS
 
 
 def test_behind_a_quay_is_land_also_where_the_domain_ends_in_water():

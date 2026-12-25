@@ -59,6 +59,19 @@ def test_the_surroundings_go_with_the_options_and_the_look(harbour):
 
 
 @gpu
+def test_the_ground_goes_on_from_the_domain_without_a_seam(harbour):
+    view = _view(harbour, "harbour")
+    view.render(0.0)
+    bed = next(s.mesh.material for s in view.scene._shown.values() if s.kind == "bathymetry")
+    land = view.scene.scenery.shown("land").children[0].material
+    for name in ("shore_box", "grass_from", "alpine", "trees"):  # (the pattern, where it lies)
+        np.testing.assert_array_equal(
+            land.uniform_buffer.data[name], bed.uniform_buffer.data[name], err_msg=name
+        )
+    assert land.roughness == pytest.approx(bed.roughness)
+
+
+@gpu
 def test_trees_and_houses_each_by_themselves(harbour):
     view = _view(harbour, "harbour")
     for trees, houses in ((True, True), (True, False), (False, True)):
@@ -290,10 +303,24 @@ def test_turbines_yachts_and_cages_in_place_of_bodies(tmp_path):
     view.render(0.0)
     groups = view.scene.scenery.shown("ships body-1").children
     assert sum(len(g.boats) for g in groups) == 6
-    z = groups[0].children[0].instance_buffer.data["matrix"][:, 3, 2].copy()
+
+    def drawn(meshes):  # where there are boats of these
+        m = meshes[0].instance_buffer.data["matrix"]
+        return m[m[:, 0, 0] ** 2 + m[:, 0, 1] ** 2 > 0][:, 3, :3].copy()
+
+    def places():
+        out = [drawn(some) for g in groups for some in (g.full, g.children[len(g.full) :])]
+        out = np.concatenate(out)
+        return out[np.argsort(out[:, 1])]
+
+    before = places()
+    assert len(before) == 6 and np.diff(before[:, 1]).min() > 7  # each of them once
     view.render(1.0)
-    now = groups[0].children[0].instance_buffer.data["matrix"][:, 3, 2]
-    np.testing.assert_allclose(now - z, 0.2, atol=1e-3)
+    np.testing.assert_allclose(places() - before, np.tile((0, 0, 0.2), (6, 1)), atol=1e-3)
+    view.scene.scenery.look_from(before[0] + (0, -10, 3))  # from near: in full
+    assert sum(len(drawn(g.full)) for g in groups) == 6
+    view.scene.scenery.look_from(before[0] + (0, -5000, 3))
+    assert sum(len(drawn(g.full)) for g in groups) == 0 and len(places()) == 6
     assert 20 < view.scene.scenery.measure() < 25
 
 
@@ -373,3 +400,82 @@ def test_skerries_off_the_coast(harbour):
     harbour.set_sea_look(ocean=False)  # no islands without the sea they are in
     view.render(0.0)
     assert not scenery.shown("skerries").children
+
+
+@gpu
+def test_shadows_of_land_and_clouds(harbour):
+    view = _view(harbour, "harbour")
+    harbour.set_sea_look(mountains=900)
+    harbour.set_sky("fair")
+    harbour.set_sun(200, 12)
+    view.render(0.0)
+    scene = view.scene
+    land = scene.scenery.shown("land").children[0].material
+    water = next(shown.mesh.material for _, shown in scene._seas())
+    for material in (land, water):  # both know of the same shadows
+        data = material.uniform_buffer.data
+        assert data["shade_soft"].min() > 0 and data["clouds"][3] > 0
+        assert material._store.shade0 is scene._open.shades[0]
+    near = scene._open.shades[0].data
+    assert (near[..., 0] > 0).any() and near[..., 1].min() < 0.95
+    before = scene._open.shades[0]
+    harbour.set_sun(20, 40)
+    view.render(0.0)
+    assert scene._open.shades[0] is not before  # they go with the sun
+    harbour.set_sea_look(cloud_shadows=False)
+    view.render(0.0)
+    assert water.uniform_buffer.data["clouds"][3] == 0
+    harbour.set_sky("night")
+    view.render(0.0)
+    assert water.uniform_buffer.data["shade_soft"].max() == 0
+    harbour.set_sky("fair")
+    harbour.set_sea_look(land=False, mountains=0, trees=False, houses=False)
+    view.render(0.0)
+    assert water.uniform_buffer.data["shade_soft"].max() == 0
+
+
+@gpu
+def test_the_light_of_the_hour(harbour):
+    view = _view(harbour, "harbour")
+    seen = []
+    for hour in (12.0, 20.0, 24.0):
+        harbour.set_time_of_day(hour, (3, 20), latitude=60.0)
+        seen.append(view.render(0.0)[..., :3].mean())
+        lit = view.scene.scenery.lit
+        assert lit == 0 if hour == 12 else lit > 0.8
+        assert view.scene.sun_direction[2] > 0
+    assert seen[0] > 2 * seen[1] > 2 * 0.5 * seen[2]
+    assert view.scene.sky_sun[2] < 0
+    # a clock that goes on: each picture of a film has its hour
+    harbour.set_time_of_day(12.0, (3, 20), latitude=60.0, until=24.0)
+    end = harbour.data.time_range()[1]
+    if end > 0:
+        view.render(end)
+        assert view.scene.scenery.lit == pytest.approx(1.0)
+    harbour.set_time_of_day(None)
+    view.render(0.0)
+    assert view.scene.sun_override is None and view.scene.scenery.lit == 0
+
+
+@gpu
+def test_the_camera_look(harbour):
+    view = _view(harbour, "harbour")
+    crisp = view.render(0.0)[..., :3].astype(float)
+    assert view.scene._camera in view.renderer.effect_passes
+    harbour.set_sea_look(camera=False)
+    plain = view.render(0.0)[..., :3].astype(float)
+    assert view.scene._camera not in view.renderer.effect_passes
+    assert 0 < np.abs(crisp - plain).max() and np.abs(crisp.mean() - plain.mean()) < 12
+
+
+def test_boats_that_lie_there_twice():
+    from lagoonviz.core import craft
+    from lagoonviz.render.harbour import _boats_again
+
+    places = np.tile(np.eye(4, dtype=np.float32), (6, 1, 1))
+    places[:, 3, 0] = 20.0 * np.arange(6)  # (by columns)
+    r = np.random.default_rng(1)
+    on = places[r.integers(0, 6, 4000), 3, :3] + r.uniform(-1, 1, (4000, 3)) * (5, 1.8, 2)
+    assert _boats_again(on, places)
+    assert not _boats_again(np.concatenate([on, on + (0, 60, 0)]), places)
+    assert not _boats_again(on, places[:0]) and craft.LONG == 12.0

@@ -29,9 +29,11 @@ never skips a frame; a long run plays as fast as the disk allows.
 ## Smooth playing
 
 A run writes an output every half second, say; played one after the other the waves jump.
-With the **smooth** button on (a wave through three dots) LAGOON plays at the real speed
-and draws pictures between the outputs too. The box beside it then sets the speed: 1 × is
-real, 0.25 × slow motion, 10 × ten times as fast. LAGOON begins with the speed that suits
+With **Smooth** on, LAGOON plays at the real speed and draws pictures between the outputs
+too. The arrow beside it opens a menu with other speeds in words (*Slow motion, 4 × slower*,
+*Real speed*, *5 × faster*); choosing one also switches it on. Any other speed can be typed at
+the right end of the timeline: 1 × is real, 0.25 × slow motion, 10 × ten times as fast. LAGOON
+begins with the speed that suits
 the run: the real one for waves, more where the outputs are minutes or hours apart (a storm
 surge or a river would stand still at 1 ×), less for a run that is over in a second. A computer that cannot draw 25 pictures a
 second leaves some out and keeps the speed; below about eight a second it plays slower
@@ -44,14 +46,22 @@ rather than less smoothly.
 - **Boats, bodies, stones, mooring lines, nets, membranes** and cuts across the volume
   move on a smooth curve through the outputs. In the Sea look foam and spray go with them,
   the spray at its true speed.
-- **CFD's free surface**, iso-surfaces and streamlines are cut anew from the volume at
-  every output and stay as they are until the next one, and so does what gains or loses
-  points on the way.
+- **CFD's free surface**, with iso-surfaces, iso-volumes, slices and streamlines, is cut
+  from the volume at the time between: the level set and the other variables are taken along
+  with the flow from the output before and the one after, so jets fly on and splashes do not
+  fade out and in. Also with mesh refinement, and the free surface that REEF3D writes itself
+  (`P 180`). This takes longer than a picture at an output: about half a second for a small
+  tank, some seconds for ten million cells or a refined run, where a film is the better choice.
+  A splash that comes and goes between two outputs is in none of them, and not in the film:
+  outputs every 0.02 - 0.05 s show those of a laboratory tank.
+- What gains or loses points on the way (particles born), and a CFD tank that is shaken or
+  tilted, stays as it is until the next output.
 
 These pictures are drawn, not computed. Values, plots and probes are always those of
 REEF3D's outputs, and once playing pauses the view shows the nearest output. The outputs
-have to follow the waves: some six a period or more. With fewer LAGOON draws a guess, and says
-so after a film. Where outputs are missing nothing is drawn between. When playing waits for a picture the
+have to follow the waves: some six a period or more. With fewer LAGOON draws a guess. It says
+so when *Smooth* is switched on and in *Export animation*, with the `P 30` that would do, and
+again when playing pauses or the film is done. Where outputs are missing nothing is drawn between. When playing waits for a picture the
 status bar says for which.
 
 ## Camera keyframes

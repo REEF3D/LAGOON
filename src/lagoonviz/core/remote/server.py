@@ -56,6 +56,7 @@ METHODS = frozenset(
         "read_iso",
         "read_iso_volume",
         "read_streamlines",
+        "read_between",
         # solids and geo.dat
         "triangles",
         "plan_extent",

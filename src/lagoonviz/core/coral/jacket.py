@@ -52,6 +52,7 @@ from lagoonviz.core.coral.monopile import (
     rna_outline,
     rotor_findings,
     rotor_lines,
+    tower_drag_lines,
     tower_lines,
     tube,
     wave_lines,
@@ -672,6 +673,7 @@ class Jacket(Turbine):
         lines += tower
         if spinning:
             lines += rotor_lines(self.rotor, n, rna, files, sorted(self.tower, key=lambda s: s.z))
+            lines += tower_drag_lines(self, lines)
         L = self.loads
         given = {f"{n}_{m.name}": m for m in self.frame}
         for name, p1, p2, *_ in members:

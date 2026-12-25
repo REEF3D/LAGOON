@@ -53,8 +53,10 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from lagoonviz.core.coupling import coupled_above, model_folders
 from lagoonviz.core.data.controlfile import ControlFile, catalog_for
 from lagoonviz.core.data.plain import plain
+from lagoonviz.core.grid_study import cell_size, cell_sizes, with_cell_size
 from lagoonviz.core.scenario_fields import FIELDS
 from lagoonviz.core.scenarios import SCENARIOS, SOLVER_CODES, Scenario, recorded_scenario
 
@@ -127,6 +129,10 @@ class Parameter:
         return repr(number).removesuffix(".0")  # (every digit: UTM coordinates)
 
 
+#: the parameter that makes the whole grid finer or coarser (core.grid_study)
+GRID = "grid:dx"
+
+
 def _address(key: str) -> tuple[str, str, int, int]:
     """(file, code, line, value) of a file parameter's key, line and value from 0."""
     file, code, value = key.split(":")
@@ -155,6 +161,9 @@ STANDS_IN = {
     "ChannelGroyne": {"discharge": ("W 10", 0), "depth": ("F 60", 0), "roughness": ("B 50", 0)},
     "RiverReach": {"discharge": ("W 10", 0), "roughness": ("B 50", 0)},
     "DamBreak": {"tailwater": ("F 60", 0)},
+    "DecayTest": {"depth": ("F 60", 0)},
+    "FloatingBox": {"height": ("B 93", 0), "period": ("B 93", 1), "depth": ("F 60", 0)},
+    "PierScour": {"discharge": ("W 10", 0), "depth": ("F 60", 0)},
 }
 
 
@@ -233,6 +242,20 @@ def parameters(case: str | Path) -> list[Parameter]:
                     options=tuple(name for name, _ in spec.options),
                 )
             )
+    dx = cell_size(ControlFile.read(case / CONTROL))
+    if dx is not None:
+        found.append(
+            Parameter(
+                GRID,
+                "Cell size of the whole grid",
+                "m",
+                value=f"{dx:.6g}",
+                symbol="dx",
+                help="The same case on a coarser or finer grid, all directions alike, for the "
+                "error the grid makes. The time step follows (N 47)",
+                low=1e-9,
+            )
+        )
     for file in (CTRL, CONTROL):
         there = ControlFile.read(case / file)
         for code in there.codes():
@@ -319,6 +342,8 @@ def find_parameter(case: str | Path, text: str) -> Parameter:
     low = wanted.lower()
     for one in known:
         if low == one.key.lower() or low in (one.label.lower(), one.title.lower()):
+            return one
+        if one.key == GRID and low in ("dx", "dx [m]", "cell size", "cell size [m]"):
             return one
     bare = re.sub(r"\s*[\[(][^\])]*[\])]\s*$", "", low)
     for one in known:
@@ -504,6 +529,11 @@ class Campaign:
 
     def __init__(self, case: str | Path, name: str = "", parent: str | Path | None = None) -> None:
         self.case = Path(case).expanduser().resolve()
+        if coupled_above(self.case) or model_folders(self.case):
+            raise ValueError(
+                f"{self.case.name} is a coupled run: a campaign varies one model's files, not "
+                "two that have to fit"
+            )
         if not (self.case / CTRL).is_file():
             raise FileNotFoundError(f"{self.case} has no {CTRL}")
         self.name = name or f"{self.case.name}_campaign"
@@ -711,10 +741,14 @@ class Campaign:
             for name, code in hand_changes(self.case):
                 _replace(made[name], code, files[name])
             files = made
+        size = None
         for one, text in row:
             if one.of_scenario:
                 continue
             text = one.parse(text)
+            if one.key == GRID:  # (last: of the grid as the others leave it)
+                size = float(text)
+                continue
             where, code, line, value = _address(one.key)
             for name in (CTRL, CONTROL) if where == "both" else (where,):
                 entries = files[name].entries(code)
@@ -735,6 +769,8 @@ class Campaign:
                 if not all(values):
                     raise ValueError(f"{one.label}: {code} is not in {name}: give all its values")
                 files[name].set(code, values, line)
+        if size is not None:
+            with_cell_size(files, size)
         return files
 
     def data(self, index: int) -> dict[str, str]:
@@ -773,6 +809,23 @@ class Campaign:
             elif path.is_dir() and restart and "STATE" in path.name.upper():
                 found.append(path)
         return found
+
+    def grid_study(self, grids: int = 3, ratio: float = 1.5, finer: int = 0) -> int:
+        """The table for a grid study: every run there is now on ``grids`` grids, their
+        cells ``ratio`` apart, ``finer`` of them finer than the case's own."""
+        sizes = cell_sizes(ControlFile.read(self.case / CONTROL), grids, ratio, finer)
+        at = next((k for k, c in enumerate(self.columns) if c.key == GRID), None)
+        if at is None:
+            self.add_column(GRID)
+            at = len(self.columns) - 1
+        rows = [row[:at] + row[at + 1 :] for row in self.rows[len(self.made) :]] or [
+            [c.value for k, c in enumerate(self.columns) if k != at]
+        ]
+        rows = [list(r) for r in dict.fromkeys(map(tuple, rows))]
+        there = {tuple(r) for r in self.rows[: len(self.made)]}
+        new = [r[:at] + [f"{size:.7g}"] + r[at:] for r in rows for size in sizes]
+        self.rows = self.rows[: len(self.made)] + [r for r in new if tuple(r) not in there]
+        return len(self.rows)
 
     def check(self, index: int) -> Checked:
         """The input check of a run as it would be made (nothing stays on the disk)."""
@@ -819,6 +872,12 @@ class Campaign:
             if scenario is not None:
                 alone = scenario.with_values(processes=1)
                 out.work, out.output = alone.run_time(), alone.output_size()
+                if out.cells and any(c.key == GRID for c in self.columns):
+                    finer = out.cells / max(alone.grid().count, 1)
+                    was = cell_size(_generated(alone)[CONTROL])
+                    now = cell_size(files[CONTROL])
+                    out.work *= finer * (was / now if was and now else 1.0)
+                    out.output *= finer
         except (ValueError, ZeroDivisionError, OverflowError):
             pass
         return out

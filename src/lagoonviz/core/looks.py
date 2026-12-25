@@ -87,6 +87,12 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "structures. Drawn, not surveyed",
         False,
     ),
+    "wind": (
+        "Wind in the trees",
+        "Trees sway and their leaves move with the run's time, in films and while it plays. "
+        "A light breeze that is drawn, not the run's wind",
+        True,
+    ),
     "houses": (
         "Houses",
         "Villages and sheds on the land and a town behind it, away from quays and structures. "
@@ -133,6 +139,19 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float]] = {
         "Stronger than the film tones: more contrast, bright light that glows, darker corners "
         "and a fine grain. It changes the colours of values too. Off: the colours as they are",
         False,
+    ),
+    "camera": (
+        "Camera look",
+        "The picture as a camera takes it: a little more contrast, crisp, bright light (the sun "
+        "on the water, lamps) that glows. Not while something is coloured by values: its colours "
+        "stay those of the colour bar; nor with the film camera, which has its own",
+        True,
+    ),
+    "cloud_shadows": (
+        "Cloud shadows",
+        "The clouds of a fair, cloudy or hazy sky throw their shadows on land and sea, where the "
+        "sky has them.",
+        True,
     ),
     "clouds": (
         "Moving clouds (films)",
@@ -202,8 +221,18 @@ SEA_GROUPS: dict[str, tuple[str, ...]] = {
         "spray_strength",
     ),
     "Results": ("results", "lines", "loads", "forces"),
-    "Surroundings": ("land", "grass", "trees", "houses", "rubble", "skerries", "real", "mountains"),
-    "Picture": ("weathering", "film", "lens", "clouds"),
+    "Surroundings": (
+        "land",
+        "grass",
+        "trees",
+        "wind",
+        "houses",
+        "rubble",
+        "skerries",
+        "real",
+        "mountains",
+    ),
+    "Picture": ("weathering", "camera", "film", "lens", "cloud_shadows", "clouds"),
 }
 SEA_MOST: dict[str, float] = {
     "results": 1.0,

@@ -2,6 +2,92 @@
 
 ## Unreleased
 
+### The wind's drag on the towers of turbines
+
+- An idling or operating rotor in the wind now puts the wind's drag on its tower too (CORAL's
+  `wind_drag`, REEF3D patch 0290): on the monopile's, the floater's and the jacket's tower, with the
+  tower's diameters and *Tower drag Cd* (1; from OpenFAST AeroDyn's TwrCd, 0 when TwrAero is off).
+  Against OpenFAST it was 20 kN at the tower base of the OC4 semi at 8 m/s, its mean surge 0.2 m
+  short (CORAL validation 87).
+
+### A high sun in the natural looks
+
+- With the sun high up everything level got twice the light and ran into one flat bright tone. The
+  3D view now stops down for it as a camera does, with darker darks: all looks from *Sea* to
+  *Diorama*. The looks' own suns, low suns and dusk are as they were.
+- The Sea look at noon: deep water is darker and bluer from above, shallow water keeps its
+  turquoise, ripples draw a net of light on a shallow bed, and the sun's glitter seen from high up
+  no longer lies on the water as white scratches.
+- Bodies with a colour chosen for them are painted in it. They were bare steel that mirrored the
+  sky: white boats came out lilac.
+- Fixed: dark patches in wave troughs with the *Background ocean* on, where the coast makes a long
+  shallow bay (Schilksee): the sea beyond the domain lay over the results.
+- Fixed: water one sees through threw a shadow on the bed, a dark patch over deep water under a
+  high sun (*Open ocean*, *Wave flume*, *Diorama*).
+
+### Solitary waves in FNPF
+
+- The *Solitary wave* scenario runs with FNPF too, on a level flume or up a slope. It needs a REEF3D
+  later than 24 December 2026, whose solitary waves (`B 92 9`, `10`) have a velocity potential.
+- The input check says so, and warns of the relaxation beach `B 99 1` behind such a wave and of a
+  length in `B 91` that is not the wave's own: in FNPF both spoil it.
+
+### Smooth films of CFD, and clearer settings for them
+
+- Hardened on runs with outputs every 0.01 - 0.02 s, most of them left out and drawn again:
+  - Water that hits a wall or a pile between two outputs, and what is thrown up there, no
+    longer comes out crumpled: in a 3D dam break the surface was 4.6 times as rough as
+    REEF3D's and is now as smooth (a thin 2D jet: 4.2, now 2.2), and 10 - 20 % nearer to it.
+  - The free surface REEF3D writes itself (`P 180`), which runs without refinement open with,
+    moves too; it stayed at its outputs (`lagoonviz.core.data.surface_between`).
+  - The speed on the surface of waves no longer goes down and up from output to output: the
+    velocity turns and keeps its length on the way.
+- CFD's free surface moves between the outputs too, in smooth films and playing, with
+  iso-surfaces, iso-volumes, slices and streamlines of any volume
+  (`lagoonviz.core.data.volume_between`): the level set, the velocity and the other variables go with
+  the flow from the output before and the one after, and the surface is cut there. Jets and
+  splashes fly on where mixing two outputs would fade them. Also with mesh refinement, from
+  LAGOON stores, for VOF-PLIC and on remote machines. Left out of real runs, every second output
+  came back to within 0.1 - 0.7 cells, where the surface held from output to output was 2 - 6
+  cells off.
+- *File > Export animation*: *Motion* is a plain choice now, *One picture per output* or
+  *Smooth*, with the film's speed in words or as a number and its length, which go together;
+  only the settings that count are shown. What limits a smooth film is said before it is drawn:
+  too few outputs for the waves (with the `P 30` that would do), or why there can be none. The
+  dialog keeps the settings of the last film, and the progress says how long it still takes.
+- Timeline: the button says *Smooth*, with a menu of speeds in words.
+
+### More like nature: the Sea and Harbour looks
+
+- **Clouds with volume:** they stand in space, with lit sides and grey bases, and throw their
+  shadows on land and sea (`set_sea_look(cloud_shadows=False)` for none).
+- **Light on the land:** mountains shade valleys, fjords and what stands there; houses, trees
+  and rocks near the camera throw shadows too (`lagoonviz.core.land_light`). The Sea look's sun
+  is stronger against the light of the sky.
+- **Ground that stays sharp from near:** rock with joints and lichen, heath, grass, and forests
+  of single crowns on slopes far off (`lagoonviz.core.ground`).
+- **Trees** with trunk, limbs, twigs and leaves: spruces, birches, broadleaf trees, pines,
+  junipers and willows (`lagoonviz.core.trees`), the sun through their leaves; **woods of
+  single trees** out to some kilometres instead of a texture. The camera decides which are
+  drawn and how finely (`lagoonviz.render.groves`); the finer trees fade in leaf by leaf.
+- **Wind in the trees:** they sway and their leaves move with the run's time, in films and while
+  it plays (`set_sea_look(wind=False)` for none).
+- The land drawn beyond the domain joins the run's bed without a seam, and long shadows fade out
+  where the shadow map ends.
+- **Houses** with boards, windows in frames, doors and chimneys, turned any way; on the skerries
+  cabins, wind-bent pines, junipers and boulders; foam where the sea beyond the domain meets
+  rock.
+- **Time of day:** *View → Sun and sky... → Time of day*, `session.set_time_of_day`: the sun, the
+  sky, the light and the lamps of an hour of a day at the case's latitude, from dawn to night;
+  in films it stands still, goes on to another hour or with the run's seconds
+  (`lagoonviz.core.daytime`).
+- **Yachts** drawn anew: hulls with proper lines, cockpit, coachroof, rigging, covers, fenders,
+  in ten colours; simpler ones far off (`lagoonviz.core.yachts`). The same boats in a static item
+  no longer stick out of them.
+- **Water from near** has finer ripples; piles and jetties are weathered timber, stones are rock.
+- **Camera look:** contrast, crispness and glow of a photograph (`set_sea_look(camera=False)` for
+  none).
+
 ### A rough sea that looks like one
 
 - *Rough* sky in the Sea look: clouds with a body, marched through on the GPU
@@ -40,6 +126,8 @@ LAGOON reads it there:
 - *Maxima of the run*, new: SFLOW's `P 112` (highest water and its time, depth, speed, how
   long and when flooded) of all blocks, and *Tidal statistics*: NHFLOW's `P 160`. In the
   scene, switched off. Drawn cell by cell in the cell's own value.
+- CFD's free surface at its own outputs (`P 180`): a run without refinement opens with it,
+  read instead of cut from the volume, and at every output of it.
 
 ### White water, rivers and cameras that go along
 
@@ -59,8 +147,64 @@ LAGOON reads it there:
   with LAGOON's kayak or your own STL (`session.add_moving_body`). Not part of the simulation.
 - **Loose stones on steep banks**, drawn, off by itself (`set_sea_look(rubble=True)`).
 
+### Coupled FNPF–CFD cases
+
+- *File → New coupled case…* puts a CFD or NHFLOW box into the waves of an FNPF case: drag it in
+  the sketch, LAGOON writes both sets of input files and says what does not fit.
+- The Run mode runs a coupled case as one card: the grids of all models, then all of them in
+  one `mpirun`. Its progress and gauge are those of the CFD.
+- Opening the folder of a coupled run opens all its models.
+
+### Campaigns that look for a goal
+
+- *Goal…* in the campaign dialog: say what is looked for, such as the lowest crest that lets
+  less than a tenth of the wave through, or the period of the largest heave. LAGOON chooses the
+  runs one after another and says what it has found.
+
+### A smarter queue
+
+- *Schedule…* starts runs at a set time or only at night; *Not before…* does it for one run.
+- *End it once it has settled* ends a run when its gauges and forces no longer change.
+- *Go on…* takes a run further than planned, from where it ended or was stopped. REEF3D saves
+  its state at the end of single runs for this (`P 48`), also when it is stopped.
+- The input check no longer refuses the optional second value of `P 48`.
+
+### Case report
+
+- *File → Case report…* and *Report…* in the Run mode write a case as a Word or PDF file:
+  sketch, settings in plain words, input check, the run and its main results. In a terminal:
+  `lagoon-report`.
+
+### Floating bodies and scour as scenarios
+
+- Three more scenarios: a decay test of a floating box, a moored floating box in waves, and
+  the scour around a pier.
+- A campaign's results know a floating body's motions: amplitudes, and of a decay test the
+  natural period and the damping ratio. (The heave was meant to be among the numbers a table
+  starts with, but never came.)
+- *Suggested* in the campaign dialog: the response curve of a floating box, the transmission
+  of a breakwater over its crest height, and others.
+
+### Validation library
+
+- *Validation…* in the Run mode runs cases with a known answer, theory and measurements, and
+  says how far REEF3D is from it, with the curves on each other.
+- Two validations beside each other show what a change of REEF3D has moved.
+- Cases of one's own with measured data are read from a folder.
+
+### Grid studies
+
+- *Grid study…* runs a case on three grids or more. Its results give the observed order of
+  convergence, the value without grid error and the uncertainty of the finest grid.
+- The cell size of the whole grid (`dx`) can vary in any campaign, also of cases without a
+  scenario.
+
 ### Fixed
 
+- The *Dam break* scenario in CFD could run away as the water hits the wall: its time step is
+  smaller now (`N 47 0.1`, as in REEF3D's tutorial).
+- A case with a map of the run (*Maxima of the run*, *Tidal statistics*) was named after the
+  map when it was opened.
 - Fetching sea data in the *Sea* tab and making `geo.dat` could, rarely, freeze the window for
   good just as the job ended.
 
@@ -78,7 +222,6 @@ LAGOON reads it there:
   a beach, on a pile and on a breakwater, a channel with a pier, a weir or a groyne, a river
   reach and a dam break, each with the solvers that suit it. All can vary in campaigns.
 - The dialog only asks the values that count with the others.
-- The input check warns of a solitary wave in FNPF, which REEF3D does not make there.
 
 ### Mesh refinement in the set-up
 

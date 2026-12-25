@@ -280,9 +280,10 @@ class OffscreenView:
             if self._ships is None or self._ships.signature() != Ships(session).signature():
                 self._ships = Ships(session)
             self.scene.set_ship_waves(self._ships.at(session.scene.time, level))
-        if session.scene.sun is not None or self.scene.sun_override is not None:
-            self.scene.set_sun_direction(session.sun_direction())  # the session's sun
         self.scene.films = True
+        self.scene.clock_moves = session.scene.clock is not None and session.scene.clock.moves
+        if session.sun_direction() is not None or self.scene.sun_override is not None:
+            self.scene.set_sun_direction(session.sun_direction())  # the session's sun
         self.scene.place = session.data.georef
         self.scene.set_sky(session.scene.sky)
         # the camera path through the keyframes, when it is on: the camera of this time
