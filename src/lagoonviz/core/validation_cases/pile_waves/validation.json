@@ -1,0 +1,19 @@
+{
+  "title": "Wave forces on a cylinder",
+  "source": "measurements of REEF3D's tutorial 11.14",
+  "solver": [
+    "CFD",
+    "NHFLOW"
+  ],
+  "compare": [
+    {
+      "name": "Force",
+      "series": "Force box 1",
+      "column": "Fx",
+      "unit": "N",
+      "data": "force_measured.txt",
+      "waves": true,
+      "limit": 15
+    }
+  ]
+}

@@ -498,6 +498,12 @@ LAGOON reads it there:
   dialog's connection apart while the window closed the dialog, each waiting for the
   other.
 
+### Fixed: two validation cases were missing
+
+- *Wave forces on a cylinder* and *Breaking wave forces on a cylinder* (REEF3D's tutorials
+  11.14 and 11.15) were not in the list of *Validation…*: the files that say what they are
+  compared with had been left out.
+
 ### Fixed: the wheel changed values in the Properties
 
 - Scrolling with the mouse over a number, a choice list or a slider of a panel changed

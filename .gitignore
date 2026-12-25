@@ -33,6 +33,8 @@ __pycache__/
 !.vscode/*.json
 # the commands of ctrl.txt and control.txt (tools/command_catalog.py)
 !src/lagoonviz/core/data/catalog/*.json
+# what the validation library's cases are compared with
+!src/lagoonviz/core/validation_cases/**/*.json
 
 # LAGOON (Python)
 *.py[cod]
