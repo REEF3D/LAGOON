@@ -1655,10 +1655,13 @@ class WaterView:
     def _picture(kept: _Picture | None, size: tuple[int, int]) -> _Picture:
         return kept if kept is not None and kept.size == size else _Picture(size)
 
-    def prepare(self, renderer, camera, scene, level: float, mirrors: bool, shows: bool) -> dict:
+    def prepare(
+        self, renderer, camera, scene, level: float, mirrors: bool, shows: bool, solids=()
+    ) -> dict:
         """Take the pictures the water needs for the next draw of ``scene`` (its water,
         lines and background hidden by the caller). ``mirrors``: something stands over
-        the water; ``shows``: something lies under it. Returns the water's uniforms."""
+        the water; ``shows``: something lies under it; ``solids``: the materials of what
+        does (:mod:`lagoonviz.render.solids`). Returns the water's uniforms."""
         width, height = (max(int(v), 1) for v in renderer.physical_size)
         camera.set_view_size(*renderer.logical_size)
         projection = np.asarray(camera.projection_matrix, np.float64)
@@ -1676,7 +1679,13 @@ class WaterView:
         }
         if shows:
             self.below = self._picture(self.below, (width, height))
-            self.below.take(scene, camera, level)
+            for material in solids:
+                material.set(sunk=1.0)
+            try:
+                self.below.take(scene, camera, level)
+            finally:
+                for material in solids:
+                    material.set(sunk=0.0)
             values["has_below"] = 1.0
         eye = float(camera.world.position[2])
         if mirrors and not parallel and eye > level:

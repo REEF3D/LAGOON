@@ -20,6 +20,8 @@
   no longer lies on the water as white scratches.
 - Bodies with a colour chosen for them are painted in it. They were bare steel that mirrored the
   sky: white boats came out lilac.
+- Fixed: bright blue flakes on the sea where the sun is mirrored: wet sand shines, and so did
+  the sand still under water, up through the sea.
 - Fixed: dark patches in wave troughs with the *Background ocean* on, where the coast makes a long
   shallow bay (Schilksee): the sea beyond the domain lay over the results.
 - Fixed: water one sees through threw a shadow on the bed, a dark patch over deep water under a

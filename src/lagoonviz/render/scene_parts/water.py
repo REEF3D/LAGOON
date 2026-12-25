@@ -405,9 +405,12 @@ class WaterPart:
         if self._rotors is not None:
             self._rotors.wash.light(self.sun_direction, 0.55 * sun, 0.42 * sky_light)
         hidden = self._hide_for_pictures()
+        under = [getattr(mesh, "material", None) for mesh, _ in solid]
+        under += scenery.materials if scenery is not None else []
+        under = [m for m in under if hasattr(m, "from_the_sea")]
         try:
             values = self._water.prepare(
-                renderer, self.camera, self.scene, level, mirrors, bool(others)
+                renderer, self.camera, self.scene, level, mirrors, bool(others), under
             )
         finally:
             for thing in hidden:

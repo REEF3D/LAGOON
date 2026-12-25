@@ -123,7 +123,10 @@ gloss. Bodies in their default colour are painted hulls.
 - **High sun:** the view stops down for it as a camera does, so white decks, sand and grass
   keep their shape at noon; the sea is deeper blue where one looks down into it, and the ripples
   draw a net of light on a shallow bed. The same holds for the other natural looks. A body with a
-  colour of its own is painted in it (white boats are white, not mirrors of the sky).
+  colour of its own is painted in it (white boats are white, not mirrors of the sky). Light from
+  straight above is flat all the same, there are no shadows to show the shapes: 20 - 45° suits
+  most scenes. At 54° north (Kiel) the sun is never higher than 59°, at 63° north (Trondheim) 50°;
+  *Time of day* keeps to that.
 - **Sky:** computed from the light the air scatters, so a low sun turns it and the light on
   the scene warm. *View → Sun and sky...* sets the weather (clear, fair, cloudy, rough, overcast,
   hazy, storm, or the hours after sunset, see [Evening and night](#evening-and-night)): the clouds,

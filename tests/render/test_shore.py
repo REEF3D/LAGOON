@@ -166,3 +166,42 @@ def test_the_shore_as_drawn(beach):
     assert (on != off).any()
     beach.set_sea_look(wet=True, rollers=True)
     np.testing.assert_array_equal(view.render(4.0), on)
+
+
+@gpu
+def test_the_bed_under_water_does_not_shine(beach, monkeypatch):
+    """Wet sand mirrors the sun, sand seen through the sea does not: its glints came up as
+    bright blue flakes (Schilksee, 25 Dec 2026)."""
+    from lagoonviz.render import water
+
+    beach.set_sun(90.0, 60.0)
+    beach.set_sea_look(rollers=False, spray=False, camera=False, ocean=False)
+    view = _view(beach, "sea")
+    seen = []
+    take = water._Picture.take
+
+    def spy(self, scene, camera, level=None):
+        if level is not None:  # what is seen through the water, not what it mirrors
+            seen.append(float(bed.uniform_buffer.data["sunk"]))
+        return take(self, scene, camera, level)
+
+    view.render(4.0)
+    scene = view.scene
+    shown = {s.kind: s for s in scene._shown.values()}
+    bed = shown["bathymetry"].mesh.material
+    monkeypatch.setattr(water._Picture, "take", spy)
+    view.render(4.0)
+    assert seen == [1.0] and float(bed.uniform_buffer.data["sunk"]) == 0.0
+    # from where the wet bed throws the sun into the eye
+    shown["free_surface"].mesh.visible = False
+    sun, up = np.asarray(scene.sun_direction), np.array([-0.1, 0.0, 1.0]) / np.hypot(0.1, 1.0)
+    spot = np.array([15.0, 20.0, 6.5])
+    scene.camera.local.position = spot + 10.0 * (2.0 * (up @ sun) * up - sun)
+    scene.camera.look_at(spot)
+    glints = []
+    for sunk in (0.0, 1.0):
+        bed.set(sunk=sunk)
+        view.canvas.request_draw(lambda: scene.render(view.renderer))
+        image = np.asarray(view.canvas.draw())[..., :3].astype(float)
+        glints.append(int((image.min(axis=2) > 235).sum()))
+    assert glints[0] > 10 and glints[1] == 0

@@ -860,9 +860,11 @@ _CHANGES = (
         """
     $$ if lighting
     reflected_light.direct_diffuse *= solid_sky.x;
-    reflected_light.direct_specular *= solid_sky.x;
+    // (what is under water does not shine: the glints of wet sand came up through the sea as
+    // bright blue flakes)
+    reflected_light.direct_specular *= solid_sky.x * (1.0 - u_material.sunk);
     reflected_light.indirect_diffuse *= solid_sky.y;
-    reflected_light.indirect_specular *= solid_sky.y;
+    reflected_light.indirect_specular *= solid_sky.y * (1.0 - u_material.sunk);
     $$ if num_dir_lights > 0
     if (i32(u_material.detail + 0.5) == 20) {
         // the sun shines through leaves
@@ -1080,6 +1082,7 @@ def solid_classes():
             wet="f4",
             haze="f4",
             has_sea="f4",
+            sunk="f4",  # 1: as seen through the water, 0: in the air
             grass_from="f4",
             detail="f4",  # lagoonviz.core.scenery.DETAILS; -1: none
             trees="f4",  # single trees stand in the forests
