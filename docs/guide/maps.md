@@ -322,3 +322,42 @@ session.export_map("flood.geojson", top, variable="max_depth", levels=[0.5, 1, 2
 session.export_map("extent.geojson", top, areas="water")
 session.export_map("run.kmz", variable="WL", times="all", start="2026-12-25T18:00")
 ```
+
+## GIS maps of the run
+
+*File → GIS maps of the run…* writes a set of maps at once, for a flood map, a report or a plan in
+QGIS or ArcGIS. (One item in its colours, a statistics map, the difference of two runs, or a file
+for Google Earth: [Export to map](#results-on-the-real-map).)
+
+**When** is the time shown, every output (a file each, or each so many), or **the whole run** in one
+map: the highest value every place has had, also on refined grids and of CFD.
+
+| Maps (GeoTIFF) | |
+| --- | --- |
+| Water depth, water level, speed, depth times speed | of an output, or the highest of the run |
+| Velocity | two bands, east and north, for the arrows of a GIS |
+| First under water, time under water | when a flood arrives, how long it stays |
+| Significant wave height | 4 times the standard deviation of the level at the outputs |
+| Bed, and the output's own variables | |
+
+| Shapes (one GeoPackage) | |
+| --- | --- |
+| `water_area` | the area under water, or one for each step of depth (*divided at depths of* 0.5, 1, 2 m), with its size |
+| `flooded_land` | over the whole run: what was dry at the first output and under water later |
+| `bed_contours` | contour lines of the bed, every so many metres |
+| `gauges`, `lines` | wave gauges with their lowest and highest value; sections, discharge lines and balanced areas, with the highest discharge |
+
+*Write the shapes as shapefiles too* is for software that cannot open a GeoPackage; names are cut
+to ten letters there.
+
+- The speed is that at the surface for NHFLOW, FNPF and CFD, averaged over the depth for SFLOW.
+  CFD's water is laid over its bed.
+- Dry land has no value: it is dry up to 1 cm of water, or a little more than the film the run leaves
+  there (`A 244`, `A 544`).
+- Levels and the bed are above the case's vertical datum, which is named in the file.
+- A case without a georeference: choose the coordinate system of the coordinates in its files. Without
+  any, the files are in the case's own coordinates.
+- The pixel is as large as the grid's finer cells unless you say so; for a grid with more than nine
+  million of these it is larger, which is said.
+- The files go to `LAGOON_GIS` in the case folder, or where you say. Those of the same name are
+  replaced.

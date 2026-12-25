@@ -2,11 +2,20 @@
 
 ## Unreleased
 
+### GIS maps of the run
+
+- *File → GIS maps of the run…* writes a set of maps at once for QGIS and ArcGIS: depth, level,
+  speed, velocity and bed at the time shown or at every output, or the highest of the whole run with
+  when the flood arrives and how long it stays, as GeoTIFF. For every solver, also on refined grids.
+- In one GeoPackage, or as shapefiles: the area under water, divided by depth if wanted, the land
+  that was flooded, contour lines of the bed, the gauges, and the discharge lines with their highest
+  discharge. Scripts: `session.export_gis`.
+
 ### Fixed: Norway's NTM zones
 
 - Northings in EPSG:5105 to 5130 count from 58° N; LAGOON left that out, so they were 6431 km
-  too large. A case georeferenced in NTM by an earlier LAGOON
-  must be placed again; with coordinates typed from a Norwegian map it is now where it belongs.
+  too large. A case georeferenced in NTM by an earlier LAGOON must be placed again; with
+  coordinates typed from a Norwegian map it is now where it belongs.
 
 ### Discharge and water balance after the run
 

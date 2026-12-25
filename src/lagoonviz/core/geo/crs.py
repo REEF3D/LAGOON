@@ -169,6 +169,81 @@ def is_geographic(crs: str) -> bool:
     return False
 
 
+def wkt(crs: str, esri: bool = False) -> str:
+    """A CRS as text (WKT 1) for files that carry it so; ``esri``: as in ArcGIS's ``.prj``.
+    "" for one that neither LAGOON nor pyproj knows."""
+    code = epsg_code(crs)
+    found = builtin(code) if code is not None else None
+    if found is None:
+        if has_pyproj():
+            import pyproj
+
+            form = "WKT1_ESRI" if esri else "WKT1_GDAL"
+            try:
+                return pyproj.CRS.from_user_input(crs).to_wkt(form) or ""
+            except Exception:  # noqa: BLE001 (pyproj raises its own errors)
+                return ""
+        return ""
+
+    def named(kind: str, value: int) -> str:
+        return "" if esri else f',{kind}["EPSG","{value}"]'
+
+    etrs = found.name.startswith("ETRS89")
+    if etrs:
+        datum, ball, geographic, codes = "European_Terrestrial_Reference_System_1989", (
+            "GRS 1980", 298.257222101, 7019), "ETRS89", (6258, 4258)  # fmt: skip
+    else:
+        datum, ball, geographic, codes = "WGS_1984", ("WGS 84", 298.257223563, 7030), "WGS 84", (
+            6326, 4326)  # fmt: skip
+    if esri:
+        datum = "D_ETRS_1989" if etrs else "D_WGS_1984"
+        ball = ("GRS_1980" if etrs else "WGS_1984", *ball[1:])
+        geographic = "GCS_ETRS_1989" if etrs else "GCS_WGS_1984"
+    authority = "AUTHORITY"
+    base = (
+        f'GEOGCS["{geographic}",DATUM["{datum}",SPHEROID["{ball[0]}",6378137'
+        f"{'.0' if esri else ''},{ball[1]!r}{named(authority, ball[2])}]"
+        f'{named(authority, codes[0])}],PRIMEM["Greenwich",0{named(authority, 8901)}],'
+        f'UNIT["{"Degree" if esri else "degree"}",0.0174532925199433{named(authority, 9122)}]'
+        f"{named(authority, codes[1])}]"
+    )
+    if found.kind == "geographic":
+        return base
+    metre = f'UNIT["{"Meter" if esri else "metre"}",1{named(authority, 9001)}]'
+    if found.kind == "mercator":
+        if esri:
+            return (
+                f'PROJCS["WGS_1984_Web_Mercator_Auxiliary_Sphere",{base},'
+                'PROJECTION["Mercator_Auxiliary_Sphere"],PARAMETER["False_Easting",0.0],'
+                'PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",0.0],'
+                'PARAMETER["Standard_Parallel_1",0.0],PARAMETER["Auxiliary_Sphere_Type",0.0],'
+                f"{metre}]"
+            )
+        return (
+            f'PROJCS["WGS 84 / Pseudo-Mercator",{base},PROJECTION["Mercator_1SP"],'
+            'PARAMETER["central_meridian",0],PARAMETER["scale_factor",1],'
+            f'PARAMETER["false_easting",0],PARAMETER["false_northing",0],{metre},'
+            'EXTENSION["PROJ4","+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 '
+            '+y_0=0 +k=1 +units=m +nadgrids=@null +wktext +no_defs"],AUTHORITY["EPSG","3857"]]'
+        )
+    values = (
+        ("False_Easting", found.false_easting),
+        ("False_Northing", found.false_northing),
+        ("Central_Meridian", found.lon0),
+        ("Scale_Factor", found.k0),
+        ("Latitude_Of_Origin", found.lat0),
+    )
+    if esri:
+        name = found.name.replace(" / ", "_").replace(" ", "_").replace("ETRS89", "ETRS_1989")
+        name = name.replace("WGS_84", "WGS_1984").replace("_zone_", "_Zone_")
+        method = "Transverse_Mercator"
+    else:
+        name, method = found.name, "Transverse_Mercator"
+        values = tuple((n.lower(), v) for n, v in values)
+    listed = "".join(f'PARAMETER["{n}",{v!r}],' for n, v in values)
+    return f'PROJCS["{name}",{base},PROJECTION["{method}"],{listed}{metre}{named(authority, code)}]'
+
+
 #: where ETRS89 is used: Europe (lon_min, lat_min, lon_max, lat_max)
 EUROPE = (-16.1, 32.9, 45.0, 84.2)
 #: how far from its central meridian a transverse Mercator CRS is used [deg]: a UTM

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from lagoonviz.core import SESSION_EXTENSION
 from lagoonviz.core.remote import is_remote
+from lagoonviz.gui.jobs import run_job
 from lagoonviz.gui.window.common import FOLLOW_SECONDS, SESSION_FILTER
 
 
@@ -315,6 +316,57 @@ class FilesPart:
     def export_script(self, path: str | Path) -> None:
         Path(path).write_text(self.session.to_script(), encoding="utf-8")
         self.statusBar().showMessage(f"Script written to {path}", 5000)
+
+    def export_gis(self, *_args) -> None:
+        """File → GIS maps of the run: GeoTIFF and GeoPackage of the selected item's case."""
+        from lagoonviz.gui.gis_dialog import FOLDER, GisDialog, can_export
+
+        data = self.session.data
+        chosen = self.scene_tree.selected_id()
+        owner = data.case_item(chosen) if chosen else None
+        cases = [i.id for i in self.session.scene if i.kind == "case"]
+        if owner is not None:
+            cases.sort(key=lambda c: c != owner.id)
+        case = next((c for c in cases if can_export(data.case(c))), None)
+        if case is None:
+            self.statusBar().showMessage("No surface or bed to make a map of: open a case", 8000)
+            return
+        folder = Path(self._last_dir() or Path.home())
+        if not is_remote(self.session.scene.get(case).properties.get("path", "")):
+            folder = data.case_folder(case) or folder
+        dialog = GisDialog(self.session, case, str(folder / FOLDER), self)
+        self.gis_dialog = dialog
+
+        def ended(result) -> None:
+            dialog.deleteLater()
+            if result:
+                self.write_gis(**dialog.options())
+
+        dialog.finished.connect(ended)
+        dialog.open()
+
+    def write_gis(self, folder: str, **options) -> None:
+        """The maps written in a worker thread, with progress."""
+        try:
+            job = self.session.gis_job(folder, **options)
+        except ValueError as error:
+            self.statusBar().showMessage(f"No maps: {error}", 10000)
+            return
+
+        def finish(made) -> None:
+            count = len(made.files)
+            text = (
+                f"{count} file{'s' if count != 1 else ''} in {folder} · {made.columns} x "
+                f"{made.rows} pixels of {made.cell:g} m"
+            )
+            given = "".join(f", {k}={v!r}" for k, v in options.items())
+            self.session.record_output(f"session.export_gis({folder!r}{given})")
+            self.statusBar().showMessage(" · ".join([text, *made.notes]), 15000)
+
+        def failed(message: str) -> None:
+            self.statusBar().showMessage(f"No maps: {message}", 10000)
+
+        run_job(self, "GIS maps", job.run, finish, failed)
 
     def export_figure(self) -> str | None:
         """File → Export figure: a paper figure of the plots, profiles or 3D view."""

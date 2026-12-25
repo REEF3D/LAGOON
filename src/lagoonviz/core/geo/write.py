@@ -5,8 +5,8 @@
 Written here, without GDAL: what LAGOON needs of the formats is small, and rasterio is not
 installed everywhere.
 
-- :func:`geotiff`: one band of float32 with its CRS (an EPSG code), no-data value, name and
-  unit; deflated strips. :func:`qgis_style`: beside it, the colours LAGOON shows it in (QGIS
+- :func:`geotiff`: bands of float32 with their CRS (an EPSG code), no-data value, names and
+  units; deflated strips. :func:`qgis_style`: beside it, the colours LAGOON shows it in (QGIS
   takes ``<name>.qml`` by itself).
 - :func:`kmz`: pictures laid on the ground of Google Earth, one or one per time, with the
   colour bar and the outline of the domain.
@@ -43,41 +43,53 @@ class MapFileError(ValueError):
 
 
 def geotiff(
-    path: Path, values: np.ndarray, grid: Grid, name: str = "", unit: str = "", facts=None
+    path: Path,
+    values: np.ndarray,
+    grid: Grid,
+    name: str | Sequence[str] = "",
+    unit: str = "",
+    facts=None,
 ) -> Path:
-    """A raster (rows, cols) with NaN where there is nothing. ``facts``: name -> text, kept in
-    the file's metadata (the time, the vertical datum, the case)."""
-    code = epsg_code(grid.crs)
-    if code is None or not 0 < code < 32767:
+    """A raster (rows, cols), or several bands (bands, rows, cols) with a ``name`` each, with
+    NaN where there is nothing. ``facts``: name -> text, kept in the file's metadata (the
+    time, the vertical datum, the case). A grid whose CRS is "" (not known) gives a file
+    without one."""
+    code = epsg_code(grid.crs) if grid.crs else None
+    if grid.crs and (code is None or not 0 < code < 32767):
         raise MapFileError(f"a GeoTIFF needs a CRS with an EPSG code, not {grid.crs[:40]}")
     data = np.where(np.isfinite(values), values, NODATA).astype("<f4")
-    rows, cols = data.shape
+    data = data[..., None] if data.ndim == 2 else np.moveaxis(data, 0, -1)
+    rows, cols, bands = data.shape
+    names = [name] if isinstance(name, str) else list(name)
     strips = [zlib.compress(data[k : k + _STRIP].tobytes(), 6) for k in range(0, rows, _STRIP)]
-    geographic = is_geographic(grid.crs)
+    geographic = code is not None and is_geographic(grid.crs)
     keys = [(1024, 2 if geographic else 1), (1025, 1), (2048 if geographic else 3072, code)]
+    keys = keys if code is not None else [(1025, 1)]
     geokeys = [1, 1, 0, len(keys)]
     for key, value in keys:
         geokeys += [key, 0, 1, value]
     items = [f'<Item name="{escape(k)}">{escape(str(v))}</Item>' for k, v in (facts or {}).items()]
-    if name:
-        items.append(f'<Item name="DESC" sample="0" role="description">{escape(name)}</Item>')
-    if unit:
-        items.append(f'<Item name="UNITTYPE" sample="0" role="unittype">{escape(unit)}</Item>')
+    for k, text in enumerate(names[:bands]):
+        if text:
+            items.append(f'<Item name="DESC" sample="{k}" role="description">{escape(text)}</Item>')
+    for k in range(bands if unit else 0):
+        items.append(f'<Item name="UNITTYPE" sample="{k}" role="unittype">{escape(unit)}</Item>')
     metadata = "<GDALMetadata>" + "".join(items) + "</GDALMetadata>"
     west, dx, _, north, _, dy = grid.transform
     tags: list[tuple[int, int, Sequence | bytes]] = [
         (256, _LONG, [cols]),
         (257, _LONG, [rows]),
-        (258, _SHORT, [32]),
+        (258, _SHORT, [32] * bands),
         (259, _SHORT, [8]),  # deflate
         (262, _SHORT, [1]),
         (273, _LONG, [0] * len(strips)),
-        (277, _SHORT, [1]),
+        (277, _SHORT, [bands]),
         (278, _LONG, [_STRIP]),
         (279, _LONG, [len(s) for s in strips]),
         (284, _SHORT, [1]),
         (305, _ASCII, _text("LAGOON")),
-        (339, _SHORT, [3]),  # floating point
+        (338, _SHORT, [0] * (bands - 1)),
+        (339, _SHORT, [3] * bands),  # floating point
         (33550, _DOUBLE, [dx, -dy, 0.0]),
         (33922, _DOUBLE, [0.0, 0.0, 0.0, west, north, 0.0]),
         (34735, _SHORT, geokeys),
@@ -92,6 +104,10 @@ def geotiff(
     if at > 0xFFFFFFF0:
         raise MapFileError("too large for a TIFF: choose larger pixels")
     tags[5] = (273, _LONG, places)
+    left_out = {338} if bands == 1 else set()
+    if code is None:
+        left_out.add(34735)
+    tags = [t for t in tags if t[0] not in left_out]
     entries, more = [], io.BytesIO()
     after = at + 2 + 12 * len(tags) + 4
     for tag, kind, value in tags:

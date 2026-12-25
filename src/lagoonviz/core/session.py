@@ -47,6 +47,7 @@ from lagoonviz.core.session_parts.common import (  # noqa: F401
 from lagoonviz.core.session_parts.coral import CoralPart
 from lagoonviz.core.session_parts.earth import EarthPart
 from lagoonviz.core.session_parts.files import FilesPart
+from lagoonviz.core.session_parts.gis import GisPart
 from lagoonviz.core.session_parts.inputs import InputsPart
 from lagoonviz.core.session_parts.items import ItemsPart
 from lagoonviz.core.session_parts.results import ResultsPart
@@ -71,6 +72,7 @@ class Session(
     SeaPart,
     ItemsPart,
     ResultsPart,
+    GisPart,
     ViewPart,
     FilesPart,
 ):

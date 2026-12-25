@@ -64,6 +64,14 @@ session.add_gauges([(420.0, 510.0)], case=after, also=before) # both in one plot
 Results go onto the real map with `export_map` ([guide](guide/maps.md#results-on-the-real-map)): a
 `.kmz` for Google Earth, a `.tif` or `.geojson` for GIS programs.
 
+A set of maps of a run for QGIS or ArcGIS ([guide](guide/maps.md#gis-maps-of-the-run)):
+
+```python
+session.export_gis("maps", when="the whole run", maps=["max_depth", "max_level", "first_wet"],
+                   depths=[0.5, 1.0, 2.0])                    # GeoTIFFs and a GeoPackage
+session.export_gis("maps", time=3600.0, maps=["velocity"], crs="EPSG:25833", cell=10.0)
+```
+
 ## The window writes the script
 
 The **Python console** (a panel of the window) shows every command the window
