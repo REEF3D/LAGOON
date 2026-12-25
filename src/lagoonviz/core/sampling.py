@@ -342,10 +342,10 @@ def _level(dataset) -> tuple[str, float] | None:
 
 def variables_of(dataset) -> list[str]:
     """What gauges and sections can take from an output besides the elevation."""
-    from lagoonviz.core.statistics import DEPTHS
+    from lagoonviz.core.statistics import depth_names
 
     names = [n for n, c in dataset.components.items() if c in (1, 3) and n != ETA]
-    if any(all(dataset.components.get(n) == 1 for n in d) for d in DEPTHS):
+    if depth_names(dataset):
         names = [DEPTH, *(n for n in names if n not in (DEPTH, "WL", "waterlevel"))]
     return names
 
@@ -360,20 +360,13 @@ def usual_variables(dataset, volume: bool = False) -> list[str]:
     return [v for v in wanted if v in variables_of(dataset)]
 
 
-def _depth_names(dataset) -> tuple[str, ...]:
-    from lagoonviz.core.statistics import DEPTHS
-
-    for names in DEPTHS:
-        if all(dataset.components.get(n) == 1 for n in names):
-            return names
-    return ()
-
-
 class _Reader:
     """An output's values at places, frame by frame."""
 
-    def __init__(self, dataset, recipe: Recipe, places: np.ndarray, still: float | None):
-        self.dataset, self.still = dataset, still
+    def __init__(self, dataset, recipe: Recipe, places: np.ndarray, still: float | None, wet=0.01):
+        from lagoonviz.core.statistics import depth_names, wet_share
+
+        self.dataset, self.still, self.wet = dataset, still, wet
         self.volume = recipe.in_volume
         self.level = None if self.volume else _level(dataset)
         wanted = recipe.variables
@@ -384,10 +377,15 @@ class _Reader:
         if unknown:
             raise ValueError(f"{dataset.label} has no {', '.join(unknown)}")
         self.wanted = list(wanted)
-        self.depth = _depth_names(dataset) if DEPTH in self.wanted else ()
+        self.depth = depth_names(dataset) if DEPTH in self.wanted else ()
         self.arrays = sorted(
             {*self.depth, *(v for v in self.wanted if v != DEPTH or not self.depth)}
         )
+        #: (what the water's edge is told by, of a surface that says it)
+        flat = not self.volume and self.level is None
+        self.edge = (depth_names(dataset), wet_share(dataset)) if flat else ((), ())
+        if all(self.edge):
+            self.arrays = sorted({*self.arrays, *self.edge[0], *self.edge[1]})
         if self.volume:  # cut by planes, looked up in them
             d = int(len(np.unique(places[:, 1])) > len(np.unique(places[:, 0])))
             self.axis = 1 - d  # the planes' normal: that with the fewer of them
@@ -426,12 +424,16 @@ class _Reader:
         self.places.look(mesh)
         at = self.places.values
         found["z"] = at(mesh.points[:, 2])
+        if all(self.edge):
+            found["z"] = self._level_at_edges(mesh, found["z"])
         # (from the surface's own height, not its variable "eta": that is half of it in
         # 2D flumes written by FNPF until late 2026)
         if self.still is not None and self.dataset.role not in ("bed", "seastate"):
             found[ETA] = found["z"] - self.still
         for name in self.wanted:
-            if name == DEPTH and self.depth:  # (a bed's own "depth" is a variable)
+            if name == DEPTH and self.depth == ("bed",):
+                found[DEPTH] = found["z"] - at(mesh.point_data["bed"])
+            elif name == DEPTH and self.depth:  # (a bed's own "depth" is a variable)
                 found[DEPTH] = sum(
                     found[ETA] if n == ETA and ETA in found else at(mesh.point_data[n])
                     for n in self.depth
@@ -439,6 +441,24 @@ class _Reader:
             else:
                 found[name] = at(mesh.point_data[name])
         return found
+
+    def _level_at_edges(self, mesh: SurfaceMesh, z: np.ndarray) -> np.ndarray:
+        """The heights at the places, beside dry land from the points in the water alone:
+        those of dry land are no water level, nor is a mean with them."""
+        from lagoonviz.core.statistics import depth_of, water_level
+
+        depth = np.nan_to_num(depth_of(mesh, self.edge[0]))
+        level = water_level(mesh, depth, self.wet, mesh.point_data[self.edge[1][0]])
+        there = np.isfinite(level)
+        if there.all():
+            return z
+        share = self.places.values(there.astype(np.float64))
+        beside = (share > 1e-6) & (self.places.values(depth) > self.wet)
+        if not beside.any():
+            return z
+        with np.errstate(divide="ignore", invalid="ignore"):
+            water = self.places.values(np.where(there, level, 0.0)) / share
+        return np.where(beside, water, z)
 
     def _in_volume(self, meshes: list[SurfaceMesh]) -> dict[str, np.ndarray]:
         out: dict[str, np.ndarray] = {}
@@ -518,12 +538,13 @@ def sample(
     bed=None,
     progress: Progress | None = None,
     where: origin.Origin = origin.NONE,
+    wet: float = 0.01,
 ) -> Sample:
     """Read a recipe's points from every output of a dataset (``times``: the time of each,
     ``still``: the still water level, None where
     it is not known: no elevation above it then; ``bed``: the
     bed's dataset and its times, for a section; ``where``: what is taken off the case's
-    coordinates)."""
+    coordinates; ``wet``: the depth above which land is wet)."""
     times = np.asarray(times, np.float64)
     s = way = None
     if recipe.kind == "section":
@@ -534,7 +555,7 @@ def sample(
         places, s, way = along(where.points(np.asarray(recipe.points, np.float64)), spacing)
     else:
         places = where.points(np.asarray(recipe.points, np.float64))
-    reader = _Reader(dataset, recipe, places, still)
+    reader = _Reader(dataset, recipe, places, still, wet)
     under = _Bed(*bed, places) if bed is not None and s is not None else None
     values: dict[str, list[np.ndarray]] = {}
     count = min(len(dataset.frames), len(times))
@@ -569,7 +590,7 @@ def sample(
             numbers = ", ".join(f"P{k + 1}" for k in np.flatnonzero(never))
             out.notes.append(f"{numbers}: outside the output or never in the water")
     if s is not None:
-        _of_section(out)
+        _of_section(out, wet)
     out.points = places.copy()
     out.points[:, :2] += where.shift
     return out
@@ -593,7 +614,7 @@ class _Bed:
         return self._last[1]
 
 
-def _of_section(found: Sample) -> None:
+def _of_section(found: Sample, wet: float) -> None:
     """A section's own values: the velocity along and across it, the bed under the water
     where no output has it, no surface where it is dry."""
     v = found.values
@@ -604,9 +625,7 @@ def _of_section(found: Sample) -> None:
     if DEPTH in v:
         if "bed" not in v:
             v["bed"] = v["z"] - v[DEPTH]
-        from lagoonviz.core.statistics import WET_DEPTH
-
-        dry = v[DEPTH] <= WET_DEPTH
+        dry = v[DEPTH] <= wet
         for name in ("z", ETA):
             if name in v:
                 v[name] = np.where(dry, np.nan, v[name])

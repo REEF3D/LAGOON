@@ -110,7 +110,7 @@ class ItemsPart:
         start: float = 0.0,
         end: float = 0.0,
         variables=None,
-        wet_depth: float = 0.01,
+        wet_depth: float | None = None,
         case: str | None = None,
         progress=None,
         compute: bool = True,
@@ -121,8 +121,10 @@ class ItemsPart:
         min, mean, time of the maximum and change of ``variables`` (default eta and
         velocity; a bed's elevation), the water depth's maximum, the
         significant wave height Hs from eta, when the water first arrives, how long it
-        stays and the maximum inundation. Worked out now (``compute``) and kept in the
-        case's ``LAGOON_Statistics`` folder. Returns the item."""
+        stays and the maximum inundation. Wet is a depth above ``wet_depth`` [m] (default 1 cm,
+        or a little more than the film the run leaves on dry land, A 244, A 544). Worked out
+        now (``compute``) and kept in the case's ``LAGOON_Statistics`` folder. Returns the
+        item."""
         if isinstance(variables, (list, tuple)):
             variables = ", ".join(variables)
         props: dict[str, Any] = {
@@ -130,13 +132,16 @@ class ItemsPart:
             "start": float(start),
             "end": float(end),
             "of_variables": variables or "",
-            "wet_depth": float(wet_depth),
             **properties,
         }
         if case:
             props["case"] = case
         elif sum(i.kind == "case" for i in self.scene) > 1:
             props["case"] = next(i.id for i in self.scene if i.kind == "case")
+        if wet_depth is None:
+            owner = props.get("case") or next((i.id for i in self.scene if i.kind == "case"), "")
+            wet_depth = self.data.wet_depth(owner) if owner else 0.01
+        props["wet_depth"] = float(wet_depth)
         item = self.add_item("statistics", **props)
         if compute:
             try:

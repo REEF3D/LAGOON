@@ -13,7 +13,6 @@ from lagoonviz.core import sampling
 from lagoonviz.core.data import origin
 from lagoonviz.core.data.series import PLACED
 from lagoonviz.core.geo.layers import Layer
-from lagoonviz.core.statistics import WET_DEPTH
 
 
 class GisPart:
@@ -65,7 +64,7 @@ class GisPart:
         name = name.removesuffix(".lagoon")
         wanted = gis.Order(Path(folder), time=time, name=name, **order)
         if "wet_depth" not in order:
-            wanted.wet_depth = self._gis_wet(owner.id)
+            wanted.wet_depth = self.data.wet_depth(owner.id)
         place = self.gis_place(owner.id, wanted.crs)
         seconds = self.data.time_in_seconds()
         offered = gis.sources(opened)
@@ -90,16 +89,6 @@ class GisPart:
         if wanted.places:
             job.layers = [x for x in self._gis_places(opened, job) if x.shapes]
         return job
-
-    def _gis_wet(self, case: str) -> float:
-        """What is under water [m]: more than the film a run leaves on its dry land (its
-        threshold of wetting and drying, A 244 or A 544)."""
-        try:
-            ctrl = self.data.case_setup(case).ctrl
-            film = max(float(ctrl.value(key, 0.0) or 0.0) for key in ("A 244", "A 544"))
-        except (AttributeError, OSError, TypeError, ValueError):
-            film = 0.0
-        return max(WET_DEPTH, 1.05 * film)
 
     def gis_place(self, case: str, crs: str = ""):
         """Where a case's own coordinates lie: its georeference, else what its files say

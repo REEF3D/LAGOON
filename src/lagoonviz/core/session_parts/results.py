@@ -135,6 +135,8 @@ class ResultsPart:
         unknown = [k for k in given if k not in spec]
         if unknown:
             raise ValueError(f"a difference has no {', '.join(unknown)}")
+        if "wet_depth" not in given:
+            given["wet_depth"] = max(self.data.wet_depth(c) for c in (run, reference))
         props = {**{k: p.default for k, p in spec.items()}, **given}
         pair = self.data.difference_pair(self.scene.get(run), props)
         whole = over == OVER[1]
@@ -408,6 +410,7 @@ class _SamplingJob:
         self.times = session.data.dataset_times(source) - self.offset
         self.where = session.data.origin(case_id)
         self.still = session.data.still_level(case_id, source)
+        self.wet = session.data.wet_depth(case_id)
         self.old = session.sampling_file(item) if item else None
         bed = case.by_role("bed")
         self.bed = None
@@ -431,12 +434,21 @@ class _SamplingJob:
             self.other.run(half(0.5))
             progress = half(0.0)
         if self.recipe.kind in sampling.FLOWS:
-            found = discharge.measure(self.source, self.times, self.recipe, progress, self.where)
+            found = discharge.measure(
+                self.source, self.times, self.recipe, progress, self.where, self.wet
+            )
             self.path = discharge.write(self.recipe, found, Path(self.case.path))
             self.notes = [discharge.summary(found), *found.notes]
         else:
             found = sampling.sample(
-                self.source, self.times, self.recipe, self.still, self.bed, progress, self.where
+                self.source,
+                self.times,
+                self.recipe,
+                self.still,
+                self.bed,
+                progress,
+                self.where,
+                self.wet,
             )
             self.path = sampling.write(self.recipe, found, Path(self.case.path))
             self.notes = found.notes

@@ -34,8 +34,14 @@ from lagoonviz.core.geo.layers import Layer, write_geopackage, write_shapefile
 from lagoonviz.core.geo.plan import Finder, grid_over
 from lagoonviz.core.geo.write import geotiff, qgis_style
 from lagoonviz.core.outlines import Field
-from lagoonviz.core.sampling import _depth_names
-from lagoonviz.core.statistics import WET_DEPTH
+from lagoonviz.core.statistics import (
+    WET_DEPTH,
+    depth_names,
+    depth_of,
+    uncertain,
+    water_level,
+    wet_share,
+)
 
 #: when: the output at a time, each output of a span, or the whole run in one map
 NOW, EACH, RUN = "the time shown", "every output", "the whole run"
@@ -128,15 +134,10 @@ def offered(case, dataset, when: str = NOW) -> dict[str, tuple[str, str]]:
 
 def _has_depth(dataset, bed) -> bool:
     if dataset.role == "seastate":
-        return bool(_depth_names(dataset))
-    if _depth_names(dataset) or dataset.role in ("volume", "water_surface"):
+        return bool(depth_names(dataset))
+    if depth_names(dataset) or dataset.role in ("volume", "water_surface"):
         return True
-    return bed is not None or _own_bed(dataset)
-
-
-def _own_bed(dataset) -> bool:
-    """A refined surface has the bed under it as an array."""
-    return dataset.role == "amr" and dataset.components.get("bed") == 1
+    return bed is not None
 
 
 # ======================================================================== the pixels
@@ -243,38 +244,31 @@ class Water:
 
     def __init__(self, dataset, raster: Raster, bed: np.ndarray | None, wet_depth: float) -> None:
         self.dataset, self.raster, self.bed, self.wet_depth = dataset, raster, bed, wet_depth
-        self.depths = _depth_names(dataset)
-        self.own_bed = not self.depths and _own_bed(dataset)
+        self.depths = depth_names(dataset)
+        self.share = wet_share(dataset) if self.depths else ()
         self.flows = dataset.components.get("velocity") == 3
 
     def read(self, index: int, wanted: set[str]) -> dict[str, np.ndarray]:
         """``depth`` (0 where dry; without one NaN), ``wet``, ``level``, ``velocity`` (east,
         north), ``speed``, ``depth_speed`` and the output's own arrays asked for."""
         own = {n for n in wanted if self.dataset.components.get(n) == 1 and n not in WATER}
-        arrays = {*self.depths, *own, *(["velocity"] if self.flows else [])}
-        arrays |= {"bed"} if self.own_bed else set()
+        arrays = {*self.depths, *self.share, *own, *(["velocity"] if self.flows else [])}
         mesh = self.dataset.read(index, sorted(arrays))
         self.raster.look(mesh)
         at, data = self.raster.values, mesh.point_data
         z = mesh.points[:, 2].astype(np.float64)
         out: dict[str, np.ndarray] = {}
-        if self.depths or self.own_bed:
-            if self.own_bed:
-                depth = np.nan_to_num(z - np.asarray(data["bed"], float))
-            else:
-                parts = [np.nan_to_num(np.asarray(data[n], float)) for n in self.depths]
-                depth = np.sum(parts, axis=0)
-            nodes_wet = depth > self.wet_depth
+        if self.depths:
+            depth = np.nan_to_num(depth_of(mesh, self.depths))
+            z = water_level(mesh, depth, self.wet_depth, *(data[n] for n in self.share))
             out["depth"] = np.maximum(at(depth), 0.0)
         elif self.bed is not None and self.dataset.role != "seastate":
-            nodes_wet = None
             out["depth"] = np.maximum(np.nan_to_num(at(z) - self.bed), 0.0)
         else:
-            nodes_wet, out["depth"] = None, np.full(len(self.raster.inside), np.nan)
+            out["depth"] = np.full(len(self.raster.inside), np.nan)
         known = np.isfinite(out["depth"])
         wet = out["wet"] = ~known | (out["depth"] > self.wet_depth)
-        level = at(z, nodes_wet)
-        out["level"] = np.where(wet, level, np.nan)
+        out["level"] = np.where(wet, at(z), np.nan)
         if self.flows:
             flow = at(np.asarray(data["velocity"], float)[:, :2])
             c, s = np.cos(self.raster.turn), np.sin(self.raster.turn)
@@ -453,10 +447,8 @@ class Export:
             mesh = self.dataset.read(self.outputs[0], [])
             raster.look(mesh)
             under = None if bed is None else bed.ravel()[raster.inside]
-            self.wet = float(order.wet_depth)
-            if not _depth_names(self.dataset):  # from two heights in single precision
-                far = np.float32(np.abs(mesh.points[:, 2]).max())
-                self.wet = float(f"{self.wet + 8 * float(np.spacing(far)):.3g}")
+            self.wet = float(order.wet_depth) + uncertain(mesh, depth_names(self.dataset))
+            self.wet = float(f"{self.wet:.3g}")
             water = Water(self.dataset, raster, under, self.wet)
             if order.when == RUN:
                 self._whole_run(water, areas, tell)

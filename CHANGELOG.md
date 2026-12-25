@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Dry land the same everywhere, discharge on refined grids
+
+- A run leaves a film of water as thick as its threshold of wetting and drying on dry land (`A 244`,
+  `A 544`). Discharge and water balance, sections, new statistics maps and differences, *Export to
+  map* and *GIS maps of the run* now all count it as dry; before, thresholds above 1 cm made land wet.
+- Discharge, balance and sections on refined surfaces that have no depth of their own (FNPF, older
+  NHFLOW), and without the shift of a cell at the edges between two levels.
+- Fixed: the water level at the edge of dry land. REEF3D writes a point there as the mean of water and
+  land, SFLOW's dry land at any height, so the mean level of a river's section could be metres off
+  (discharge and volume were right). Points at the edge now have the level of the water beside them,
+  also in sections, statistics (`max_level`), differences and GIS maps. *Update* or *Compute* makes
+  tables and maps that are kept anew.
+- The volume through a line says how uncertain it is when the flow sets in between the first two
+  outputs.
+
 ### A real flood: Merewether 2007
 
 - Fixed: a run that starts on dry ground had the ground for its still water level (22.3 m instead

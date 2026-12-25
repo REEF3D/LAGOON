@@ -134,8 +134,13 @@ Which output it is read from matters:
   deep, half too much for one five times as long, and too much in currents over a rough bed.
   LAGOON says so.
 
-Volumes add up the discharge between the outputs. When these are too far apart for that, the
-status bar and the table say by about how much.
+On refined grids (AMR) the refined surface is read, with its cells as fine as they are at the line.
+
+Volumes add up the discharge between the outputs. When these are too far apart for that, or the
+flow sets in between the first two, the status bar and the table say by about how much.
+
+Dry land has no part in the wetted section: it is dry up to 1 cm of water, or a little more than the
+film the run leaves there (`A 244`, `A 544`). Statistics, differences, sections and maps count alike.
 
 ## Measured data
 

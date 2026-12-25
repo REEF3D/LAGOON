@@ -388,3 +388,26 @@ def test_of_a_case_on_another_computer(tmp_path, cluster):  # noqa: F811
     line = there.data.profile_lines(lines)[0]
     assert line.path[-1] == pytest.approx((5, 2))
     assert not (run / sampling.GAUGES / "NHFLOW-theirs.dat").exists()
+
+
+def test_a_section_over_a_bank_whose_dry_land_is_written_far_below(tmp_path):
+    """SFLOW writes dry land at any height; at the water's edge a point is a mean with it."""
+    from lagoonviz.core.data.mesh import SurfaceMesh
+    from lagoonviz.core.sampling import Recipe, _Reader
+
+    x, y = np.meshgrid(np.arange(6.0), np.arange(3.0), indexing="ij")
+    row = lambda *v: (np.array(v, float)[:, None] + 0 * y).ravel()  # noqa: E731
+    n = np.arange(18).reshape(6, 3)
+    a, b, c, d = (k.ravel() for k in (n[:-1, :-1], n[1:, :-1], n[1:, 1:], n[:-1, 1:]))
+    triangles = np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)])
+    points = np.stack([x.ravel(), y.ravel(), row(5, 5, 5, -50, -111, -111)], 1)
+    data = {"waterlevel": row(2, 1, 0.6, 0.3, 0, 0), "wetdry": row(1, 1, 1, 0.5, 0, 0)}
+
+    class Output:
+        role, kind, label, solver = "free_surface", "PolyData", "water", "SFLOW"
+        components = {"waterlevel": 1, "wetdry": 1, "velocity": 3}
+
+    places = np.array([[0.5, 1.2], [2.6, 1.2], [3.5, 1.2], [4.6, 1.2]])
+    reader = _Reader(Output(), Recipe("gauges", places.tolist(), variables=[]), places, 0.0)
+    found = reader.values([SurfaceMesh(points, triangles, data)])
+    assert found["z"] == pytest.approx([5, 5, 5, -111])

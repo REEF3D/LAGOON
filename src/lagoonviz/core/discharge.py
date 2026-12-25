@@ -41,12 +41,18 @@ from lagoonviz.core.sampling import (
     VELOCITY,
     Places,
     Recipe,
-    _depth_names,
     _level,
     _spacing,
     file_of,
 )
-from lagoonviz.core.statistics import WET_DEPTH
+from lagoonviz.core.statistics import (
+    WET_DEPTH,
+    depth_names,
+    depth_of,
+    uncertain,
+    water_level,
+    wet_share,
+)
 
 #: the sides of a rectangular domain, anticlockwise from its lower left corner
 SIDES = ("y min", "x max", "y max", "x min")
@@ -74,7 +80,7 @@ def sources(case) -> list:
     for dataset in every:
         if dataset.components.get(VELOCITY) != 3 or not len(dataset.frames):
             continue
-        if dataset.role in ("free_surface", "amr") and _depth_names(dataset):
+        if dataset.role in ("free_surface", "amr") and depth_names(dataset):
             if getattr(dataset, "volume", None) is not None and _made_of_volume(dataset):
                 continue
             (averaged if dataset.solver == "SFLOW" else surfaces).append(dataset)
@@ -109,22 +115,27 @@ class Transport:
     q: np.ndarray  # (n, 2) [m2/s]
     depth: np.ndarray  # (n,) [m]
     level: np.ndarray  # (n,) the water level [m], NaN where dry
+    wet: float = WET_DEPTH  # the depth above which land is wet [m]
 
 
 class FlowOfSurface:
     """The transport of a surface output: its velocity times its depth."""
 
-    def __init__(self, dataset) -> None:
-        self.dataset, self.depths = dataset, _depth_names(dataset)
+    def __init__(self, dataset, wet: float = WET_DEPTH) -> None:
+        self.dataset, self.depths, self.wet = dataset, depth_names(dataset), wet
+        self.share = wet_share(dataset)
         self.rim = _Rim()
 
     def read(self, index: int) -> Transport:
-        mesh = self.dataset.read(index, sorted({VELOCITY, *self.depths}))
-        depth = np.sum([np.asarray(mesh.point_data[n], np.float64) for n in self.depths], axis=0)
-        depth = np.maximum(np.nan_to_num(depth), 0.0)
+        mesh = self.dataset.read(index, sorted({VELOCITY, *self.depths, *self.share}))
+        depth = np.maximum(np.nan_to_num(depth_of(mesh, self.depths)), 0.0)
+        wet = self.wet + uncertain(mesh, self.depths)
         flow = np.nan_to_num(np.asarray(mesh.point_data[VELOCITY], np.float64)[:, :2])
-        z = np.where(depth > WET_DEPTH, mesh.points[:, 2].astype(np.float64), np.nan)
-        return self.rim.mended(Transport(mesh, flow * depth[:, None], depth, z))
+        z = water_level(mesh, depth, wet, *(mesh.point_data[n] for n in self.share))
+        found = Transport(mesh, flow * depth[:, None], depth, z, wet)
+        # (LAGOON's own means over the cells of refined grids have no ghost cells in them, and
+        # the nodes between two levels are not on the rim)
+        return found if self.dataset.role == "amr" else self.rim.mended(found)
 
 
 @dataclass
@@ -143,8 +154,8 @@ class FlowOfVolume:
     """The transport of a 3D output: its velocity integrated over each column of the grid
     (σ-grids, stretched and curvilinear ones), of CFD where the level set says water."""
 
-    def __init__(self, dataset) -> None:
-        self.dataset = dataset
+    def __init__(self, dataset, wet: float = WET_DEPTH) -> None:
+        self.dataset, self.wet = dataset, wet
         self.level = _level(dataset)
         own = dataset.components
         self.solids = [n for n in ("topo", "solid") if own.get(n) == 1 and self.level]
@@ -175,7 +186,7 @@ class FlowOfVolume:
         if self.level is None:
             part = 0.5 * (flow[a] + flow[b]) * dz[:, None]
             depth = np.bincount(column, dz, n)
-            level = np.where(depth > WET_DEPTH, z[plan.top], np.nan)
+            level = np.where(depth > self.wet, z[plan.top], np.nan)
         else:
             f = self._water(pieces)
             part, wet, up = _wet_parts(z[a], dz, f[a], f[b], flow[a], flow[b])
@@ -185,7 +196,7 @@ class FlowOfVolume:
             level[~np.isfinite(level)] = np.nan
         q = np.stack([np.bincount(column, part[:, d], n) for d in (0, 1)], axis=1)
         mesh = SurfaceMesh(plan.points, plan.triangles, {})
-        return self.rim.mended(Transport(mesh, q, depth, level))
+        return self.rim.mended(Transport(mesh, q, depth, level, self.wet))
 
     def _water(self, pieces) -> np.ndarray:
         """Above 0 in the water: the level set, below 0 in the bed and in solids."""
@@ -218,7 +229,7 @@ class _Rim:
                 known = (mesh.triangles, _inward(mesh.points, mesh.triangles))
             self._of = known
         to = known[1]
-        return Transport(mesh, flow.q[to], flow.depth[to], flow.level[to])
+        return Transport(mesh, flow.q[to], flow.depth[to], flow.level[to], flow.wet)
 
 
 def _inward(points: np.ndarray, triangles: np.ndarray) -> np.ndarray:
@@ -304,8 +315,9 @@ def _columns(pieces) -> _Columns:
     return _Columns(low, high, column[low], top, plan, triangles)
 
 
-def flow_of(dataset):
-    return FlowOfVolume(dataset) if dataset.kind == "UnstructuredGrid" else FlowOfSurface(dataset)
+def flow_of(dataset, wet: float = WET_DEPTH):
+    kind = FlowOfVolume if dataset.kind == "UnstructuredGrid" else FlowOfSurface
+    return kind(dataset, wet)
 
 
 # ======================================================================== lines and areas
@@ -326,7 +338,7 @@ class _Line:
         self.places.look(flow.mesh)
         across = np.nan_to_num(self.places.values(flow.q) @ self.normal)
         depth = np.nan_to_num(self.places.values(flow.depth))
-        wet = depth > WET_DEPTH
+        wet = depth > flow.wet
         depth = np.where(wet, depth, 0.0)
         level = self.places.values(np.where(np.isfinite(flow.level), flow.level, 0.0))
         share = self.places.values(np.isfinite(flow.level).astype(float))
@@ -369,7 +381,7 @@ class _Area:
             self._of = (len(triangles), points[:, :2].copy())
         return {
             "storage": float(self.weights @ flow.depth),
-            "water area": float(self.weights @ (flow.depth > WET_DEPTH)),
+            "water area": float(self.weights @ (flow.depth > flow.wet)),
         }
 
 
@@ -455,10 +467,12 @@ def measure(
     recipe: Recipe,
     progress: Progress | None = None,
     where: origin.Origin = origin.NONE,
+    wet: float = WET_DEPTH,
 ) -> Flows:
-    """The discharge through a recipe's line, or the balance of its area, at every output."""
+    """The discharge through a recipe's line, or the balance of its area, at every output.
+    ``wet``: the depth above which land counts as wet [m]."""
     times = np.asarray(times, np.float64)
-    reader = flow_of(dataset)
+    reader = flow_of(dataset, wet)
     count = min(len(dataset.frames), len(times))
     first = reader.read(0)
     spacing = 0.5 * (recipe.spacing or _plan_spacing(first.mesh) or _spacing(dataset))
@@ -517,7 +531,7 @@ def measure(
     else:
         out.columns = _balance(times[:count], of["Q"], sides, stored)
     rate = out.columns["Q" if area is None else "net inflow"]
-    unsure = _unsure(times[:count], rate)
+    unsure = max(_unsure(times[:count], v) for v in (rate, *_starting(times[:count], of["Q"])))
     passed = out.columns["volume" if area is None else "inflow volume"]
     if count < 3 or unsure > 0.02 * float(np.ptp(passed)):
         how = "" if count < 3 else f" (by about {unsure:.2g} m3)"
@@ -553,7 +567,24 @@ def _unsure(times: np.ndarray, rate: np.ndarray) -> float:
         return float("inf")
     n = len(times) - (len(times) + 1) % 2
     half = _passed(times[:n:2], rate[:n:2])
-    return float(np.abs(half - _passed(times[:n], rate[:n])[::2]).max()) / 3.0
+    off = float(np.abs(half - _passed(times[:n], rate[:n])[::2]).max()) / 3.0
+    if _sets_in(rate):
+        off = max(off, 0.5 * abs(float(rate[1])) * float(times[1] - times[0]))
+    return off
+
+
+def _sets_in(rate: np.ndarray) -> bool:
+    """Whether a flow begins at some time between the first two outputs."""
+    most = float(np.abs(rate).max())
+    return most > 0 and abs(rate[0]) < 0.01 * most and abs(rate[1]) > 0.3 * most
+
+
+def _starting(times: np.ndarray, through: np.ndarray) -> list[np.ndarray]:
+    """Of the flow through each side (outputs, sides) those that set in late: what is not
+    known of one is not made good by another."""
+    if len(times) < 3:
+        return []
+    return [one for one in through.T if _sets_in(one) and np.ptp(one) > 0]
 
 
 def _through(times, of) -> dict[str, np.ndarray]:

@@ -59,8 +59,6 @@ SUFFIXES = (".kmz", ".tif", ".tiff", ".geojson")
 AREAS = ("classes", "water")
 #: variables that are heights above the model's z = 0, besides a bed's
 _LEVELS = {"level", "level_ref", "max_level", "max_level_ref"}
-#: a depth above this [m] is water
-WET = 0.01
 #: the point arrays that are a water depth, the first there is
 _DEPTHS = ("WL", "waterlevel", "max_depth", "water_depth")
 #: pixels of a picture for Google Earth at least and at most along its longer side
@@ -476,7 +474,8 @@ class MapExport:
         name = next((n for n in _DEPTHS if n in names), "")
         if not name and "depth" in names and "eta" in names:
             name = "depth"
-        wet = float(self.scene.get(self.item).properties.get("wet_depth", WET))
+        given = self.scene.get(self.item).properties.get("wet_depth")
+        wet = self.data.wet_depth(self.item) if given is None else float(given)
         if name:
             index = self.data.frame_index(self.item, self.scene.time) or 0
             wanted = [name, "eta"] if name == "depth" else [name]

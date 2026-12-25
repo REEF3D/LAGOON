@@ -313,3 +313,22 @@ def test_a_run_on_another_computer(tmp_path, cluster):  # noqa: F811
     deep = session.data.dataset(whole).read(0).point_data["max_depth_diff"][0]
     assert deep == pytest.approx(0.2, abs=1e-5)
     assert not (b / "LAGOON_Statistics").exists()
+
+
+def test_two_runs_on_refined_grids_without_a_written_depth(tmp_path, monkeypatch):
+    """The depth is the height above the bed that the refined surface has with it."""
+    import reef3d_fixtures as made
+
+    names = ("eta", "elevation", "bed", "u_top", "v_top")
+    monkeypatch.setitem(made.AMR_FIELDS, "NHFLOW", names)
+    session, cases = Session(), []
+    for name in ("one", "two"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "ctrl.txt").write_text("P 30 0.5\n")
+        made.make_amr(tmp_path / name)
+        cases.append(session.open_case(str(tmp_path / name)))
+    item = session.add_difference(run=cases[1], reference=cases[0], source="nhflow_amr")
+    dataset = session.data.dataset(item)
+    mesh = dataset.read(1, ["depth", "depth_diff"])
+    assert np.nanmax(np.abs(mesh.point_data["depth_diff"])) < 1e-6
+    assert np.nanmean(mesh.point_data["depth"]) == pytest.approx(made.AMR_DEPTH, abs=0.02)

@@ -146,3 +146,34 @@ def test_a_statistics_map_leaves_the_times_of_the_run(tmp_path):
     session.add_statistics(source=dataset.key)
     assert data.time_in_seconds() and data.frame_index(water, 1.0) == 3
     assert data.timeline()[0].tolist() == [0.0, 0.1, 0.4, 1.0, 1.1, 3.0]
+
+
+def test_what_counts_as_wet():
+    from lagoonviz.core.statistics import wet_from
+
+    class Ctrl(dict):
+        def value(self, key, default=None):
+            return self.get(key, default)
+
+    assert wet_from(None) == 0.01 and wet_from(Ctrl()) == 0.01
+    assert wet_from(Ctrl({"A 244": 0.0001})) == 0.01
+    assert wet_from(Ctrl({"A 544": 0.01})) == pytest.approx(0.0105)  # (the film is not wet)
+    assert wet_from(Ctrl({"A 244": 0.05, "A 544": "0.001"})) == pytest.approx(0.0525)
+
+
+def test_the_level_at_the_waters_edge_is_the_waters():
+    """Points at the edge are means of wet cells and of dry land, here far below."""
+    from lagoonviz.core.statistics import water_level
+
+    x, y = np.meshgrid(np.arange(6.0), np.arange(3.0), indexing="ij")
+    height = np.array([5.0, 5.0, 5.0, -50.0, -111.0, -111.0])[:, None] + 0 * y
+    depth = np.array([2.0, 1.0, 0.6, 0.3, 0.0, 0.0])[:, None] + 0 * y
+    share = np.array([1.0, 1.0, 1.0, 0.5, 0.0, 0.0])[:, None] + 0 * y
+    n = np.arange(18).reshape(6, 3)
+    a, b, c, d = (k.ravel() for k in (n[:-1, :-1], n[1:, :-1], n[1:, 1:], n[:-1, 1:]))
+    triangles = np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)])
+    points = np.stack([x, y, height], -1).reshape(-1, 3)
+    mesh = SurfaceMesh(points, triangles, {})
+    level = water_level(mesh, depth.ravel(), 0.01, share.ravel()).reshape(6, 3)
+    assert (level[:4] == 5.0).all() and np.isnan(level[4:]).all()
+    assert (water_level(mesh, depth.ravel(), 0.01).reshape(6, 3)[3] == -50.0).all()

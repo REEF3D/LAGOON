@@ -77,6 +77,97 @@ def default_variables(dataset) -> list[str]:
 
 #: the water depth of an output: NHFLOW's WL, SFLOW's waterlevel, FNPF's depth + eta
 DEPTHS = (("WL",), ("waterlevel",), ("depth", "eta"))
+#: ... or of a refined surface without these: its height above the bed it has with it
+ABOVE_BED = ("bed",)
+
+
+def depth_names(dataset) -> tuple[str, ...]:
+    """The arrays an output's water depth is made of (:func:`depth_of`); () for none."""
+    for names in DEPTHS:
+        if all(dataset.components.get(n) == 1 for n in names):
+            return names
+    if dataset.role == "amr" and dataset.components.get("bed") == 1:
+        return ABOVE_BED
+    return ()
+
+
+def depth_of(mesh: SurfaceMesh, names: tuple[str, ...]) -> np.ndarray:
+    """The water depth at the points of an output read with :func:`depth_names`."""
+    if names == ABOVE_BED:
+        z = mesh.points[:, 2].astype(np.float64)
+        return z - np.asarray(mesh.point_data["bed"], np.float64)
+    return _water_depth(mesh.point_data, names)
+
+
+def wet_share(dataset) -> tuple[str, ...]:
+    """The array that says how many of the cells round a point are wet, if there is one."""
+    return tuple(n for n in ("wetdry", "wet") if dataset.components.get(n) == 1)[:1]
+
+
+def water_level(mesh: SurfaceMesh, depth: np.ndarray, wet: float, share=None) -> np.ndarray:
+    """The water level at the points of a surface, NaN where it is dry.
+
+    REEF3D writes a point's height as the mean of the cells round it: at the water's edge
+    of wet ones and of dry land, which is no level. With ``share`` (:func:`wet_share`) such a
+    point takes the mean of the wholly wet ones beside it, or of those that have theirs from
+    these; one far from any keeps its own."""
+    z = mesh.points[:, 2].astype(np.float64)
+    level = np.where(depth > wet, z, np.nan)
+    if share is None:
+        return level
+    share = np.nan_to_num(np.asarray(share, np.float64))
+    edge = np.isfinite(level) & (share < 0.99)
+    if not edge.any():
+        return level
+    whole = np.isfinite(level) & ~edge
+    t = mesh.triangles[edge[mesh.triangles].any(axis=1)]
+    a, b = t[:, [0, 1, 2, 1, 2, 0]].ravel(), t[:, [1, 2, 0, 0, 1, 2]].ravel()
+    use = edge[a] & np.isfinite(level[b])
+    a, b = a[use], b[use]
+    for _step in range(12):
+        use = ~whole[a] & whole[b]
+        if not use.any():
+            break
+        count = np.bincount(a[use], minlength=len(z))
+        some = count > 0
+        level[some] = np.bincount(a[use], level[b[use]], len(z))[some] / count[some]
+        whole |= some
+    return level
+
+
+def edge_mended(mesh: SurfaceMesh, depths, share, wet: float) -> SurfaceMesh:
+    """A surface whose points at the water's edge lie at the level of the water beside them
+    (:func:`water_level`; ``depths``, ``share``: the names of the arrays); dry land stays."""
+    if not depths or not share or not mesh.n_points:
+        return mesh
+    data = mesh.point_data
+    level = water_level(mesh, np.nan_to_num(depth_of(mesh, depths)), wet, data[share[0]])
+    z = mesh.points[:, 2]
+    changed = np.isfinite(level) & (level != z)
+    if not changed.any():
+        return mesh
+    points = mesh.points.copy()
+    points[changed, 2] = level[changed]
+    return SurfaceMesh(points, mesh.triangles, data)
+
+
+def wet_from(ctrl) -> float:
+    """The water depth [m] above which land counts as wet: 1 cm, or a little more than the
+    film a run leaves on its dry cells, its threshold of wetting and drying (A 244 of
+    SFLOW, A 544 of NHFLOW in the control file ``ctrl``)."""
+    try:
+        film = max(float(ctrl.value(key, 0.0) or 0.0) for key in ("A 244", "A 544"))
+    except (AttributeError, TypeError, ValueError):
+        film = 0.0
+    return WET_DEPTH if film < WET_DEPTH else round(1.05 * film, 9)
+
+
+def uncertain(mesh: SurfaceMesh, names: tuple[str, ...]) -> float:
+    """How far off a depth may be that is the difference of two heights in single
+    precision [m]; 0 for one written as such."""
+    if (names and names != ABOVE_BED) or not mesh.n_points:
+        return 0.0
+    return 8.0 * float(np.spacing(np.float32(np.abs(mesh.points[:, 2]).max())))
 
 
 def _wetness(dataset) -> tuple[str, ...] | None:
@@ -115,7 +206,8 @@ def compute(
         raise ValueError(f"{dataset.label} has no {', '.join(unknown)}")
     wet_by = _wetness(dataset)
     eta = "eta" if "eta" in dataset.components and dataset.role == "free_surface" else None
-    arrays = sorted({*variables, *(wet_by or ()), *([eta] if eta else [])})
+    share = wet_share(dataset) if wet_by and wet_by != ("wetdry",) else ()
+    arrays = sorted({*variables, *(wet_by or ()), *([eta] if eta else []), *share})
     # how long each output stands for: half-way to its neighbours
     t = times[chosen]
     edges = np.concatenate([[t[0]], 0.5 * (t[1:] + t[:-1]), [t[-1]]])
@@ -147,6 +239,9 @@ def compute(
             depth = _water_depth(mesh.point_data, wet_by)
             wet = depth > recipe.wet_depth
             max_depth = np.maximum(max_depth, np.where(np.isfinite(depth), depth, -np.inf))
+            if share:
+                level = water_level(mesh, depth, recipe.wet_depth, mesh.point_data[share[0]])
+                z = np.where(wet, level, z)
         elif wet_by:
             wet = np.asarray(mesh.point_data["wetdry"], np.float64) > 0.5
         else:

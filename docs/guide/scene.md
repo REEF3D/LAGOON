@@ -170,8 +170,9 @@ lies at the mean height of the surface over the window. Per point:
 | `ever_wet` | 1 where the water ever came: the maximum inundation (*Hide never wet* leaves the rest out) |
 | `max_depth`, `max_level` | the deepest water, the highest water level: run-up |
 
-Wet means a water depth above *Wet from* (0.01 m; the depth NHFLOW's `WL`, SFLOW's
-`waterlevel` or FNPF's `depth` + `eta`), else `wetdry`. Waves and velocities count
+Wet means a water depth above *Wet from* (0.01 m, or a little more than the film the run
+leaves on dry land, `A 244` or `A 544`; the depth is NHFLOW's `WL`, SFLOW's `waterlevel` or
+FNPF's `depth` + `eta`), else `wetdry`. Waves and velocities count
 only while wet. Each output stands for the time half-way to its neighbours. *From*
 and *To* set the window (leave out the start-up; *To* 0: the last output),
 *Variables* which variables; the defaults are eta, velocity and the water depth

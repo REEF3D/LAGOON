@@ -250,3 +250,52 @@ def test_the_table_is_no_wave_gauge(tmp_path):
     assert len(again) == 1 and session.sampling_recipe(again[0]).kind == "discharge"
     session.remove_sampling(again[0])
     assert not path.exists()
+
+
+def test_a_run_that_sets_in_between_two_outputs():
+    """1600 m3/s from some time in the first 250 s: that much is not known."""
+    times = np.arange(13) * 250.0
+    rate = np.where(times > 0, 1600.0, 0.0)
+    assert discharge._unsure(times, rate) == pytest.approx(200_000)
+    assert discharge._unsure(times[1:], rate[1:]) == pytest.approx(0)
+
+
+def test_dry_land_with_a_film_of_water_is_no_part_of_a_section(tmp_path):
+    """A bank from y = 2 on, on which the run leaves its threshold, A 244."""
+    from test_difference import slope_run
+
+    run = slope_run(tmp_path / "run", lambda t: 1.0)
+    session, case = opened(run)
+    item = session.add_discharge([(0.0, 1.0), (10.0, 1.0)], case=case)
+    assert session.data.series(item).columns["width"][-1] == pytest.approx(5.0, abs=0.3)
+    (run / "ctrl.txt").write_text("P 30 1.0\nA 544 0.4\n")
+    session, case = opened(run)
+    assert session.data.wet_depth(case) == pytest.approx(0.42)
+    item = session.add_discharge([(0.0, 1.0), (10.0, 1.0)], case=case)
+    # deeper than 0.42 m: up to x = (1 - 0.42) / 0.2
+    assert session.data.series(item).columns["width"][-1] == pytest.approx(2.9, abs=0.3)
+
+
+@pytest.mark.parametrize("fields", [("WL",), ()])
+def test_on_refined_grids_with_and_without_a_written_depth(tmp_path, monkeypatch, fields):
+    import reef3d_fixtures as made
+
+    names = ("eta", "elevation", "bed", "u_top", "v_top", *fields)
+    monkeypatch.setitem(made.AMR_FIELDS, "NHFLOW", names)
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run" / "ctrl.txt").write_text("P 30 0.5\n")
+    made.make_amr(tmp_path / "run", nx=64, ny=24)
+    session, case = opened(tmp_path / "run")
+    (dataset,) = discharge.sources(session.data.case(case))
+    assert dataset.role == "amr" and discharge.is_approximate(dataset)
+    for x in (0.7, 1.0, 2.0, 3.0, 5.0):  # (from x = 1 to 3 m refined)
+        item = session.add_discharge([(x, 3.0), (x, 0.0)], source=dataset.key)
+        table = session.data.series(item)
+        y = np.linspace(0, 3, 301)
+        for k, t in enumerate(table.time):
+            depth = made.AMR_DEPTH + made.amr_eta(x, y, t)
+            q = np.mean(depth * np.cos(2 * x - 1.5 * t)) * 3.0
+            assert table.columns["Q"][k] == pytest.approx(q, abs=0.03)
+            assert table.columns["area"][k] == pytest.approx(depth.mean() * 3.0, rel=0.01)
+    section = session.add_section([(0.5, 1.5), (7.5, 1.5)], source=dataset.key)
+    assert section and session.add_balance([(1, 1), (5, 1), (5, 2), (1, 2)], source=dataset.key)

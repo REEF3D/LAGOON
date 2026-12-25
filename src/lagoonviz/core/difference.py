@@ -29,7 +29,14 @@ import numpy as np
 from lagoonviz.core.data.mesh import SurfaceMesh
 from lagoonviz.core.data.reef3d import Dataset, Frame
 from lagoonviz.core.sampling import Places, _level
-from lagoonviz.core.statistics import DEPTHS, WET_DEPTH
+from lagoonviz.core.statistics import (
+    ABOVE_BED,
+    WET_DEPTH,
+    depth_names,
+    depth_of,
+    edge_mended,
+    wet_share,
+)
 
 #: what a difference can be of, the first there is unless asked
 ROLES = ("amr", "free_surface", "water_surface", "volume", "bed", "seastate")
@@ -162,8 +169,11 @@ class WaterOverPlan(Dataset):
 
 
 # ======================================================================== the map
-def _depth_names(components) -> tuple[str, ...]:
-    return next((n for n in DEPTHS if all(components.get(v) == 1 for v in n)), ())
+def _depth(values: dict[str, np.ndarray], names: tuple[str, ...]) -> np.ndarray:
+    """The water depth from the arrays of :func:`depth_names` and the heights ``z``."""
+    if names == ABOVE_BED:
+        return values["z"] - values["bed"]
+    return sum(values[n] for n in names)
 
 
 class DifferenceDataset(Dataset):
@@ -200,12 +210,12 @@ class DifferenceDataset(Dataset):
 
     def _describe(self, first: Frame) -> tuple[str, dict[str, int]]:
         mine, other = self.run.components, self.reference.components
-        hidden = {"wetdry", "ever_wet", "wet", *(("depth",) if _depth_names(mine) else ())}
+        hidden = {"wetdry", "ever_wet", "wet", *(("depth",) if depth_names(self.run) else ())}
         #: what both have
         self.common = {
             n: c for n, c in mine.items() if c in (1, 3) and other.get(n) == c and n not in hidden
         }
-        self.depths = () if self.still else (_depth_names(mine), _depth_names(other))
+        self.depths = () if self.still else (depth_names(self.run), depth_names(self.reference))
         self.watery = bool(self.depths and all(self.depths))
         if self.run.role in ("bed", "seastate") or self.reference.role in ("bed", "seastate"):
             self.watery = False
@@ -291,7 +301,7 @@ class DifferenceDataset(Dataset):
             found = {n: places.values(v) for n, v in data.items()}
             nodes, weights = places.nodes, places.weights
         if depths:  # at the water's edge the level of the wet corners, not the land's
-            depth = np.nan_to_num(np.sum([mesh.point_data[n] for n in depths], axis=0))
+            depth = np.nan_to_num(depth_of(mesh, depths))
             share = weights * (depth > self.wet_depth)[nodes]
             total = share.sum(axis=1)
             edge = np.flatnonzero((nodes[:, 0] >= 0) & (total > 1e-6) & (total < 1 - 1e-6))
@@ -312,16 +322,20 @@ class DifferenceDataset(Dataset):
         }  # fmt: skip
         extra = {"ever_wet"} if self.still and FLOODED in self.components else set()
         mine_depth, other_depth = self.depths if self.watery else ((), ())
-        mesh = self.run.read(0 if self.still else index, sorted({*base, *mine_depth, *extra}))
+        mine_edge = wet_share(self.run) if mine_depth else ()
+        other_edge = wet_share(self.reference) if other_depth else ()
+        names = sorted({*base, *mine_depth, *mine_edge, *extra})
+        mesh = self.run.read(0 if self.still else index, names)
+        mesh = edge_mended(mesh, mine_depth, mine_edge, self.wet_depth)
         points = mesh.points
         a = {n: np.asarray(mesh.point_data[n], np.float64) for n in {*base, *mine_depth, *extra}}
         a["z"] = points[:, 2].astype(np.float64)
         parts = []
         for k, share in self._around(index):
             names = sorted({*base, *other_depth, *extra})
-            parts.append(
-                (share, self._on(points, self.reference.read(k, names), names, other_depth))
-            )
+            theirs = self.reference.read(k, sorted({*names, *other_edge}))
+            theirs = edge_mended(theirs, other_depth, other_edge, self.wet_depth)
+            parts.append((share, self._on(points, theirs, names, other_depth)))
         if not parts:
             empty = np.full(len(points), np.nan)
             b = {n: np.full_like(v, np.nan) for n, v in a.items()}
@@ -337,9 +351,12 @@ class DifferenceDataset(Dataset):
         there = np.isfinite(b["z"])  # the reference has this place
         wet_a = wet_b = None
         if self.watery:
-            depth_a = np.nan_to_num(sum(a[n] for n in mine_depth), nan=0.0)
-            depth_b = np.where(there, np.nan_to_num(sum(b[n] for n in other_depth)), np.nan)
-            wet_a, wet_b = depth_a > self.wet_depth, depth_b > self.wet_depth
+            depth_a = np.nan_to_num(_depth(a, mine_depth), nan=0.0)
+            depth_b = np.where(there, np.nan_to_num(_depth(b, other_depth)), np.nan)
+            wet = self.wet_depth
+            if ABOVE_BED in (mine_depth, other_depth):  # (two heights in single precision)
+                wet += 8.0 * float(np.spacing(np.float32(np.nanmax(np.abs(a["z"])))))
+            wet_a, wet_b = depth_a > wet, depth_b > wet
             depth_a, depth_b = np.where(wet_a, depth_a, 0.0), np.where(there & ~wet_b, 0.0, depth_b)
         elif self.still and "ever_wet" in a and "ever_wet" in b:
             wet_a, wet_b = a["ever_wet"] > 0.5, b["ever_wet"] > 0.5

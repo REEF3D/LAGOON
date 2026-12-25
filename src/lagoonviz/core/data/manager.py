@@ -4007,6 +4007,17 @@ class DataManager:
         setup.refresh()  # after edits: the facts of the files as they are now
         return setup
 
+    def wet_depth(self, item_id: str) -> float:
+        """The water depth [m] above which land of a case counts as wet
+        (:func:`lagoonviz.core.statistics.wet_from`)."""
+        from lagoonviz.core.statistics import wet_from
+
+        try:
+            setup = self.case_setup(item_id)
+        except (OSError, ValueError):
+            setup = None
+        return wet_from(None if setup is None else setup.ctrl)
+
     def setup_items(self) -> list[str]:
         """Ids of the set-up items: "Case set-up" and "DIVEMesh grid"."""
         return [item.id for item in self.scene if item.kind in SETUP_KINDS]
