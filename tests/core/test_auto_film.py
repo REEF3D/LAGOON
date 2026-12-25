@@ -82,3 +82,14 @@ def test_the_shots_of_a_case_are_found_from_its_results(tmp_path):
     assert count == len(session.scene.shots) >= 4
     assert session.suggest_shots(add=True) == count and len(session.scene.shots) == 2 * count
     assert Session().suggest_shots() == 0
+
+
+def test_the_low_view_has_water_before_it():
+    """Land lies where the open sea was thought to be: the camera goes elsewhere."""
+    x, y = np.meshgrid(np.linspace(0, 200, 60), np.linspace(0, 200, 60))
+    land = np.where(x < 95, 5.0, -10.0)
+    ground = [np.column_stack([x.ravel(), y.ravel(), land.ravel()])]
+    found = auto_film.moves(_facts(ground=ground, line=np.array([[118.0, 40], [122.0, 160]])))
+    low = next(s for s in found if s["name"].startswith("Low"))
+    for state in (low["view"], low["to"]):
+        assert state["position"][0] > 95 and state["position"][2] < 12

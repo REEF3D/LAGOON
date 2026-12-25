@@ -108,10 +108,13 @@ gloss. Bodies in their default colour are painted hulls.
   steps of the grid. Where it has been the sand is dark and shines, dries in patches over some
   two minutes, and a wall is wet up to the last high water: *Wet shore*, on by itself, read from
   the outputs. How fast it dries is drawn.
-- **Rollers on breaking crests:** where REEF3D says a crest breaks, white water is heaped on its
-  front and leans the way it goes; the light comes through the crest before it breaks. On by
-  itself. The heap is drawn, up to a quarter of the crest's height on top of the surface of the
+- **Rollers on breaking crests:** where REEF3D says a crest breaks, white water tumbles down its
+  front and leans the way it goes, with lace behind it; the light comes through the crest before
+  it breaks. One that stands in a stream (a hydraulic jump) is white all over and goes no way. On
+  by itself. The heap is drawn, up to a quarter of the waves' height on top of the surface of the
   results: measure waves without it (*Rollers on breaking crests* off, or any other look).
+  Between outputs it goes along with the crest: play or film with
+  [smooth water](films.md), or the waves step from output to output.
 - **Light on bodies, structures, stones and land:** wet and darker up to where the waves
   reach (sand and stone more than paint; a height from the waves' own, not a run-up from the
   results), light from the water on what faces down, darker corners, the haze of the air. The
@@ -416,8 +419,8 @@ Group *Flood, people and cars*, all off by themselves:
   drawn: they do not act on the water, on each other or on buildings.
 - **People** (1.75 m) stand and walk on beaches, quays and in streets, and **parked cars** stand
   along buildings of the run and by drawn houses. They show how large things are. Only where the
-  run stays dry from its start to its end; nobody on roofs. They are no simulation of an
-  evacuation.
+  run stays dry from its start to its end; nobody on roofs, and nobody where heights are drawn
+  exaggerated. They are no simulation of an evacuation.
 - **Water depth in colours up to** (group *Results*): the water in the colours of its depth over
   the bed, with a colour bar.
 

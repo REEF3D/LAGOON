@@ -166,16 +166,17 @@ def scout(session) -> Facts | None:
     first, last = found[0][1], found[-1][1]
     low, high = box
     middle = 0.5 * (low + high)
-    late = [f for f in found if f[1] >= first + 0.15 * (last - first)] or found
-    most = max(late, key=lambda f: f[0])
     facts = Facts(low, high, level, max(crest, 0.0), (first, last), np.array([-1.0, 0.0]),
                   np.stack([middle, middle]), level)  # fmt: skip
+    facts.speed = fitting_speed(data.output_interval(), last - first) if last > first else 1.0
+    # (after the start, and with room for a shot around it)
+    before, after = first + 0.15 * (last - first), last - 0.5 * LONG * facts.speed
+    most = max([f for f in found if before <= f[1] <= after] or found, key=lambda f: f[0])
     waves = 4.0 * float(np.median(spread))
     if most[0] > 0.15 * max(waves, 1e-9) and most[0] > 1e-4 * facts.extent:
         facts.wave = np.array([*most[2], level + most[3]])
         facts.wave_time = most[1]
     facts.floods = len(wets) > 2 and wets[-1] > FLOODS * wets[0]
-    facts.speed = fitting_speed(data.output_interval(), last - first) if last > first else 1.0
     # what stands in the water, and the bed
     beds = [_points(session, i, last)[0] for i in _items(session, ("bathymetry",))]
     beds = [_thinned(b) for b in beds if b is not None]
@@ -222,16 +223,37 @@ class _Camera:
         self.heights = [(Heights(), p) for p in facts.ground if len(p) > 3]
         self.margin = max(0.35 * facts.crest, 0.004 * facts.extent)
 
-    def over(self, xy) -> np.ndarray:
-        """The height the camera stays over at places."""
+    def solid(self, xy) -> np.ndarray:
+        """How high the ground or what stands on it is at places, -inf where nothing is."""
         xy = np.atleast_2d(np.asarray(xy, float))
-        out = np.full(len(xy), self.facts.level + self.facts.crest)
+        out = np.full(len(xy), -np.inf)
         for look, points in self.heights:
             box = points[:, :2].min(axis=0), points[:, :2].max(axis=0)
             near = ((xy > box[0]) & (xy < box[1])).all(axis=1)
             if near.any():
                 out[near] = np.maximum(out[near], look(points, xy[near]))
-        return out + self.margin
+        return out
+
+    def over(self, xy) -> np.ndarray:
+        """The height the camera stays over at places."""
+        return np.maximum(self.solid(xy), self.facts.level + self.facts.crest) + self.margin
+
+    def side(self, target, away: float, wanted) -> np.ndarray:
+        """The way (2,) from ``target`` to a camera ``away`` from it with water before it, as
+        near to ``wanted`` as there is."""
+        wanted = np.asarray(wanted, float) / max(np.hypot(*wanted), 1e-9)
+        facts = self.facts
+        best, most = wanted, -np.inf
+        for turn in np.linspace(0, 2 * np.pi, 24, endpoint=False):
+            c, s = np.cos(turn), np.sin(turn)
+            way = np.array([c * wanted[0] - s * wanted[1], s * wanted[0] + c * wanted[1]])
+            places = np.asarray(target)[:2] + way * (away * np.linspace(0.35, 1.0, 9))[:, None]
+            inside = ((places > facts.low) & (places < facts.high)).all(axis=1)
+            wet = self.solid(places) < facts.level
+            score = float(np.mean(wet * np.where(inside, 1.0, 0.75))) + 0.30 * c
+            if score > most + 1e-9:
+                best, most = way, score
+        return best
 
     def state(self, eye, at) -> dict:
         away = float(np.linalg.norm(np.asarray(at, float) - eye))
@@ -306,8 +328,10 @@ def moves(facts: Facts, long: float = LONG) -> list[dict]:
     target = at(middle_of_it, level)
     away = np.clip(0.30 * extent, 6.0 * max(facts.crest, 1e-3 * extent), 0.45 * extent)
     low = level + facts.crest + 1.2 * camera.margin
-    begin = at(middle_of_it + away * (sea + 0.35 * side), low)
-    end = at(middle_of_it + 0.62 * away * (sea + 0.10 * side), low)
+    from_ = camera.side(middle_of_it, away, sea + 0.25 * side)
+    across = np.array([-from_[1], from_[0]])
+    begin = at(middle_of_it + away * (from_ + 0.12 * across), low)
+    end = at(middle_of_it + 0.62 * away * (from_ - 0.08 * across), low)
     shot("Low at the water", 0.45, camera.way(begin, target, end, target))
     # along the structure or the shore, on its sea side
     length = float(np.hypot(*(b - a)))
@@ -315,12 +339,12 @@ def moves(facts: Facts, long: float = LONG) -> list[dict]:
         d = (b - a) / length
         off_ = np.array([-d[1], d[0]])
         off_ = off_ if off_ @ sea >= 0 else -off_
-        off = np.clip(0.30 * length, 0.05 * extent, 0.16 * extent)
+        off = np.clip(0.42 * length, 0.05 * extent, 0.20 * extent)
         up = max(facts.top - level, 0.0) + 0.45 * off
         eyes = [
             at(p + off * off_, level + up) for p in (a - 0.10 * length * d, b - 0.45 * length * d)
         ]
-        ahead = (0.42 * length + off) * d - 0.85 * off * off_
+        ahead = 0.45 * length * d - 1.0 * off * off_
         ats = [at(eye[:2] + ahead, level) for eye in eyes]
         name = "Along the structure" if facts.stands else "Along the shore"
         shot(name, 0.65, camera.way(eyes[0], ats[0], eyes[1], ats[1]))
@@ -331,12 +355,14 @@ def moves(facts: Facts, long: float = LONG) -> list[dict]:
         here = facts.wave[:2]
         focus = at(here, level)
         spot = at(here, level + 0.4 * facts.crest)
-        begin = at(here + near * (0.35 * sea + 0.95 * side), low + 0.20 * near)
-        end = at(here + 0.62 * near * (0.15 * sea + 1.0 * side), low + 0.10 * near)
+        from_ = camera.side(here, near, 0.35 * sea + 0.95 * side)
+        across = np.array([-from_[1], from_[0]])
+        begin = at(here + near * (from_ - 0.10 * across), low + 0.20 * near)
+        end = at(here + 0.62 * near * (from_ + 0.12 * across), low + 0.10 * near)
         ends = camera.way(begin, spot, end, spot)
         shot("The largest wave", 0.5, ends, centre=facts.wave_time)
     if facts.body:
-        eye = at(middle_of_it + 0.2 * extent * (sea + side), low)
+        eye = at(middle_of_it + 0.2 * extent * from_, low)
         beside = camera.way(eye, target, eye, target)[0]
         follow = {"item": facts.body, "mount": "side"}
         shot("With the body", 0.7, (beside, None), follow=follow)

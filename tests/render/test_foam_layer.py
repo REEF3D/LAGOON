@@ -172,7 +172,7 @@ def test_breaking_crests_are_followed_between_outputs(layer):
     layer._paint_breaking(field, start, end, 2.0)
     along = np.array([[x, 30.0] for x in np.arange(40.0, 52.5, 0.5)])
     row, column, _ = layer.canvas.cells(along)
-    assert field[row, column].min() > 0.6
+    assert field[row, column].min() > 0.55  # (less than on a wave's front: it is flat here)
 
 
 def test_a_standing_breaker_stays_where_it_is(layer):

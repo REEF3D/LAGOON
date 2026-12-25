@@ -58,7 +58,78 @@ def test_the_front_is_where_the_results_break(beach):
     assert layer.picture(0.0).front is None
     front = layer.picture(4.0).front
     at = front.at(np.array([[20.0, 20.0], [40.0, 20.0]]))
-    assert at[0, 0] > 0.9 and at[1, 0] < 0.05 and at[0, 1] > 1.0  # (the way it goes: +x)
+    # (it stands there: all over it, and no way)
+    assert at[0, 0] > 0.9 and at[1, 0] < 0.05 and abs(at[0, 1:]).max() < 0.2
+
+
+def test_white_water_lies_on_the_front_of_a_wave():
+    from lagoonviz.render.foam_layer import Canvas, Flow, _Plan
+
+    canvas = Canvas((0, 0), (100, 60), 1.0)
+    x, y = np.meshgrid(np.arange(0, 101.0), np.arange(0, 61.0))
+    z = np.exp(-(((x - 50) / 8) ** 2))
+    points = np.stack([x, y, z], -1).reshape(-1, 3)
+    flow = Flow(canvas, points, 0 * points, _Plan(canvas, points, 1.0))
+    places = np.array([[56.0, 30.0], [44.0, 30.0]])
+    way = np.tile([3.0, 0.0], (2, 1))
+    ahead, behind = flow.faces(places, way)
+    assert ahead > 0.4 and behind < 0.05
+    behind, ahead = flow.faces(places, -way)
+    assert ahead > 0.4 and behind < 0.05
+
+
+def test_the_front_does_not_jump_at_an_output(beach):
+    """Smooth water: just before an output and at it the rollers are the same."""
+    beach.data.start_between(0.04)
+    layer = FoamLayer(beach)
+    for time in (4.0, 6.0):
+        fronts = [layer.picture(time + dt).front for dt in (-0.01, 0.0, 0.01)]
+        fields = [np.zeros((*layer.canvas.shape, 3)) if f is None else f.field for f in fronts]
+        most = max(abs(f[..., 0]).max() for f in fields)
+        for a, b in zip(fields, fields[1:], strict=False):
+            assert abs(a[..., 0] - b[..., 0]).max() <= 0.06 * most + 1e-6
+            strong = np.minimum(a[..., 0], b[..., 0]) > 0.3
+            speed = np.linalg.norm(a[strong, 1:], axis=-1)
+            change = np.linalg.norm(a[strong, 1:] - b[strong, 1:], axis=-1)
+            assert (change <= 0.05 * speed + 0.05).all()
+
+
+@pytest.mark.parametrize("empty", [(0,), (0, 1, 2), (2, 3)])
+def test_outputs_without_water(tmp_path, empty):
+    """Some runs begin with outputs whose surface is not a number, or have such ones."""
+    session = Session()
+    session.open_case(beach_case.make(tmp_path / "gaps", empty=empty))
+    sea = next(i.id for i in session.scene if i.kind == "free_surface")
+    assert session.data.case_water_level(sea) == pytest.approx(beach_case.LEVEL, abs=0.05)
+    layer = FoamLayer(session)
+    nothing = layer.picture(2.0 * empty[0])
+    assert layer.ok and (nothing is None or nothing.front is None)
+    later = layer.picture(8.0)
+    assert layer.ok and later is not None and later.density.max() > 0
+
+
+def test_dry_land_is_told_by_the_waters_depth_too(tmp_path):
+    """A run without REEF3D's wetdry has WL: dry land is no water and gets no foam."""
+    session = Session()
+    session.open_case(beach_case.make(tmp_path / "depths", without=("wetdry",)))
+    layer = FoamLayer(session)
+    points, wet = layer._stood(4.0)
+    np.testing.assert_array_equal(wet, points[:, 2] > beach_case.bed(*points[:, :2].T) + 1e-3)
+    sea = next(i.id for i in session.scene if i.kind == "free_surface")
+    mesh = session.data.load(sea, 4.0)
+    assert not session.data._wet_points(mesh).all()
+
+
+@gpu
+def test_outputs_without_water_as_drawn(tmp_path):
+    session = Session()
+    session.open_case(beach_case.make(tmp_path / "gaps", empty=(0, 2)))
+    view = _view(session, "sea")
+    empty = view.render(0.0)  # (once a TypeError)
+    full = view.render(8.0)
+    assert (empty != full).any()
+    view.render(4.0)
+    np.testing.assert_array_equal(view.render(8.0), full)
 
 
 @gpu

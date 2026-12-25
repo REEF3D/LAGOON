@@ -20,7 +20,9 @@ def bed(x, y):
     return np.where((y > 40) & (x > 30), 14.0, 5.0 + x / 10.0)
 
 
-def make(folder: Path) -> Path:
+def make(folder: Path, empty=(), without=()) -> Path:
+    """``empty``: outputs whose surface is not a number, as some runs begin with;
+    ``without``: arrays the free surface does not have."""
     folder.mkdir(exist_ok=True)
     (folder / "ctrl.txt").write_text(f"N 40 3\nP 30 {STEP}\nP 10 1\nA 10 2\n")
     x, y = np.meshgrid(np.arange(0, 101, 2.0), np.arange(0, 61, 2.0), indexing="ij")
@@ -47,17 +49,14 @@ def make(folder: Path) -> Path:
         flow = np.zeros((x.size, 3))
         flow[wet.ravel(), 0] = 2.0
         breaks = wet & (np.abs(x - 20.0) < 5.0) & (k > 0)
-        surface(
-            "REEF3D_SFLOW_VTP_FSF",
-            "FSF",
-            k,
-            np.where(wet, water, ground),
-            {
-                "velocity": flow,
-                "eta": np.where(wet, stands, 0.0).ravel(),
-                "WL": np.where(wet, water - ground, 0.0).ravel(),
-                "breaking": breaks.ravel().astype(float),
-                "wetdry": wet.ravel().astype(float),
-            },
-        )
+        data = {
+            "velocity": flow,
+            "eta": np.where(wet, stands, 0.0).ravel(),
+            "WL": np.where(wet, water - ground, 0.0).ravel(),
+            "breaking": breaks.ravel().astype(float),
+            "wetdry": wet.ravel().astype(float),
+        }
+        data = {name: values for name, values in data.items() if name not in without}
+        height = np.where(wet, water, ground) if k not in empty else np.full_like(x, np.nan)
+        surface("REEF3D_SFLOW_VTP_FSF", "FSF", k, height, data)
     return folder

@@ -271,7 +271,8 @@ class ShotsDialog(QDialog):
             QApplication.restoreOverrideCursor()
         self.show_shots(0)
         if not count:
-            self.summary.setText("No water in the results to film: set the 3D view and the time, "
+            self.summary.setText("Nothing found to film (no water in the results, or one output): "
+                                 "set the 3D view and the time, "
                                  "then Add this view.")  # fmt: skip
         return count
 

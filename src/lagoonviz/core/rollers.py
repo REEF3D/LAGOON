@@ -3,11 +3,11 @@
 """The roller of a breaking wave, drawn on the free surface where the results break.
 
 A run's surface has one height at a place and cells of a metre or so: a breaking crest is a
-smooth hump in it. Here the triangles that break are refined and the water that tumbles down
-the front is heaped on them: lumps that ride with the crest, turn over and lean forward the
-way the wave goes (:func:`roller`). How strongly a place breaks and which way comes from the
-results (:class:`Front`); the lumps are drawn, not computed. The surface itself stays as it is
-under them. NumPy only.
+smooth hump in it. Here the triangles of its front face are refined and the water that tumbles
+down it is heaped on them, blunt at its toe and leaning the way the wave goes (:func:`roller`);
+the billows on it are the shader's (lagoonviz.render.water). How strongly a place breaks and
+which way comes from the results (:class:`Front`); the heap is drawn, not computed. The surface
+itself stays as it is under it. NumPy only.
 """
 
 from __future__ import annotations
@@ -18,8 +18,8 @@ import numpy as np
 
 #: at most so many corners in a picture
 MOST = 160_000
-#: the lumps' height, in shares of the waves' height, and how far they lean forward in theirs
-HEAP, LEAN = 0.24, 1.5
+#: the heap's height, in shares of the waves' height, and how far it leans forward in its own
+HEAP, LEAN = 0.20, 1.1
 #: where less breaks there is no roller
 LEAST = 0.06
 
@@ -71,19 +71,20 @@ def noise(x, y, t) -> np.ndarray:
     return out
 
 
-def lumps(xy: np.ndarray, size: float, turn) -> np.ndarray:
-    """Rounded heaps of 0 to 1, the largest ``size`` wide, smaller ones on them; ``turn``: how
-    far they have turned over."""
-    q = xy / size
-    big = noise(q[:, 0], q[:, 1], turn)
-    middle = noise(2.3 * q[:, 0] + 7.1, 2.3 * q[:, 1] - 3.3, 1.6 * turn + 11.0)
-    small = noise(5.6 * q[:, 0] - 1.7, 5.6 * q[:, 1] + 9.1, 2.4 * turn + 23.0)
-    # (round above, creased between them)
-    return 0.52 * _round(big) + 0.31 * _round(middle) + 0.17 * _round(small)
-
-
-def _round(v) -> np.ndarray:
-    return np.sqrt(np.maximum(1.0 - (2.0 * v - 1.0) ** 2, 0.0))
+def riding(xy, crest, time: float, size: float, period: float) -> np.ndarray:
+    """Noise of 0 to 1, ``size`` wide, that goes along with ``crest`` (n, 2) [m/s]. Two of it,
+    each carried for a ``period`` and then taken anew while the other one shows, so that a
+    crest's speed, which changes a little from picture to picture, never moves it far."""
+    out = 0.0
+    for half in (0.0, 0.5):
+        beat = time / period + half
+        turn = np.floor(beat)
+        share = beat - turn
+        q = (xy - (share - 0.5) * period * crest) / size
+        out = out + (1.0 - abs(2.0 * share - 1.0)) * noise(
+            q[:, 0] + 5.3 * (turn % 512), q[:, 1] - 3.7 * (turn % 512), 17.0 * half
+        )
+    return out
 
 
 _FINE: dict[int, tuple[np.ndarray, np.ndarray]] = {}
@@ -101,9 +102,15 @@ def _split(n: int) -> tuple[np.ndarray, np.ndarray]:
     return _FINE[n]
 
 
-def roller(points, normals, triangles, front: Front, waves: float, time: float):
+def period(waves: float) -> float:
+    """How long the white water keeps its shape on waves so high [s]."""
+    return 0.4 + 1.1 * float(np.sqrt(max(waves, 0.0)))
+
+
+def roller(points, normals, triangles, front: Front, waves: float, time: float, cell: float = 0.0):
     """(points, normals, triangles) of the rollers on a surface, None where nothing breaks.
-    ``waves``: their height in the run [m]; ``time``: of the run [s]."""
+    ``waves``: their height in the run [m]; ``time``: of the run [s]; ``cell``: of its grid
+    [m] (0: measured)."""
     points, normals = np.asarray(points), np.asarray(normals)
     triangles = np.asarray(triangles)
     if not waves > 0 or not (front.field[..., 0] > LEAST).any():
@@ -120,19 +127,22 @@ def roller(points, normals, triangles, front: Front, waves: float, time: float):
     corners = points[chosen].astype(np.float64)  # (k, 3, 3)
     ok = np.isfinite(corners).all(axis=(1, 2))
     chosen, corners = chosen[ok], corners[ok]
-    side = float(np.median(np.linalg.norm(corners[:, 1, :2] - corners[:, 0, :2], axis=1)))
+    if not len(chosen):
+        return None
+    if not cell > 0:
+        cell = float(np.median(np.linalg.norm(corners[:, 1, :2] - corners[:, 0, :2], axis=1)))
     high = HEAP * waves
-    n = int(np.clip(round(side / (0.30 * high)), 2, 8))
-    while n > 2 and len(chosen) * (n + 1) * (n + 2) // 2 > MOST:
-        n -= 1
-    if len(chosen) * (n + 1) * (n + 2) // 2 > MOST:
+    # (as fine in every picture of a run, or it would jump)
+    n = int(np.clip(np.ceil(cell / (0.45 * high)), 1, 6))
+    each = (n + 1) * (n + 2) // 2
+    if len(chosen) * each > MOST:
         # the strongest ones
         strong = front.at(corners[:, :, :2].mean(axis=1))[:, 0]
-        keep = np.argsort(-strong)[: MOST // ((n + 1) * (n + 2) // 2)]
+        keep = np.argsort(-strong, kind="stable")[: MOST // each]
         chosen, corners = chosen[keep], corners[keep]
     shares, small = _split(n)
     flat = np.einsum("mc,kcd->kmd", shares, corners)
-    up = normals[chosen].astype(np.float64)
+    up = np.nan_to_num(normals[chosen].astype(np.float64))
     # curved between the corners as their normals say, not flat facets
     off = np.einsum("kmcd,kcd->kmc", flat[:, :, None] - corners[:, None], up)
     curved = flat - 0.75 * np.einsum("mc,kmc,kcd->kmd", shares, off, up)
@@ -142,33 +152,28 @@ def roller(points, normals, triangles, front: Front, waves: float, time: float):
 
     made = front.at(base[:, :2])
     speed = np.linalg.norm(made[:, 1:], axis=1)
-    way = made[:, 1:] / np.maximum(speed, 1e-6)[:, None]
-    strong = made[:, 0] ** 0.8 * (made[:, 0] > 0.5 * LEAST)
-    size = 2.6 * high
-    typical = float(np.median(speed[strong > 0.2])) if (strong > 0.2).any() else 0.0
-    # the lumps ride with the crests and turn over as they roll down them
-    mean = (way * strong[:, None]).sum(axis=0) / max(float(strong.sum()), 1e-9)
-    ride = typical * mean * (time % 4096.0)
-    turn = typical * (time % 4096.0) / (3.0 * size) if size > 0 else 0.0
+    # (one that stands leans no way)
+    way = made[:, 1:] / np.maximum(speed, 0.3 * np.sqrt(9.81 * waves))[:, None]
+    swell = riding(base[:, :2], made[:, 1:], time, 0.9 * waves, period(waves))
 
-    def heap(xy):
-        return lumps(xy - ride, size, turn)
+    def thick(strength):
+        """Blunt at the toe: it stands up at once, and hardly grows behind it."""
+        return np.sqrt(np.clip(strength, 0.0, 1.0)) * (0.55 + 0.75 * swell)
 
-    e = 0.12 * high
-    here = heap(base[:, :2])
-    dx = heap(base[:, :2] + (e, 0.0)) - here
-    dy = heap(base[:, :2] + (0.0, e)) - here
-    much = strong * high
+    e = 0.25 * cell
+    here = thick(made[:, 0])
+    dx = thick(front.at(base[:, :2] + (e, 0.0))[:, 0]) - here
+    dy = thick(front.at(base[:, :2] + (0.0, e))[:, 0]) - here
     out = base.copy()
-    out[:, 2] += much * (0.15 + 1.05 * here)
-    out[:, :2] += way * (LEAN * much * here**2)[:, None]
-    slope = np.column_stack([-1.05 * much * dx / e, -1.05 * much * dy / e, np.zeros(len(out))])
+    out[:, 2] += high * here
+    out[:, :2] += way * (LEAN * high * here**2)[:, None]
+    slope = np.column_stack([-high * dx / e, -high * dy / e, np.zeros(len(out))])
     slope[:, :2] = np.clip(slope[:, :2], -1.6, 1.6)
     tilted = n0 + slope
-    tilted /= np.linalg.norm(tilted, axis=1, keepdims=True)
+    tilted /= np.maximum(np.linalg.norm(tilted, axis=1, keepdims=True), 1e-9)
     index = (small[None] + (len(shares) * np.arange(len(chosen)))[:, None, None]).reshape(-1, 3)
     # (nothing where nothing breaks)
-    index = index[(strong[index] > 0.02).any(axis=1)]
+    index = index[(made[:, 0][index] > 0.3 * LEAST).any(axis=1)]
     if not len(index):
         return None
     return out.astype(np.float32), tilted.astype(np.float32), index.astype(np.uint32)

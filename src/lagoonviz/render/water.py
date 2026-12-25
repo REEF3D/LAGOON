@@ -765,6 +765,64 @@ fn value_noise(p: vec2<f32>) -> f32 {
     return mix(mix(hash2(i), hash2(i + vec2<f32>(1.0, 0.0)), f.x),
                mix(hash2(i + vec2<f32>(0.0, 1.0)), hash2(i + vec2<f32>(1.0, 1.0)), f.x), f.y);
 }
+// soft heaps of water of all sizes about one: how high (0 to 1) and the slope
+fn billows(p: vec2<f32>) -> vec3<f32> {
+    let cell = floor(p);
+    var out = vec3<f32>(0.0);
+    for (var k = 0; k < 9; k++) {
+        let c = cell + vec2<f32>(f32(k % 3) - 1.0, f32(k / 3) - 1.0);
+        let a = hash2(c + 17.3);
+        let b = hash2(c.yx * 1.31 + 45.1);
+        let r = 0.60 + 0.45 * hash2(c + 91.7);
+        let d = p - c - vec2<f32>(0.5) - 0.90 * (vec2<f32>(a, b) - 0.5);
+        let h = max(1.0 - dot(d, d) / (r * r), 0.0);
+        let high = 0.35 + 0.65 * hash2(c.yx + 7.9);
+        out += high * vec3<f32>(h * h, -4.0 * h * d / (r * r));
+    }
+    // (many together are no higher than one: 1 - exp)
+    let left = exp(-1.5 * out.x);
+    return vec3<f32>(1.0 - left, 1.5 * left * out.yz);
+}
+// white water that tumbles down a breaking crest: how high its billows stand (0 to 1), their
+// slope, and how wide its tongues reach out; ``waves``: their height [m], ``crest``: its speed
+fn tumbling(p: vec2<f32>, crest: vec2<f32>, waves: f32, time: f32, foot: f32) -> vec4<f32> {
+    let period = 0.4 + 1.1 * sqrt(waves);
+    let size = 0.34 * waves;
+    var out = vec4<f32>(0.0);
+    for (var half = 0; half < 2; half++) {
+        let beat = time / period + 0.5 * f32(half);
+        let turn = floor(beat);
+        let share = beat - turn;
+        // (mostly one of the two is seen: both together would blur)
+        let much = smoothstep(0.25, 0.75, 1.0 - abs(2.0 * share - 1.0));
+        var q = (p - (share - 0.5) * period * crest) / size + 7.0 * vec2<f32>(turn % 61.0,
+            turn % 53.0);
+        // torn about by the eddies
+        q += 0.55 * (vec2<f32>(value_noise(q * 1.1), value_noise(q.yx * 1.1 + 31.0)) - 0.5)
+            + 0.22 * (vec2<f32>(value_noise(q * 3.7), value_noise(q.yx * 3.7 + 17.0)) - 0.5);
+        var made = vec4<f32>(0.0);
+        var scale = 1.0;
+        var part = 0.32;
+        for (var k = 0; k < 5; k++) {
+            // (each seen while it is larger than some pixels, then even)
+            let seen = 1.0 - smoothstep(0.16, 0.50, foot * scale / size);
+            var one = vec3<f32>(0.55, 0.0, 0.0);
+            if (seen > 0.0) {
+                let turned = f32(k) * 1.9;
+                let c = cos(turned);
+                let s = sin(turned);
+                let b = billows(mat2x2<f32>(c, s, -s, c) * q * scale + f32(k) * 13.7);
+                one = mix(one, vec3<f32>(b.x, c * b.y + s * b.z, c * b.z - s * b.y), seen);
+            }
+            made += vec4<f32>(0.78 * part * one.x, 0.50 * part * one.yz, 0.0);
+            scale *= 2.3;
+            part *= 0.84;
+        }
+        made.w = value_noise(q * 0.36) * 0.65 + 0.35 * value_noise(q * 0.9 + 3.0);
+        out += much * made;
+    }
+    return out;
+}
 // the look's surroundings in a world direction, blurred for rough water
 fn sky(d: vec3<f32>, blur: f32) -> vec3<f32> {
     return srgb2physical(textureSampleLevel(t_sky, s_sky, vec3<f32>(-d.x, d.y, d.z), blur).rgb);
@@ -820,10 +878,10 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         r3.z - dot(r3.xy, r3.xy), r4.z - dot(r4.xy, r4.xy)), vec4<f32>(0.0)));
     // the waves of ships under way that the grid does not have
     var wake = vec3<f32>(0.0);
-    if (m.wake_gone.x > 0.0) {
+    if (m.wake_gone.x > 0.0 && m.roller <= 0.0) {
         wake += ship_waves(t_wake0, s_wake0, p.xy, m.wake_at0, m.wake_box0, m.wake_gone.x, foot);
     }
-    if (m.wake_gone.y > 0.0) {
+    if (m.wake_gone.y > 0.0 && m.roller <= 0.0) {
         wake += ship_waves(t_wake1, s_wake1, p.xy, m.wake_at1, m.wake_box1, m.wake_gone.y, foot);
     }
     slope += wake.xy;
@@ -871,6 +929,8 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     var thick = 0.0;
     var small_caps = 0.0;  // white by whitecaps, not by the breaking waves of the results
     var washed = 0.0;
+    var creased = 0.0;
+    var strong = 0.0;  // how strongly it breaks here
     let bed = textureLoad(t_below, vec2<i32>(varyings.position.xy), 0).a;
     let down = p.z - m.level - bed;
     let falls = length(vec2<f32>(dpdx(down), dpdy(down)))
@@ -905,6 +965,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         let inside = all(at >= vec2<f32>(0.0)) && all(at <= vec2<f32>(1.0));
         let lies = textureSampleLevel(t_foam, s_foam, at, 0.0);
         thick = select(0.0, lies.r, inside && m.foam_amount > 0.0);
+        strong = select(0.0, lies.a, inside && m.roller <= 0.0);
         if (m.caps_amount > 0.0) {
             // whitecaps: the tile twice, turned a little and shifted, in turn by patches, so
             // that it is not seen to repeat; more of them on the crests of the long waves
@@ -950,7 +1011,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
                 * (0.55 + 0.9 * value_noise(p.xy / 1.9)));
         }
         thick = clamp(thick * (0.55 + 0.9 * broad), 0.0, 1.0);
-        thick = max(thick, 0.90 * m.roller);
+        if (m.roller > 0.0) { thick = 0.95; }
         if (thick > 0.01) {
             let one = foam_two(q0, q1, fine, part);
             let fresh = smoothstep(0.30, 0.75, thick);
@@ -975,15 +1036,24 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
             let bubbles = foam_two(q0 * 9.7, q1 * 9.7, nearest, part);
             let sharp = 1.0 - smoothstep(4.0, 8.0, nearest);
             foam_light *= 1.0 + sharp * (0.34 * (bubbles.r - 0.5) - 0.10 * bubbles.g);
-            if (m.roller > 0.5) {
-                // torn at its edges, and thin there
-                let tears = foam_two(q0 * 2.1, q1 * 2.1, clamp(fine + 1.1, 0.0, log2(size)), part);
-                let left = lies.a * 1.25 - 0.62 * (0.35 * broad + 0.65 * tears.g) - 0.10;
+            if (m.roller > 0.0) {
+                // the front's strength and the way it goes: where the wakes are else
+                let front = textureSampleLevel(t_wake0, s_wake0, at, 0.0);
+                let made = tumbling(p.xy - m.foam_box.xy, front.gb, m.roller, m.weather.z,
+                    0.6 * foot);
+                // it ends in round tongues, not in shreds
+                let left = front.r * (0.62 + 0.76 * made.w) - 0.08 - 0.42 * (1.0 - made.x);
                 if (left < 0.0) { discard; }
-                foam = smoothstep(0.0, 0.16, left) * (0.86 + 0.14 * one.r);
-                foam_light = (0.32 + 0.16 * clamp(n0.z, 0.0, 1.0)
-                    + 0.52 * lit * clamp(turned, 0.0, 1.35))
-                    * (1.0 + sharp * (0.40 * (bubbles.r - 0.5) - 0.12 * bubbles.g));
+                foam = 1.0;
+                let tilt_ = normalize(n0 + vec3<f32>(-made.yz, 0.0) * 1.5);
+                // light goes about in it before it leaves: bright away from the sun too, dark
+                // only in the creases, where little of the sky is seen
+                let facing = clamp(0.5 + 0.62 * dot(tilt_, sun), 0.0, 1.12);
+                let open_ = smoothstep(0.20, 0.56, made.x);
+                let specks = smoothstep(0.35, 0.80, bubbles.r);
+                foam_light = mix(0.58, 1.0, open_) * (0.50 + 0.14 * clamp(tilt_.z, 0.0, 1.0)
+                    + 0.46 * lit * facing) * (1.0 + sharp * 0.26 * (specks - 0.5));
+                creased = 0.8 * (1.0 - open_);
             }
         }
     }
@@ -1142,7 +1212,10 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         shine *= 1.0 - 0.7 * m.tint;  // its colours stay readable
         $$ endif
         shine *= 1.0 - foam;
-        let froth = mix(vec3<f32>(0.93, 0.955, 0.97), vec3<f32>(0.60, 0.50, 0.37), m.mud);
+        var froth = mix(vec3<f32>(0.93, 0.955, 0.97), vec3<f32>(0.60, 0.50, 0.37), m.mud);
+        froth *= mix(vec3<f32>(1.0), vec3<f32>(0.88, 0.955, 0.97), creased);
+        // (the white water ahead of it throws a little shadow at its foot)
+        color *= 1.0 - 0.38 * smoothstep(0.02, 0.22, strong) * (1.0 - foam);
         color = mix(color, froth * m.daylight.rgb * foam_light, 0.94 * foam);
         color = mix(color, vec3<f32>(0.85) * m.daylight.rgb, 0.7 * splash * (1.0 - foam));
         color += m.sun_color.rgb * shine;
@@ -1266,7 +1339,7 @@ def water_classes():
             weather="4xf4",  # rain, storm, the time [s]
             wind="2xf4",  # where to it blows
             mud="f4",  # how brown with it
-            roller="f4",  # 1: the white water heaped on a breaking crest
+            roller="f4",  # white water heaped on a breaking crest: the waves' height [m]
             wash="2xf4",  # white where it meets rock: down to this depth [m], its phase
             **open_sky.UNIFORMS,
         )
@@ -1461,6 +1534,7 @@ class WaterView:
         self.foam_box = (0.0, 0.0, 1.0, 1.0)
         self.foam_drift = (0.0, 0.0)
         self.has_foam = False
+        self.front = self.no_picture  # where it breaks right now, and which way
         self.wet = self.no_picture  # what the water made wet
         self.wet_box = (0.0, 0.0, 0.0, 0.0)
         self.waves = 0.0  # their height in the run [m]
@@ -1488,6 +1562,7 @@ class WaterView:
         self.foam_box = (*picture.low, *picture.size)
         self.foam_drift = (math.fmod(picture.phase, 1024.0), picture.period)
         density, flow = picture.density, picture.flow
+        self._set_front(picture)
         new = self.foam is self.no_picture or self.foam.data.shape[:2] != density.shape
         texels = np.zeros((*density.shape, 4), np.float16) if new else self.foam.data
         texels[..., 0] = density
@@ -1497,6 +1572,21 @@ class WaterView:
             self.foam = gfx.Texture(texels, dim=2, colorspace="physical")
         else:
             self.foam.update_full()
+
+    def _set_front(self, picture) -> None:
+        """Where it breaks and the way the crests go, for the rollers' billows."""
+        import pygfx as gfx
+
+        if picture.front is None:
+            return
+        field = picture.front.field
+        new = self.front is self.no_picture or self.front.data.shape[:2] != field.shape[:2]
+        texels = np.zeros((*field.shape[:2], 4), np.float16) if new else self.front.data
+        texels[..., :3] = field
+        if new:
+            self.front = gfx.Texture(texels, dim=2, colorspace="physical")
+        else:
+            self.front.update_full()
 
     def _set_wet(self, picture) -> None:
         import pygfx as gfx

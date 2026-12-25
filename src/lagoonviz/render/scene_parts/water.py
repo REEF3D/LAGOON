@@ -30,6 +30,18 @@ from lagoonviz.render.scene_parts.common import (
 DEPTHS_TINT = 0.72
 
 
+def _box_of(shown: _Shown, level: float):
+    """(low, high) of a water item; of an output without water, whose heights are not
+    numbers, where its points are, at the still water ``level``. None without any."""
+    if shown.low is not None:
+        return shown.low, shown.high
+    xy = np.asarray(shown.display.positions)[:, :2]
+    xy = xy[np.isfinite(xy).all(axis=1)]
+    if not len(xy):
+        return None
+    return np.array([*xy.min(axis=0), level], float), np.array([*xy.max(axis=0), level], float)
+
+
 class WaterPart:
     """A part of :class:`SceneRenderer` (module doc)."""
 
@@ -281,7 +293,10 @@ class WaterPart:
         caps = self.sea_options["whitecaps"] if self._foam_amount(lead) > 0 else 0.0
         if caps:
             self._water.set_whitecaps(self._water_time[0])
-        low, high = np.min([s.low for _, s in seas], 0), np.max([s.high for _, s in seas], 0)
+        boxes = [box for _, s in seas if (box := _box_of(s, level)) is not None]
+        if not boxes:
+            return  # (points nowhere: nothing to draw)
+        low, high = np.min([b[0] for b in boxes], 0), np.max([b[1] for b in boxes], 0)
         extent = max(float(np.ptp([low[:2], high[:2]], axis=0).max()), 1e-6)
 
         others = [
@@ -431,9 +446,10 @@ class WaterPart:
         values.update(places)
         around = [mesh.material for _, mesh in self._around.values() if mesh is not None]
         if self._roller is not None:
-            values_of_roller = values | {"roller": 1.0}
+            waves = max(float(self._water.waves), 1e-3)
+            values_of_roller = values | {"roller": waves, "wake_gone": (0.0, 0.0)}
             self._roller.material.pictures(*self._water.pictures)
-            self._roller.material.wakes(*wakes)
+            self._roller.material.wakes(self._water.front, wakes[1])
             open_sky.put(self._roller.material)
             self._roller.material.set(**values_of_roller)
         for material in (*(s.mesh.material for _, s in seas), *around):
@@ -574,7 +590,8 @@ class WaterPart:
             lead = max(seas, key=lambda s: len(s.display.triangles))
             if self._foam_amount(lead) > 0:
                 geometry, waves = lead.mesh.geometry, self._water.waves
-                key = (self._front, self._water_time[0], lead.display.triangles)
+                time = groves.wind_time(*self._water_time) % 1024.0
+                key = (self._front, time, lead.display.triangles)
                 if self._roller_of is not None and all(
                     a is b or (i == 1 and a == b)
                     for i, (a, b) in enumerate(zip(self._roller_of, key, strict=True))
@@ -590,7 +607,8 @@ class WaterPart:
                     geometry.indices.data,
                     self._front,
                     waves,
-                    self._water_time[0],
+                    time,
+                    self._cell_of(lead),
                 )
                 if shape is not None:
                     made = gfx.Mesh(
@@ -605,6 +623,17 @@ class WaterPart:
         self._roller = made
         if made is not None:
             self.scene.add(made)
+
+    def _cell_of(self, lead: _Shown) -> float:
+        """The size of a water item's cells, measured once for a grid."""
+        from lagoonviz.render.water import cell_size
+
+        positions, triangles = lead.display.positions, lead.display.whole
+        triangles = lead.display.triangles if triangles is None else triangles
+        key = (lead.display.item_id, len(positions), len(triangles))
+        if self._cells is None or self._cells[0] != key:
+            self._cells = (key, cell_size(positions, triangles))
+        return self._cells[1]
 
     def _draw_rain(self, renderer, weather, sky_light) -> None:
         """What falls round the camera."""

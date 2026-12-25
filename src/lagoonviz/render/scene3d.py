@@ -191,6 +191,7 @@ class SceneRenderer(
         self._laid: dict[str, tuple] = {}
         #: where the water breaks, and the rollers drawn there
         self._rain = None
+        self._cells = None
         self._deep: dict = {}  # item -> what its depths were made from
         self._things = None  # what the water has reached and carries: a FoamPicture
         self._front = self._roller = self._roller_of = None

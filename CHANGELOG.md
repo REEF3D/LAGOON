@@ -102,6 +102,12 @@
   `session.suggest_shots()`: shots found from the results (`lagoonviz.core.auto_film`).
 - **Camera look:** contrast, crispness and glow of a photograph (`set_sea_look(camera=False)` for
   none).
+- **Hardened:** the rollers are white water that tumbles down the front of a crest only, steady
+  from picture to picture and across the outputs; a breaker that stands goes no way. Outputs
+  without water (some runs begin with them) no longer stop the Sea look, turn its white water off
+  or lose the still water level; without `wetdry` the water's depth `WL` says where it is dry.
+  The one-click film looks for a low view with water before it, and keeps the largest wave away
+  from the end of the run.
 
 ### A rough sea that looks like one
 

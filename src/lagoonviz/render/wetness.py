@@ -75,15 +75,16 @@ class Wetness:
         wet = ok if wet is None else ok & wet
         if self._near is None or self._near[0] != len(points):
             self._near = (len(points), *self._weights(points))
-        _, cells, near, share = self._near
-        there = np.where(wet[near], share, 0.0)
-        much = there.sum(axis=1)
-        z = (np.where(wet, points[:, 2], 0.0)[near] * there).sum(axis=1)
+        _, cells, shares = self._near
+        much = shares @ wet.astype(np.float32)
+        z = shares @ np.where(wet, points[:, 2], 0.0)
         out = np.full(self.canvas.shape, np.nan, np.float32)
         out.flat[cells] = np.where(much > 0.5, z / np.maximum(much, 1e-9), np.nan)
         return out
 
     def _weights(self, points):
+        """(cells near the points, how they are made of these: a sparse matrix)."""
+        from scipy.sparse import csr_array
         from scipy.spatial import cKDTree
 
         xy = points[:, :2]
@@ -100,7 +101,11 @@ class Wetness:
         cells = np.flatnonzero(away[:, 0] < 4.0 * apart)
         share = 1.0 / np.maximum(away[cells], 1e-6 + 0.05 * self.canvas.cell) ** 2
         share /= share.sum(axis=1, keepdims=True)
-        return cells, known[near[cells]], share.astype(np.float32)
+        rows = np.arange(0, k * len(cells) + 1, k)
+        which = known[near[cells]].ravel()
+        return cells, csr_array(
+            (share.astype(np.float32).ravel(), which, rows), shape=(len(cells), len(points))
+        )
 
     def _speed(self) -> float:
         """How fast a wall dries from its top: the waves' height until it is dry."""

@@ -89,6 +89,10 @@ DRIFT_CELLS = 2.0
 BODIES = ("body", "moving", "structure", "dem")
 
 
+#: how white the back of a breaking crest is, its front being 1
+BACK = 0.72
+
+
 @dataclass
 class FoamPicture:
     """Foam on the water: ``density`` (rows along y, columns along x; 0 none, 1 white)
@@ -133,6 +137,16 @@ class FoamPicture:
 def _smooth(a: float, b: float, x):
     t = np.clip((np.asarray(x, float) - a) / (b - a), 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
+
+
+def _facing(output, crest) -> np.ndarray:
+    """How far the breaking points of an output are on the front of a wave (:meth:`Flow.faces`)
+    whose crests go with ``crest``. All of one that stands (a hydraulic jump): it goes no way,
+    however fast its water."""
+    points, water = output[1]
+    quick = np.linalg.norm(crest, axis=1) / np.maximum(np.linalg.norm(water, axis=1), 1e-9)
+    goes = _smooth(0.10, 0.45, quick)
+    return goes * output[0].faces(points, crest) + 1.0 - goes
 
 
 def foam_life(depth: float | None) -> float:
@@ -246,6 +260,7 @@ class Flow:
         self._on: tuple | None = None
         self._over: np.ndarray | None = None
         self._moves: tuple | None = None
+        self._slope: tuple | None = None
         self._drift: tuple | None = None
 
     def over(self, xy: np.ndarray) -> np.ndarray:
@@ -266,6 +281,19 @@ class Flow:
             made = pattern_speed(self.fields[0], other.fields[0], dt, self.cell)
             kept = self._moves = (other, dt, made)
         return kept[2]
+
+    def faces(self, xy: np.ndarray, way: np.ndarray) -> np.ndarray:
+        """How far places are on the front of a wave that goes ``way`` (n, 2): 1 where the
+        surface falls ahead, 0 on its back."""
+        from scipy.ndimage import gaussian_filter, map_coordinates
+
+        if self._slope is None:
+            z = gaussian_filter(np.asarray(self.fields[0], np.float32), 0.7, mode="nearest")
+            self._slope = np.gradient(z, self.cell) if min(z.shape) > 1 else (0 * z, 0 * z)
+        at = ((np.asarray(xy, float)[:, :2] - self.low) / self.cell - 0.5).T[::-1]
+        dy, dx = (map_coordinates(f, at, order=1, mode="nearest") for f in self._slope)
+        long = np.maximum(np.linalg.norm(way, axis=1), 1e-9)
+        return _smooth(-0.02, 0.12, -(dx * way[:, 0] + dy * way[:, 1]) / long)
 
     def followed(self, other: Flow, dt: float, xy: np.ndarray, crest: np.ndarray):
         """The velocity of breaking crests at points, ``crest`` where two outputs cannot
@@ -431,6 +459,7 @@ class FoamLayer(WhiteWater):
         self._ever: np.ndarray | None = None  # how high the water comes in the run
         self._debris: tuple | None = None
         self._carried: OrderedDict = OrderedDict()
+        self._crests: OrderedDict = OrderedDict()  # output -> the way its crests go
 
     def _output_step(self) -> float:
         return float(np.median(np.diff(self.outputs))) if len(self.outputs) > 1 else 0.0
@@ -566,11 +595,13 @@ class FoamLayer(WhiteWater):
             if not len(points):
                 continue
             crest, _ = start[0].followed(end[0], dt, points, crest)
+            face = _facing(start if sign > 0 else end, crest)
             way = 0.5 * dt * float(np.quantile(np.linalg.norm(crest, axis=1), 0.95))
             steps = int(min(math.ceil(way / max(self.finest, 1e-9)), 12))
             for k in range(steps + 1):
                 s = sign * 0.5 * dt * (k / steps if steps else 0.0)
-                self.canvas.paint(field, points + s * crest, 1.0, radius)
+                # (behind the crest it soon opens into lace)
+                self.canvas.paint(field, points + s * crest, BACK + (1 - BACK) * face, radius)
 
     def _body_at(self, item_id: str, time: float) -> _Body | None:
         data = self.session.data
@@ -1009,7 +1040,20 @@ class FoamLayer(WhiteWater):
                 self._pictures.popitem(last=False)
         return made
 
+    def _begin(self) -> bool:
+        """Have the canvas, from the first output found that has water (some runs start
+        with outputs without any). False: there is none, or no velocity."""
+        n = len(self.outputs)
+        for k in dict.fromkeys(np.linspace(0, n - 1, min(n, 40)).astype(int).tolist()):
+            if self.canvas is not None or self.reason:
+                break
+            self._output(float(self.outputs[k]))
+        return self.canvas is not None
+
     def _make(self, time: float, status) -> FoamPicture | None:
+        if self.canvas is None and self._output(self._before(time)) is None and not self._begin():
+            self.ok = False
+            return None
         field = self._field_between(time, status)
         if field is None:
             field = self._field_at(time, status)
@@ -1098,6 +1142,28 @@ class FoamLayer(WhiteWater):
             self._wetness = Wetness(self.canvas, self.outputs, self._stood, life)
         return self._wetness
 
+    def _crest_of(self, time: float) -> np.ndarray:
+        """The way the breaking crests of an output go on (n, 2) [m/s]: from the outputs
+        before and after it, the same however a time near it is reached."""
+        if time not in self._crests:
+            k = int(np.searchsorted(self.outputs, time + 1e-9)) - 1
+            here = self._output(time)
+            points, crest = here[1]
+            found = []
+            for a, b in ((k - 1, k), (k, k + 1)):
+                if a < 0 or b >= len(self.outputs) or not len(points):
+                    continue
+                t0, t1 = float(self.outputs[a]), float(self.outputs[b])
+                if t1 - t0 > GAP * self._output_step():
+                    continue
+                first, then = (here if t == time else self._output(t) for t in (t0, t1))
+                if first is not None and then is not None:
+                    found.append(first[0].followed(then[0], t1 - t0, points, crest)[0])
+            self._crests[time] = np.mean(found, axis=0) if found else crest
+            while len(self._crests) > 64:
+                self._crests.popitem(last=False)
+        return self._crests[time]
+
     def _front(self, time: float) -> Front | None:
         """Where the water breaks at a time, on its way from output to output."""
         from scipy.ndimage import gaussian_filter
@@ -1108,7 +1174,8 @@ class FoamLayer(WhiteWater):
         now, k = self._output(last), int(np.searchsorted(self.outputs, last + 1e-9))
         if now is None:
             return None
-        dabs = [(*now[1], 0.0, 1.0)]
+        # points, how far they have gone, how much they count, and the output they are of
+        dabs = [(now, last, 0.0, 1.0)]
         if self.session.data.smooth and time - last > 1e-6 and k < len(self.outputs):
             after = float(self.outputs[k])
             then = self._output(after) if after - last <= GAP * self._output_step() else None
@@ -1116,30 +1183,42 @@ class FoamLayer(WhiteWater):
                 dt = after - last
                 s = (time - last) / dt
                 dabs = []
-                for (points, crest), gone, share in (
-                    (now[1], s * dt, 2 * (1 - s)),
-                    (then[1], (s - 1) * dt, 2 * s),
+                for output, own, gone, share in (
+                    (now, last, s * dt, 2 * (1 - s)),
+                    (then, after, (s - 1) * dt, 2 * s),
                 ):
+                    points, crest = output[1]
                     if len(points):
                         crest, _ = now[0].followed(then[0], dt, points, crest)
-                        dabs.append((points, crest, gone, min(share, 1.0)))
+                        dabs.append((output, own, gone * crest, min(share, 1.0)))
         cell, n = self.canvas.cell, np.array(self.canvas.shape[::-1])
-        field = np.zeros((*self.canvas.shape, 3), np.float32)
-        for points, crest, gone, share in dabs:
+        much, ways, total = (np.zeros((*self.canvas.shape, d), np.float32) for d in (1, 2, 1))
+        for output, own, gone, share in dabs:
+            points = output[1][0]
             if not len(points):
                 continue
-            ij = np.floor((points + gone * crest - self.canvas.low) / cell).astype(int)
-            ok = ((ij >= 0) & (ij < n)).all(axis=1)
-            made = np.zeros_like(field)
-            np.add.at(made, (ij[ok, 1], ij[ok, 0]), np.column_stack([np.ones(ok.sum()), crest[ok]]))
+            crest = self._crest_of(own)
+            # white water tumbles down the front of a crest, not its back
+            front = 0.10 + 0.90 * _facing(output, crest)
+            made = np.zeros((*self.canvas.shape, 3), np.float32)
+            values = np.column_stack([front, front[:, None] * crest])
+            # (shared among the four cells round each: no jump where one goes over an edge)
+            q = (points + gone - self.canvas.low) / cell - 0.5
+            corner = np.floor(q).astype(int)
+            part = q - corner
+            for i, j in ((0, 0), (1, 0), (0, 1), (1, 1)):
+                ij = corner + (i, j)
+                ok = ((ij >= 0) & (ij < n)).all(axis=1)
+                much_of_it = abs(1 - i - part[:, 0]) * abs(1 - j - part[:, 1])
+                np.add.at(made, (ij[ok, 1], ij[ok, 0]), (much_of_it[:, None] * values)[ok])
             wide = 1.1 * self.finest / cell
-            made = gaussian_filter(made, (wide, wide, 0), truncate=3.0)
-            much = made[..., 0]
-            crest_way = made[..., 1:] / np.maximum(much, 1e-9)[..., None]
+            made = share * gaussian_filter(made, (wide, wide, 0), truncate=3.0)
             # (1 where whole cells break, whatever their size)
-            much = np.clip(2.2 * much * (self.finest / cell) ** 2, 0.0, 1.0) * share
-            more = much > field[..., 0]
-            field[more] = np.concatenate([much[..., None], crest_way], -1)[more]
+            strong = np.clip(2.2 * made[..., :1] / share * (self.finest / cell) ** 2, 0.0, 1.0)
+            much = np.maximum(much, share * strong)
+            ways += made[..., 1:]
+            total += made[..., :1]
+        field = np.concatenate([much, ways / np.maximum(total, 1e-9)], -1)
         if not field[..., 0].any():
             return None
         return Front(tuple(map(float, self.canvas.low)), tuple(map(float, self.canvas.size)), field)
@@ -1152,7 +1231,8 @@ class FoamLayer(WhiteWater):
         if raw is None or not len(points):
             return None, None
         data = raw.point_data
-        return points, wet_points(data.get("wetdry"), data.get("depth"), len(points))
+        depth = data.get("WL", data.get("depth"))
+        return points, wet_points(data.get("wetdry"), depth, len(points))
 
     def _drift(self, time: float) -> np.ndarray | None:
         """The water's velocity over the canvas at a time, between two outputs where these
@@ -1197,8 +1277,11 @@ class FoamLayer(WhiteWater):
                     self._fields.popitem(last=False)
             fields.append(self._fields[t])
         s = (time - last) / (after - last)
-        ahead = self.canvas.carried(fields[0], self._output(last)[0], time - last, self.life)
-        back = self.canvas.carried(fields[1], self._output(after)[0], time - after, math.inf)
+        ends = self._output(last), self._output(after)
+        if ends[0] is None or ends[1] is None:  # (one of them has no water)
+            return fields[0]
+        ahead = self.canvas.carried(fields[0], ends[0][0], time - last, self.life)
+        back = self.canvas.carried(fields[1], ends[1][0], time - after, math.inf)
         self._prepare(k + 1)
         return (1.0 - s) * ahead + s * back
 
@@ -1264,8 +1347,10 @@ class FoamLayer(WhiteWater):
     def _field_at(self, time: float, status) -> np.ndarray | None:
         output = self._before(time)
         now = self._output(output)
-        if now is None or self.canvas is None:
+        if self.canvas is None:
             return None
+        if now is None:  # an output without water: nothing on it
+            return self.canvas.empty()
         k = max(int(math.floor(time / self.tick + 1e-9)), self._first_tick)
         t0 = k * self.tick
         field = self._at_tick(k, status)

@@ -582,6 +582,26 @@ class FrameCache:
             return len(keys)
 
 
+def _level_of(mesh: SurfaceMesh) -> float | None:
+    """The still water level by a mesh: ``z - eta`` of a free surface where it has water,
+    ``z + depth`` of a bed (REEF3D writes the still water depth with it); None where it does
+    not say."""
+    z = mesh.points[:, 2].astype(np.float64)
+    eta, depth = mesh.point_data.get("eta"), mesh.point_data.get("depth")
+    if eta is not None and eta.ndim == 1:
+        level = z - eta
+        wet = mesh.point_data.get("wetdry")
+        if wet is not None and np.shape(wet) == np.shape(z):
+            wet = np.nan_to_num(np.asarray(wet)) >= 0.5
+            level = level[wet] if (wet & np.isfinite(level)).any() else level
+    elif depth is not None and depth.ndim == 1:
+        level = z + depth
+    else:
+        return None
+    level = level[np.isfinite(level)]
+    return float(np.median(level)) if len(level) else None
+
+
 class DataManager:
     """Opens the cases of a scene and loads the frames its items show."""
 
@@ -1336,6 +1356,8 @@ class DataManager:
         item = self.scene.get(item_id)
         within = self.within(item_id) if item.kind == "slice" else None
         names = [*self.arrays_for(item), *([within[0]] if within else [])]
+        if item.kind in WATER_KINDS and not {"wetdry", "depth"} & set(dataset.components):
+            names.append("WL")  # (the water's depth says where it is dry, too)
         # the output's own arrays, and those the case's calculated fields are made of
         own, fields = needed(names, self.calculated(item_id), dataset.components)
         arrays = tuple(a for a in own if a in dataset.components)
@@ -2637,17 +2659,16 @@ class DataManager:
         key = (dataset.folder, dataset.key) if dataset else (item_id,)
         if key in self._still_water:
             return self._still_water[key]
-        z = mesh.points[:, 2].astype(np.float64)
-        eta = mesh.point_data.get("eta")
-        depth = mesh.point_data.get("depth")
-        if eta is not None and eta.ndim == 1:
-            level = float(np.median(z - eta))
-        elif depth is not None and depth.ndim == 1:
-            level = float(np.median(z + depth))
-        else:
+        level = _level_of(mesh)
+        if level is None:
             item = self.scene.get(item_id)
             if item.kind not in WATER_KINDS and self._has_free_surface(item_id):
                 return self._water_reference(item_id)[0]  # not cached: may not be known yet
+            z = mesh.points[:, 2].astype(np.float64)
+            z = z[np.isfinite(z)]
+            if not len(z) or "eta" in mesh.point_data:
+                # an output without water: another one says it, not this
+                return self.case_water_level(item_id)
             level = float(np.median(z))
         self._still_water[key] = level
         return level
@@ -2872,7 +2893,7 @@ class DataManager:
         from lagoonviz.core.shoreline import wet_points
 
         data = mesh.point_data
-        wet = wet_points(data.get("wetdry"), data.get("depth"), mesh.n_points)
+        wet = wet_points(data.get("wetdry"), data.get("depth", data.get("WL")), mesh.n_points)
         return None if wet is None or wet.all() else wet
 
     def _solver_of(self, item_id: str) -> str:
@@ -3232,20 +3253,21 @@ class DataManager:
             key = (dataset.folder, dataset.key)
             if key in self._still_water:
                 return self._still_water[key]
-            arrays = [a for a in ("eta", "depth") if a in dataset.components]
-            if not arrays:
+            if not {"eta", "depth"} & set(dataset.components):
                 continue
-            try:
-                mesh = dataset.read(0, arrays)
-            except (OSError, ValueError):
-                continue
-            z = mesh.points[:, 2].astype(np.float64)
-            if "eta" in mesh.point_data:
-                level = float(np.median(z - mesh.point_data["eta"]))
-            else:
-                level = float(np.median(z + mesh.point_data["depth"]))
-            self._still_water[key] = level
-            return level
+            arrays = [a for a in ("eta", "depth", "wetdry") if a in dataset.components]
+            # (some runs start with outputs without water)
+            n = len(dataset.frames)
+            for index in dict.fromkeys((0, 1, n // 4, n // 2, (3 * n) // 4, n - 1)):
+                if not 0 <= index < n:
+                    continue
+                try:
+                    level = _level_of(dataset.read(index, arrays))
+                except (OSError, ValueError):
+                    continue
+                if level is not None:
+                    self._still_water[key] = level
+                    return level
         return 0.0
 
     def _water_reference(self, item_id: str) -> tuple[float, float]:
@@ -3937,6 +3959,8 @@ def _wet_triangles(mesh: SurfaceMesh) -> np.ndarray:
     """
     depth = mesh.point_data.get("depth")
     wetdry = mesh.point_data.get("wetdry")
+    if depth is None and wetdry is None:
+        depth = mesh.point_data.get("WL")
     if depth is not None and depth.ndim == 1:
         dry = depth <= 0.0
         if not dry.any():

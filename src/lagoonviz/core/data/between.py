@@ -122,6 +122,7 @@ def water_between(
         # do they say what the heights did?
         moved = ((zb - za) / h)[both]
         left = moved - 0.5 * (rates[0] + rates[1])[both]
+        moved, left = (v[np.isfinite(moved)] for v in (moved, left))
         total = float(np.nanmean(moved**2)) if len(moved) else 0.0
         if total > 0 and float(np.nanmean(left**2)) > (1 - EXPLAINED) * total:
             rates = None, None
@@ -142,7 +143,9 @@ def water_between(
         if after[0] is not None:
             moved = ((zb - za) / h)[both]
             turned = ((after[0].points[:, 2] - zb) / (after[1] - h))[both] - moved
-            if len(moved) and np.nanmean(turned**2) > FAR**2 * np.nanmean(moved**2):
+            said = np.isfinite(turned) & np.isfinite(moved)
+            turned, moved = turned[said], moved[said]
+            if len(moved) and np.mean(turned**2) > FAR**2 * np.mean(moved**2):
                 guessed()
     z = _cubic(s, h, za, zb, *rates)
     # at the water's edge a straight line: a height on land is no wave

@@ -1096,3 +1096,22 @@ def test_an_output_that_does_not_read_is_left_out(tmp_path):
         first.write_bytes(b"")
     with pytest.raises(ValueError, match="is not shown"):
         open_case(alone)
+
+
+def test_the_still_water_level_is_told_where_there_is_water():
+    """Dry land and corners that are no numbers do not say it; nor does an empty output."""
+    from lagoonviz.core.data.manager import _level_of
+    from lagoonviz.core.data.mesh import SurfaceMesh
+
+    x = np.linspace(0.0, 1.0, 11)
+    z = np.where(x < 0.35, 10.2, 10.5 + 6 * x)  # (more land than water)
+    data = {"eta": np.where(x < 0.35, 0.2, 0.0), "wetdry": (x < 0.35).astype(float)}
+    none = np.zeros((0, 3), int)
+    mesh = SurfaceMesh(np.column_stack([x, 0 * x, z]), none, point_data=data)
+    assert _level_of(mesh) == pytest.approx(10.0)
+    z[0] = np.nan
+    mesh = SurfaceMesh(np.column_stack([x, 0 * x, z]), none, point_data=data)
+    assert _level_of(mesh) == pytest.approx(10.0)
+    mesh = SurfaceMesh(np.column_stack([x, 0 * x, np.nan * z]), none, point_data=data)
+    assert _level_of(mesh) is None
+    assert _level_of(SurfaceMesh(np.column_stack([x, 0 * x, z]), none)) is None

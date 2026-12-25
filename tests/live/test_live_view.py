@@ -480,3 +480,55 @@ def test_the_view_bars_follow_the_items(live, qtbot):
     session.set_legend(view="below the view")
     session.set_properties("free_surface-1", legend=False)
     qtbot.waitUntil(lambda: all(e.label != "η [m]" for e in strip.entries), timeout=10000)
+
+
+def test_switching_faster_than_it_is_drawn(live, tmp_path, caplog):
+    """Weather, seasons, floods, people, looks and the time changed one after the other
+    without waiting, in a run with outputs without water: nothing fails, and what is left
+    in the end is what the settings say. Then another case, while it is still at work."""
+    import beach_case
+
+    window = live.window
+    window.new_session()
+    window.open_case(beach_case.make(tmp_path / "beach", empty=(0, 3)))
+    live.wait_for_data()
+    window.look_actions["sea"].trigger()
+    session, pick = window.session, np.random.default_rng(4)
+    changes = [
+        lambda: session.set_sky(str(pick.choice(["day", "storm", "evening", "night"]))),
+        lambda: session.set_sea_look(season=str(pick.choice(["summer", "autumn", "winter"]))),
+        lambda: session.set_sea_look(rain=float(pick.uniform(0, 1)), mist=0.3),
+        lambda: session.set_sea_look(mud=float(pick.uniform(0, 1)), debris=2.0, depths=3.0),
+        lambda: session.set_sea_look(mud=0.0, debris=0.0, depths=0.0),
+        lambda: session.set_sea_look(people=2.0, cars=2.0),
+        lambda: session.set_sea_look(people=0.0, cars=0.0),
+        lambda: session.set_sea_look(wet=bool(pick.integers(2)), rollers=bool(pick.integers(2))),
+        lambda: session.set_sea_look(grass=bool(pick.integers(2)), land=bool(pick.integers(2))),
+        lambda: session.set_property("free_surface-1", "foam", str(pick.choice(["none", "heavy"]))),
+        lambda: session.set_time(float(pick.choice(window.timeline.times))),
+        lambda: window.look_actions[str(pick.choice(["sea", "harbour", "studio"]))].trigger(),
+    ]
+    with caplog.at_level("WARNING", logger="lagoonviz"):
+        for k in range(48):
+            changes[int(pick.integers(len(changes)))]()
+            if k % 3 == 0:
+                live.settle()
+        window.look_actions["sea"].trigger()
+        session.set_property("free_surface-1", "foam", "heavy")
+        session.set_sea_look(wet=True, rollers=True, land=False)
+        session.set_time(4.0)
+        live.wait_for_data()
+        live.wait_for_foam()
+        live.settle()
+        assert live.view._roller is not None and live.view._water.wet_box[2] > 0
+        session.set_time(8.0)
+        live.canvas.request_draw()
+        window.new_session()  # while the white water of the last one is being made
+        live.settle()
+        window.open_case(beach_case.make(tmp_path / "again"))
+        live.wait_for_data()
+        live.settle()
+    assert not [r.getMessage() for r in caplog.records if r.levelname in ("ERROR", "CRITICAL")]
+    assert not caplog.records, [r.getMessage() for r in caplog.records]
+    window.look_actions["studio"].trigger()
+    live.wait_for_data()
