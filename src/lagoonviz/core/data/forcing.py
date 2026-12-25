@@ -33,6 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
+from lagoonviz.core.data import origin
 from lagoonviz.core.data.divemesh import (
     SEGMENTS,
     _box,
@@ -157,7 +158,7 @@ def forcing_from_ctrl(ctrl: Path) -> tuple[np.ndarray, np.ndarray, list[str]]:
         log.info("%s: not built: %s", ctrl, ", ".join(sorted(set(skipped))))
     if not points:
         return np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint32), skipped
-    p = np.concatenate(points).astype(np.float32)
+    p = origin.local(np.concatenate(points), ctrl).astype(np.float32)
     return p, np.arange(len(p), dtype=np.uint32).reshape(-1, 3), skipped
 
 

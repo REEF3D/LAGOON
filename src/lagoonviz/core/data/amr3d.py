@@ -29,6 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
+from lagoonviz.core.data import origin
 from lagoonviz.core.data.amr import AMR_FOLDER, AMR_INDEX, _grid_header, index_files
 from lagoonviz.core.data.mesh import SurfaceMesh, VolumePlan
 from lagoonviz.core.data.reef3d import Dataset, Frame
@@ -87,6 +88,8 @@ def read_block(path: str | Path, arrays: list[str] | None = None) -> Block:
         if info is None:
             raise VTKFormatError(f"{path}: no {axis} coordinates")
         axes[axis] = read_array(head, info, count).astype(np.float64)
+        if axis != "z" and (where := origin.of(path)):
+            axes[axis] = where.axis(axes[axis], "xy".index(axis))
     wanted = None if arrays is None else {*arrays, *BLOCK_ARRAYS}
     cells = {}
     for name, info in head.cell_data.items():
@@ -603,8 +606,9 @@ class StoreBlocks:
         with self._lock:
             found = self._boxes.get(t)
         if found is None:
+            where = origin.of(self.amr.group.path)
             found = [
-                (float(g.x[0]), float(g.x[-1]), float(g.y[0]), float(g.y[-1]),
+                (*where.axis(g.x, 0)[[0, -1]].tolist(), *where.axis(g.y, 1)[[0, -1]].tolist(),
                  float(g.z[0]), float(g.z[-1]))
                 for g in self.amr.grids(t, [])
             ]  # fmt: skip
@@ -620,6 +624,7 @@ class StoreBlocks:
         if found is not None:
             return found
         found = []
+        where = origin.of(self.amr.group.path)
         for g, grid in enumerate(self.amr.grids(t)):
             cells = dict(grid.fields)
             if "velocity" not in cells and all(c in cells for c in ("u", "v", "w")):
@@ -627,7 +632,8 @@ class StoreBlocks:
             if "level" not in cells:
                 cells["level"] = np.full((grid.nz, grid.ny, grid.nx), grid.level, np.float32)
             key = self.amr.group.path / f"t{t}" / f"g{g}.block"
-            found.append(Block(key, grid.x, grid.y, grid.z, cells))
+            x, y = where.axis(grid.x, 0), where.axis(grid.y, 1)
+            found.append(Block(key, x, y, grid.z, cells))
         with self._lock:
             if len(self._grids) > 4:
                 self._grids.clear()

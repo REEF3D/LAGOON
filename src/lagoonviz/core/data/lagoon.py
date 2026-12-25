@@ -25,6 +25,7 @@ from lagoon_format.series import ProfileSet as StoredProfiles
 from lagoon_format.series import Table
 from lagoon_format.store import Output, Store, is_store, sigma_heights
 
+from lagoonviz.core.data import origin
 from lagoonviz.core.data.mesh import (
     SurfaceMesh,
     grid_normals,
@@ -948,6 +949,7 @@ class StoreBodyDataset(Dataset):
 
     def read(self, index: int, variables: list[str] | None = None) -> SurfaceMesh:
         points, triangles = self.bodies.mesh(index)
+        points = origin.local(points, self.store.path)
         names = self._arrays(variables) if variables is not None else list(self.components)
         data = {}
         for name in names or []:
@@ -1047,7 +1049,7 @@ class StoreParticleDataset(Dataset):
         """Each element's centre (mean of its points) at output t, by id: (ids of the
         points, centres indexed by id; NaN for ids without points)."""
         ids = np.asarray(self.particles.point_field("id", t)).astype(np.int64).ravel()
-        points = np.asarray(self.particles.positions(t), np.float64)
+        points = np.asarray(origin.local(self.particles.positions(t), self.store.path), np.float64)
         n = int(ids.max()) + 1 if ids.size else 0
         count = np.bincount(ids, minlength=n).astype(np.float64)
         centres = np.stack([np.bincount(ids, points[:, k], minlength=n) for k in range(3)], 1)
@@ -1108,7 +1110,7 @@ class StoreParticleDataset(Dataset):
     def _plain_piece(self, path: Path, arrays: list[str] | None, cell_data: bool) -> Piece:
         t = int(path.name[1:])
         particles = self.particles
-        points = particles.positions(t)
+        points = origin.local(particles.positions(t), self.store.path)
         point_fields = particles.point_fields
         cell_fields = particles.cell_fields if cell_data else {}
         names = list(point_fields) + list(cell_fields) if arrays is None else arrays
@@ -1243,8 +1245,15 @@ class StoreAmrDataset(Dataset):
     def _grids(self, index: int, names: list[str] | None):
         from lagoonviz.core.data.amr import AmrGrid
 
+        where = origin.of(self.amr.group.path)
         return [
-            AmrGrid(level=g.level, x=g.x, y=g.y, cell_data=g.fields, name=f"rank {g.rank}")
+            AmrGrid(
+                level=g.level,
+                x=where.axis(g.x, 0),
+                y=where.axis(g.y, 1),
+                cell_data=g.fields,
+                name=f"rank {g.rank}",
+            )
             for g in self.amr.grids(index, names)
         ]
 
@@ -1441,7 +1450,7 @@ def volume_tops(datasets: list[Dataset]) -> list[Dataset]:
 
 def store_datasets(path: str | Path) -> list[Dataset]:
     """The datasets of a LAGOON store, keyed like REEF3D's (``fnpf_volume``)."""
-    store = Store(path)
+    store = origin.store(path)
     datasets: list[Dataset] = [
         StoreDataset(
             store, output, output.info.get("dataset") or f"{store.solver.lower()}_{output.role}"
@@ -1492,9 +1501,8 @@ class StoreSeriesFile(SeriesFile):
         with self._lock:
             if self._series is None:
                 time, columns = self.table.read()
-                self._series = TimeSeries(
-                    self.path, time, columns, dict(self.table.units), dict(self.table.locations)
-                )
+                found = origin.places(dict(self.table.locations), self.table.group.path)
+                self._series = TimeSeries(self.path, time, columns, dict(self.table.units), found)
             return self._series
 
 
@@ -1526,9 +1534,14 @@ class StoreProfileSet(ProfileSet):
 
     def at(self, time: float) -> Profile:
         index = self.index_at(time)
+        where = origin.of(self.stored.group.path)
         lines = {
             n: ProfileLine(
-                n, line.y, line.x, line.eta(index).astype(np.float64), _maybe(line.theory(index))
+                n,
+                line.y - where.y,
+                where.axis(line.x, 0, rounded=False),
+                line.eta(index).astype(np.float64),
+                _maybe(line.theory(index)),
             )
             for n, line in self.stored.lines.items()
         }

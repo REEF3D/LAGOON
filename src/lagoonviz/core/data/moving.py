@@ -28,6 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
+from lagoonviz.core.data import origin
 from lagoonviz.core.data.mesh import SurfaceMesh
 from lagoonviz.core.data.reef3d_dataset import Dataset, Frame
 
@@ -188,7 +189,10 @@ class MovingDataset(Dataset):
     def __init__(self, key: str, recipe: Recipe) -> None:
         self.recipe = recipe
         self.motion = read_motion(recipe.motion, recipe.angles)
-        self.motion.places = self.motion.places + np.asarray(recipe.offset)
+        places = self.motion.places + np.asarray(recipe.offset)
+        # (a file in the case's own large coordinates, or one from near 0)
+        far = origin.taken_off(places.min(axis=0), places.max(axis=0))
+        self.motion.places = origin.local(places, recipe.motion) if any(far) else places
         if recipe.shape == "STL file":
             points, triangles = stl_shape(recipe.shape_file)
         else:

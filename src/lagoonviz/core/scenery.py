@@ -841,6 +841,7 @@ class Land:
     shore: np.ndarray  # distance to the water [m], below 0 in it
     far: Land | None = None  # what lies past it, with mountains only
     tops: float = 0.0  # how high the mountains are [m]; 0: none
+    stretched: float = 1.0  # the heights are drawn so many times as high as they are
 
     def at(self, xy: np.ndarray, what: np.ndarray) -> np.ndarray:
         from scipy.ndimage import map_coordinates
@@ -997,7 +998,8 @@ def _tree_line(tops: float) -> float:
 
 
 def _slope(land: Land) -> np.ndarray:
-    return np.hypot(*np.gradient(land.height, land.cell))
+    """How steep the land is (as it is, not as it is drawn)."""
+    return np.hypot(*np.gradient(land.height, land.cell)) / land.stretched
 
 
 def trees(land: Land, level: float, keep_off=None, seed: int = 4) -> np.ndarray:

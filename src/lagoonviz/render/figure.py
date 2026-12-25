@@ -504,6 +504,15 @@ def view_extent(camera, size: tuple[int, int]) -> tuple[float, float, float, flo
     return cx - width / 2, cx + width / 2, cy - height / 2, cy + height / 2
 
 
+def _map_image(ax, image, extent, session) -> None:
+    """The view from the top in axes of x and y, as the case's files count."""
+    where = session.data.common_origin()
+    extent = where.written_box(extent)
+    ax.imshow(image, extent=extent, origin="upper", interpolation="lanczos")
+    if where:  # (all digits, no "+6.64e6" at the axis)
+        ax.ticklabel_format(style="plain", useOffset=False)
+
+
 def view_figure(
     session: Session,
     spec: FigureSpec | None = None,
@@ -535,7 +544,7 @@ def view_figure(
         grid = figure.add_gridspec(len(rows), 1, height_ratios=rows)
         ax = figure.add_subplot(grid[0])
         if extent is not None:
-            ax.imshow(image, extent=extent, origin="upper", interpolation="lanczos")
+            _map_image(ax, image, extent, session)
             ax.set_xlabel("x [m]")
             ax.set_ylabel("y [m]")
             ax.set_aspect("equal")
@@ -754,7 +763,7 @@ def _lines_panel(
         ax.set_ylabel(panel.ylabel or (f"S [{units.pop()}$^2$/Hz]" if len(units) == 1 else "S"))
         ax.set_ylim(bottom=0)
     elif panel.kind == "profile":
-        ax.set_xlabel("x [m]")
+        ax.set_xlabel(session.data.common_origin().axis_name())
         ax.set_ylabel(panel.ylabel or r"$\eta$ [m]")
         ax.margins(x=0)
         if panel.start is not None or panel.end is not None:
@@ -952,7 +961,7 @@ def _view_panel(figure, cell, session: Session, panel, spec, width_mm, bars, ima
             look=panel.look or "studio",
         )
     if extent is not None:
-        ax.imshow(image, extent=extent, origin="upper", interpolation="lanczos")
+        _map_image(ax, image, extent, session)
         ax.set_xlabel("x [m]")
         ax.set_ylabel("y [m]")
         ax.set_aspect("equal")

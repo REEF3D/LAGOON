@@ -71,6 +71,13 @@ class Ground:
     cell: float
 
 
+def as_it_is(heights, level: float, stretched: float) -> np.ndarray:
+    """Heights drawn ``stretched`` times about the ``level`` (the vertical exaggeration), as
+    they are. The other way round with one over it."""
+    heights = np.asarray(heights, float)
+    return level + (heights - level) / stretched if stretched != 1.0 else heights
+
+
 def ground_of(bed, highest, level: float = -np.inf, keep_off=None) -> Ground | None:
     """``bed`` (n, 3); ``highest`` (n): how high the water comes there in the run (-inf:
     never); ``level``: of the still water."""

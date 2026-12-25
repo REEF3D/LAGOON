@@ -55,6 +55,7 @@ from pathlib import Path
 
 import numpy as np
 
+from lagoonviz.core.data import origin
 from lagoonviz.core.data.mesh import SurfaceMesh
 
 log = logging.getLogger(__name__)
@@ -322,7 +323,7 @@ class Layers:
 
 
 # ======================================================================== mesh
-def porous_mesh(structures: list[Porous]) -> SurfaceMesh:
+def porous_mesh(structures: list[Porous], where: origin.Origin = origin.NONE) -> SurfaceMesh:
     """The structures as REEF3D fills its cells with them (module doc): triangles,
     three points each; ``outlines`` their edges (points of their own, after the
     triangles'); ``porosity``, ``d50`` and ``layer`` at every point."""
@@ -343,7 +344,7 @@ def porous_mesh(structures: list[Porous]) -> SurfaceMesh:
         later = [solids[j][1] for j in near[number] if j > number]
         # the materials round its edges: it and those it touches, in REEF3D's order
         close = sorted([number, *near[number]])
-        where = Layers([(numbered[j], solids[j][1]) for j in close], 20.0 * tol)
+        layers = Layers([(numbered[j], solids[j][1]) for j in close], 20.0 * tol)
         value = (structure.porosity, structure.d50, float(layer))
         for ring in solid.faces:
             pieces = [ring]
@@ -360,12 +361,14 @@ def porous_mesh(structures: list[Porous]) -> SurfaceMesh:
                 if (t1 - t0) * float(np.linalg.norm(b - a)) <= 100.0 * tol:
                     continue  # (a sliver where two cuts lie a rounding apart)
                 p, q = a + t0 * (b - a), a + t1 * (b - a)
-                if where.is_edge(0.5 * (p + q), b - a):
+                if layers.is_edge(0.5 * (p + q), b - a):
                     lines.append((p, q, value))
-    return _assembled(triangles, values, _merged(lines, tol))
+    return _assembled(triangles, values, _merged(lines, tol), where)
 
 
-def _assembled(triangles: list, values: list, lines: list) -> SurfaceMesh:
+def _assembled(
+    triangles: list, values: list, lines: list, where: origin.Origin = origin.NONE
+) -> SurfaceMesh:
     """Triangles (three corners each) with their (porosity, d50, layer), and
     outlines (two ends and their values) as one surface."""
     if not triangles:
@@ -376,7 +379,7 @@ def _assembled(triangles: list, values: list, lines: list) -> SurfaceMesh:
         [np.repeat(np.asarray(values, np.float64).reshape(-1, 3), 3, axis=0),
          np.repeat(np.array([v for _, _, v in lines], np.float64).reshape(-1, 3), 2, axis=0)]
     )  # fmt: skip
-    points = np.concatenate([faces, ends]).astype(np.float32)
+    points = where.points(np.concatenate([faces, ends])).astype(np.float32)
     first = len(faces)
     data = {
         name: per_point[:, k].astype(np.float32)
@@ -430,7 +433,7 @@ def porous_from_ctrl(ctrl: str | Path) -> SurfaceMesh:
     cell size and 2D or not of the case's control.txt)."""
     structures = read_porous(ctrl)
     if structures:
-        return porous_mesh(structures)
+        return porous_mesh(structures, origin.of(ctrl))
     nhflow = read_nhflow_porous(ctrl)
     if nhflow is None:
         return _assembled([], [], [])
@@ -438,7 +441,8 @@ def porous_from_ctrl(ctrl: str | Path) -> SurfaceMesh:
 
     setup = read_setup(Path(ctrl).parent)
     spacing = setup.spacing
-    return nhflow_mesh(nhflow, setup.domain, setup.two_d, spacing[0] if spacing else None)
+    dx = spacing[0] if spacing else None
+    return nhflow_mesh(nhflow, setup.domain, setup.two_d, dx, origin.of(ctrl))
 
 
 # ======================================================================== NHFLOW
@@ -661,6 +665,7 @@ def nhflow_mesh(
     domain: tuple | None = None,
     two_d: bool = False,
     dx: float | None = None,
+    where: origin.Origin = origin.NONE,
 ) -> SurfaceMesh:
     """NHFLOW's porous body as a surface, coloured by its layers (module doc):
     ``domain`` (xs, xe, ys, ye, zs, ze) and ``dx`` the case's (the faces on the
@@ -794,14 +799,14 @@ def nhflow_mesh(
     # the body's edges (where its outside bends, not where two shapes meet)
     for i, solid in enumerate(solids):
         close = [solid, *(solids[j] for j in near[i])]
-        where = Layers([(1, c) for c in close], 20.0 * tol)
+        round_it = Layers([(1, c) for c in close], 20.0 * tol)
         for a, b in solid.edges():
             cuts = sorted({0.0, 1.0, *(t for c in close for t in _crossings(a, b, c, tol))})
             for t0, t1 in zip(cuts[:-1], cuts[1:], strict=False):
                 if (t1 - t0) * float(np.linalg.norm(b - a)) <= 100.0 * tol:
                     continue
                 p, q = a + t0 * (b - a), a + t1 * (b - a)
-                if where.is_edge(0.5 * (p + q), b - a):
+                if round_it.is_edge(0.5 * (p + q), b - a):
                     lines.append((p, q, materials[0]))
     if stl is not None:  # the shapes' edges in the STL are none; the STL's own
         if lines:
@@ -816,7 +821,7 @@ def nhflow_mesh(
                 add(ring, layer)
             if contour is not None:
                 lines.append((*contour, materials[min(layer, len(materials)) - 1]))
-    return _assembled(triangles, values, _merged(lines, tol))
+    return _assembled(triangles, values, _merged(lines, tol), where)
 
 
 def _closed_stl(stl: np.ndarray | None) -> np.ndarray | None:

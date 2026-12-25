@@ -18,6 +18,7 @@ from typing import Any
 
 import numpy as np
 
+from lagoonviz.core.data import origin
 from lagoonviz.core.data.mesh import SurfaceMesh
 from lagoonviz.core.data.profiles import Profile, ProfileLine, ProfileSet
 from lagoonviz.core.data.reef3d import Case, Dataset, Frame, SolidDataset
@@ -304,6 +305,9 @@ def _case(address: Address, link: _Link, found: dict) -> RemoteCase:
         domains=found["domains"],
     )
     case.address, case.link, case.folder = address, link, found["path"]
+    # (what its server took off the coordinates: its set-up is read here)
+    case.origin = origin.Origin(*found.get("origin", (0.0, 0.0)))
+    origin.keep(folder, case.origin)
     if found["georef"] is not None:
         from lagoon_format.geo import Georef
 

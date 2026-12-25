@@ -532,3 +532,39 @@ def test_switching_faster_than_it_is_drawn(live, tmp_path, caplog):
     assert not caplog.records, [r.getMessage() for r in caplog.records]
     window.look_actions["studio"].trigger()
     live.wait_for_data()
+
+
+def test_drawing_on_a_case_in_utm(live, tmp_path):
+    """The view counts from near the case; what is drawn on it goes into the set-up in the
+    coordinates of its files, and is drawn back where the pointer is."""
+    import far_case
+
+    window, port = live.window, live.viewport
+    window.new_session()
+    window.open_case(far_case.run(tmp_path / "far", far_case.FAR))
+    live.wait_for_data()
+    port.set_2d(True, "top")
+    live.wait_for_data()
+    live.settle()
+    drawn, sent, sketched = [], [], []
+    port.domainDrawn.connect(sent.append)
+    outline = port.view.set_outline
+    port.view.set_outline = lambda p: (drawn.append(p), outline(p))
+    port.start_domain_drawing()
+    live.drag(live.at(0.02, 0.05), live.at(0.98, 0.95))
+    port.view.set_outline = outline
+    assert sent, "nothing drawn"
+    x0, x1, y0, y1 = sent[-1]
+    assert far_case.FAR[0] - 200 < x0 < x1 < far_case.FAR[0] + 500
+    assert far_case.FAR[1] - 200 < y0 < y1 < far_case.FAR[1] + 500
+    shown = [p for p in drawn if p is not None][-1]
+    assert abs(np.asarray(shown)[:, :2]).max() < 1000
+    # a sketch over it: the points of a line, given as the files count
+    was = port.view.set_sketch
+    port.view.set_sketch = lambda lines, dots=None, **k: sketched.append((lines, dots))
+    port.start_line_drawing(points=[(x0, y0), (x1, y1)])
+    port.view.set_sketch = was
+    port.stop_line_drawing()
+    dots = np.asarray(sketched[-1][1])
+    assert abs(dots[:, :2]).max() < 1000
+    port.set_2d(False)

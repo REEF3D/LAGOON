@@ -27,6 +27,7 @@ import numpy as np
 from lagoonviz.core.calculator import add_fields, needed, parse_quietly, usable
 from lagoonviz.core.colormaps import SERIES_PALETTES, plain_color
 from lagoonviz.core.contours import contour_levels, contour_segments
+from lagoonviz.core.data import origin
 from lagoonviz.core.data.background import Backgrounds
 from lagoonviz.core.data.divemesh_grid import (
     PREVIEW,
@@ -214,6 +215,9 @@ class DisplaySurface:
     water: bool = False
     #: water: the still water level as drawn (None: not known)
     level: float | None = None
+    #: how many times its heights are drawn (the vertical exaggeration, about the still
+    #: water level)
+    stretched: float = 1.0
     #: water: how much white water the Sea look draws where it breaks and at hulls
     #: ("none", "light", "medium", "heavy")
     foam: str = "medium"
@@ -366,11 +370,22 @@ class Probe:
     complete: bool = True
     #: the corners were too far apart to interpolate: the nearest grid point's values
     nearest: bool = False
+    #: what the coordinates in the case's files have more than the model's own
+    #: (:mod:`lagoonviz.core.data.origin`)
+    shift: tuple[float, float] = (0.0, 0.0)
+
+    @property
+    def place(self) -> tuple[float, float, float]:
+        """The point in the coordinates of the case's files."""
+        return self.point[0] + self.shift[0], self.point[1] + self.shift[1], self.point[2]
 
     def rows(self) -> list[tuple[str, str]]:
         """(name, value) to list: the place first, then the variables by name."""
-        x, y, z = self.point
-        rows = [("x", _number(x)), ("y", _number(y)), ("z", _number(z))]
+        x, y, z = self.place
+        across = [
+            f"{v:.2f}" if off else _number(v) for v, off in zip((x, y), self.shift, strict=True)
+        ]
+        rows = [("x", across[0]), ("y", across[1]), ("z", _number(z))]
         if self.time is not None:
             rows.append(("time", _number(self.time)))
         if self.output is not None:
@@ -1652,7 +1667,8 @@ class DataManager:
         control = Path(case.path) / "control.txt"
         domain = read_commands(control)[0] if control.is_file() else None
         if domain is not None and domain[1] > domain[0]:
-            return float(domain[0]), float(domain[1])
+            x = origin.of(case.path).x
+            return float(domain[0]) - x, float(domain[1]) - x
         return _results_span(case, 0)
 
     def two_d_case(self, case_id: str) -> bool:
@@ -1723,7 +1739,8 @@ class DataManager:
         results = _results_y_span(case)
         span = results
         if domain is not None and domain[3] > domain[2]:
-            planned = (float(domain[2]), float(domain[3]))
+            y = origin.of(case.path).y
+            planned = (float(domain[2]) - y, float(domain[3]) - y)
             near = 0.05 * (planned[1] - planned[0])
             # B 10's sides, when the results are of this domain (not another case's
             # control.txt in a shared folder): the wall may lie half a cell beyond the
@@ -2877,6 +2894,7 @@ class DataManager:
             bands=bands,
             water=is_water(item),
             level=self.still_water_level(item_id, mesh) if item.kind in WATER_KINDS else None,
+            stretched=1.0 if self.scene.flat else self.exaggeration(item_id),
             foam=str(props.get("foam", "medium")),
             pressed=item.kind == "free_surface" and self._solver_of(item_id) == "SFLOW",
             ship=_drawn_as(props),
@@ -3518,6 +3536,7 @@ class DataManager:
             output=output,
             complete=complete,
             nearest=nearest,
+            shift=self.origin(at.item_id).shift,
         )
 
     def probe(self, item_id: str, triangle: int, weights: tuple[float, ...]) -> Probe | None:
@@ -3579,6 +3598,25 @@ class DataManager:
         georef.json, else its store's or run log's; None without one."""
         return self.backgrounds.georef(item_id)
 
+    def origin(self, item_id: str) -> origin.Origin:
+        """What is taken off the coordinates in the files of an item's case, for one far from
+        (0, 0) (:mod:`lagoonviz.core.data.origin`). Its set-up and its georeference are in
+        the coordinates of the files, what is shown in the model's own."""
+        if item_id not in self.scene:
+            return origin.NONE
+        case = self.case(item_id)  # (one on another computer: found there)
+        return origin.of(self.case_folder(item_id)) or getattr(case, "origin", origin.NONE)
+
+    def common_origin(self) -> origin.Origin:
+        """:meth:`origin` of the cases shown (all count from one)."""
+        found = (self.origin(i.id) for i in self.scene if i.kind == "case")
+        return next((o for o in found if o), origin.NONE)
+
+    def place(self, item_id: str):
+        """The georeference of what is shown of an item's case (:meth:`georef` is that of the
+        coordinates in its files)."""
+        return self.origin(item_id).georef(self.georef(item_id))
+
     # ------------------------------------------------------------- the set-up
     def case_folder(self, item_id: str) -> Path | None:
         """The case folder of an item's case (also of a case with no outputs)."""
@@ -3609,7 +3647,11 @@ class DataManager:
             if setup.domain is None and case is not None:
                 extent = _results_extent(case)
                 if extent is not None:
-                    setup.use_domain(*extent, "the results")
+                    low, high = (np.array(end, float) for end in extent)
+                    where = origin.of(folder)
+                    low[:2] += where.shift
+                    high[:2] += where.shift
+                    setup.use_domain(low, high, "the results")
             self._setups[key] = setup
         setup.refresh()  # after edits: the facts of the files as they are now
         return setup
@@ -3665,6 +3707,9 @@ class DataManager:
     def _placed_marks(self, item_id: str, array: np.ndarray, level: float) -> np.ndarray:
         """Set-up signs where the view draws them: exaggerated about the water level,
         flat in 2D."""
+        array = np.asarray(array, np.float64)
+        if array.size:  # (in the coordinates of the files)
+            array = self.origin(item_id).points(array)
         out = np.array(array, np.float32, copy=True)
         if not out.size:
             return out

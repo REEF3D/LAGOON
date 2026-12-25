@@ -541,7 +541,8 @@ def profile_table(session, key: str, time: float, name: str = "") -> DataTable:
         for number in sorted(profile.lines):
             line = profile.lines[number]
             if "x" not in table.columns:
-                table.columns["x"] = np.asarray(line.x, np.float64)
+                off = session.data.origin(item.id).shift["xy".index(line.axis)]
+                table.columns["x"] = np.asarray(line.x, np.float64) + off
                 table.units["x"] = "m"
             if len(line.x) != len(table.columns["x"]):
                 continue

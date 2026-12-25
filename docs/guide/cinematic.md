@@ -422,8 +422,9 @@ Group *Flood, people and cars*, all off by themselves:
   drawn: they do not act on the water, on each other or on buildings.
 - **People** (1.75 m) stand and walk on beaches, quays and in streets, and **parked cars** stand
   along buildings of the run and by drawn houses. They show how large things are. Only where the
-  run stays dry from its start to its end; nobody on roofs, and nobody where heights are drawn
-  exaggerated. They are no simulation of an evacuation.
+  run stays dry from its start to its end; nobody on roofs. Where heights are drawn exaggerated
+  they stand at the same places on the drawn ground, as tall as ever. They are no simulation of
+  an evacuation.
 - **Water depth in colours up to** (group *Results*): the water in the colours of its depth over
   the bed, with a colour bar.
 

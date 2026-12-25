@@ -323,8 +323,8 @@ class Backgrounds:
 
     # ------------------------------------------------------------- the model's box
     def domain(self, item_id: str) -> tuple[float, float, float, float, float, float] | None:
-        """The case's domain (x0, x1, y0, y1, z0, z1): the set-up's (B 10), else the
-        box of its results."""
+        """The case's domain (x0, x1, y0, y1, z0, z1), as its files count: the set-up's
+        (B 10), else the box of its results."""
         setup = self.data.case_setup(item_id)
         if setup is not None and setup.domain is not None:
             return tuple(float(v) for v in setup.domain)  # type: ignore[return-value]
@@ -337,7 +337,8 @@ class Backgrounds:
         if extent is None:
             return None
         low, high = extent
-        return (low[0], high[0], low[1], high[1], low[2], high[2])
+        box = (low[0], high[0], low[1], high[1], low[2], high[2])
+        return self.data.origin(item_id).written_box(box)
 
     # ------------------------------------------------------------- items
     def items(self) -> list[str]:
@@ -497,7 +498,9 @@ class Backgrounds:
         mx, my = now.to_model(world[:, 0], world[:, 1])
         mx, my = np.asarray(mx, float), np.asarray(my, float)
         c, f = mx[0], my[0]
-        return (mx[1] - c, mx[2] - c, c, my[1] - f, my[2] - f, f)
+        a, b, d, e = mx[1] - c, mx[2] - c, my[1] - f, my[2] - f
+        x, y = self.data.origin(item_id).shift  # (from and to the model's own)
+        return (a, b, a * x + b * y + c - x, d, e, d * x + e * y + f - y)
 
     # ------------------------------------------------------------- the 2D view
     def set_view(self, box: tuple[float, float, float, float] | None, pixels: int = 0) -> None:
@@ -517,6 +520,7 @@ class Backgrounds:
 
         if self._following():
             box, pixels = self._view
+            box = self.data.origin(item_id).written_box(box)
             return expanded(box, 0.25), int(min(max(pixels * 1.5, 512), 4096))
         return expanded(domain[:4], float(props.get("margin", 0.5))), int(props.get("pixels", 2048))
 
@@ -539,12 +543,13 @@ class Backgrounds:
             size = max(domain[1] - domain[0], domain[3] - domain[2]) if domain else 1.0
             exaggeration = self.data.exaggeration(item_id)
             z = level + exaggeration * (low - level) - 0.01 * size
+        where = self.data.origin(item_id)
         return BackgroundMap(
             item_id,
             made.image,
-            made.extent,
+            where.box(made.extent),
             float(z),
-            hole,
+            None if hole is None else where.box(hole),
             float(props.get("opacity", 1.0)),
             item.visible,
             made.attribution,

@@ -284,7 +284,7 @@ class OffscreenView:
         self.scene.clock_moves = session.scene.clock is not None and session.scene.clock.moves
         if session.sun_direction() is not None or self.scene.sun_override is not None:
             self.scene.set_sun_direction(session.sun_direction())  # the session's sun
-        self.scene.place = session.data.georef
+        self.scene.place = session.data.place
         self.scene.set_sky(session.scene.sky)
         # the camera path through the keyframes, when it is on: the camera of this time
         state = session.camera_at() if self.camera is None else self.camera

@@ -141,10 +141,12 @@ class ProfilesPanel(QWidget):
                 tick_label(tick, x_step),
             )
         along = sorted({line.axis for _, lines in rows for line in lines}) or ["x"]
+        where = self.session.data.common_origin()
+        room = 160 if where else 60
         painter.drawText(
-            QRectF(self.width() - RIGHT - 60, rect.bottom() + 3, 60, BOTTOM - 4),
+            QRectF(self.width() - RIGHT - room, rect.bottom() + 3, room, BOTTOM - 4),
             Qt.AlignRight | Qt.AlignTop,
-            f"{', '.join(along)} [m]",
+            ", ".join(where.axis_name(axis)[: -len(" [m]")] for axis in along) + " [m]",
         )
         painter.end()
 

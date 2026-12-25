@@ -5,6 +5,27 @@ the Earth; with it LAGOON lays a map or a satellite image under the results and
 the set-up, the domain can be drawn on the map, and a bathymetry survey becomes
 DIVEMesh's `geo.dat`.
 
+
+## Cases in full UTM coordinates
+
+REEF3D writes coordinates in single precision, seven digits. For a domain that starts at 0 that is
+a tenth of a millimetre; for a northing of 6,640,000 m it is half a metre, and a grid of 2 m or
+1.25 m cells is no longer even in the files. LAGOON shows such a case (more than 30 km from 0) as
+one that starts near 0:
+
+- A round number (569,000 and 6,640,000 m, say) is taken off all its coordinates as they are read:
+  results, gauges, lines, solids, set-up. The log says which. Cases beside each other count from
+  the same place.
+- Evenly spaced grids get their lines back, from the points and from `B 10` in `control.txt`.
+  Stretched and curvilinear grids stay as rounded as they are in the files.
+- `control.txt`, `ctrl.txt` and `geo.dat` keep their numbers. What is drawn in the 2D view (the
+  domain, a river, a structure) goes into them in UTM. *Probe*, tables and figures seen from the
+  top say UTM too; positions typed in for slices, views and quays count from the shown origin.
+- The georeference is that of the numbers in the files: origin (0, 0) in the UTM zone.
+
+Cells smaller than some 0.75 m cannot be told apart in such files; LAGOON says so when it opens
+them. For these let DIVEMesh start near 0 and make the corner the georeference's origin.
+
 ## Starting a case on the map
 
 With no case open, the *Map* tab starts one at Trondheim on Kartverket's map:

@@ -70,18 +70,43 @@ def highest_at(picture, xy) -> np.ndarray:
     return np.where(out < -1.0e8, -np.inf, out)
 
 
-def crowds(bed, picture, keep_off, land, level: float, quays, places, much, many) -> tuple:
+def crowds(
+    bed, picture, keep_off, land, level: float, quays, places, much, many, stretched: float = 1.0
+) -> tuple:
     """(people, cars) of a run, ``much`` and ``many`` of them: on its ``bed`` (points), on the
     ``land`` close by (lagoonviz.core.scenery.Land, None: none drawn), on drawn ``quays`` (start,
-    end, top) and by the drawn houses at ``places`` (n, 3)."""
+    end, top) and by the drawn houses at ``places`` (n, 3). Heights drawn ``stretched`` times:
+    where they are is judged by the ground as it is, and they stand on it as it is drawn, as
+    tall as ever."""
+
+    def is_(z):
+        return crowd.as_it_is(z, level, stretched)
+
+    def drawn(points):
+        points[:, 2] = crowd.as_it_is(points[:, 2], level, 1.0 / stretched)
+
+    bed = np.array(bed, float)
+    high = is_(highest_at(picture, bed))
+    bed[:, 2] = is_(bed[:, 2])
+    if places is not None:
+        places = np.array(places, float).reshape(-1, 3)
+        places[:, 2] = is_(places[:, 2])
     off = [np.asarray(keep_off, float)[:, :3]]
-    off += [np.asarray(places, float).reshape(-1, 3)] if places is not None else []
-    grounds = [crowd.ground_of(bed, highest_at(picture, bed), level, np.concatenate(off))]
+    off += [places] if places is not None else []
+    grounds = [crowd.ground_of(bed, high, level, np.concatenate(off))]
     if land is not None:
-        grounds.append(_beyond(land, bed, level, picture.waves, np.concatenate(off)))
+        waves = picture.waves / stretched
+        grounds.append(_beyond(land, bed, level, waves, np.concatenate(off)))
     found = [crowd.people(g, much, 11 + k) for k, g in enumerate(grounds)]
-    found += [crowd.on_quay(*q, much, 31 + k) for k, q in enumerate(quays)]
     parked = crowd.cars(grounds[0], many, beside=places)
+    if stretched != 1.0:
+        for some in found:
+            if len(some):
+                drawn(some.at)
+                drawn(some.to)
+        drawn(parked[0])
+    # (a quay's top is as high as it is drawn)
+    found += [crowd.on_quay(*q, much, 31 + k) for k, q in enumerate(quays)]
     return crowd.together(found), parked
 
 
@@ -99,7 +124,7 @@ def _beyond(land, bed, level: float, waves: float, off):
     part = np.ix_(j, i)
     gx, gy = np.meshgrid(x[i], y[j])
     use = ~land.inside[part] & (land.shore[part] < 160.0) & (land.shore[part] > -20.0)
-    points = np.stack([gx, gy, level + land.height[part]], -1)[use]
+    points = np.stack([gx, gy, level + land.height[part] / land.stretched], -1)[use]
     up = level + 0.35 + 0.8 * max(waves, 0.0)
     return crowd.ground_of(points, np.full(len(points), up), level, off)
 

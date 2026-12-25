@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 from lagoon_format.run import Output, Run, RunLog, read_case
 
+from lagoonviz.core.data import origin
 from lagoonviz.core.data.reef3d_dataset import Dataset, Frame
 from lagoonviz.core.data.reef3d_roles import (
     _FOLDER,
@@ -48,7 +49,8 @@ def run_domains(case_dir: Path, run_ids) -> dict[str, tuple[np.ndarray, np.ndarr
         except (TypeError, KeyError, ValueError, IndexError):
             continue
         if low.shape == high.shape == (3,):
-            found[run.id] = (low, high)
+            where = origin.of(case_dir)
+            found[run.id] = where.points(low), where.points(high)
     return found
 
 

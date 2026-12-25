@@ -555,12 +555,14 @@ class Scenery:
         georef=None,
         mountains: float = 0.0,
         islands: bool = False,
+        stretched: float = 1.0,
     ) -> None:
         """The land beyond the domain, and trees or houses on all of it. ``bed``: its
         points; ``keep_off``: gives the points nothing is planted near; ``georef``: where the
         case lies, for the land as maps have it (:mod:`lagoonviz.core.surroundings`);
         ``mountains``: how high they are behind the coast where no map says [m];
-        ``islands``: skerries in front of it (:mod:`lagoonviz.core.skerries`)."""
+        ``islands``: skerries in front of it (:mod:`lagoonviz.core.skerries`);
+        ``stretched``: how many times the bed's heights are drawn."""
         self.credits = self.credits if georef is not None else []
         self.report = self.report if georef is not None else ""
         if bed is None or not (beyond or trees or houses):
@@ -579,6 +581,7 @@ class Scenery:
             repr(georef),
             mountains,
             islands,
+            stretched,
         )
 
         def work():
@@ -590,6 +593,7 @@ class Scenery:
             land = made.survey(bed, level, beyond, quays, 0.0 if found else mountains)
             if land is None:
                 return None
+            land.stretched = stretched
             if found:
                 land = surroundings.on_land(found, land, level, quays)
             planted = built = None
@@ -641,10 +645,18 @@ class Scenery:
         self._show("skerries", key, lambda: self._skerries(off_shore, colour))
 
     def update_crowd(
-        self, picture, bed, level: float, quays, keep_off, people: float, cars: float
+        self,
+        picture,
+        bed,
+        level: float,
+        quays,
+        keep_off,
+        people: float,
+        cars: float,
+        stretched: float = 1.0,
     ) -> None:
         """People and parked cars, so many of each (0: none), where the run's water never comes
-        to by a ``picture`` (a FoamPicture)."""
+        to by a ``picture`` (a FoamPicture); the ``bed`` drawn ``stretched`` times as high."""
         if picture is None or picture.highest is None or bed is None or not (people or cars):
             if picture is None and (people or cars) and "crowd" in self._drawn:
                 self._crowd.move(self.wind_time)
@@ -665,12 +677,13 @@ class Scenery:
             cars,
             id(land),
             id(places),
+            stretched,
         )
 
         def work():
             tops = [(q["start"], q["end"], made.quay_top(q, bed, level)) for q in quays]
             return figures_view.crowds(
-                bed, picture, keep_off[1](), land, level, tops, places, people, cars
+                bed, picture, keep_off[1](), land, level, tops, places, people, cars, stretched
             )
 
         found = self.made("crowd", key, work)

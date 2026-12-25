@@ -81,7 +81,10 @@ def _results_bed(session, case_id: str) -> np.ndarray | None:
         except (OSError, ValueError, KeyError, IndexError):
             continue
         if mesh is not None and len(mesh.points):
-            return mesh.points
+            # (in the coordinates of the set-up)
+            points = np.array(mesh.points, np.float64)
+            points[:, :2] += data.origin(case_id).shift
+            return points
     return None
 
 

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
+from lagoonviz.core.data import origin
 from lagoonviz.core.data.mesh import SurfaceMesh
 from lagoonviz.core.data.reef3d_dataset import Dataset, Frame
 from lagoonviz.core.data.vtkxml import read_piece
@@ -85,7 +86,7 @@ class SolidDataset(Dataset):
             found = Store(self.source).solids()
             if found is None:
                 raise ValueError(f"{self.source.name} holds no solids")
-            return found[0], found[1]
+            return origin.local(np.asarray(found[0], np.float64), self.source), found[1]
         if self.source.suffix == ".vtp":
             mesh = self._read_plain(self.frames[0], [], False)
             return mesh.points, mesh.triangles
@@ -208,7 +209,7 @@ def rocks_mesh(path: str | Path) -> SurfaceMesh:
             points=np.zeros((0, 3), np.float32), triangles=np.zeros((0, 3), np.uint32)
         )
     return SurfaceMesh(
-        points=np.ascontiguousarray(np.vstack(points), dtype=np.float32),
+        points=np.ascontiguousarray(origin.local(np.vstack(points), path), dtype=np.float32),
         triangles=np.ascontiguousarray(np.vstack(triangles), dtype=np.uint32),
         point_data={},
     ).with_normals()
@@ -242,7 +243,8 @@ class ForcingDataset(Dataset):
                 found = Store(self.source).forcing_solids()
                 if found is None:
                     raise ValueError(f"{Path(self.source).name} holds no forcing solids")
-                points, triangles = found[0], found[1]
+                points = origin.local(np.asarray(found[0], np.float64), self.source)
+                triangles = found[1]
             elif self.source.suffix == ".vtp":
                 mesh = self._read_plain(self.frames[0], [], False)
                 points, triangles = mesh.points, mesh.triangles
@@ -382,7 +384,8 @@ class GeoDatDataset(Dataset):
             from lagoonviz.core.data.setup import read_geo
 
             points = read_geo(self.source, read_commands(self.folder / "control.txt"))
-            points = np.ascontiguousarray(points, dtype=np.float32).reshape(-1, 3)
+            points = origin.local(np.asarray(points, np.float64).reshape(-1, 3), self.source)
+            points = np.ascontiguousarray(points, dtype=np.float32)
             z = np.ascontiguousarray(points[:, 2])
             normals = np.zeros_like(points)
             normals[:, 2] = 1.0

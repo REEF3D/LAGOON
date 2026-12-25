@@ -18,6 +18,8 @@ from pathlib import Path
 
 import numpy as np
 
+from lagoonviz.core.data import origin
+
 VTK_TYPES = {
     "Int8": np.int8,
     "UInt8": np.uint8,
@@ -348,6 +350,7 @@ def read_piece(
         points = read_array(header, header.points, header.n_points)
         if points.ndim == 1:
             points = points.reshape(-1, 3)
+        points = origin.local(points, header.path)
     names = list(header.point_data) if point_arrays is None else point_arrays
     if cell_to_points and point_arrays is None:
         names += [n for n in header.cell_data if n not in header.point_data]
@@ -462,7 +465,8 @@ def read_legacy(path: str | Path, point_arrays: list[str] | None = None) -> Piec
         position += 1
         if word == "POINTS":
             n_points = int(take(2)[0])
-            points = np.array(take(3 * n_points), dtype=np.float32).reshape(-1, 3)
+            points = np.array(take(3 * n_points), dtype=np.float64).reshape(-1, 3)
+            points = origin.local(points, path).astype(np.float32)
         elif word in ("LINES", "POLYGONS", "VERTICES", "TRIANGLE_STRIPS"):
             n_cells, size = (int(v) for v in take(2))
             values = np.array(take(size), dtype=np.int64)

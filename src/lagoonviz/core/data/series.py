@@ -25,6 +25,8 @@ from pathlib import Path
 
 import numpy as np
 
+from lagoonviz.core.data import origin
+
 _FOLDER = re.compile(r"^REEF3D_(?P<solver>[A-Z0-9]+)_(?P<what>.+)$")
 #: folders that hold time series, and how their files are labelled
 SERIES_FOLDERS = {
@@ -302,7 +304,8 @@ def read_series(path: str | Path) -> TimeSeries:
         for i, name in enumerate(clean)
         if i != time_column and name.lower() != "it"
     }
-    return TimeSeries(path, time, columns, units, _locations(lines[: max(body_from - 1, 0)]))
+    found = origin.places(_locations(lines[: max(body_from - 1, 0)]), path)
+    return TimeSeries(path, time, columns, units, found)
 
 
 def _untitled(path: Path, lines: list[str]) -> tuple[list[str], int]:

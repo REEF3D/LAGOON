@@ -11,6 +11,7 @@ from typing import Any
 
 from lagoonviz.core.commands import AddItem, OpenCase, SetMode
 from lagoonviz.core.coupling import model_folders, read_coupled
+from lagoonviz.core.data import origin
 from lagoonviz.core.data.reef3d import ROLE_LABELS, ROLES, plic_marker_phi
 from lagoonviz.core.data.setup import has_inputs, reads_geo_dat
 from lagoonviz.core.kinds import KINDS
@@ -60,6 +61,18 @@ class CasesPart:
         case = self.data.open(path)
         for message in case.skipped:  # outputs that do not read: said in the console
             self._log(f"# {message}")
+        off = getattr(case, "origin", origin.NONE)
+        if off:
+            self._log(
+                f"# Large coordinates: {off.said()} is taken off {Path(case.path).name}'s; "
+                "shown as x and y from there"
+            )
+            if off.lost:
+                self._log(
+                    f"# Its files keep {off.lost:g} m apart at best (single precision so far from "
+                    "0) and its cells are smaller: the grid cannot be shown as it is. Take a round "
+                    "number off the coordinates in DIVEMesh and make it the georeference's origin"
+                )
         children = []
         # CFD with mesh refinement: the free surface REEF3D writes (P 180) is the level
         # set's zero on level 0 alone; the iso-surface of the refined volume has the

@@ -618,7 +618,7 @@ class Viewport3D(QWidget):
         self._loads = None  # the bodies whose force is in the results, found when wanted
         self._scenery_made.connect(self.redraw)
         self.view.scenery_ready = self._tell_scenery
-        self.view.place = self.session.data.georef
+        self.view.place = self.session.data.place
         self.refresh()
 
     def _tell_scenery(self) -> None:
@@ -1649,7 +1649,7 @@ class Viewport3D(QWidget):
     def _trace_sketch(self, pointer=None) -> None:
         trace = self._tracing["trace"]
         segments, dots = trace.sketch(pointer, self.SKETCH_Z)
-        self.view.set_sketch(segments, dots, color=HIGHLIGHT_SKETCH, point_size=8.0)
+        self._set_sketch(segments, dots, color=HIGHLIGHT_SKETCH, point_size=8.0)
         count = len(trace.points)
         if count:
             self.statusMessage.emit(
@@ -1795,12 +1795,7 @@ class Viewport3D(QWidget):
         point = self._plan_point(event)
         if corridor is None or point is None:
             return None
-        x, y = getattr(event, "x", 0.0), getattr(event, "y", 0.0)
-        try:
-            size = tuple(self.canvas.get_logical_size())
-        except AttributeError:
-            size = (self.canvas.width(), self.canvas.height())
-        beside = self.view.plan_point(x + self.CORRIDOR_PICK, y, size)
+        beside = self._plan_point(event, self.CORRIDOR_PICK)
         if beside is None:
             return None
         reach = math.hypot(beside[0] - point[0], beside[1] - point[1])
@@ -1827,7 +1822,7 @@ class Viewport3D(QWidget):
             points = np.column_stack([line, np.full(len(line), z)])
             lines.append(np.stack([points[:-1], points[1:]], axis=1))
         handles = np.vstack([corridor.left, corridor.right])
-        self.view.set_sketch(
+        self._set_sketch(
             np.concatenate(lines) if lines else None,
             np.column_stack([handles, np.full(len(handles), z)]),
             color=HIGHLIGHT_SKETCH,
@@ -1994,7 +1989,7 @@ class Viewport3D(QWidget):
         for edge in topology.edges.values():
             handles += list(edge.points)
         handles = np.asarray(handles, float).reshape(-1, 2)
-        self.view.set_sketch(
+        self._set_sketch(
             np.concatenate(lines) if lines else None,
             np.column_stack([handles, np.full(len(handles), z)]),
             color=HIGHLIGHT_SKETCH,
@@ -2074,8 +2069,8 @@ class Viewport3D(QWidget):
         return False
 
     def view_centre(self) -> tuple[float, float] | None:
-        """The model point (x, y) in the middle of the view: from the top, the one
-        under the middle of the screen; else where the line of sight through it meets
+        """The point (x, y; as the set-up's files count) in the middle of the view: from the
+        top, the one under the middle of the screen; else where the line of sight through it meets
         the level of the middle of the model."""
         try:
             size = tuple(self.canvas.get_logical_size())
@@ -2083,19 +2078,46 @@ class Viewport3D(QWidget):
             size = (self.canvas.width(), self.canvas.height())
         point = self.view.plan_point(size[0] / 2, size[1] / 2, size)
         if point is not None:
-            return point
+            return self._origin().written(*point)
         try:
             centre = self.view._view_centre()
         except Exception:  # noqa: BLE001 (nothing shown yet)
             return None
-        return float(centre[0]), float(centre[1])
+        return self._origin().written(float(centre[0]), float(centre[1]))
 
-    def _plan_point(self, event) -> tuple[float, float] | None:
+    def _plan_point(self, event, beside: float = 0.0) -> tuple[float, float] | None:
+        """The place under the pointer (``beside``: so many pixels to its right) in the 2D
+        top view, in the coordinates of the set-up's files."""
         try:
             size = tuple(self.canvas.get_logical_size())
         except AttributeError:
             size = (self.canvas.width(), self.canvas.height())
-        return self.view.plan_point(getattr(event, "x", 0.0), getattr(event, "y", 0.0), size)
+        x, y = getattr(event, "x", 0.0), getattr(event, "y", 0.0)
+        point = self.view.plan_point(x + beside, y, size)
+        return None if point is None else self._origin().written(*point)
+
+    def _origin(self):
+        """What is taken off the coordinates of the case whose set-up is drawn on
+        (:meth:`DataManager.origin`)."""
+        from lagoonviz.core.data.origin import NONE
+
+        for drawing in (self._drawing, self._tracing, self._corridor_edit, self._blocks_edit):
+            case = (drawing or {}).get("case")
+            if case and case in self.session.scene:
+                return self.session.data.origin(case)
+        if self.case_filter and self.case_filter in self.session.scene:
+            return self.session.data.origin(self.case_filter)
+        cases = [i.id for i in self.session.scene if i.kind == "case"]
+        return self.session.data.origin(cases[0]) if cases else NONE
+
+    def _set_sketch(self, segments, dots, **look) -> None:
+        """A sketch in the coordinates of the set-up's files, drawn over everything."""
+        where = self._origin()
+        segments, dots = (
+            v if v is None or not np.size(v) else where.points(np.asarray(v, float))
+            for v in (segments, dots)
+        )
+        self.view.set_sketch(segments, dots, **look)
 
     def _domain_box(self, case_id: str = "") -> tuple[float, float, float, float] | None:
         cases = [i.id for i in self.session.scene if i.kind == "case"]
@@ -2142,7 +2164,7 @@ class Viewport3D(QWidget):
                 f"({x1 - x0:.2f} x {y1 - y0:.2f} m)"
             )
             if kind == "pointer_move":
-                self.view.set_outline(outline)
+                self.view.set_outline(self._origin().points(outline))
                 self.redraw()
                 return
             self.stop_domain_drawing()
@@ -2175,7 +2197,7 @@ class Viewport3D(QWidget):
                 f"y {min(sy, py):.2f} … {max(sy, py):.2f} m"
             )
         if kind == "pointer_move":
-            self.view.set_outline(outline)
+            self.view.set_outline(self._origin().points(outline))
             self.redraw()
             return
         # released: the domain, or the turn
@@ -2213,12 +2235,7 @@ class Viewport3D(QWidget):
         point = self._plan_point(event)
         if point is None:
             return None
-        x, y = getattr(event, "x", 0.0), getattr(event, "y", 0.0)
-        try:
-            size = tuple(self.canvas.get_logical_size())
-        except AttributeError:
-            size = (self.canvas.width(), self.canvas.height())
-        beside = self.view.plan_point(x + pixels, y, size)
+        beside = self._plan_point(event, pixels)
         return None if beside is None else math.hypot(beside[0] - point[0], beside[1] - point[1])
 
     def _domain_edges(self, event, point, box) -> set[str]:
@@ -2343,7 +2360,7 @@ class Viewport3D(QWidget):
         self._probe_asked = None
         self._update_probe()
         if self.probe is not None:
-            x, y, z = self.probe.point
+            x, y, z = self.probe.place
             self.statusMessage.emit(f"Probe: {self.probe.name} at x {x:.3f}  y {y:.3f}  z {z:.3f}")
         self.redraw()
 

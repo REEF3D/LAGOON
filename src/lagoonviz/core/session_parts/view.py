@@ -299,7 +299,7 @@ class ViewPart:
                 continue
             try:
                 north = self.data.backgrounds.north(item.id)
-                georef = self.data.georef(item.id)
+                georef = self.data.place(item.id)
                 if north is None or georef is None:
                     continue
                 from lagoonviz.core.geo.crs import transformer

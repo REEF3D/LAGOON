@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Cases in full UTM coordinates, exaggerated heights
+
+- A case far from (0, 0) looks as one near it, in every look: LAGOON counts its coordinates from a
+  round number near the domain, and undoes what single precision did to an evenly spaced grid
+  (steps of 0.5 m in a northing). The set-up's files, the probe, tables, figures from the top and
+  what is drawn in the 2D view stay in UTM (`lagoonviz.core.data.origin`, guide *Maps*). Stores
+  made from such cases keep REEF3D's own coordinates.
+- People, parked cars, trees and houses are where they would be without a vertical exaggeration,
+  on the ground as it is drawn; before, a slope drawn too steep had none.
+
 ### The wind's drag on the towers of turbines
 
 - An idling or operating rotor in the wind now puts the wind's drag on its tower too (CORAL's

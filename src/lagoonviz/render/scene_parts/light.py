@@ -309,6 +309,7 @@ class LightPart:
             georef,
             float(self.sea_options["mountains"]),
             bool(self.sea_options["skerries"] and self.sea_options["ocean"]),
+            1.0 if bed is None else bed.display.stretched,
         )
         lead = max(seas, key=extent) if seas else None
         view.update_crowd(
@@ -319,6 +320,7 @@ class LightPart:
             (tuple(i for i, _ in solid), lambda: _keep_off(solid, ())),
             float(self.sea_options["people"]),
             float(self.sea_options["cars"]),
+            beds[0].display.stretched if beds else 1.0,
         )
         view.update_flotsam(
             self._things if self.sea_options["debris"] > 0 else None,

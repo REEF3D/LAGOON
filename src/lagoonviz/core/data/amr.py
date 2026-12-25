@@ -29,6 +29,7 @@ from pathlib import Path
 import numpy as np
 from lagoon_format.amr import Boxes, covered
 
+from lagoonviz.core.data import origin
 from lagoonviz.core.data.mesh import SurfaceMesh, grid_normals, grid_points
 from lagoonviz.core.data.vtkxml import (
     VTK_TYPES,
@@ -265,6 +266,10 @@ def read_grid(path: str | Path, arrays: list[str] | None = None) -> AmrGrid:
     if "points" in grid.coordinates:  # a structured grid: every node's place
         nodes = read_array(head, grid.coordinates["points"], (nx + 1) * (ny + 1))
         nodes = np.asarray(nodes, np.float64).reshape(ny + 1, nx + 1, -1)
+        where = origin.of(path)
+        if where:
+            for k in (0, 1):
+                nodes[..., k] = where.axis(nodes[..., k], k)
         axes = {
             "x": nodes[..., 0].copy(),
             "y": nodes[..., 1].copy(),
@@ -275,6 +280,8 @@ def read_grid(path: str | Path, arrays: list[str] | None = None) -> AmrGrid:
         if info is None:
             raise VTKFormatError(f"{path}: no {axis} coordinates")
         axes[axis] = read_array(head, info, sizes[axis]).astype(np.float64)
+        if axis != "z" and (where := origin.of(path)):
+            axes[axis] = where.axis(axes[axis], "xy".index(axis))
     wanted = None if arrays is None else set(arrays)
     cells = {
         name: read_array(head, info, nx * ny).reshape(

@@ -27,6 +27,8 @@ from pathlib import Path
 
 import numpy as np
 
+from lagoonviz.core.data import origin
+
 log = logging.getLogger(__name__)
 
 #: where DIVEMesh writes its solids, relative to the case folder
@@ -151,7 +153,7 @@ def solids_from_control(control: Path) -> tuple[np.ndarray, np.ndarray, list[str
         log.info("%s: not built from control.txt: %s", control, ", ".join(sorted(set(skipped))))
     if not points:
         return np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint32), skipped
-    p = np.concatenate(points).astype(np.float32)
+    p = origin.local(np.concatenate(points), control).astype(np.float32)
     return p, np.arange(len(p), dtype=np.uint32).reshape(-1, 3), skipped
 
 

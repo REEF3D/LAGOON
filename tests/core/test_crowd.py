@@ -148,3 +148,35 @@ def test_cars_beside_houses_stand_in_no_building():
     walls = np.concatenate([built[k].points.reshape(-1, 3) for k in ("boards", "shed")])
     away = np.hypot(*(walls[:, None, :2] - places[None, :, :2]).T)
     assert away.min() > 2.7  # (half the longest car)
+
+
+def test_heights_drawn_exaggerated_change_nothing_but_where_they_stand():
+    """The same people and cars at the same places, each on the ground as it is drawn."""
+    from types import SimpleNamespace
+
+    from lagoonviz.render import figures_view
+
+    bed, level = _bed(houses=True), 0.0
+    ny, nx = 80, 100
+    x, y = np.meshgrid(np.arange(nx) * 2.0 + 1.0, np.arange(ny) * 2.0 + 1.0)
+    ground = np.clip((x - 60) * 0.05, -3, 4)
+
+    def of(stretched):
+        drawn = bed * (1.0, 1.0, stretched)
+        picture = SimpleNamespace(
+            highest=np.where(ground < 1.0, 1.0 * stretched, -1.0e9),
+            low=(0.0, 0.0),
+            cell=2.0,
+            waves=1.0 * stretched,
+        )
+        return figures_view.crowds(
+            drawn, picture, np.zeros((0, 3)), None, level, [], None, 1.0, 1.0, stretched
+        )
+
+    (people, parked), (tall, far) = of(1.0), of(5.0)
+    assert len(people) > 3 and len(parked[0]) > 0
+    np.testing.assert_allclose(tall.at[:, :2], people.at[:, :2])
+    np.testing.assert_allclose(tall.at[:, 2], 5.0 * people.at[:, 2], atol=1e-9)
+    np.testing.assert_allclose(tall.to[:, 2], 5.0 * people.to[:, 2], atol=1e-9)
+    np.testing.assert_allclose(far[0][:, 2], 5.0 * parked[0][:, 2], atol=1e-9)
+    np.testing.assert_allclose(tall.size, people.size)

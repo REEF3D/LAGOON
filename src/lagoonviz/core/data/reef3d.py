@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 from lagoon_format.run import FOLDER as RUN_FOLDER
 
+from lagoonviz.core.data import origin
 from lagoonviz.core.data.profiles import ProfileSet, find_profiles
 from lagoonviz.core.data.reef3d_dataset import Dataset, Frame, preferred  # noqa: F401
 from lagoonviz.core.data.reef3d_outputs import (  # noqa: F401
@@ -142,6 +143,8 @@ class Case:
     #: seconds added to every time of the run (outputs, time series, free surface
     #: lines) to put it on the session's clock (see :meth:`set_time_offset`)
     time_offset: float = 0.0
+    #: what is taken off the coordinates in its files (:mod:`lagoonviz.core.data.origin`)
+    origin: origin.Origin = origin.NONE
 
     def set_time_offset(self, offset: float) -> None:
         """Put the run on another clock: ``offset`` seconds added to the times of its
@@ -507,6 +510,7 @@ def open_case(path: str | Path, stores: bool = True) -> Case:
             f"REEF3D fills it while a run with P 18 goes on; open the case folder "
             f"({path.parent}) to see its other output."
         )
+    far = origin.find(path)  # (a case in full UTM coordinates: counted from near it)
     datasets: list[Dataset] = []
     stored: list[Dataset] = []
     refined: list[tuple] = []  # CFD's refined blocks of its volume: (solver, blocks, folder)
@@ -625,6 +629,7 @@ def open_case(path: str | Path, stores: bool = True) -> Case:
         setup_only=setup_only,
         domains=run_domains(case_dir, (d.run_id for d in datasets)),
         skipped=skipped,
+        origin=far,
     )
     for dataset in datasets:
         key = dataset.key

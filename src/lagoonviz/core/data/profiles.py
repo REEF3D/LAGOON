@@ -33,6 +33,8 @@ from pathlib import Path
 
 import numpy as np
 
+from lagoonviz.core.data import origin
+
 _FOLDER = re.compile(r"^REEF3D_(?P<solver>[A-Z0-9]+)_(?P<avg>TIME_AVG_)?WSFLINE(?P<y>_Y)?$")
 _COLUMN = re.compile(r"([A-Za-z]+)\s+(\d+)")
 
@@ -126,15 +128,17 @@ def read_profile(path: str | Path, axis: str = "x") -> Profile:
     table = np.array([[_number(v) for v in r] for r in kept], np.float64).reshape(-1, n)
     table = np.where(np.abs(table) >= 1e19, np.nan, table)  # REEF3D's "no value"
     found: dict[int, ProfileLine] = {}
+    where = origin.of(path)
+    across = where.y if axis == "x" else where.x
     for number in numbers:
         index = {kind: i for i, (kind, num) in enumerate(columns) if num == number}
         if "X" not in index or "P" not in index:
             continue
-        x = table[:, index["X"]]
+        x = where.axis(table[:, index["X"]], "xy".index(axis), rounded=False)
         keep = np.isfinite(x)
         theory = table[keep, index["W"]] if "W" in index else None
         found[number] = ProfileLine(
-            number, ys.get(number, 0.0), x[keep], table[keep, index["P"]], theory, axis
+            number, ys.get(number, 0.0) - across, x[keep], table[keep, index["P"]], theory, axis
         )
     return Profile(path, time, found)
 

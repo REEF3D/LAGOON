@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from lagoonviz.core.campaign_results import Run, _clean, series_sources
+from lagoonviz.core.data import origin
 from lagoonviz.core.data.setup import read_setup
 from lagoonviz.core.motion import motion_name
 from lagoonviz.core.scenarios.base import group_velocity
@@ -139,6 +140,8 @@ def _arrival(run: Run, folder: Path) -> float:
     """When the waves have passed the gauge farthest along x."""
     table = run.series("Wave gauges")
     domain = read_setup(folder).domain
+    if domain is not None:  # (the gauges are where the results are shown)
+        domain = origin.of(folder).box(domain)
     first = domain[0] if domain is not None else 0.0
     far = max((p[0] for p in table.locations.values()), default=first) if table else first
     if far <= first and domain is not None:

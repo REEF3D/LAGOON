@@ -29,6 +29,7 @@ from lagoon_format.bodies import NotRigid
 from lagoon_format.store import Store, StoreError, StoreWriter, is_store
 
 from lagoonviz import __version__
+from lagoonviz.core.data import origin
 from lagoonviz.core.data.mesh import triangulate
 from lagoonviz.core.data.reef3d import Case, Dataset, open_case, preferred, run_log
 from lagoonviz.core.data.vtkxml import (
@@ -278,6 +279,7 @@ def _run_record(case: Case, dataset: Dataset) -> dict | None:
     return dict(run.record) if run is not None else {"type": "run", "run": dataset.run_id}
 
 
+@origin.as_written()  # (stores hold the coordinates that REEF3D wrote)
 def convert(
     case_path: str | Path,
     out: str | Path | None = None,
@@ -351,7 +353,7 @@ def convert(
     added: dict[str, int] = {}
     skipped: dict[str, str] = {}
     vtk_bytes = 0
-    with ThreadPoolExecutor(8) as pool:
+    with ThreadPoolExecutor(8, initializer=origin.read_as_written) as pool:
         for role, dataset in datasets.items():
             try:
                 n, size = _convert_dataset(

@@ -293,6 +293,7 @@ def describe_case(case) -> dict:
         "coupled_offset": case.coupled_offset,
         "domains": {run: tuple(box) for run, box in case.domains.items()},
         "georef": None if georef is None else _georef(georef),
+        "origin": list(case.origin.shift),
         "series": [
             {
                 "key": key,
