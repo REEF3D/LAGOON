@@ -650,6 +650,8 @@ class DataManager:
         self._auto_ranges: dict[tuple, tuple[float, float]] = {}
         #: measured files of series items: path -> (modification time, (time, columns))
         self._measured: dict[Path, tuple] = {}
+        #: lines and areas of discharges and balances: file -> (its time, segments)
+        self._flow_lines: dict[Path, tuple] = {}
         #: item -> (the frame's mesh (weak), variable, mode, its range): the automatic
         #: colour range of the frame shown, found once per frame
         self._frame_ranges: dict[str, tuple] = {}
@@ -3323,7 +3325,9 @@ class DataManager:
             return None
         item = self.scene.get(item_id)
         table = self.series(item_id)
-        if table is None or not table.locations:
+        if table is not None and not table.locations:
+            return self._flow_marks(item_id, table.path, palette)
+        if table is None:
             return None
         palette = list(palette or SERIES_PALETTES["light"])
         level, exaggeration = self._water_reference(item_id)
@@ -3376,6 +3380,46 @@ class DataManager:
             np.array(staffs, np.float32).reshape(-1, 2, 3),
             np.array(dots, np.float32).reshape(-1, 3),
             colors,
+            visible,
+        )
+
+    def _flow_marks(self, item_id: str, path: Path, palette: list[str] | None):
+        """The line a discharge was read through, with an arrow to its positive side, or
+        the area of a water balance, at the still water level; None for another series."""
+        from lagoonviz.core.data.series import PLACED_FOLDER
+        from lagoonviz.core.discharge import drawn, line_of
+
+        traces = self.traces(item_id)
+        if path.parent.name != PLACED_FOLDER or not traces:
+            return None
+        try:
+            stamp = path.stat().st_mtime
+        except OSError:
+            return None
+        known = self._flow_lines.get(path)
+        if known is None or known[0] != stamp:
+            found = line_of(path)
+            segments = None if found is None else drawn(*found)
+            known = self._flow_lines[path] = (stamp, segments)
+        if known[1] is None:
+            return None
+        level, _exaggeration = self._water_reference(item_id)
+        flat = self.origin(item_id).points(known[1])
+        staffs = np.full((len(flat), 2, 3), level, np.float32)
+        staffs[..., :2] = flat
+        item, case_item = self.scene.get(item_id), self.case_item(item_id)
+        visible = bool(
+            item.visible
+            and item.properties.get("gauges_3d", True)
+            and (case_item is None or case_item.visible)
+        )
+        color = list(palette or SERIES_PALETTES["light"])[0]
+        return GaugeMarks(
+            item_id,
+            [traces[0].name],
+            staffs,
+            np.zeros((0, 3), np.float32),
+            [color] * len(staffs),
             visible,
         )
 

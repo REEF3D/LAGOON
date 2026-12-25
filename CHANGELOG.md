@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Discharge and water balance after the run
+
+- *Discharge* in the view's bar: a line drawn across a river, a breach or a harbour mouth, and what
+  flows through it at every output, with the volume that has passed, the wetted area, the mean
+  level and velocity, and the parts either way. For every solver: SFLOW from its surface, CFD, NHFLOW
+  and FNPF from the 3D output, on σ, stretched and curvilinear grids; without a 3D output an
+  estimate from the surface, which is said.
+- *Add → Water balance of an area…*: what flows in through its sides, the volume in it, and what is
+  unaccounted for: rain, seepage, a source, or water that the run lost.
+- An arrow shows where the discharge is positive; two runs can be compared through the same line.
+  Scripts: `session.add_discharge`, `session.add_balance`.
+
 ### A case on another computer: hardened
 
 - A lost connection is made again by itself, and the frame asked for still comes: the line

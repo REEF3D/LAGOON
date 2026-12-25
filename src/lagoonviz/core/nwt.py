@@ -401,7 +401,7 @@ def _gauge_file(folder: Path, solver: str = ""):
     ]
     if not files:
         placed = [(f, recipe_of(f.path)) for f in every if f.group == PLACED]
-        files = [f for f, recipe in placed if recipe is not None and not recipe.in_volume]
+        files = [f for f, r in placed if r is not None and r.kind == "gauges" and not r.in_volume]
     own = [f for f in files if f.solver == solver]
     return max(own or files, key=lambda f: f.written() or 0.0) if files else None
 

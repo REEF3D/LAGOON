@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from lagoonviz.core import sampling
+from lagoonviz.core import discharge, sampling
 from lagoonviz.core.commands import AddItem, Batch, SetVisible
 from lagoonviz.core.data.series import PLACED, find_series
 from lagoonviz.core.difference import OVER
@@ -67,6 +67,47 @@ class ResultsPart:
         return self._sampled(recipe, case, progress, also=also, **properties)
 
     # ------------------------------------------------------------- two runs
+    def add_discharge(
+        self,
+        points: Sequence[Sequence[float]],
+        spacing: float = 0.0,
+        source: str = "",
+        name: str = "",
+        case: str | None = None,
+        turned: bool = False,
+        progress=None,
+        also: str | None = None,
+        **properties: Any,
+    ) -> str:
+        """The discharge [m3/s] through a line of two or more points (x, y), at every output:
+        the velocity over the water's depth, from SFLOW's surface or the 3D output of the
+        others (:mod:`lagoonviz.core.discharge`). Positive to the left of the line as it is
+        given, with ``turned`` to the right. Kept as a table in the case's ``LAGOON_Gauges``
+        folder, with the volume that has passed, the wetted area, the width, the mean level
+        and velocity; the time series item that shows it is returned. ``also``: another case
+        item, through the same line."""
+        recipe = sampling.Recipe(
+            "discharge", list(points), source, None, spacing, name, bool(turned)
+        )
+        return self._sampled(recipe, case, progress, also=also, **properties)
+
+    def add_balance(
+        self,
+        points: Sequence[Sequence[float]] | None = None,
+        spacing: float = 0.0,
+        source: str = "",
+        name: str = "",
+        case: str | None = None,
+        progress=None,
+        also: str | None = None,
+        **properties: Any,
+    ) -> str:
+        """The water balance of an area with the corners ``points`` (x, y), or of the whole
+        rectangular domain: what flows in through its sides, the volume in it, and what is
+        left over. Otherwise as :meth:`add_discharge`."""
+        recipe = sampling.Recipe("balance", list(points or []), source, None, spacing, name)
+        return self._sampled(recipe, case, progress, also=also, **properties)
+
     def add_difference(
         self,
         run: str = "",
@@ -290,13 +331,15 @@ class ResultsPart:
         opened = self.data.case(owner.id) if owner is not None else None
         if opened is None:
             raise ValueError("no case is open")
-        offered = sampling.sources(opened, recipe.in_volume)
+        offered = sources_of(opened, recipe)
         if recipe.source:
             source = opened.datasets.get(recipe.source)
             if source is None:
                 raise ValueError(f"no output {recipe.source!r} in the case")
         elif offered:
             source = offered[0]
+        elif recipe.kind in sampling.FLOWS:
+            raise ValueError("the case has no outputs with the velocity and the depth of water")
         else:
             what = "a volume" if recipe.in_volume else "a free surface"
             raise ValueError(f"the case has no outputs of {what} to read from")
@@ -307,7 +350,7 @@ class ResultsPart:
             other = self.data.case(also) if also in self.scene else None
             if other is None or also == owner.id:
                 raise ValueError("the other run is not open")
-            choices = sampling.sources(other, recipe.in_volume)
+            choices = sources_of(other, recipe)
             alike = [d for d in choices if d.role == source.role] or choices
             same = [d for d in alike if d.key == source.key] or alike
             if not same:
@@ -387,18 +430,23 @@ class _SamplingJob:
 
             self.other.run(half(0.5))
             progress = half(0.0)
-        found = sampling.sample(
-            self.source, self.times, self.recipe, self.still, self.bed, progress, self.where
-        )
-        self.notes = found.notes
-        self.path = sampling.write(self.recipe, found, Path(self.case.path))
+        if self.recipe.kind in sampling.FLOWS:
+            found = discharge.measure(self.source, self.times, self.recipe, progress, self.where)
+            self.path = discharge.write(self.recipe, found, Path(self.case.path))
+            self.notes = [discharge.summary(found), *found.notes]
+        else:
+            found = sampling.sample(
+                self.source, self.times, self.recipe, self.still, self.bed, progress, self.where
+            )
+            self.path = sampling.write(self.recipe, found, Path(self.case.path))
+            self.notes = found.notes
 
     def _known(self) -> str:
         """The files of the case looked at again; the key of the one written."""
         case, path = self.case, self.path
         if self.old is not None and self.old != path:
             self.old.unlink(missing_ok=True)  # renamed
-        gauges = self.recipe.kind == "gauges"
+        gauges = self.recipe.kind != "section"
         if gauges:
             kept, fresh = case.series, find_series(Path(case.path), only=PLACED)
             for key in [k for k, v in kept.items() if v.group == PLACED]:
@@ -415,7 +463,7 @@ class _SamplingJob:
 
     def finish(self) -> str:
         """The files looked at again, and the item that shows them."""
-        session, path, gauges = self.session, self.path, self.recipe.kind == "gauges"
+        session, path, gauges = self.session, self.path, self.recipe.kind != "section"
         key, beside = self._known(), {}
         if self.other is not None:
             theirs = self.other._known()
@@ -442,6 +490,13 @@ class _SamplingJob:
             session.rename(item, self.recipe.name)
         session.scene.data_changed()
         return item
+
+
+def sources_of(case, recipe) -> list:
+    """The outputs of a case that a recipe can be read from, the best first."""
+    if recipe.kind in sampling.FLOWS:
+        return discharge.sources(case)
+    return sampling.sources(case, recipe.in_volume)
 
 
 def _names(variables) -> list[str] | None:

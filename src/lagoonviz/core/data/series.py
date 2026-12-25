@@ -240,10 +240,11 @@ def _locations(preamble: list[str]) -> dict[str, tuple[float, ...]]:
 
 def has_places(path: Path) -> bool:
     """A table of REEF3D's wave gauges (or of ones placed afterwards): the places first,
-    which are no measurements."""
+    which are no measurements; or of what flows through a line drawn afterwards."""
     try:
         with open(path, encoding="utf-8", errors="replace") as handle:
-            return any("x_coord" in handle.readline() for _ in range(12))
+            lines = [handle.readline() for _ in range(12)]
+        return any("x_coord" in line or line.startswith("# corner ") for line in lines)
     except OSError:
         return False
 
@@ -445,6 +446,8 @@ def default_columns(series: TimeSeries) -> list[str]:
             chosen = [n for n in names if n in series.columns]
             if chosen:
                 return chosen
+    if series.path.parent.name == PLACED_FOLDER and "net inflow" in series.columns:
+        return ["net inflow", "storage change"]
     if series.path.parent.name == PLACED_FOLDER and not set(series.locations) & set(series.names):
         return [n for n in series.names if n.endswith(" speed")][:4] or series.names[:1]
     if series.locations:  # wave gauges: the first few, so the 3D view shows where they are

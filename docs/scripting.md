@@ -39,6 +39,16 @@ session.update_sampling(line)                                 # the run has writ
 session.save_sampling(line, "section.csv")
 ```
 
+What flows through a line, and the water balance of an area
+([guide](guide/plots.md#discharge-and-water-balance-after-the-run)):
+
+```python
+river = session.add_discharge([(420.0, 700.0), (430.0, 300.0)])   # positive to the line's left
+print(session.data.series(river).columns["Q"].max())              # m3/s
+town = session.add_balance([(300, 200), (600, 200), (600, 500), (300, 500)])
+session.add_balance()                                             # the whole domain
+```
+
 Two runs are compared with `add_difference` ([guide](guide/scene.md#difference-of-two-runs)):
 
 ```python

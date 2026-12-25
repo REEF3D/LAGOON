@@ -201,6 +201,18 @@ class BuildingPart:
             tip="Draw a line on the result: the surface, bed, depth and velocity along it at "
             "every time, and the waves over place and time",
         )
+        self.act_discharge = self._action(
+            "Discharge &through a line...",
+            self.draw_discharge,
+            tip="Draw a line on the result: what flows through it at every time, and the "
+            "volume that has passed",
+        )
+        self.act_balance = self._action(
+            "&Water balance of an area...",
+            self.draw_balance,
+            tip="What flows into the domain or an area drawn on the result, the volume of "
+            "water in it, and what is left over",
+        )
         self.add_actions["difference"].setText("Difference of two runs...")
         self.add_actions["difference"].setToolTip(
             "One run minus another as a map: at each time, or highest depths, wave heights, "
@@ -437,6 +449,8 @@ class BuildingPart:
             if kind == "gauge":  # (a point of its own, with nothing read there)
                 add_menu.addAction(self.act_gauges)
                 add_menu.addAction(self.act_section)
+                add_menu.addAction(self.act_discharge)
+                add_menu.addAction(self.act_balance)
                 continue
             add_menu.addAction(action)
 

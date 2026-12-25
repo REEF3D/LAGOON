@@ -523,6 +523,15 @@ class Viewport3D(QWidget):
         )
         self.section_button.clicked.connect(lambda: self.samplingWanted.emit("section"))
         bar.addWidget(self.section_button)
+        self.discharge_button = QToolButton()
+        self.discharge_button.setText("Discharge")
+        self.discharge_button.setAutoRaise(True)
+        self.discharge_button.setToolTip(
+            "Discharge after the run: draw a line on the result for what flows through it "
+            "over time (Add menu: the water balance of an area)"
+        )
+        self.discharge_button.clicked.connect(lambda: self.samplingWanted.emit("discharge"))
+        bar.addWidget(self.discharge_button)
         # the view's turn about the vertical, in degrees (heading): dragged gradually
         # or typed
         turn_tip = (
@@ -1636,7 +1645,13 @@ class Viewport3D(QWidget):
         self._tracing = {
             "case": case_id,
             "purpose": purpose,
-            "trace": LineTrace(points, 1, joined=False) if purpose == GAUGES else LineTrace(points),
+            "trace": LineTrace(
+                points,
+                sampling.KINDS.get(purpose, ("", 2))[1],
+                joined=purpose != GAUGES,
+                closed=purpose == "balance",
+            ),
+            "called": {"discharge": "line", "balance": "area"}.get(purpose, purpose),
             "press": None,
             "grab": None,
         }
@@ -1648,7 +1663,8 @@ class Viewport3D(QWidget):
             if purpose == GAUGES:
                 text = "Click where the gauges are to be in the 2D view · " + self.GAUGE_HELP
             else:
-                text = f"Click the {purpose} point by point in the 2D view{order} · "
+                called = self._tracing["called"]
+                text = f"Click the {called} point by point in the 2D view{order} · "
                 text += self.TRACE_HELP
             self.statusMessage.emit(text)
 
@@ -1696,7 +1712,7 @@ class Viewport3D(QWidget):
             )
         elif count:
             self.statusMessage.emit(
-                f"{self._tracing['purpose'].capitalize()}: {count} point"
+                f"{self._tracing['called'].capitalize()}: {count} point"
                 f"{'s' if count != 1 else ''}, {trace.length(pointer):.1f} m · " + self.TRACE_HELP
             )
         self.redraw()
@@ -1704,15 +1720,17 @@ class Viewport3D(QWidget):
     def _trace_key(self, key: str) -> bool:
         """Esc, Enter and Backspace while tracing; True if the key was the trace's."""
         if key == "Escape":
-            purpose = self._tracing["purpose"]
+            called = self._tracing["called"]
             self.stop_line_drawing()
-            self.statusMessage.emit(f"Stopped drawing the {purpose}")
+            self.statusMessage.emit(f"Stopped drawing the {called}")
             return True
         if key in ("Enter", "Return"):
             if self._tracing["trace"].done:
                 self._finish_line()
             else:
-                few = "one place" if self._tracing["trace"].fewest == 1 else "two points"
+                few = {1: "one place", 2: "two points"}.get(
+                    self._tracing["trace"].fewest, "three corners"
+                )
                 self.statusMessage.emit(f"Click {few} at least, then Enter")
             return True
         if key in ("Backspace", "Delete"):

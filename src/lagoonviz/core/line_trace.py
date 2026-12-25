@@ -21,9 +21,13 @@ import numpy as np
 class LineTrace:
     """The points clicked so far (model x, y), and what to draw while tracing."""
 
-    def __init__(self, points=None, fewest: int = 2, joined: bool = True) -> None:
+    def __init__(
+        self, points=None, fewest: int = 2, joined: bool = True, closed: bool = False
+    ) -> None:
         #: a line; False: places by themselves (gauges)
         self.joined = bool(joined)
+        #: the outline of an area: drawn back to the first point
+        self.closed = bool(closed)
         self.points: list[tuple[float, float]] = [
             (float(x), float(y)) for x, y in (points if points is not None else [])
         ]
@@ -109,6 +113,8 @@ class LineTrace:
         line = list(self.points)
         if pointer is not None and line:
             line.append((float(pointer[0]), float(pointer[1])))
+        if self.closed and len(line) > 2:
+            line.append(line[0])
         dots = np.array([[x, y, z] for x, y in self.points], float) if self.points else None
         if len(line) < 2 or not self.joined:
             return None, dots

@@ -99,6 +99,44 @@ grid's points: on a coarse grid crests differ a little from REEF3D's gauge in th
 As in REEF3D's files, the elevation counts from the still water level, in CFD it is the
 height of the surface itself.
 
+
+## Discharge and water balance after the run
+
+*Discharge* in the view's bar (or *Add → Discharge through a line…*): click a line of two or
+more points across a river, a breach, a harbour mouth; across a flume it is given. LAGOON takes
+the velocity over the water's depth from every output and adds up what crosses the line. The
+arrow on the line points to where the discharge is positive; *Positive* in the dialog turns it.
+
+*Add → Water balance of an area…* does it for all sides of an area, corners clicked with *Pick in
+the view*, or without corners for the whole rectangular domain (but its outermost cells). The
+plot shows the net inflow and the change of the volume in the area: where they part, water
+comes or goes in another way.
+
+| Columns | |
+| --- | --- |
+| `Q`, `Q forward`, `Q back` | the discharge [m³/s], and its parts either way |
+| `volume` | what has passed since the first output [m³] |
+| `area`, `width`, `level`, `velocity` | the wetted section, its mean level and velocity |
+| `net inflow`, `inflow`, `outflow`, `side 1` … | of an area, through all sides and each (`x min` … for the domain) |
+| `storage`, `storage change`, `water area` | the water in it |
+| `unaccounted volume` | found in the area but not come through its sides: rain, seepage, a source, a wave maker or beach in it, or water that the run itself lost or gained |
+
+*Columns* in the properties chooses what is plotted. **Compare with** reads the same line in
+another run (dashed). The tables are kept in `LAGOON_Gauges` too, with *Edit…*, *Update*, *Save
+table…* and *Delete…* as above.
+
+Which output it is read from matters:
+
+- **SFLOW**: its surface, whose velocity is the mean over the depth.
+- **CFD, NHFLOW, FNPF**: the 3D output, of CFD the water alone.
+- **NHFLOW and FNPF without a 3D output**: the velocity at the surface stands in for the mean.
+  That is right for long waves, 13 % too much for a wave ten times as long as the water is
+  deep, half too much for one five times as long, and too much in currents over a rough bed.
+  LAGOON says so.
+
+Volumes add up the discharge between the outputs. When these are too far apart for that, the
+status bar and the table say by about how much.
+
 ## Measured data
 
 A time series item takes a **Measured file** (*…* to choose it; a path relative to

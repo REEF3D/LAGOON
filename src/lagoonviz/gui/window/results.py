@@ -10,13 +10,14 @@ from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
 
 from lagoonviz.core import sampling
 from lagoonviz.core.difference import OVER
+from lagoonviz.core.session_parts.results import sources_of
 from lagoonviz.gui.jobs import run_job
 
 
 class ResultsPart:
     """A part of :class:`MainWindow` (module doc)."""
 
-    def _sampling_case(self) -> str | None:
+    def _sampling_case(self, kind: str = "gauges") -> str | None:
         """The case gauges and sections are placed in: the selected item's, else the
         first with outputs to read from."""
         data = self.session.data
@@ -25,7 +26,8 @@ class ResultsPart:
         owner = data.case_item(chosen) if chosen else None
         if owner is not None:
             cases = [owner.id, *(c for c in cases if c != owner.id)]
-        return next((c for c in cases if sampling.sources(data.case(c))), None)
+        asked = sampling.Recipe(kind, [(0.0, k) for k in range(3)])
+        return next((c for c in cases if sources_of(data.case(c), asked)), None)
 
     def place_gauges(self, *_args) -> None:
         """Click places in the 2D view from above: their time series."""
@@ -35,12 +37,35 @@ class ResultsPart:
         """Draw a line in the 2D view from above; a flume is taken along its length."""
         self._place("section")
 
+    def draw_discharge(self, *_args) -> None:
+        """Draw a line in the 2D view from above, for what flows through it; across a flume
+        it is given."""
+        self._place("discharge")
+
+    def draw_balance(self, *_args) -> None:
+        """What flows into the domain, or into an area drawn from there."""
+        self._place("balance")
+
     def _place(self, kind: str) -> None:
-        case = self._sampling_case()
+        case = self._sampling_case(kind)
         if case is None:
-            self.statusBar().showMessage("No outputs of a run to read from: open a case", 8000)
+            what = "a run to read from: open a case"
+            if kind in sampling.FLOWS and self._sampling_case() is not None:
+                what = "the velocity and the depth of water in this case"
+            self.statusBar().showMessage(f"No outputs of {what}", 8000)
             return
         recipe = None
+        if kind == "balance":
+            recipe = sampling.Recipe("balance", [])
+        if kind == "discharge":
+            box = self._extent(case)
+            across = sampling.flume(box) if box else None
+            if across is not None:  # its middle, positive along the flume
+                x, y = 0.5 * (box[0] + box[1]), 0.5 * (box[2] + box[3])
+                ends = [(x, box[3]), (x, box[2])]
+                if box[3] - box[2] > box[1] - box[0]:
+                    ends = [(box[0], y), (box[1], y)]
+                recipe = sampling.Recipe("discharge", sampling.put_in(ends, box))
         if kind == "section":
             box = self._extent(case)
             across = sampling.flume(box) if box else None
@@ -91,6 +116,7 @@ class ResultsPart:
         if old is not None:
             recipe.source, recipe.variables = old.source, old.variables
             recipe.spacing, recipe.name = old.spacing, old.name
+            recipe.turned = old.turned
         wanted["recipe"] = recipe
         self._sampling_dialog(recipe)
 
@@ -231,7 +257,8 @@ class ResultsPart:
     ) -> None:
         """Read the outputs in a worker thread, with progress, then show what was read
         (``also``: in this case too, drawn with it)."""
-        title = "Section" if recipe is not None and recipe.kind == "section" else "Gauges"
+        found = recipe or (self.session.sampling_recipe(item) if item else None)
+        title = sampling.KINDS[found.kind if found is not None else "gauges"][0]
         try:
             job = self.session.sampling_job(recipe, case=case, item=item, also=also)
         except ValueError as error:

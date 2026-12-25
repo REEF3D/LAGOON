@@ -42,6 +42,15 @@ from lagoonviz.core.data.mesh import SurfaceMesh
 from lagoonviz.core.data.profiles import Profile, ProfileLine, ProfileSet
 
 GAUGES, SECTIONS = "LAGOON_Gauges", "LAGOON_Sections"
+#: kinds of recipes that ask what flows (:mod:`lagoonviz.core.discharge`)
+FLOWS = ("discharge", "balance")
+#: the kinds, their names and how many points they need
+KINDS = {
+    "gauges": ("Gauges", 1),
+    "section": ("Section", 2),
+    "discharge": ("Discharge", 2),
+    "balance": ("Water balance", 3),
+}
 #: a gauge table's line with the recipe it was made from
 RECIPE_MARK = "# recipe "
 #: points along a section at most, and unasked for
@@ -67,11 +76,12 @@ Progress = Callable[[float, str], None]
 class Recipe:
     """What to read.
 
-    ``kind``: "gauges" or "section"; ``points``: (x, y) each or, in the volume, (x, y, z),
+    ``kind``: of :data:`KINDS`; ``points``: (x, y) each or, in the volume, (x, y, z),
     in the coordinates of the case's files (:mod:`lagoonviz.core.data.origin`);
     ``source``: the output's key (empty: the free surface); ``variables`` besides the
     elevation (None: velocity and depth where there are); ``spacing`` of a section's
-    points [m] (0: the grid's)."""
+    points [m] (0: the grid's); ``turned``: a discharge positive to the right of its line.
+    A balance without points is that of the whole domain."""
 
     kind: str
     points: list[tuple[float, ...]]
@@ -79,22 +89,28 @@ class Recipe:
     variables: list[str] | None = None
     spacing: float = 0.0
     name: str = ""
+    turned: bool = False
 
     def __post_init__(self) -> None:
         self.points = [tuple(float(v) for v in p) for p in self.points]
-        fewest = 1 if self.kind == "gauges" else 2
+        if self.kind not in KINDS:
+            raise ValueError(f"{self.kind!r} is none of {', '.join(KINDS)}")
+        word, fewest = KINDS[self.kind]
+        if self.kind == "balance" and not self.points:
+            return
         if len(self.points) < fewest:
-            raise ValueError("a gauge needs a point" if fewest == 1 else "a section needs two")
+            needs = "a point" if fewest == 1 else f"{fewest} points"
+            raise ValueError(f"{word}: {needs} at least")
         if len({len(p) for p in self.points}) > 1 or len(self.points[0]) not in (2, 3):
             raise ValueError("points are x y each, or x y z each")
         if not np.isfinite(np.asarray(self.points)).all():
             raise ValueError("a point is no number")
-        if self.kind == "section" and len(self.points[0]) == 3:
-            raise ValueError("a section is drawn from above: x y (Slice cuts a volume)")
+        if self.kind != "gauges" and len(self.points[0]) == 3:
+            raise ValueError(f"{word}: drawn from above, x y (Slice cuts a volume)")
 
     @property
     def in_volume(self) -> bool:
-        return len(self.points[0]) == 3
+        return bool(self.points) and len(self.points[0]) == 3
 
     @classmethod
     def read(cls, text: str) -> Recipe:
@@ -600,16 +616,16 @@ def _of_section(found: Sample) -> None:
 def file_of(folder: Path, recipe: Recipe, solver: str) -> Path:
     """Where gauges or a section are kept in a case folder."""
     safe = re.sub(r"[^\w .()+-]", "_", recipe.name).strip(" .") or "Gauges"
-    gauges = recipe.kind == "gauges"
-    where = Path(folder) / (GAUGES if gauges else SECTIONS)
-    return where / f"{solver or 'REEF3D'}-{safe}{'.dat' if gauges else '.npz'}"
+    table = recipe.kind != "section"
+    where = Path(folder) / (GAUGES if table else SECTIONS)
+    return where / f"{solver or 'REEF3D'}-{safe}{'.dat' if table else '.npz'}"
 
 
 def free_name(folder: Path, kind: str) -> str:
     """ "Gauges 1", "Section 2", ...: the first not taken in a case folder."""
-    where = Path(folder) / (GAUGES if kind == "gauges" else SECTIONS)
+    where = Path(folder) / (SECTIONS if kind == "section" else GAUGES)
     taken = {p.stem.partition("-")[2] for p in where.glob("*")} if where.is_dir() else set()
-    word = "Gauges" if kind == "gauges" else "Section"
+    word = KINDS[kind][0]
     return next(name for n in range(1, 10_000) if (name := f"{word} {n}") not in taken)
 
 
@@ -804,7 +820,8 @@ def find_sections(case_dir: Path) -> dict[str, SectionSet]:
 
 
 __all__ = [
-    "GAUGES", "SECTIONS", "Recipe", "Sample", "SectionSet", "Places", "along", "sample",
+    "FLOWS", "GAUGES", "KINDS", "SECTIONS", "Recipe", "Sample", "SectionSet", "Places",
+    "along", "sample",
     "extent", "flume", "put_in", "sources", "variables_of", "usual_variables", "write",
     "recipe_of", "find_sections",
 ]  # fmt: skip

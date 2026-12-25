@@ -30,7 +30,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from lagoonviz.core import sampling
+from lagoonviz.core import discharge, sampling
+from lagoonviz.core.session_parts.results import sources_of
 
 #: what the variables are called here (others: by their own name)
 NAMES = {"velocity": "velocity", "depth": "water depth", "Hs": "Hs", "pressure": "pressure"}
@@ -47,9 +48,15 @@ class SamplingDialog(QDialog):
         self.session, self.case_id = session, case_id
         self.kind = recipe.kind
         self.again = False
-        gauges = self.kind == "gauges"
+        gauges, self.flows = self.kind == "gauges", self.kind in sampling.FLOWS
         self.setObjectName("samplingDialog")
-        self.setWindowTitle("Gauges after the run" if gauges else "Section after the run")
+        titles = {
+            "gauges": "Gauges after the run",
+            "section": "Section after the run",
+            "discharge": "Discharge through a line",
+            "balance": "Water balance of an area",
+        }
+        self.setWindowTitle(titles[self.kind])
         self.setMinimumWidth(460)
         self.name = QLineEdit(recipe.name)
         self.name.setObjectName("samplingName")
@@ -95,6 +102,12 @@ class SamplingDialog(QDialog):
         self.spacing.setSuffix(" m")
         self.spacing.setSpecialValueText("the grid's")
         self.spacing.setValue(recipe.spacing)
+        self.positive = QComboBox()
+        self.positive.setObjectName("samplingPositive")
+        self.positive.addItem("to the left of the line, along it", False)
+        self.positive.addItem("to the right of the line, along it", True)
+        self.positive.setCurrentIndex(int(recipe.turned))
+        self.positive.setToolTip("Shown by the arrow on the line in the view")
         self.other = QComboBox()
         self.other.setObjectName("samplingOther")
         self.other.setToolTip("The same places in another case, drawn dashed with this one")
@@ -113,7 +126,10 @@ class SamplingDialog(QDialog):
             form.addRow("Measured", self.where)
         form.addRow("Read from", self.source)
         form.addRow("Places" if gauges else "Corners", places)
-        form.addRow("Also", self.variables)
+        if not self.flows:
+            form.addRow("Also", self.variables)
+        if self.kind == "discharge":
+            form.addRow("Positive", self.positive)
         if not gauges:
             form.addRow("A point every", self.spacing)
         if self.other.count() > 1:
@@ -198,7 +214,8 @@ class SamplingDialog(QDialog):
         self.table.setColumnHidden(2, not self.in_volume)
         self.source.blockSignals(True)
         self.source.clear()
-        for dataset in sampling.sources(self.session.data.case(self.case_id), self.in_volume):
+        asked = sampling.Recipe(self.kind, [(0.0, k, 0.0)[: 2 + self.in_volume] for k in range(3)])
+        for dataset in sources_of(self.session.data.case(self.case_id), asked):
             self.source.addItem(dataset.label, dataset.key)
         self.source.setCurrentIndex(max(self.source.findData(wanted), 0))
         self.source.blockSignals(False)
@@ -235,11 +252,15 @@ class SamplingDialog(QDialog):
             self.note.setText(str(error))
             ok.setEnabled(False)
             return
-        ok.setEnabled(dataset is not None and count >= (1 if self.kind == "gauges" else 2))
+        whole = self.kind == "balance" and not count
+        ok.setEnabled(dataset is not None and (whole or count >= sampling.KINDS[self.kind][1]))
         if dataset is None:
             self.note.setText("The case has no outputs to read from")
             return
         times = np.asarray(self.session.data.dataset_times(dataset))
+        if self.flows:
+            self.note.setText(self._flow_note(dataset, times, whole))
+            return
         text = f"{len(times)} outputs"
         if len(times) > 1 and self.session.data.time_in_seconds():
             step = float(np.median(np.diff(times)))
@@ -248,6 +269,19 @@ class SamplingDialog(QDialog):
                 "longer; a shorter peak, as of an impact, falls between them"
             )
         self.note.setText(text)
+
+    def _flow_note(self, dataset, times, whole: bool) -> str:
+        text = f"{len(times)} outputs"
+        if len(times) > 1 and self.session.data.time_in_seconds():
+            text += f", one every {float(np.median(np.diff(times))):.3g} s"
+        if whole:
+            text = f"No corners: the whole domain but its outermost cells. {text}"
+        if discharge.is_approximate(dataset):
+            text += (
+                ". The velocity at the surface stands in for that over the depth: right for "
+                "long waves, too much under short ones and in currents"
+            )
+        return text
 
     def other_case(self) -> str:
         """The case to read the same places in too ("": none)."""
@@ -260,7 +294,8 @@ class SamplingDialog(QDialog):
             self.kind,
             self.points(),
             "" if first else str(self.source.currentData()),
-            [name for name, box in self.boxes.items() if box.isChecked()],
+            None if self.flows else [n for n, box in self.boxes.items() if box.isChecked()],
             float(self.spacing.value()) if self.kind == "section" else 0.0,
             self.name.text().strip(),
+            self.kind == "discharge" and bool(self.positive.currentData()),
         )
