@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed: Norway's NTM zones
+
+- Northings in EPSG:5105 to 5130 count from 58° N; LAGOON left that out, so they were 6431 km
+  too large. A case georeferenced in NTM by an earlier LAGOON
+  must be placed again; with coordinates typed from a Norwegian map it is now where it belongs.
+
 ### Discharge and water balance after the run
 
 - *Discharge* in the view's bar: a line drawn across a river, a breach or a harbour mouth, and what

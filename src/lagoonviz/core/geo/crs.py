@@ -48,6 +48,7 @@ class Projection:
     k0: float = 1.0
     false_easting: float = 0.0
     false_northing: float = 0.0
+    lat0: float = 0.0  # where the northings count from
 
 
 #: names of common CRSs for the CRS picker: code -> name
@@ -105,6 +106,7 @@ def builtin(code: int) -> Projection | None:
             k0=1.0,
             false_easting=100000.0,
             false_northing=1000000.0,
+            lat0=58.0,
         )
     return None
 
@@ -319,6 +321,18 @@ _BIG_A, _ALPHA, _BETA = _series()
 _E = math.sqrt(F * (2 - F))
 
 
+@lru_cache(maxsize=16)
+def _start(lat0: float) -> float:
+    """The meridian's length from the equator to a latitude, in units of the radius."""
+    if not lat0:
+        return 0.0
+    phi = math.radians(lat0)
+    tau = math.tan(phi)
+    sigma = math.sinh(_E * math.atanh(_E * tau / math.sqrt(1 + tau**2)))
+    xi = math.atan(tau * math.sqrt(1 + sigma**2) - sigma * math.sqrt(1 + tau**2))
+    return xi + sum(a * math.sin(2 * j * xi) for j, a in enumerate(_ALPHA, start=1))
+
+
 def tm_forward(lon, lat, p: Projection):
     """Geographic (degrees) to transverse Mercator (Krüger, Karney 2011)."""
     phi = np.radians(np.asarray(lat, float))
@@ -333,13 +347,13 @@ def tm_forward(lon, lat, p: Projection):
         xi = xi + a * np.sin(2 * j * xi_p) * np.cosh(2 * j * eta_p)
         eta = eta + a * np.cos(2 * j * xi_p) * np.sinh(2 * j * eta_p)
     x = p.false_easting + p.k0 * _BIG_A * eta
-    y = p.false_northing + p.k0 * _BIG_A * xi
+    y = p.false_northing + p.k0 * _BIG_A * (xi - _start(p.lat0))
     return x, y
 
 
 def tm_inverse(x, y, p: Projection):
     """Transverse Mercator to geographic (degrees)."""
-    xi = (np.asarray(y, float) - p.false_northing) / (p.k0 * _BIG_A)
+    xi = (np.asarray(y, float) - p.false_northing) / (p.k0 * _BIG_A) + _start(p.lat0)
     eta = (np.asarray(x, float) - p.false_easting) / (p.k0 * _BIG_A)
     xi_p, eta_p = xi.copy(), eta.copy()
     for j, b in enumerate(_BETA, start=1):

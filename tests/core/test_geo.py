@@ -64,6 +64,14 @@ def test_utm_against_the_usgs_series_off_the_meridian():
     assert (x, y) == pytest.approx((569618.6286, 7034313.849), abs=2e-3)
 
 
+def test_norways_ntm_zones_count_from_58_degrees_north():
+    # PROJ 9: EPSG:5110 and EPSG:5105 of 10.4 E, 63.43 N
+    x, y = transformer("EPSG:4326", "EPSG:5110")(10.4, 63.43)
+    assert (x, y) == pytest.approx((95007.3968, 1605035.7704), abs=1e-3)
+    x, y = transformer("EPSG:4326", "EPSG:5105")(10.4, 63.43)
+    assert (x, y) == pytest.approx((344458.6034, 1614389.0806), abs=1e-3)
+
+
 def test_round_trips_through_lon_lat_and_web_mercator():
     rng = np.random.default_rng(0)
     lon, lat = rng.uniform(5, 30, 500), rng.uniform(56, 71, 500)
