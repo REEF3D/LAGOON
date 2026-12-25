@@ -40,7 +40,7 @@ from lagoonviz.core import debris
 from lagoonviz.core.data.manager import GAP
 from lagoonviz.core.looks import sea_options
 from lagoonviz.core.rapids import pattern_speed, white_water
-from lagoonviz.core.rollers import Front
+from lagoonviz.core.rollers import Front, period
 from lagoonviz.render.pathtrace import WhiteWater
 from lagoonviz.render.spray import Sources, Spray, fly, longest, shade, slowest, throw
 from lagoonviz.render.wetness import DRIES, NEVER, Wetness
@@ -460,6 +460,7 @@ class FoamLayer(WhiteWater):
         self._debris: tuple | None = None
         self._carried: OrderedDict = OrderedDict()
         self._crests: OrderedDict = OrderedDict()  # output -> the way its crests go
+        self._faced: OrderedDict = OrderedDict()
 
     def _output_step(self) -> float:
         return float(np.median(np.diff(self.outputs))) if len(self.outputs) > 1 else 0.0
@@ -1164,60 +1165,89 @@ class FoamLayer(WhiteWater):
                 self._crests.popitem(last=False)
         return self._crests[time]
 
+    def _facing_of(self, time: float, output, crest) -> np.ndarray:
+        """:func:`_facing` of an output, kept."""
+        if time not in self._faced:
+            self._faced[time] = _facing(output, crest)
+            while len(self._faced) > 16:
+                self._faced.popitem(last=False)
+        return self._faced[time]
+
+    def _around(self, time: float) -> list[tuple]:
+        """The outputs near a time that say where it breaks, as (output, its time, how much it
+        counts); the shares add up to 1. Between outputs a stretch of a crest that starts to
+        break in one of them so grows, and one that stops fades, instead of being there at
+        once: over a step of the outputs, or two where these are close."""
+        last = self._before(time)
+        k = int(np.searchsorted(self.outputs, last + 1e-9)) - 1
+        now = self._output(last)
+        step = self._output_step()
+        if not self.session.data.smooth or step <= 0:
+            return [] if now is None else [(now, last, 1.0)]
+        wide = min(max(step, period(self._waves())), 2.0 * step)
+        found = []
+        for ways in (range(k, -1, -1), range(k + 1, len(self.outputs))):
+            before = last
+            for j in ways:
+                own = float(self.outputs[j])
+                share = 1.0 - abs(time - own) / wide
+                if share <= 1e-6 or abs(own - before) > GAP * step:
+                    break
+                before = own
+                output = self._output(own)
+                if output is not None:
+                    found.append((output, own, share))
+        if not found and now is not None:  # (a long way from the next output)
+            found = [(now, last, 1.0)]
+        total = sum(share for *_, share in found)
+        return [(output, own, share / total) for output, own, share in found]
+
     def _front(self, time: float) -> Front | None:
         """Where the water breaks at a time, on its way from output to output."""
         from scipy.ndimage import gaussian_filter
 
         if not self._look()["rollers"]:
             return None
-        last = self._before(time)
-        now, k = self._output(last), int(np.searchsorted(self.outputs, last + 1e-9))
-        if now is None:
-            return None
-        # points, how far they have gone, how much they count, and the output they are of
-        dabs = [(now, last, 0.0, 1.0)]
-        if self.session.data.smooth and time - last > 1e-6 and k < len(self.outputs):
-            after = float(self.outputs[k])
-            then = self._output(after) if after - last <= GAP * self._output_step() else None
-            if then is not None:
-                dt = after - last
-                s = (time - last) / dt
-                dabs = []
-                for output, own, gone, share in (
-                    (now, last, s * dt, 2 * (1 - s)),
-                    (then, after, (s - 1) * dt, 2 * s),
-                ):
-                    points, crest = output[1]
-                    if len(points):
-                        crest, _ = now[0].followed(then[0], dt, points, crest)
-                        dabs.append((output, own, gone * crest, min(share, 1.0)))
-        cell, n = self.canvas.cell, np.array(self.canvas.shape[::-1])
-        much, ways, total = (np.zeros((*self.canvas.shape, d), np.float32) for d in (1, 2, 1))
-        for output, own, gone, share in dabs:
+        cell, shape = self.canvas.cell, self.canvas.shape
+        much, ways, total = (np.zeros((*shape, d), np.float32) for d in (1, 2, 1))
+        wide = 1.1 * self.finest / cell
+        room = int(3.0 * wide + 0.5) + 2  # (as far as it is spread)
+        for output, own, share in self._around(time):
             points = output[1][0]
             if not len(points):
                 continue
             crest = self._crest_of(own)
             # white water tumbles down the front of a crest, not its back
-            front = 0.10 + 0.90 * _facing(output, crest)
-            made = np.zeros((*self.canvas.shape, 3), np.float32)
+            front = 0.10 + 0.90 * self._facing_of(own, output, crest)
             values = np.column_stack([front, front[:, None] * crest])
-            # (shared among the four cells round each: no jump where one goes over an edge)
-            q = (points + gone - self.canvas.low) / cell - 0.5
+            q = (points + (time - own) * crest - self.canvas.low) / cell - 0.5
             corner = np.floor(q).astype(int)
             part = q - corner
+            # only where it breaks
+            low = np.maximum(corner.min(axis=0) - room, 0)
+            high = np.minimum(corner.max(axis=0) + 2 + room, shape[::-1])
+            if (high <= low).any():
+                continue
+            nx, ny = high - low
+            made = np.zeros((ny * nx, 3))
+            # (shared among the four cells round each: no jump where one goes over an edge)
             for i, j in ((0, 0), (1, 0), (0, 1), (1, 1)):
-                ij = corner + (i, j)
-                ok = ((ij >= 0) & (ij < n)).all(axis=1)
-                much_of_it = abs(1 - i - part[:, 0]) * abs(1 - j - part[:, 1])
-                np.add.at(made, (ij[ok, 1], ij[ok, 0]), (much_of_it[:, None] * values)[ok])
-            wide = 1.1 * self.finest / cell
-            made = share * gaussian_filter(made, (wide, wide, 0), truncate=3.0)
+                x, y = (corner + (i, j) - low).T
+                ok = (x >= 0) & (y >= 0) & (x < nx) & (y < ny)
+                of_it = (abs(1 - i - part[:, 0]) * abs(1 - j - part[:, 1]))[ok]
+                at = (y * nx + x)[ok]
+                for d in range(3):
+                    made[:, d] += np.bincount(at, of_it * values[ok, d], ny * nx)
+            made = made.reshape(ny, nx, 3).astype(np.float32)
+            made = gaussian_filter(made, (wide, wide, 0), truncate=3.0, mode="constant")
+            there = slice(low[1], high[1]), slice(low[0], high[0])
             # (1 where whole cells break, whatever their size)
-            strong = np.clip(2.2 * made[..., :1] / share * (self.finest / cell) ** 2, 0.0, 1.0)
-            much = np.maximum(much, share * strong)
-            ways += made[..., 1:]
-            total += made[..., :1]
+            strong = np.clip(2.2 * made[..., :1] * (self.finest / cell) ** 2, 0.0, 1.0)
+            much[there] += share * strong
+            ways[there] += share * made[..., 1:]
+            total[there] += share * made[..., :1]
+        # (whole a little before all of the outputs near say so)
+        much = np.minimum(1.25 * much, 1.0)
         field = np.concatenate([much, ways / np.maximum(total, 1e-9)], -1)
         if not field[..., 0].any():
             return None

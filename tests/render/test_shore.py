@@ -94,6 +94,22 @@ def test_the_front_does_not_jump_at_an_output(beach):
             assert (change <= 0.05 * speed + 0.05).all()
 
 
+def test_breaking_grows_and_fades(beach):
+    """A crest that breaks in one output and not in the one before is not white at once."""
+    beach.data.start_between(0.04)
+    layer = FoamLayer(beach)
+    place = np.array([[20.0, 20.0]])
+    times = np.arange(0.0, 2.001, 0.04)
+    fronts = [layer.picture(float(t)).front for t in times]
+    strong = np.array([0.0 if f is None else f.at(place)[0, 0] for f in fronts])
+    assert strong[0] == 0 and strong[-1] > 0.9
+    assert (np.diff(strong) > -1e-3).all() and np.diff(strong).max() < 0.05
+    # and from output to output, without smooth water, as each one says
+    beach.data.smooth = False
+    layer = FoamLayer(beach)
+    assert layer.picture(1.0).front is None and layer.picture(2.0).front is not None
+
+
 @pytest.mark.parametrize("empty", [(0,), (0, 1, 2), (2, 3)])
 def test_outputs_without_water(tmp_path, empty):
     """Some runs begin with outputs whose surface is not a number, or have such ones."""
