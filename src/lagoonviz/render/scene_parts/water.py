@@ -12,7 +12,9 @@ import pygfx as gfx
 
 from lagoonviz.core import skerries
 from lagoonviz.core.data.manager import DisplaySurface
+from lagoonviz.core.looks import DEPTHS
 from lagoonviz.core.weather import WIND
+from lagoonviz.render import groves
 from lagoonviz.render.cinematic import scene_light
 from lagoonviz.render.scene_parts.common import (
     BAND_TEXELS,
@@ -23,6 +25,9 @@ from lagoonviz.render.scene_parts.common import (
     _texel_coords,
     _update_buffer,
 )
+
+#: how strongly the water has the colours of its depth
+DEPTHS_TINT = 0.72
 
 
 class WaterPart:
@@ -60,6 +65,7 @@ class WaterPart:
                 self._water.wet_level = self._water_level(lead)
             self._water.set_foam(picture)
         self._front = picture.front if picture is not None else None
+        self._things = picture
         spray = picture.spray if picture is not None else None
         if self._spray is None and spray is not None and len(spray):
             from lagoonviz.render.spray import SprayView
@@ -82,10 +88,11 @@ class WaterPart:
             return None
         from lagoonviz.render.foam_layer import FOAM_AMOUNTS
 
+        more = any(self.sea_options[k] > 0 for k in ("mud", "debris", "people", "cars"))
         for item_id, shown in self._seas():
             display = shown.display
             white = self._tint(display) < 1 and FOAM_AMOUNTS.get(display.foam)
-            if shown.mesh.visible and (white or self.sea_options["wet"]):
+            if shown.mesh.visible and (white or self.sea_options["wet"] or more):
                 return item_id
         return None
 
@@ -238,6 +245,13 @@ class WaterPart:
             deep, light = np.array(river[0]), np.array(river[1])
             clear = min(clear, river[3])
         absorb = water.ABSORB if river is None else water.RIVER_ABSORB
+        mud = float(self.sea_options["mud"])
+        if mud > 0:  # brown, and one hardly sees into it
+            much = mud**0.5
+            deep = deep + (np.array(water.MUD) - deep) * much
+            light = light + (np.array(water.MUD) * 1.25 - light) * much
+            absorb = absorb + (np.array((1.0, 1.0, 1.0)) - absorb) * much
+            clear = clear * (water.MUD_CLEAR / max(clear, water.MUD_CLEAR)) ** much
         colour, strength, tint, around = scene_light(self.preset)
         stop = self.preset.exposure
         sun = np.asarray(colour) ** 2.2 * strength / self.preset.sun * stop
@@ -258,7 +272,7 @@ class WaterPart:
         weather = self._weather()
         if weather.sight is not None:
             haze = min(haze, weather.sight)
-        beat = math.fmod(self._water_time[0], 1024.0)
+        beat = math.fmod(groves.wind_time(*self._water_time), 1024.0)
         falls = 0.0 if weather.snows else min(weather.rain, 1.5)
         winter, autumn = (float(weather.season == s) for s in ("winter", "autumn"))
         open_sky = self._open_sky(level)
@@ -283,6 +297,7 @@ class WaterPart:
                     alpine=alpine if grass_from > 0 else (0.0, 0.0),
                     trees=woods,
                     weather=(falls, winter, autumn, beat),
+                    mud=mud,
                 )
         if scenery is not None:
             green = max((self._grass_from(s, depth, alpine[0] > 0) for s in others), default=0.0)
@@ -301,6 +316,7 @@ class WaterPart:
                     alpine=alpine if getattr(material, "is_land", False) else (0.0, 0.0),
                     trees=woods,
                     weather=(falls, winter * float(material.takes_snow), autumn, beat),
+                    mud=mud * float(material.takes_snow),
                 )
                 if rocky:
                     tufts = skerries.TREE_LINE if self.sea_options["grass"] else 1.0
@@ -341,6 +357,7 @@ class WaterPart:
             foam_drift=self._water.foam_drift,
             weather=(falls, weather.storm if river is None else 0.0, beat, 0.0),
             wind=WIND,
+            mud=mud,
         )
         self._draw_rain(renderer, weather, sky_light)
         wakes, places = self._wakes(cell)
@@ -442,6 +459,8 @@ class WaterPart:
         """How much of its variable's colour the realistic water has: none (0) to all (1)."""
         if display.values is None:
             return 0.0
+        if display.variable == DEPTHS:
+            return DEPTHS_TINT if self._deep else 0.0
         amount = float(self.sea_options["results"])
         return amount if amount > 0 or display.default_colours else 1.0
 
@@ -534,7 +553,8 @@ class WaterPart:
         self._rain.group.visible = falls
         if falls:
             pixel = 2.0 * math.tan(half) / max(renderer.logical_size[0], 1)
-            self._rain.set(weather, eye, self._water_time[0], sky_light, pixel)
+            time = groves.wind_time(*self._water_time)
+            self._rain.set(weather, eye, time, sky_light, pixel)
 
     def _as_computed(self, shown: _Shown) -> np.ndarray:
         """The triangles of a water item where the results have water."""
@@ -574,6 +594,35 @@ class WaterPart:
             shown.triangles = triangles  # (what the buffer has: the next one is another)
             shown.display = made
             self._laid[item_id] = (display, made)
+
+    def _colour_depths(self) -> None:
+        """The water's depth over the bed as its colours, where these are asked for."""
+        from lagoonviz.core import shoreline
+
+        if not self.sea or not self.sea_options["depths"]:
+            self._deep.clear()
+            return
+        beds = [s.display.positions for s in self._shown.values() if s.kind == "bathymetry"]
+        for item_id, shown in self._seas():
+            display = shown.display
+            if display is None or display.variable != DEPTHS or not beds:
+                self._deep.pop(item_id, None)
+                continue
+            made = (display.positions, beds[0], display.vmax)
+            known = self._deep.get(item_id)
+            if (
+                known is not None
+                and known[2] == made[2]
+                and all(known[k] is made[k] for k in (0, 1))
+            ):
+                continue
+            if self._ground is None:
+                self._ground = shoreline.Ground()
+            deep = display.positions[:, 2] - self._ground(display.positions, beds[0])
+            values = np.nan_to_num(np.maximum(deep / display.stretch, 0.0)).astype(np.float32)
+            texels = _surface_texcoords(replace(display, values=values))
+            _update_buffer(shown.mesh.geometry, "texcoords", texels)
+            self._deep[item_id] = made
 
     def _close_dents(self) -> None:
         """The Sea and Harbour looks: SFLOW's surface goes on under ships at the level around

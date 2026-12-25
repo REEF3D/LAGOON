@@ -39,11 +39,30 @@ class Wetness:
         self.life = float(life)
         self._near: tuple | None = None
         self._states: OrderedDict = OrderedDict()  # output -> (last wet, how high)
+        self._peaks: OrderedDict = OrderedDict()  # output -> how high ever
         #: which outputs count: all, or every so many where there are very many
         step = float(np.median(np.diff(outputs))) if len(outputs) > 1 else math.inf
         self.stride = max(int(math.ceil(AGO * self.life / max(step, 1e-9) / READS)), 1)
         self.falls: float | None = None  # how fast a wall dries from the top [m/s]
         self.height = 0.0  # of the waves [m]
+
+    def highest(self, time: float, status=None) -> np.ndarray:
+        """(rows, columns) how high the water has ever come by a time (NEVER: not there)."""
+        stride = max(int(math.ceil(len(self.outputs) / READS)), 1)
+        k = max(int(np.searchsorted(self.outputs, time + 1e-9)) - 1, 0) // stride
+        known = max((j for j in self._peaks if j <= k), default=None)
+        top = np.full(self.canvas.shape, NEVER, np.float32) if known is None else self._peaks[known]
+        for j in range(0 if known is None else known + 1, k + 1):
+            if status is not None and j % 8 == 0:
+                status(f"high water: {j + 1} of {k + 1} outputs")
+            z = self._heights(j * stride)
+            if z is not None:
+                top = np.fmax(top, z)
+            if j == k or j % 24 == 0:
+                self._peaks[j] = top
+        while len(self._peaks) > 12:
+            self._peaks.popitem(last=False)
+        return top
 
     def _heights(self, k: int) -> np.ndarray | None:
         """The water's height over the canvas at output ``k``, NaN where it is dry."""

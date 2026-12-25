@@ -17,7 +17,7 @@ from lagoonviz.core.colormaps import banded_lut, lut
 from lagoonviz.core.data.manager import (
     DisplaySurface,
 )
-from lagoonviz.core.looks import sea_options
+from lagoonviz.core.looks import DEPTHS, DEPTHS_COLOURS, sea_options
 from lagoonviz.render.cinematic import (
     PRESETS,
     grain_coords,
@@ -187,6 +187,8 @@ class SceneRenderer(
         self._laid: dict[str, tuple] = {}
         #: where the water breaks, and the rollers drawn there
         self._rain = None
+        self._deep: dict = {}  # item -> what its depths were made from
+        self._things = None  # what the water has reached and carries: a FoamPicture
         self._front = self._roller = self._roller_of = None
         self._ground = None
         self._forces = None
@@ -357,6 +359,17 @@ class SceneRenderer(
         structures: of their material, and mooring lines: ropes)."""
         from lagoonviz.core.looks import drawn_natural
 
+        deepest = float(self.sea_options["depths"]) if self.sea else 0.0
+        if deepest > 0 and kind == "free_surface":  # (_colour_depths has the values)
+            return replace(
+                shown,
+                values=np.zeros(len(shown.positions), np.float32),
+                vmin=0.0,
+                vmax=deepest,
+                colormap=DEPTHS_COLOURS,
+                variable=DEPTHS,
+                bands=(),
+            )
         natural = self.sea and drawn_natural(
             self.style_name, kind, shown.default_colours, self.sea_options
         )
@@ -627,6 +640,7 @@ class SceneRenderer(
         self.apply_effects(renderer)
         self._lay_shore()
         self._close_dents()
+        self._colour_depths()
         self._draw_rollers()
         if self._moving_sky is not None and self.sea:
             self._surroundings()  # as it is at this time

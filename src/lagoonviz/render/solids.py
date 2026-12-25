@@ -615,6 +615,26 @@ _CHANGES = (
                 own.xyz / own.w, normalize(facing.xyz), solid_pixel);
         }
     }
+    // muddy water leaves silt where it has been, thickest at its highest line on a wall
+    if (u_material.mud > 0.0 && u_material.wet_box.z > 0.0) {
+        let there = (varyings.world_pos.xy - u_material.wet_box.xy) / u_material.wet_box.zw;
+        let size = vec2<f32>(textureDimensions(t_wet));
+        // (the highest of the places round it: a wall's own is dry)
+        var high = -3.0e4;
+        for (var k = 0; k < 9; k++) {
+            let at = there + 1.6 * vec2<f32>(f32(k % 3) - 1.0, f32(k / 3) - 1.0) / size;
+            high = max(high, textureSampleLevel(t_wet, s_wet, at, 0.0).a);
+        }
+        let ragged = 0.05 * (solid_noise(varyings.world_pos.xy * 2.1 + varyings.world_pos.z) - 0.5)
+            + 0.03 * (solid_noise(varyings.world_pos.xy * 9.0 + 3.0) - 0.5);
+        let under = high - solid_over + ragged;
+        let flat_ = abs(surface_normal.z);
+        let line = exp(-max(under, 0.0) / 0.10);
+        let cloudy = 0.7 + 0.6 * solid_noise(varyings.world_pos.xy * 0.6);
+        let silt = u_material.mud * smoothstep(-0.015, 0.02, under)
+            * clamp(mix(0.34 + 0.45 * line, 0.72, flat_) * cloudy, 0.0, 0.92);
+        solid_ground = mix(solid_ground, vec3<f32>(0.150, 0.108, 0.066), silt);
+    }
     // rain: all is wet, water stands in the hollows of what is level and hard
     let solid_kind = i32(u_material.detail + 0.5);
     if (u_material.weather.x > 0.0) {
@@ -641,7 +661,8 @@ _CHANGES = (
             // on needles in lumps, on twigs hardly
             let lumps = solid_noise(varyings.world_pos.xy * 3.1 + 2.3 * varyings.world_pos.z);
             solid_snow = 0.85 * smoothstep(0.42, 0.62, surface_normal.z + 0.8 * (lumps - 0.5));
-            solid_snow = mix(solid_snow, 0.35 + 0.35 * solid_snow, smoothstep(0.1, 0.5, solid_pixel))
+            solid_snow = mix(solid_snow, 0.35 + 0.35 * solid_snow,
+                smoothstep(0.1, 0.5, solid_pixel))
                 * (1.0 - 0.75 * step(0.5, u_material.wind.w));
         } else if (solid_kind == 21 || solid_kind == 22) {
             solid_snow *= 0.5;
@@ -929,6 +950,7 @@ def solid_classes():
             grove_all="2xf4",  # all stand to so far [m]; how differently far they seem
             wind="4xf4",  # where to (x, y), how strong; a tree that loses its leaves: 1, 2
             weather="4xf4",  # rain, winter, autumn, the time [s]
+            mud="f4",  # the water leaves silt
             wind_beats="4xf4",  # lagoonviz.render.groves.gusts
             **open_sky.UNIFORMS,
         )
@@ -944,7 +966,7 @@ def solid_classes():
             open_sky.nothing(self)
             self.set(wet=wet, has_sea=0.0, haze=1.0, wave_reach=1.0, detail=-1.0, glow_top=1.0)
             self.set(glow_box=(0.0, 0.0, 1.0, 1.0), lamps=0.0, trees=0.0, wet_box=0.0)
-            self.set(weather=0.0)
+            self.set(weather=0.0, mud=0.0)
             self.takes_snow = True
 
         @property

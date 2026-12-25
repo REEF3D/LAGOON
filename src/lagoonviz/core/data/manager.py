@@ -225,6 +225,8 @@ class DisplaySurface:
     #: all): the natural looks lay it out to the land (lagoonviz.core.shoreline)
     whole: np.ndarray | None = None
     wet: np.ndarray | None = None
+    #: how many times its heights are exaggerated in ``positions``
+    stretch: float = 1.0
 
 
 @dataclass
@@ -2855,6 +2857,7 @@ class DataManager:
             ship=_drawn_as(props),
             whole=mesh.triangles if ends else None,
             wet=self._wet_points(mesh) if ends else None,
+            stretch=exaggeration,
         )
 
     @staticmethod

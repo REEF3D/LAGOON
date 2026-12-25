@@ -100,3 +100,29 @@ class Ground:
             return bed[:, 2]
         near, share = self._near
         return (bed[near, 2] * share).sum(axis=1)
+
+
+class Heights:
+    """The height of a surface (points, m, 3) at places (n, 2): from the three points
+    nearest to each; which ones these are is kept while the points stay where they are."""
+
+    def __init__(self) -> None:
+        self._key: tuple | None = None
+        self._tree = None
+        self._known = None
+
+    def __call__(self, points, xy) -> np.ndarray:
+        from scipy.spatial import cKDTree
+
+        points = np.asarray(points)
+        ends = points[[0, len(points) // 2, -1], :2]
+        key = (len(points), *map(float, np.nan_to_num(ends).ravel()))
+        if key != self._key:
+            self._known = np.flatnonzero(np.isfinite(points[:, :2]).all(axis=1))
+            self._tree = cKDTree(points[self._known, :2])
+            self._key = key
+        away, near = self._tree.query(np.asarray(xy, float)[:, :2], k=min(3, len(self._known)))
+        away, near = away.reshape(len(xy), -1), near.reshape(len(xy), -1)
+        z = points[self._known[near], 2]
+        share = np.where(np.isfinite(z), 1.0 / np.maximum(away, 1e-4) ** 2, 0.0)
+        return (np.nan_to_num(z) * share).sum(axis=1) / np.maximum(share.sum(axis=1), 1e-12)

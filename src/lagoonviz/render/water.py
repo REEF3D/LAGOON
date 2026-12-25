@@ -51,6 +51,8 @@ DEEP_SHADE = np.array([0.36, 0.29, 0.46])
 ABSORB = np.array([1.9, 0.85, 0.75])
 #: the same in a river full of silt: the blue goes first
 RIVER_ABSORB = np.array([1.15, 1.0, 1.6])
+#: muddy water: its colour, and how far one sees into it at 100 % [m]
+MUD, MUD_CLEAR = (0.150, 0.105, 0.060), 0.12
 #: the absorption length: this share of the water's depth, at most so many metres
 CLEAR_SHARE = 0.35
 CLEAR_MOST = 5.0
@@ -942,7 +944,8 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         shine *= 1.0 - 0.7 * m.tint;  // its colours stay readable
         $$ endif
         shine *= 1.0 - foam;
-        color = mix(color, vec3<f32>(0.93, 0.955, 0.97) * m.daylight.rgb * foam_light, 0.94 * foam);
+        let froth = mix(vec3<f32>(0.93, 0.955, 0.97), vec3<f32>(0.60, 0.50, 0.37), m.mud);
+        color = mix(color, froth * m.daylight.rgb * foam_light, 0.94 * foam);
         color = mix(color, vec3<f32>(0.85) * m.daylight.rgb, 0.7 * splash * (1.0 - foam));
         color += m.sun_color.rgb * shine;
         if (m.has_below > 0.5 && bed > -2.9e4) {
@@ -1061,6 +1064,7 @@ def water_classes():
             lines="2xf4",  # its contour lines: how many over the colour range, the first
             weather="4xf4",  # rain, storm, the time [s]
             wind="2xf4",  # where to it blows
+            mud="f4",  # how brown with it
             roller="f4",  # 1: the white water heaped on a breaking crest
             wash="2xf4",  # white where it meets rock: down to this depth [m], its phase
             **open_sky.UNIFORMS,
@@ -1077,7 +1081,7 @@ def water_classes():
             self._store.wake0 = self._store.wake1 = foam
             open_sky.nothing(self)
             self.uniform_buffer.data["wash"] = 0.0
-            self.uniform_buffer.data["roller"] = 0.0
+            self.uniform_buffer.data["roller"] = self.uniform_buffer.data["mud"] = 0.0
             self.uniform_buffer.data["weather"] = 0.0
 
         @property
@@ -1293,6 +1297,9 @@ class WaterView:
         # (over the still water: half floats are too coarse for heights over the sea of 1000 m)
         texels[..., 1] = np.clip(wet[..., 1] - self.wet_level, -3.0e4, 3.0e4)
         texels[..., 2] = picture.density
+        texels[..., 3] = -3.0e4
+        if picture.silt is not None:
+            texels[..., 3] = np.clip(picture.silt - self.wet_level, -3.0e4, 3.0e4)
         if new:
             self.wet = gfx.Texture(texels, dim=2, colorspace="physical")
         else:

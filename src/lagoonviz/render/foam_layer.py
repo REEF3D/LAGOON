@@ -36,13 +36,14 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from lagoonviz.core import debris
 from lagoonviz.core.data.manager import GAP
 from lagoonviz.core.looks import sea_options
 from lagoonviz.core.rapids import pattern_speed, white_water
 from lagoonviz.core.rollers import Front
 from lagoonviz.render.pathtrace import WhiteWater
 from lagoonviz.render.spray import Sources, Spray, fly, longest, shade, slowest, throw
-from lagoonviz.render.wetness import DRIES, Wetness
+from lagoonviz.render.wetness import DRIES, NEVER, Wetness
 
 G = 9.81
 #: the foam's strength and life by the free surface's "foam" setting
@@ -112,6 +113,11 @@ class FoamPicture:
     waves: float = 0.0
     #: where it breaks right now, and which way (lagoonviz.core.rollers)
     front: Front | None = None
+    #: how high the water has come so far (its silt line), and ever in the run (rows, columns)
+    silt: np.ndarray | None = None
+    highest: np.ndarray | None = None
+    #: flotsam: (places, turns, kinds)
+    debris: tuple | None = None
 
     @property
     def cell(self) -> float:
@@ -422,6 +428,9 @@ class FoamLayer(WhiteWater):
         self._pool = None
         self._coming: dict = {}  # output -> what is being made
         self._wetness: Wetness | None = None  # where the water has been
+        self._ever: np.ndarray | None = None  # how high the water comes in the run
+        self._debris: tuple | None = None
+        self._carried: OrderedDict = OrderedDict()
 
     def _output_step(self) -> float:
         return float(np.median(np.diff(self.outputs))) if len(self.outputs) > 1 else 0.0
@@ -988,6 +997,7 @@ class FoamLayer(WhiteWater):
             step,
             look.get("wet"),
             look.get("rollers"),
+            *(look.get(k) for k in ("mud", "debris", "people", "cars")),
         )
         if key in self._pictures:
             self._pictures.move_to_end(key)
@@ -1023,7 +1033,53 @@ class FoamLayer(WhiteWater):
             self._wet(time, status),
             self._waves(),
             self._front(time),
+            *self._flood(time, status),
         )
+
+    def _flood(self, time: float, status) -> tuple:
+        """(silt, highest, debris) where they are asked for."""
+        look = self._look()
+        silt = self._history().highest(time, status) if look["mud"] > 0 else None
+        if not any(look[k] > 0 for k in ("debris", "people", "cars")):
+            return silt, None, None
+        if self._ever is None:
+            self._ever = self._history().highest(float(self.outputs[-1]), status)
+        drifting = None
+        if look["debris"] > 0:
+            kept = self._debris
+            if kept is None or kept[0] != look["debris"]:
+                first = self._history().highest(float(self.outputs[0]))
+                there = debris.starts(
+                    self.canvas.low,
+                    self.canvas.cell,
+                    first > NEVER,
+                    self._ever > NEVER,
+                    float(look["debris"]),
+                )
+                made = debris.Debris(self.outputs, self._carries, there, self.finest)
+                kept = self._debris = (look["debris"], made)
+            if len(kept[1]):
+                drifting = (*kept[1].at(time, status), kept[1].kind)
+        return silt, self._ever, drifting
+
+    def _carries(self, time: float):
+        """The water of an output: velocity and whether it is there, at places."""
+        if time not in self._carried:
+            k = int(np.searchsorted(self.outputs, time + 1e-9)) - 1
+            self._carried[time] = (self._output(time), self._history()._heights(max(k, 0)))
+            while len(self._carried) > 4:
+                self._carried.popitem(last=False)
+        output, z = self._carried[time]
+
+        def at(xy):
+            if output is None or z is None:
+                return np.zeros((len(xy), 2)), np.zeros(len(xy), bool)
+            row, column, inside = self.canvas.cells(xy)
+            wet = np.zeros(len(xy), bool)
+            wet[inside] = np.isfinite(z[row[inside], column[inside]])
+            return output[0].sample(xy)[:, 1:], wet
+
+        return at
 
     def _waves(self) -> float:
         """The waves' height in the run [m]."""

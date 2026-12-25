@@ -92,6 +92,8 @@ class Solids(dict):
     their shine is and how far they light the ground [m] (0: not worth it)."""
 
     lamps: np.ndarray = np.zeros((0, 8), np.float32)
+    #: where a car can stand by each house (n, 3)
+    places: np.ndarray = np.zeros((0, 3), np.float32)
 
 
 @dataclass
@@ -1154,6 +1156,17 @@ def cabin(b: Builder, x: float, y: float, z: float, deeper: float) -> None:
         _house(b, -wide / 2, -w / 2, z, deeper, wide, w, 1, wall, np.array(roof), 0.42)
 
 
+def _with_places(solids: Solids, homes, land: Land, level: float) -> Solids:
+    """A house's car stands beside it, where it is flat."""
+    homes = np.asarray(homes, float).reshape(-1, 2)
+    a = np.random.default_rng(77).uniform(0, 2 * np.pi, len(homes))
+    at = homes + 9.5 * np.column_stack([np.cos(a), np.sin(a)])
+    height = land.at(at, land.height)
+    flat = (land.at(at, _slope(land)) < 0.09) & (height > 1.2)
+    solids.places = np.column_stack([at, level + height])[flat].astype(np.float32)
+    return solids
+
+
 def houses(land: Land, level: float, keep_off=None, seed: int = 5) -> dict[str, Solid]:
     """Villages and sheds on the land, a town far behind it."""
     r = np.random.default_rng(seed)
@@ -1178,7 +1191,7 @@ def houses(land: Land, level: float, keep_off=None, seed: int = 5) -> dict[str, 
         some = np.sort(r.permutation(len(xy))[:MOST_HOUSES])
         for (x, y), h, s in zip(xy[some], height[some], slope[some], strict=True):
             _wooden_house(b, x, y, level + h - 0.6 - 6.0 * s, 6.0 * s)
-        return b.solids()
+        return _with_places(b.solids(), xy[some], land, level)
     xy, height, shore = xy[keep][:MOST_HOUSES], height[keep], shore[keep]
     for (x, y), h, s in zip(xy, height, shore, strict=False):
         z = level + h - 1.0

@@ -128,6 +128,36 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float | str]] = {
         "Off, or where nothing is to be had: made up",
         False,
     ),
+    "mud": (
+        "Muddy water",
+        "How brown the water is and how little one sees through it, as in a flood; where it has "
+        "been it leaves silt on the ground and a line on walls. 0 %: clear",
+        0.0,
+    ),
+    "debris": (
+        "Flotsam",
+        "Planks, branches, crates and barrels that the water picks up; they drift with the "
+        "velocity of the run. Drawn: they do not act on the water. 100 %: some",
+        0.0,
+    ),
+    "people": (
+        "People",
+        "People on beaches, quays and in streets, some of them walking, to show how large things "
+        "are. Only where the run stays dry. 100 %: some",
+        0.0,
+    ),
+    "cars": (
+        "Parked cars",
+        "Cars along the buildings of the run and by drawn houses, where the run stays dry. "
+        "100 %: some",
+        0.0,
+    ),
+    "depths": (
+        "Water depth in colours up to",
+        "The water in the colours of its depth, from pale at none to dark at this depth, with "
+        "a colour bar, from the free surface and the bed. 0 m: off",
+        0.0,
+    ),
     "season": (
         "Season",
         "Autumn: birches and broadleaf trees turn yellow and red. Winter: they are bare, snow lies "
@@ -228,10 +258,16 @@ SEA_GROUPS: dict[str, tuple[str, ...]] = {
         "real",
         "mountains",
     ),
+    "Flood, people and cars": ("mud", "debris", "people", "cars"),
     "Weather and season": ("cloud_shadows", "clouds", "season", "rain", "mist"),
     "Picture": ("camera", "film"),
 }
 SEA_MOST: dict[str, float] = {
+    "mud": 1.0,
+    "debris": 3.0,
+    "people": 3.0,
+    "cars": 3.0,
+    "depths": 50.0,
     "rain": 2.0,
     "mist": 1.0,
     "results": 1.0,
@@ -239,10 +275,12 @@ SEA_MOST: dict[str, float] = {
     "spray_strength": 5.0,
     "mountains": 1500.0,
 }
+#: what the water is coloured by with its depth shown, and its colours
+DEPTHS, DEPTHS_COLOURS = "water depth", "ocean"
 #: options that are one of several
 SEA_CHOICES: dict[str, tuple[str, ...]] = {"season": ("summer", "autumn", "winter")}
 #: options that are not shares: their unit and the step they are set in
-SEA_UNITS: dict[str, tuple[str, float]] = {"mountains": ("m", 50.0)}
+SEA_UNITS: dict[str, tuple[str, float]] = {"mountains": ("m", 50.0), "depths": ("m", 1.0)}
 #: a look's own settings where they are others than the Sea look's
 OWN_OPTIONS: dict[str, dict[str, bool | float]] = {
     "harbour": {
@@ -318,6 +356,8 @@ def drawn_natural(
     colour bar either). ``options``: the look's (:func:`sea_options`); results shown on the
     water and tensions on the lines keep their variable."""
     if options is not None and look in SKY_LOOKS:
+        if kind in ("free_surface", "amr") and options["depths"] > 0:
+            return False
         if kind in ("free_surface", "amr") and (options["results"] > 0 or options["lines"]):
             return False
         if kind == "mooring" and options["loads"]:
