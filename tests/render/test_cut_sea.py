@@ -176,9 +176,16 @@ def test_the_foam_is_as_much_as_wanted(cfd, monkeypatch):
     view.render(1.0)
     view.scene._water.has_foam = True
     assert view.scene._foam_amount(view.scene._shown[water]) == 0.0
-    # its pattern is as large as the waves, not as the fine cells
+    # its pattern is as large as the waves, not as the fine cells, however the look is set
+    for wet in (True, False):
+        view.scene._water.waves = 0.0
+        cfd.set_sea_look(wet=wet, spray=True)
+        cfd.set_property(water, "foam", "medium")
+        view.render(1.0)
+        assert view.scene._water.waves > 0
     view.scene._water.waves = 3.0
     assert view.scene._foam_tile(shown, 0.1) == 3.0
+    assert view.scene._caps_tile(shown) == pytest.approx(0.6 * 260.0)
     view.scene._draw_rollers()
     assert view.scene._roller is None
 

@@ -1623,11 +1623,12 @@ class WaterView:
     def _set_wet(self, picture) -> None:
         import pygfx as gfx
 
+        if picture is not None:  # (the foam's size goes by it, whether shores get wet or not)
+            self.waves = picture.waves
         if picture is None or picture.wet is None:
             self.wet_box = (0.0, 0.0, 0.0, 0.0)
             return
         self.wet_box, wet = (*picture.low, *picture.size), picture.wet
-        self.waves = picture.waves
         new = self.wet is self.no_picture or self.wet.data.shape[:2] != wet.shape[:2]
         texels = np.zeros((*wet.shape[:2], 4), np.float16) if new else self.wet.data
         texels[..., 0] = wet[..., 0]

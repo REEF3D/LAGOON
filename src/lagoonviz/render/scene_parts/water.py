@@ -32,6 +32,8 @@ DEPTHS_TINT = 0.72
 FOAM_OUT = 1.6
 #: the tile of the foam's pattern on CFD's surface, in heights of its waves
 CUT_FOAM_TILE = 1.0
+#: the height of the waves [m] whose whitecaps are as large as drawn at sea
+CAPS_WAVES = 5.0
 
 
 def _box_of(shown: _Shown, level: float):
@@ -466,7 +468,7 @@ class WaterPart:
             foam_box=self._water.foam_box,
             foam_amount=max(self._foam_amount(lead), 0.05 if caps else 0.0),
             caps_amount=caps,
-            caps_tile=water.CAPS_TILE,
+            caps_tile=self._caps_tile(lead),
             foam_tile=self._foam_tile(lead, tile),
             foam_drift=self._water.foam_drift,
             weather=(falls, weather.storm if river is None else 0.0, beat, 0.0),
@@ -584,6 +586,16 @@ class WaterPart:
         if self._is_cut(lead):
             size = max(size, CUT_FOAM_TILE * float(self._water.waves or 0.0))
         return min(size, water.FOAM_TILE_MOST)
+
+    def _caps_tile(self, lead: _Shown) -> float:
+        """The size of the whitecaps' tile [m]: caps metres wide belong to waves of some metres;
+        round a CFD domain with lower ones they are smaller."""
+        from lagoonviz.render import water
+
+        waves = float(self._water.waves or 0.0)
+        if not self._is_cut(lead) or not waves > 0:
+            return water.CAPS_TILE
+        return water.CAPS_TILE * float(np.clip(waves / CAPS_WAVES, 0.02, 1.0))
 
     def _foam_amount(self, lead: _Shown) -> float:
         """How much foam is drawn: as the item has it, and the look's own share of it."""
