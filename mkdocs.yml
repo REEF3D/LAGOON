@@ -104,4 +104,5 @@ nav:
       - Contributing: develop/contributing.md
       - Architecture: architecture.md
       - Releasing: develop/releasing.md
+  - What's new: whats-new.md
   - Changelog: changelog.md

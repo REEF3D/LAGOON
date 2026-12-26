@@ -14,7 +14,7 @@
 #   LAGOON_SIGN_IDENTITY="Developer ID Application: Name (TEAMID)"  sign for Gatekeeper
 #   LAGOON_NOTARY_PROFILE=lagoon-notary   then notarize the DMG with Apple and staple it
 # Without them the app is signed ad hoc: it runs, but a downloaded copy opens the
-# first time only with right-click > Open.
+# first time only through System Settings > Privacy & Security > Open Anyway.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -88,6 +88,6 @@ say "done"
 du -h "$DMG"
 echo "$DMG"
 if [ -z "${LAGOON_SIGN_IDENTITY:-}" ]; then
-    echo "Signed ad hoc: on another Mac, open it the first time with right-click > Open,"
+    echo "Signed ad hoc: on another Mac, open it, then System Settings > Privacy & Security > Open Anyway,"
     echo "or run: xattr -dr com.apple.quarantine /Applications/LAGOON.app"
 fi

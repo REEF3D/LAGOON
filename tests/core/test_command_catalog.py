@@ -5,6 +5,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -50,6 +52,7 @@ def test_undocumented_commands_from_the_defaults(tmp_path):
     assert commands["A 10"]["title"] == "Model"  # described by the guide: kept
 
 
+@pytest.mark.sources
 def test_the_bedload_layer_commands_are_in_the_catalogue():
     commands = json.loads(
         (ROOT / "src/lagoonviz/core/data/catalog/reef3d.json").read_text(encoding="utf-8")
@@ -58,6 +61,7 @@ def test_the_bedload_layer_commands_are_in_the_catalogue():
         assert commands[code]["title"] and commands[code]["values"] == 1, code
 
 
+@pytest.mark.sources
 def test_the_ice_commands_are_in_the_catalogue():
     """FNPF ice: air-ice drag, overwash and its weir coefficient, the lid pressure cap,
     the edge form drag (hans_dev, not in the guide yet)."""

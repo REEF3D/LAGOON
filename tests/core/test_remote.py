@@ -224,7 +224,10 @@ def test_shown_as_set_here(cluster, run):
     one, two = here.data.load("free_surface-1"), there.data.load("free_surface-1")
     assert "double" in one.point_data
     same_mesh(one, two)
-    asked = client.connect(parse("ssh://idun/x")).answers
+    asked = -1
+    while asked != client.connect(parse("ssh://idun/x")).answers:  # (what is read ahead is in)
+        asked = client.connect(parse("ssh://idun/x")).answers
+        time.sleep(0.3)
     there.set_property("free_surface-1", "exaggeration", 3.0)
     there.data.display("free_surface-1", there.data.load("free_surface-1"))
     assert client.connect(parse("ssh://idun/x")).answers == asked  # nothing was sent again

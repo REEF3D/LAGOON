@@ -10,6 +10,7 @@ import tomllib
 from pathlib import Path
 
 import lagoon_format
+import pytest
 
 import lagoonviz
 
@@ -59,6 +60,14 @@ def test_the_changelog_has_this_release():
     assert text.index(f"## {lagoonviz.__version__}") < text.index("## 0.")  # newest first
     assert notes.notes("## 1.0 (a)\nx\n## 0.9\ny", "1.0") == "x"
     assert notes.notes("## 1.0\nx", "2.0") == ""
+
+
+@pytest.mark.sources
+def test_the_release_notes_are_a_page():
+    notes = _tool("release_notes")
+    assert not notes.check(f"v{lagoonviz.__version__}")
+    text = notes.page(lagoonviz.__version__)
+    assert 500 < len(text) < 6000 and "!!!" not in text and ".md)" not in text
 
 
 def test_readmes_work_on_pypi():

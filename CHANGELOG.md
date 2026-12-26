@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.0.0rc5 (fifth release candidate)
+
+The first release on PyPI. Its main points on a page: `docs/whats-new.md`.
+
+### Ready for the first release
+
+- The notes of a release are a page, `docs/whats-new.md`; the changelog's section is longer than
+  GitHub takes for one.
+- Python 3.14 is tested, too: uv takes the newest Python by itself.
 
 ### Coupled runs with REEF3D::CORAL: checked before they start
 

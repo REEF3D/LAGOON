@@ -4,6 +4,8 @@ command in a file is always shown, and a module that is off shows its switch."""
 
 import json
 
+import pytest
+
 from lagoonviz.core.data.controlfile import CONTROL, CTRL, Catalog, ControlFile
 from lagoonviz.core.data.gui_schema import LEVELS, UNSORTED, GuiSchema
 
@@ -86,6 +88,7 @@ def test_a_command_newer_than_the_schema_goes_to_unsorted(tmp_path):
     assert schema.entry(CTRL, "P 51").level == "Expert"
 
 
+@pytest.mark.sources
 def test_the_tool_drafts_a_workbook_and_builds_the_schema_from_it(tmp_path):
     import importlib.util
     from pathlib import Path

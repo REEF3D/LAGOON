@@ -18,6 +18,19 @@ import pytest  # noqa: E402
 from reef3d_fixtures import make_run  # noqa: E402
 from snapshot_tools import Snapshots  # noqa: E402
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers", "sources: reads the sources; left out where only the wheels are (release.yml)"
+    )
+
+
+def pytest_runtest_setup(item):
+    if item.get_closest_marker("sources") and not os.path.isdir(os.path.join(ROOT, "src")):
+        pytest.skip("the sources are not here")
+
 
 def pytest_addoption(parser):
     parser.addoption(

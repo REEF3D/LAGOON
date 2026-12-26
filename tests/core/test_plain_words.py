@@ -31,6 +31,7 @@ def files(ctrl="", control=""):
     }
 
 
+@pytest.mark.sources
 def test_the_words_fit_the_catalogue_and_are_made():
     made = tool()
     words = made.read()

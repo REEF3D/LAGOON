@@ -6,7 +6,7 @@ library, MIT, version in `lagoon-format/src/lagoon_format/__init__.py`). A tag
 `v<lagoon-viz version>` releases both: the workflow `.github/workflows/release.yml`
 builds them, tests the built wheels on macOS, Linux and Windows, publishes them to
 PyPI (a lagoon-format version already on PyPI is skipped) and makes the GitHub
-release with the changelog's section as its notes.
+release with the version's section of `docs/whats-new.md` as its notes.
 
 ## Once
 
@@ -20,15 +20,14 @@ release with the changelog's section as its notes.
 3. **Documentation**: Settings → Pages → Source: *GitHub Actions*. The workflow
    `docs.yml` then publishes the site at https://reef3d.github.io/LAGOON/ from every
    push to `main`.
-4. Remove the stray `0001-Phase-0-foundations-of-the-LAGOON-application.patch` at
-   the top of the repository (`git rm`); it is not part of the packages.
 
 ## Each release
 
 1. **Versions**: set `__version__` in `src/lagoonviz/__init__.py` (e.g. `1.0.0rc1`,
    `1.0.0`), and in `lagoon-format/src/lagoon_format/__init__.py` if the format
    library changed (then also the `lagoon-format>=…,<…` range in `pyproject.toml`).
-   The changelog needs a section `## <version>` at the top; the conda-forge recipes
+   The changelog needs a section `## <version>` at the top, and `docs/whats-new.md` one of a page
+   at most: the notes of the GitHub release (GitHub takes 125,000 characters). The conda-forge recipes
    in `packaging/conda-forge/` carry the same versions. `tests/test_packaging.py`
    checks that all of this agrees.
 2. **Check locally**:
@@ -48,10 +47,11 @@ release with the changelog's section as its notes.
    git push origin main v1.0.0rc1
    ```
 
-   The workflow refuses a tag that does not match the version or has no changelog
-   section. Release candidates (`rc`, `a`, `b`) become pre-releases on GitHub, and
+   The workflow refuses a tag that does not match the version, or has no changelog
+   section or notes. Release candidates (`rc`, `a`, `b`) become pre-releases on GitHub, and
    `pip install lagoon-viz` keeps installing the last final version; testers use
-   `pip install --pre lagoon-viz`.
+   `pip install --pre lagoon-viz`. (As long as there is no final version, pip takes the newest
+   candidate by itself.)
 5. **The Mac app**: build the DMG (next section) and attach it to the GitHub
    release (*Edit release → Attach binaries*).
 6. **Afterwards**: set the next development version (e.g. `1.0.1.dev0`) and open a
@@ -84,8 +84,8 @@ The app's program also runs the command line tools:
 Started from the Finder, its log goes to `~/Library/Logs/LAGOON/lagoon.log`.
 
 **Signing.** Without an Apple Developer ID the app is signed ad hoc: it runs, but
-macOS stops a downloaded copy the first time; users open it with right-click →
-*Open* → *Open* (or `xattr -dr com.apple.quarantine /Applications/LAGOON.app`).
+macOS stops a downloaded copy the first time; users open it, then go to System Settings →
+Privacy & Security → *Open Anyway* (or `xattr -dr com.apple.quarantine /Applications/LAGOON.app`).
 With a Developer ID (Apple Developer Program), sign and notarize it, so it opens
 like any app:
 
