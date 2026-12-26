@@ -37,7 +37,8 @@ from lagoonviz.core.campaign_results import Run
 from lagoonviz.core.campaigns import RECORD, TABLE
 from lagoonviz.core.data.controlfile import CONTROL, CTRL, ControlFile
 from lagoonviz.core.scenarios import SCENARIOS
-from lagoonviz.core.scenarios.base import COST, G, wavenumber
+from lagoonviz.core.scenarios.base import COST, G
+from lagoonviz.core.scenarios.waves import maccamy_fuchs
 from lagoonviz.core.waves import zero_crossing
 
 #: the file that makes a folder a validation case, and the one that makes a campaign a
@@ -283,7 +284,7 @@ def _measure_run_up(run: Run) -> Outcome:
     value = float(np.nanmax(values)) - (run.ctrl.value("F 60") or 0.0)
     wanted = scenario.run_up()
     return Outcome(
-        [Measure("Run-up", value, wanted, "m", _relative(value, wanted), 15.0)],
+        [Measure("Run-up", value, wanted, "m", _relative(value, wanted), 5.0)],
         [
             Curve("REEF3D", table.time, values - (run.ctrl.value("F 60") or 0.0)),
             Curve("Synolakis (1987)", table.time[[0, -1]], np.full(2, wanted), True),
@@ -296,38 +297,40 @@ def _measure_run_up(run: Run) -> Outcome:
 DIFFRACTION = {"depth": 0.5, "height": 0.02, "period": 1.2, "diameter": 0.6}
 
 
-def maccamy_fuchs(height: float, period: float, depth: float, diameter: float) -> float:
-    """The largest force of linear waves on a vertical cylinder from the bed through the
-    surface, with the waves it sends out (MacCamy and Fuchs 1954) [N]."""
-    from scipy.special import jvp, yvp
-
-    k = wavenumber(period, depth)
-    ka = 0.5 * k * diameter
-    size = 1.0 / math.sqrt(float(jvp(1, ka)) ** 2 + float(yvp(1, ka)) ** 2)
-    return 4.0 * 1000.0 * G * 0.5 * height / k**2 * math.tanh(k * depth) * size
-
-
 def _diffraction_case(solver: str):
-    return _scenario("waves_on_pile", solver=solver, test_section=2.0, width=4.8, **DIFFRACTION)
+    # (seven periods: then the pile's own waves are back from the flume's sides)
+    return _scenario(
+        "waves_on_pile", solver=solver, test_section=2.0, width=4.8, duration=8.4, **DIFFRACTION
+    )
 
 
 def _measure_diffraction(run: Run) -> Outcome:
-    time, force = _tail(run, "Force box 1", "Fx", 5.0)
-    waves = zero_crossing(time, force - force.mean(), time[0], time[-1])
+    """Over the last two periods before the sides count: the theory's cylinder stands alone."""
+    period = DIFFRACTION["period"]
+    until = _diffraction_case("NHFLOW").alone_until()
+    time, force = _tail(run, "Force box 1", "Fx", math.inf)
+    if time[-1] < until - 0.5 * period:
+        raise ValueError(f"the run ended at {time[-1]:.3g} s, before {until:.3g} s")
+    kept = (time > until - 2.0 * period) & (time <= until)
+    omega = 2.0 * math.pi / period
+
+    def waves(t):
+        return np.column_stack([np.cos(omega * t), np.sin(omega * t), np.ones(len(t))])
+
+    a, b, _mean = np.linalg.lstsq(waves(time[kept]), force[kept], rcond=None)[0]
+    value, turn = math.hypot(a, b), math.atan2(b, a)
     wanted = maccamy_fuchs(**DIFFRACTION)
-    value = 0.5 * waves.hmean
-    omega = 2.0 * math.pi / DIFFRACTION["period"]
-    c, s = np.cos(omega * time), np.sin(omega * time)
-    a = np.linalg.lstsq(np.column_stack([c, s]), force - force.mean(), rcond=None)[0]
-    turn = math.atan2(a[1], a[0])
     return Outcome(
-        [Measure("Force amplitude", value, wanted, "N", _relative(value, wanted), 10.0)],
+        [Measure("Force amplitude", value, wanted, "N", _relative(value, wanted), 5.0)],
         [
             Curve("MacCamy and Fuchs", time, wanted * np.cos(omega * time - turn), True),
             Curve("REEF3D", time, force),
         ],
         y_label="Fx [N]",
-        notes=["the theory's force is drawn in step with the run's"],
+        notes=[
+            f"over the two periods before t = {until:.3g} s, when the waves the cylinder sends "
+            "out come back from the sides; the theory's force is drawn in step with the run's"
+        ],
     )
 
 
@@ -368,8 +371,19 @@ def _stoker_texts(solver: str) -> dict[str, str]:
     return {**texts, CTRL: ctrl.text()}
 
 
+def _run_up_texts(solver: str) -> dict[str, str]:
+    """As the law is derived: long waves (hydrostatic) without friction. With the pressure of
+    the vertical motion the run-up is some 5 % lower, with a smooth bed's friction 2 % more."""
+    texts = _texts(_run_up_case(solver))
+    ctrl = ControlFile(CTRL, texts[CTRL])
+    ctrl.set("A 520", [0])
+    ctrl.set("A 519", [0])
+    return {**texts, CTRL: ctrl.text()}
+
+
 def _theory(key, title, reference, solvers, case, measure) -> Benchmark:
-    files = case if case is _stoker_texts else lambda solver: _texts(case(solver))
+    given = (_stoker_texts, _run_up_texts)
+    files = case if case in given else lambda solver: _texts(case(solver))
     return Benchmark(key, title, reference, solvers, files, measure)
 
 
@@ -395,10 +409,10 @@ CASES: dict[str, Benchmark] = {
         _theory(
             "solitary_run_up",
             "Run-up of a solitary wave on a beach",
-            "Synolakis (1987), J. Fluid Mech. 185: the law for waves that do not break, "
-            "confirmed by his measurements",
+            "Synolakis (1987), J. Fluid Mech. 185: the law of long waves that do not break "
+            "(hydrostatic, no friction)",
             ("NHFLOW",),
-            _run_up_case,
+            _run_up_texts,
             _measure_run_up,
         ),
         _theory(

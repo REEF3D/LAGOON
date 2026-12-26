@@ -23,8 +23,10 @@ def window(qtbot, tmp_path):
 
 def test_the_highest_water_of_a_run_written(window, qtbot, tmp_path):
     window.session.set_georef("EPSG:25832", origin=[569000, 7034000])
-    window.act_export_gis.trigger()
+    window.act_export_map.trigger()
     dialog = window.gis_dialog
+    assert dialog.when.currentIndex() == 1  # (the run, as the tab says)
+    dialog.when.setCurrentIndex(0)
     assert dialog.boxes["level"].isChecked() and dialog.system() == "EPSG:25832"
     dialog.when.setCurrentIndex(1)
     assert "max_level" in dialog.boxes and "level" not in dialog.boxes
@@ -39,7 +41,7 @@ def test_the_highest_water_of_a_run_written(window, qtbot, tmp_path):
 
 
 def test_what_is_wrong_is_said_before(window):
-    window.act_export_gis.trigger()
+    window.act_export_map.trigger()
     dialog = window.gis_dialog
     ok = dialog.buttons.button(dialog.buttons.StandardButton.Ok)
     assert ok.isEnabled() and "without a coordinate system" in dialog.note.text()
@@ -58,8 +60,12 @@ def test_what_is_wrong_is_said_before(window):
     dialog.reject()
 
 
-def test_with_no_case(qtbot, tmp_path):
-    win = MainWindow(Session(), settings=QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat))
-    qtbot.addWidget(win)
-    win.act_export_gis.trigger()
-    assert "open a case" in win.statusBar().currentMessage()
+def test_both_exports_in_one_window(window):
+    window.act_export_map.trigger()
+    tabs = window.map_window.tabs
+    assert [tabs.tabText(k) for k in range(tabs.count())] == ["One item", "Maps of the whole run"]
+    assert window.map_dialog.isVisible() and not window.gis_dialog.isVisible()
+    tabs.setCurrentIndex(1)
+    assert window.gis_dialog.isVisible()
+    window.gis_dialog.reject()
+    assert not window.map_window.isVisible()

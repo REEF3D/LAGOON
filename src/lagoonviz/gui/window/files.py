@@ -318,34 +318,6 @@ class FilesPart:
         Path(path).write_text(self.session.to_script(), encoding="utf-8")
         self.statusBar().showMessage(f"Script written to {path}", 5000)
 
-    def export_gis(self, *_args) -> None:
-        """File → GIS maps of the run: GeoTIFF and GeoPackage of the selected item's case."""
-        from lagoonviz.gui.gis_dialog import FOLDER, GisDialog, can_export
-
-        data = self.session.data
-        chosen = self.scene_tree.selected_id()
-        owner = data.case_item(chosen) if chosen else None
-        cases = [i.id for i in self.session.scene if i.kind == "case"]
-        if owner is not None:
-            cases.sort(key=lambda c: c != owner.id)
-        case = next((c for c in cases if can_export(data.case(c))), None)
-        if case is None:
-            self.statusBar().showMessage("No surface or bed to make a map of: open a case", 8000)
-            return
-        folder = Path(self._last_dir() or Path.home())
-        if not is_remote(self.session.scene.get(case).properties.get("path", "")):
-            folder = data.case_folder(case) or folder
-        dialog = GisDialog(self.session, case, str(folder / FOLDER), self)
-        self.gis_dialog = dialog
-
-        def ended(result) -> None:
-            dialog.deleteLater()
-            if result:
-                self.write_gis(**dialog.options())
-
-        dialog.finished.connect(ended)
-        dialog.open()
-
     def write_gis(self, folder: str, **options) -> None:
         """The maps written in a worker thread, with progress."""
         try:

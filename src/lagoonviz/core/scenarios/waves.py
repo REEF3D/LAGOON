@@ -926,9 +926,26 @@ class SolitaryWave(Scenario):
                 "// the run-up",
                 _line("P 133", [y], "the front of the water along x at y [m]"),
                 _line("P 134", [y], "the highest run-up there"),
+                # (REEF3D's 1 mm takes 4 % off the run-up of a wave of 1 cm)
+                _line(
+                    "A 544",
+                    [_nice(min(0.001, 0.01 * self.height), 2)],
+                    "a cell with less water is dry [m]",
+                ),
             ]
         lines += _time_lines(self) + _output_lines(self) + _gauge_lines(self.gauges())
         return [*lines, "// the run", _line("M 10", [self.processes], "processes")]
+
+
+def maccamy_fuchs(height: float, period: float, depth: float, diameter: float) -> float:
+    """The largest force of linear waves on a vertical cylinder from the bed through the
+    surface, with the waves it sends out (MacCamy and Fuchs 1954) [N]."""
+    from scipy.special import jvp, yvp
+
+    k = wavenumber(period, depth)
+    ka = 0.5 * k * diameter
+    size = 1.0 / math.sqrt(float(jvp(1, ka)) ** 2 + float(yvp(1, ka)) ** 2)
+    return 4.0 * 1000.0 * G * 0.5 * height / k**2 * math.tanh(k * depth) * size
 
 
 # ======================================================================== structures
@@ -962,7 +979,7 @@ class WavesOnPile(WaveFlume):
                 self.wavelength / RULES["cells_per_wavelength"]["CFD"][1],
             )
             return _nice(min(wave, 2.0 * across))
-        return min(super().cell_size(), across)
+        return min(super().cell_size(), 2.0 * across)  # (halved around the pile)
 
     def _width(self) -> float:
         return self.width if self.width > 0 else _nice(8.0 * self.diameter)
@@ -976,10 +993,11 @@ class WavesOnPile(WaveFlume):
         return _nice(generation + 0.5 * test, 4), _nice(0.5 * self.grid().domain[3], 5)
 
     def refined_box(self) -> list[float]:
-        """CFD: the box refined around the pile, two diameters to each side."""
+        """The box refined around the pile, a diameter of water to each side (CFD: with its
+        height; NHFLOW refines along x and y)."""
         x, y = self.centre()
         grid = self.grid()
-        reach = 1.5 * self.diameter
+        reach = (1.5 if self.solver == "CFD" else 1.25) * self.diameter
         return [
             _nice(x - reach, 4),
             _nice(x + reach, 4),
@@ -988,6 +1006,11 @@ class WavesOnPile(WaveFlume):
             0.0,
             _nice(self.depth + 1.5 * self.height, 3),
         ]
+
+    def alone_until(self) -> float:
+        """When the waves the pile sends out come back to it from the flume's sides [s]."""
+        way = self.centre()[0] + self.grid().domain[3] - self.diameter
+        return way / group_velocity(self.period, self.depth)
 
     def expected_force(self) -> tuple[float, float]:
         """The largest inertia and drag force of Morison's equation with linear waves
@@ -1020,11 +1043,14 @@ class WavesOnPile(WaveFlume):
             ),
             (
                 "Force expected",
-                f"about {max(inertia, drag):.3g} N (Morison: inertia {inertia:.3g}, drag "
+                f"about {maccamy_fuchs(self.height, self.period, self.depth, self.diameter):.3g} "
+                "N (MacCamy and Fuchs: it sends out waves of its own)"
+                if ratio > 0.2
+                else f"about {max(inertia, drag):.3g} N (Morison: inertia {inertia:.3g}, drag "
                 f"{drag:.3g} N)",
             ),
         ]
-        size = self.grid().dx / (2.0 if self.solver == "CFD" else 1.0)
+        size = self.grid().dx / 2.0
         facts.append(("Cells across the pile", f"{self.diameter / size:.0f}"))
         return facts
 
@@ -1032,7 +1058,7 @@ class WavesOnPile(WaveFlume):
         if self.diameter <= 0:
             return [("error", "the diameter must be above 0")]
         found = super().own_findings()
-        size = self.grid().dx / (2.0 if self.solver == "CFD" else 1.0)
+        size = self.grid().dx / 2.0
         low = RULES["cells_per_diameter"][0]
         if self.diameter / size < low:
             found.append(
@@ -1048,6 +1074,14 @@ class WavesOnPile(WaveFlume):
                     "warning",
                     "the pile takes more than a fifth of the flume's width: the sides send its "
                     "waves back",
+                )
+            )
+        if self.diameter > 0.2 * self.wavelength:
+            found.append(
+                (
+                    "note",
+                    f"after about {self.alone_until():.2g} s the waves the pile sends out are back "
+                    "from the sides: from then on the force is that of a row of piles",
                 )
             )
         if self.test_section * self.wavelength < 6.0 * self.diameter:
@@ -1087,11 +1121,11 @@ class WavesOnPile(WaveFlume):
                 "the box in which the force on it is taken [m]",
             )
         )
+        lines.append(_line("G 1", [1], "one refined level around it"))
         if self.solver == "CFD":
-            lines += [
-                _line("G 1", [1], "one refined level around it"),
-                _line("G 15", self.refined_box(), "the refined box [m]"),
-            ]
+            lines.append(_line("G 15", self.refined_box(), "the refined box [m]"))
+        else:
+            lines.append(_line("G 10", self.refined_box()[:4], "the refined area [m]"))
         return lines
 
     def gauges(self) -> list[tuple[float, float]]:

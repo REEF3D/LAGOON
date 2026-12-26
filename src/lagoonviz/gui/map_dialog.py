@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Architect: Hans Bihs
-"""File → Export to map: what of the results, when, and as which file for Google Earth or GIS
-(:mod:`lagoonviz.core.map_export`)."""
+"""File → Export to map or GIS, "One item": what of the results, when, and as which file for
+Google Earth or GIS (:mod:`lagoonviz.core.map_export`)."""
 
 from __future__ import annotations
 
@@ -130,6 +130,7 @@ class MapDialog(QDialog):
         layout.addLayout(self.form)
         layout.addWidget(self.note)
         layout.addWidget(self.place, 0, Qt.AlignLeft)
+        layout.addStretch(1)
         layout.addWidget(self.buttons)
         self._typed = False
         self.path.textEdited.connect(self._path_typed)
@@ -239,7 +240,10 @@ class MapDialog(QDialog):
             else:
                 parts.append(f"{n} outputs in one file, each area with its time.")
         elif job.dataset.role == "free_surface":
-            parts.append("For the highest depths of the run: Add → Statistics first, then this.")
+            parts.append(
+                "The highest depths of the run: Maps of the whole run, or for Google Earth "
+                "Add → Statistics first, then this."
+            )
         return " ".join(parts)
 
     def _limits(self) -> list[float] | None:

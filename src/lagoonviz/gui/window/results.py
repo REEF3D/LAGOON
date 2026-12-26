@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
 
 from lagoonviz.core import sampling
 from lagoonviz.core.difference import OVER
+from lagoonviz.core.remote import is_remote
 from lagoonviz.core.session_parts.results import sources_of
 from lagoonviz.gui.jobs import run_job
 
@@ -240,35 +241,57 @@ class ResultsPart:
 
     # ------------------------------------------------------------- on the real map
     def export_map_dialog(self, *_args) -> None:
-        """File → Export to map: results for Google Earth and GIS."""
+        """File → Export to map or GIS: one item for Google Earth or GIS, or a set of maps of
+        the whole run."""
         from lagoonviz.core.map_export import exportable
+        from lagoonviz.gui.gis_dialog import FOLDER, GisDialog, can_export
         from lagoonviz.gui.map_dialog import MapDialog
+        from lagoonviz.gui.map_window import MapExport
 
         data = self.session.data
-        if not any(exportable(data, i.id) for i in self.session.scene):
+        selected = self.scene_tree.selected_id() or ""
+        owner = data.case_item(selected) if selected else None
+        cases = [i.id for i in self.session.scene if i.kind == "case"]
+        if owner is not None:
+            cases.sort(key=lambda c: c != owner.id)
+        case = next((c for c in cases if can_export(data.case(c))), None)
+        one = any(exportable(data, i.id) for i in self.session.scene)
+        if case is None and not one:
             QMessageBox.information(
-                self, "Export to map", "Open a case with a free surface or a bed first."
+                self, "Export to map or GIS", "Open a case with a free surface or a bed first."
             )
             return
-        dialog = MapDialog(self.session, self.scene_tree.selected_id() or "", self)
-        self.map_dialog = dialog
+        window = MapExport(self)
+        self.map_window, self.map_dialog, self.gis_dialog = window, None, None
 
         def place(item: str) -> None:
-            dialog.reject()
+            self.map_dialog.reject()
             case = data.case_item(item)
             if case is not None:
                 self.scene_tree.select(case.id)
             self.set_mode("setup")
             self.setup_panel.show_tool(self.setup_panel.map_tab)
 
-        def ended(result) -> None:
-            dialog.deleteLater()
-            if result == QDialog.Accepted:
-                self.export_map(dialog.target(), **dialog.options())
-
-        dialog.placeWanted.connect(place)
-        dialog.finished.connect(ended)
-        dialog.open()
+        if one:
+            dialog = MapDialog(self.session, selected, window)
+            self.map_dialog = dialog
+            dialog.placeWanted.connect(place)
+            dialog.accepted.connect(lambda: self.export_map(dialog.target(), **dialog.options()))
+            window.add(dialog, "One item", "What an item shows, for Google Earth or GIS")
+        if case is not None:
+            folder = Path(self._last_dir() or Path.home())
+            if not is_remote(self.session.scene.get(case).properties.get("path", "")):
+                folder = data.case_folder(case) or folder
+            maps = GisDialog(self.session, case, str(folder / FOLDER), window)
+            self.gis_dialog = maps
+            maps.accepted.connect(lambda: self.write_gis(**maps.options()))
+            window.add(
+                maps,
+                "Maps of the whole run",
+                "Highest level, depth and speed, flooded land, gauges: a set for QGIS and ArcGIS",
+            )
+        window.finished.connect(window.deleteLater)
+        window.open()
 
     def export_map(self, path, **options) -> None:
         """Results as a map file, written in a worker thread."""

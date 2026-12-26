@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -255,11 +256,26 @@ class MachineCard(QFrame):
             )
         )
         self.limit.valueChanged.connect(self.coresChanged)
+        #: which REEF3D the runs take
+        self.program = QLabel()
+        self.program.setObjectName("runProgram")
+        self.program.setWordWrap(True)
         row = QHBoxLayout()
         row.addWidget(QLabel("Cores for runs"))
         row.addStretch(1)
         row.addWidget(self.limit)
         layout.addLayout(row)
+        layout.addWidget(self.program)
+
+    def show_program(self, age) -> None:
+        """When the REEF3D in use was built, and whether a newer one, or newer source, is
+        there (:class:`lagoonviz.core.builds.Age`; None: no REEF3D)."""
+        self.program.setVisible(age is not None)
+        if age is None:
+            return
+        self.program.setText(age.text() or f"REEF3D of {age.when}")
+        self.program.setToolTip(str(age.program))
+        self.program.setStyleSheet(f"color: {'#b8860b' if age.behind else COLORS['dim']};")
 
     def set_limit(self, cores: int) -> None:
         if self.limit.value() != cores and not self.limit.hasFocus():
@@ -656,7 +672,7 @@ class RunPage(QWidget):
         left = QVBoxLayout(machines)
         left.addWidget(QLabel("<b>MACHINES</b>"))
         left.addWidget(self.machine_card)
-        hint = QLabel("Other Macs come in a later version: runs here use this Mac.")
+        hint = QLabel("Other computers come in a later version: the runs use this one.")
         hint.setWordWrap(True)
         hint.setStyleSheet(f"color: {COLORS['dim']};")
         left.addWidget(hint)
@@ -681,8 +697,10 @@ class RunPage(QWidget):
         campaigns.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         campaigns.setWidget(self.campaigns_holder)
         left.addWidget(campaigns, 1)
-        machines.setMinimumWidth(225)
-        machines.setMaximumWidth(280)
+        # (as wide as what is in it needs, which a fixed width overruled)
+        need = machines.layout().minimumSize().width()
+        machines.setMinimumWidth(max(225, need))
+        machines.setMaximumWidth(max(280, need))
 
         # ---- the queue
         self.lanes = {column: Lane(column, takes=column == "Waiting") for column in COLUMNS}
@@ -821,10 +839,6 @@ class RunPage(QWidget):
         self.open_button = QPushButton("Open in Results")
         self.open_button.setDefault(True)
         self.open_button.clicked.connect(lambda: self._act("open"))
-        buttons = QHBoxLayout()
-        for button in (self.stop_button, self.go_on_button, self.retry_button, self.report_button):
-            buttons.addWidget(button)
-        buttons.addStretch(1)
         self.post_button = QPushButton("Post-process")
         self.post_button.setToolTip(
             "Wave spectra, reflection, discharge, flooded land and pictures, now"
@@ -833,15 +847,15 @@ class RunPage(QWidget):
         self.show_post_button = QPushButton("Show figures")
         self.show_post_button.setToolTip("The folder of the figures, pictures and numbers")
         self.show_post_button.clicked.connect(lambda: self._act("show post"))
-        post_buttons = QHBoxLayout()
-        post_buttons.addWidget(self.post_button)
-        post_buttons.addWidget(self.show_post_button)
-        post_buttons.addStretch(1)
-        buttons2 = QHBoxLayout()
-        buttons2.addWidget(self.remove_button)
-        buttons2.addWidget(self.folder_button)
-        buttons2.addStretch(1)
-        buttons2.addWidget(self.open_button)
+        buttons = QGridLayout()  # (the results first, then the run, then what is made of it)
+        for k, button in enumerate(
+            (
+                self.open_button, self.report_button, self.folder_button,
+                self.stop_button, self.go_on_button, self.retry_button,
+                self.post_button, self.show_post_button, self.remove_button,
+            )
+        ):  # fmt: skip
+            buttons.addWidget(button, k // 3, k % 3)
         detail = QFrame()
         detail.setObjectName("runDetail")
         right = QVBoxLayout(detail)
@@ -855,9 +869,7 @@ class RunPage(QWidget):
         right.addWidget(self.dt_plot)
         right.addWidget(self.log, 1)
         right.addLayout(buttons)
-        right.addLayout(post_buttons)
-        right.addLayout(buttons2)
-        detail.setMinimumWidth(365)
+        detail.setMinimumWidth(max(365, right.minimumSize().width()))
         self.detail = detail
 
         split = QSplitter(Qt.Horizontal)
@@ -891,8 +903,17 @@ class RunPage(QWidget):
 
     def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().showEvent(event)
+        self.look_for_programs()
         if self._to_fill:
             self.refresh()
+
+    def look_for_programs(self) -> None:
+        """The programs found anew (REEF3D may have been built again meanwhile), and how old
+        the REEF3D in use is."""
+        from lagoonviz.core.builds import age_of
+
+        self.queue.programs = programs_from(self.settings)
+        self.machine_card.show_program(age_of(self.queue.programs.reef3d))
 
     # --------------------------------------------------------------- the queue
     def add(self, folder: str | Path, ask: bool = True) -> Job | None:
@@ -1783,7 +1804,7 @@ class RunPage(QWidget):
         dialog = ProgramsDialog(self.settings, self)
         if dialog.exec() != QDialog.Accepted:
             return False
-        self.queue.programs = programs_from(self.settings)
+        self.look_for_programs()
         self.step()
         return True
 
@@ -1796,6 +1817,8 @@ class ProgramsDialog(QDialog):
         self.setWindowTitle("Programs for the runs")
         self.settings = settings
         found = programs_from(settings)
+        #: what is found without a choice: not kept as one, so that a newer build is found
+        self.usual = find_programs()
         self.edits: dict[str, QLineEdit] = {}
         form = QFormLayout()
         for key, label in (("reef3d", "REEF3D"), ("divemesh", "DIVEMesh"), ("mpirun", "mpirun")):
@@ -1811,7 +1834,8 @@ class ProgramsDialog(QDialog):
             self.edits[key] = edit
         note = QLabel(
             "mpirun runs REEF3D on several processes (M 10 in ctrl.txt); on a Mac it comes "
-            "with Open MPI (brew install open-mpi)."
+            "with Open MPI (brew install open-mpi). Left as found, LAGOON takes the newest "
+            "REEF3D you have built."
         )
         note.setWordWrap(True)
         note.setStyleSheet(f"color: {COLORS['dim']};")
@@ -1830,7 +1854,10 @@ class ProgramsDialog(QDialog):
 
     def _keep(self) -> None:
         for key, edit in self.edits.items():
-            self.settings.setValue(SETTINGS[key], edit.text().strip())
+            text = edit.text().strip()
+            if text == str(getattr(self.usual, key) or ""):
+                text = ""
+            self.settings.setValue(SETTINGS[key], text)
         self.accept()
 
 

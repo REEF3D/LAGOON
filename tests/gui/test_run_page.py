@@ -8,7 +8,7 @@ import time
 
 import pytest
 from PySide6.QtCore import QSettings, Qt
-from PySide6.QtWidgets import QTabBar
+from PySide6.QtWidgets import QLabel, QTabBar
 
 from lagoonviz.core import Session
 from lagoonviz.core.scenarios import WaveFlume
@@ -409,3 +409,45 @@ def test_the_clock_and_going_on(window, qtbot, tmp_path, monkeypatch):
     page.go_on_button.click()
     page.wait()
     assert job.state == "waiting" and "N 41 77" in (job.folder / "ctrl.txt").read_text()
+
+
+def test_nothing_is_cut_off_on_a_laptop(window, qtbot):
+    window.set_mode("run")
+    window.resize(1280, 800)
+    qtbot.wait(50)
+    page = window.run_page
+    buttons = [
+        page.open_button, page.report_button, page.folder_button, page.stop_button,
+        page.go_on_button, page.retry_button, page.post_button, page.show_post_button,
+        page.remove_button, page.programs_button, page.open_campaign_button,
+    ]  # fmt: skip
+    for button in buttons:
+        assert button.width() >= button.minimumSizeHint().width(), button.text()
+    card = page.machine_card
+    for label in card.findChildren(QLabel):
+        if not label.wordWrap() and label.isVisible():
+            assert label.width() >= label.minimumSizeHint().width(), label.text()
+
+
+def test_which_reef3d_the_runs_take(window, tmp_path, monkeypatch):
+    from lagoonviz.core import builds
+    from lagoonviz.gui.run_page import SETTINGS, ProgramsDialog
+
+    window.set_mode("run")
+    page = window.run_page
+    assert page.machine_card.program.text().startswith("REEF3D of ")
+    newer = builds.Age(page.queue.programs.reef3d, 1e9, 2e9)
+    page.machine_card.show_program(newer)
+    assert "build it again" in page.machine_card.program.text()
+    # what is found is not kept as a choice: a newer build would not be found then
+    settings = page.settings
+    settings.setValue(SETTINGS["reef3d"], "")
+    monkeypatch.setenv("LAGOON_REEF3D", str(tmp_path / "bin" / "REEF3D"))
+    dialog = ProgramsDialog(settings)
+    assert dialog.edits["reef3d"].text() == str(tmp_path / "bin" / "REEF3D")
+    dialog._keep()
+    assert not settings.value(SETTINGS["reef3d"])
+    dialog = ProgramsDialog(settings)
+    dialog.edits["reef3d"].setText(str(tmp_path / "bin" / "DiveMESH"))
+    dialog._keep()
+    assert settings.value(SETTINGS["reef3d"]) == str(tmp_path / "bin" / "DiveMESH")

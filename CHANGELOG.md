@@ -154,6 +154,28 @@
 - The keyword forms know `skew_no_loss` on the rotor and `end_pressure`, `Cp_end` and `wet_to_swl`
   on `morison`.
 
+### The newest REEF3D for the runs, one window for maps
+
+- The Run mode takes the REEF3D built last, wherever it lies: in `bin` (make) or in `src/All` and
+  `src/Release` (CodeLite). Before, it took the first it knew, which could be weeks old. The
+  machine's card says when it was built, and in yellow when a newer build is there or the source has
+  changed since. A program that was only found is no longer kept as a choice.
+- *File → Export to map or GIS…* is one window with two tabs: *One item* (Google Earth, GeoTIFF,
+  areas) and *Maps of the whole run* (the set for QGIS and ArcGIS). Before, these were two entries.
+- The Run page: no button and no label is cut off in a narrow window.
+- Validation, *Run-up of a solitary wave*: run as the law is derived, for long waves without friction
+  (`A 520 0`, `A 519 0`), and it agrees within 1 %. The 11 % too little of before were 4 % of
+  REEF3D's 1 mm dry depth, 1 % of friction and 6 % of what the law leaves out, the vertical motion.
+- *Solitary wave* on a slope (NHFLOW): the dry depth `A 544` follows the wave's height, up to
+  REEF3D's 1 mm.
+- *Waves on a pile* (NHFLOW) refines the grid around the pile and is coarser elsewhere, as the waves
+  need it: 12 cells across a slender pile as before with a quarter of the cells, 24 across a large
+  one. For a large pile the set-up tells the force of diffraction theory instead of Morison's, and when the
+  waves the pile sends out are back from the sides.
+- Validation, *Wave force on a large cylinder*: within 2 % of the theory instead of 9 % below it. The
+  coarse grid at the cylinder took some of it, the rest were its own waves coming back from the
+  flume's sides, which the theory's cylinder does not have: the force is now taken before that.
+
 ### Calm water in films that run fast
 
 - In a film of a flood or a tide that runs many times faster than nature, ripples, foam pattern,
@@ -185,7 +207,7 @@
   once. A surface of 4 million points: 5 s less a picture.
 - Placed gauges and sections read only the part of the grid they lie in: 40 and 10 times faster
   on 4 million points, with the same values to the last digit.
-- Statistics maps are worked out on all cores and in half the memory; *Export to map…* of a large
+- Statistics maps are worked out on all cores and in half the memory; *Export to map or GIS…* of a large
   surface ran out of memory (KMZ), and takes a fifth of it now.
 - Breaking waves in the Sea look: their white water is found three times as fast.
 - Without a network a background map gives up after a dozen tiles, not after every one of them.
@@ -243,7 +265,7 @@
 
 ### GIS maps of the run
 
-- *File → GIS maps of the run…* writes a set of maps at once for QGIS and ArcGIS: depth, level,
+- *File → Export to map or GIS…*, tab *Maps of the whole run*, writes a set of maps at once for QGIS and ArcGIS: depth, level,
   speed, velocity and bed at the time shown or at every output, or the highest of the whole run with
   when the flood arrives and how long it stays, as GeoTIFF. For every solver, also on refined grids.
 - In one GeoPackage, or as shapefiles: the area under water, divided by depth if wanted, the land
@@ -280,7 +302,7 @@
 
 ### Results on the real map
 
-- *File → Export to map…*: water, bed, highest depths, bed changes or the difference of two runs
+- *File → Export to map or GIS…*, tab *One item*: water, bed, highest depths, bed changes or the difference of two runs
   for Google Earth (KMZ, with the colour bar; outputs over the run on the time slider), as GeoTIFF
   (the values, for QGIS and ArcGIS, with LAGOON's colours for QGIS) or as polygons in GeoJSON
   (classes of a value, or the outline of the flooded area, with their size in m²). Turned models,

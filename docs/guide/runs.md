@@ -239,8 +239,10 @@ data, `runs.json`) finds it again when LAGOON opens. Two LAGOON windows show the
 queue. *Stop* tells REEF3D to end; one that writes checkpoints saves where it is first (at
 most 90 s; *Stop now* does not wait), another is killed when it has not ended after 10 s. The
 Mac stays awake while a run goes on (`caffeinate`). *Programs…* says where REEF3D, DIVEMesh and
-mpirun are: found on the PATH, in `~/Codelite` (`REEF3D/bin`, `DIVEMesh/bin`) or
-Homebrew's `/opt/homebrew/bin`, or chosen once.
+mpirun are: found on the PATH, in `~/Codelite` (REEF3D's and DIVEMesh's folders) or
+Homebrew's `/opt/homebrew/bin`, or chosen once. Of several REEF3D builds (`bin` from make,
+`src/All` and `src/Release` from CodeLite) the newest is taken. The machine's card says when it
+was built, in yellow when a newer build is there or the source has changed since.
 
 ### Start later, stop early, go on
 
@@ -415,7 +417,7 @@ the results against the reference and says how far off they are:
 |---|---|---|
 | Regular waves along a flume | Stokes' wave theory | FNPF, NHFLOW, CFD |
 | Dam break onto water | Stoker's exact solution (1957) | SFLOW, NHFLOW |
-| Run-up of a solitary wave | Synolakis' law (1987) | NHFLOW |
+| Run-up of a solitary wave | Synolakis' law (1987) of long waves without friction | NHFLOW |
 | Wave force on a large cylinder | diffraction theory (MacCamy and Fuchs 1954) | NHFLOW |
 | Level before a broad-crested weir | critical flow over the crest | SFLOW, NHFLOW, CFD |
 | Wave forces on a cylinder | measurements of REEF3D's tutorial 11.14 | CFD, NHFLOW |

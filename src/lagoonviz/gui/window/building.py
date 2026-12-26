@@ -267,22 +267,16 @@ class BuildingPart:
             tip="The plots, the free surface lines or the 3D view as a paper figure "
             "(PDF, SVG, PNG)",
         )
-        self.act_export_gis = self._action(
-            "&GIS maps of the run...",
-            self.export_gis,
-            tip="A set of maps for QGIS and ArcGIS: highest level, depth and speed of the run, "
-            "flooded land, bed, gauges and discharge lines (GeoTIFF, GeoPackage, shapefile)",
-        )
         self.act_report = self._action(
             "Case &report...",
             self.case_report_dialog,
             tip="A case as a Word or PDF file: sketch, settings, checks and main results",
         )
         self.act_export_map = self._action(
-            "Export to &map...",
+            "Export to &map or GIS...",
             self.export_map_dialog,
-            tip="Water, flood area, bed changes or a difference of two runs on the real map: "
-            "for Google Earth (KMZ) or GIS (GeoTIFF, GeoJSON)",
+            tip="Results on the real map, for Google Earth or GIS: one item as it is shown, or a "
+            "set of maps of the whole run (highest level, depth and speed, flooded land)",
         )
         self.act_figure_editor = self._action(
             "Figure &editor...",
@@ -449,7 +443,6 @@ class BuildingPart:
         file_menu.addAction(self.act_export_figure)
         file_menu.addAction(self.act_figure_editor)
         file_menu.addAction(self.act_export_map)
-        file_menu.addAction(self.act_export_gis)
         file_menu.addAction(self.act_export_image)
         file_menu.addAction(self.act_export_movie)
         file_menu.addAction(self.act_one_click_film)

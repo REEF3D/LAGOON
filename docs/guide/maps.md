@@ -288,7 +288,8 @@ is drawn with no credit.
 
 ## Results on the real map
 
-*File → Export to map…* writes what an item shows as a file for Google Earth or a GIS program: the
+*File → Export to map or GIS…* has two tabs: **One item**, which is this section, and
+[**Maps of the whole run**](#gis-maps-of-the-run). The first writes what an item shows as a file for Google Earth or a GIS program: the
 water, the bed, a statistics map (highest depths, arrival times, bed changes) or the
 [difference of two runs](scene.md). The case needs a [georeference](#the-georeference); without one
 the dialog leads to the *Map* tab.
@@ -325,9 +326,9 @@ session.export_map("run.kmz", variable="WL", times="all", start="2026-12-25T18:0
 
 ## GIS maps of the run
 
-*File → GIS maps of the run…* writes a set of maps at once, for a flood map, a report or a plan in
-QGIS or ArcGIS. (One item in its colours, a statistics map, the difference of two runs, or a file
-for Google Earth: [Export to map](#results-on-the-real-map).)
+*File → Export to map or GIS…*, tab *Maps of the whole run*, writes a set of maps at once, for a
+flood map, a report or a plan in QGIS or ArcGIS. (One item in its colours, a statistics map, the
+difference of two runs, or a file for Google Earth: the tab [One item](#results-on-the-real-map).)
 
 **When** is the time shown, every output (a file each, or each so many), or **the whole run** in one
 map: the highest value every place has had, also on refined grids and of CFD.

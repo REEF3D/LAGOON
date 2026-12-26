@@ -76,6 +76,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
+from lagoonviz.core.builds import builds
 from lagoonviz.core.coupling import coupled_above, model_folders, read_coupled
 from lagoonviz.core.divemesh_run import find_divemesh
 from lagoonviz.core.nwt import POST_FOLDER, RESULT_FILE, Recipe, Result, read_result
@@ -100,7 +101,6 @@ COLUMNS = {
 }
 
 REEF3D_NAMES = ("REEF3D", "reef3d")
-REEF3D_BUILDS = ("Codelite/REEF3D/bin", "Codelite/REEF3D", "REEF3D/bin", "REEF3D", "bin")
 #: a run told to stop that has not ended after this is killed [s]
 STOP_GRACE = 10.0
 #: a run is not started with less than this free on its disk, and a running one warns
@@ -132,7 +132,7 @@ def _executable(path: str | Path | None) -> Path | None:
 
 def find_reef3d(preferred: str | Path | None = None) -> Path | None:
     """The REEF3D program: ``preferred`` (a setting), ``LAGOON_REEF3D``, the PATH, then
-    a source build in the home folder (``~/Codelite/REEF3D/bin/REEF3D`` from make)."""
+    the newest one built from its source in the home folder (:mod:`lagoonviz.core.builds`)."""
     for given in (preferred, os.environ.get("LAGOON_REEF3D")):
         found = _executable(given)
         if found is not None:
@@ -141,12 +141,7 @@ def find_reef3d(preferred: str | Path | None = None) -> Path | None:
         on_path = shutil.which(name)
         if on_path:
             return Path(on_path)
-    for folder in REEF3D_BUILDS:
-        for name in REEF3D_NAMES:
-            found = _executable(Path.home() / folder / name)
-            if found is not None:
-                return found
-    return None
+    return next(iter(builds()), None)
 
 
 def find_mpirun(preferred: str | Path | None = None) -> Path | None:

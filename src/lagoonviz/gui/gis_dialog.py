@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Architect: Hans Bihs
-"""File → GIS maps of the run: which maps, when, where to, in which coordinate system."""
+"""File → Export to map or GIS, "Maps of the whole run": which maps, when, where to, in which
+coordinate system."""
 
 from __future__ import annotations
 
@@ -43,8 +44,8 @@ class GisDialog(QDialog):
         super().__init__(parent)
         self.session, self.case_id = session, case_id
         self.setObjectName("gisDialog")
-        self.setWindowTitle("GIS maps of the run")
-        self.setMinimumWidth(520)
+        self.setWindowTitle("Maps of the whole run")
+        self.setMinimumWidth(740)
         data = session.data
         self.case = data.case(case_id)
         self.place = data.place(case_id)
@@ -59,6 +60,9 @@ class GisDialog(QDialog):
         self.when.addItem("the time shown", gis.NOW)
         self.when.addItem("the whole run: highest level, depth, speed, ...", gis.RUN)
         self.when.addItem("every output, a file each", gis.EACH)
+        found = self.dataset()
+        if found is not None and len(data.dataset_times(found)) > 1:
+            self.when.setCurrentIndex(1)
         self.every = QSpinBox()
         self.every.setObjectName("gisEvery")
         self.every.setRange(1, 1_000_000)
@@ -75,6 +79,7 @@ class GisDialog(QDialog):
         self.depths = QLineEdit()
         self.depths.setObjectName("gisDepths")
         self.depths.setPlaceholderText("undivided")
+        self.depths.setMinimumWidth(110)
         self.depths.setToolTip("Depths in metres, as 0.5, 1, 2: an area for each step")
         areas = QHBoxLayout()
         areas.addWidget(self.areas)

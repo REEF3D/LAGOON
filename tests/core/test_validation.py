@@ -141,3 +141,25 @@ def test_a_folder_that_is_no_case_says_why(tmp_path):
     with pytest.raises(ValueError, match="no validation case"):
         v.read_case(tmp_path)
     assert "my_pile" not in v.library(folder.parent)
+
+
+def test_the_force_is_taken_before_the_sides_count(tmp_path):
+    case = v.CASES["pile_diffraction"]
+    texts = case.files("NHFLOW")
+    for name, text in texts.items():
+        (tmp_path / name).write_text(text)
+    assert "G 1 1 " in texts["ctrl.txt"] and "G 10 " in texts["ctrl.txt"]
+    until = v._diffraction_case("NHFLOW").alone_until()
+    assert 7.0 < until < 8.4
+    wanted = v.maccamy_fuchs(**v.DIFFRACTION)
+    time = np.arange(0.0, 8.4, 0.02)
+    force = wanted * np.where(time < until, 1.0, 0.5) * np.cos(2 * np.pi * time / 1.2 + 0.4) + 1.0
+    folder = tmp_path / "REEF3D_NHFLOW_Force"
+    folder.mkdir()
+    head = "x_start xend     y_start y_end     z_start z_end\n3.7 4.5 . 2 2.8 . 0 0.56\n\n\n"
+    rows = "".join(
+        f"{k} {t:.4f} {f:.6f} 0 0\n" for k, (t, f) in enumerate(zip(time, force, strict=True))
+    )
+    (folder / "REEF3D_NHFLOW_Force-1.dat").write_text(f"{head}it time Fx Fy Fz\n{rows}")
+    outcome = case.measure(v.Run(tmp_path))
+    assert outcome.measures[0].value == pytest.approx(wanted, rel=0.01)
