@@ -147,3 +147,73 @@ def test_it_is_drawn_as_the_sea_out_to_the_horizon(cfd, look):
     cfd.set_sea_look(ocean=False)
     view.render(1.0)
     assert water not in view.scene._around
+
+
+def test_an_older_session_gets_the_white_water_setting(cfd, tmp_path):
+    from lagoonviz.core import Session
+
+    water = next(i.id for i in cfd.scene if i.kind == "iso_surface")
+    del cfd.scene.get(water).properties["foam"]
+    cfd.save(tmp_path / "s.lagoon-session")
+    session = Session.open(tmp_path / "s.lagoon-session")
+    assert session.scene.get(water).properties["foam"] == "medium"
+
+
+@gpu
+def test_the_foam_is_as_much_as_wanted(cfd, monkeypatch):
+    """CFD's white water could not be set: always medium."""
+    view = _view(cfd, "sea")
+    view.render(1.0)
+    water = next(i.id for i in cfd.scene if i.kind == "iso_surface")
+    shown = view.scene._shown[water]
+    monkeypatch.setattr(view.scene._water, "has_foam", True)  # (nothing breaks in this run)
+    assert view.scene._foam_amount(shown) == 1.0
+    cfd.set_sea_look(foam=0.25)
+    view.render(1.0)
+    view.scene._water.has_foam = True
+    assert view.scene._foam_amount(shown) == 0.25
+    cfd.set_property(water, "foam", "none")
+    view.render(1.0)
+    view.scene._water.has_foam = True
+    assert view.scene._foam_amount(view.scene._shown[water]) == 0.0
+    # its pattern is as large as the waves, not as the fine cells
+    view.scene._water.waves = 3.0
+    assert view.scene._foam_tile(shown, 0.1) == 3.0
+    view.scene._draw_rollers()
+    assert view.scene._roller is None
+
+
+def test_foam_lasts_as_long_as_wanted(cfd, monkeypatch):
+    from lagoonviz.render.foam_layer import DRIFT, FoamLayer
+
+    layer = FoamLayer(cfd)
+    assert layer.picture(0.0) is not None
+    middle = layer.canvas.low + 0.5 * layer.canvas.size
+    # breaks at the first output only
+    monkeypatch.setattr(
+        layer,
+        "_paint_breaking",
+        lambda field, start, end, dt: (
+            layer.canvas.paint(field, middle[None], 1.0, 0.2) if layer._now == 0 else None
+        ),
+        raising=False,
+    )
+    monkeypatch.setattr(layer, "_paint_bodies", lambda *_: None)
+    came = FoamLayer._came
+
+    def counted(field, t0, stops):
+        layer._now = 0 if t0 < layer.outputs[1] else 1
+        return came(layer, field, t0, stops)
+
+    monkeypatch.setattr(layer, "_came", counted)
+    layer._now, left = 0, {}
+    time = float(layer.outputs[-1])
+    for lasting in (1.0, 3.0, 0.2, 0.0):
+        cfd.set_sea_look(foam_life=lasting)
+        layer._ticks.clear()
+        left[lasting] = float(layer.picture(time).density.max())
+    assert left[3.0] > left[1.0] > left[0.2] >= left[0.0]
+    assert left[1.0] > 0.01 and left[0.0] < 1e-6
+    assert layer.lasts == pytest.approx(1e-3 * layer.life)
+    # the pattern is not carried through a breaker's shear for all of the foam's life
+    assert layer._pattern_life < DRIFT * layer.life

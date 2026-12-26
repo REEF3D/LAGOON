@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from lagoonviz.core.data.manager import is_water
 from lagoonviz.core.kinds import PropertySpec, kind_spec
 from lagoonviz.core.plotting import number_text, parse_number, partial_number, range_step
 from lagoonviz.gui.bridge import SessionBridge
@@ -172,6 +173,7 @@ class PropertiesPanel(QWidget):
         self._show_range(read=self.session.data.quick_to_read(self.item_id))
         self._show_synced()
         self._show_solid()
+        self._show_white_water()
 
     def _add_info(self, form: QFormLayout) -> None:
         self.info = QLabel(self._data_info(self.item_id))
@@ -344,6 +346,12 @@ class PropertiesPanel(QWidget):
             return
         props = self.session.scene.get(self.item_id).properties
         self._form.setRowVisible(editor, str(props.get("variable", "none")) == "none")
+
+    def _show_white_water(self) -> None:
+        """The White water row of an iso-surface only where it is water: CFD's free surface."""
+        editor = self.editors.get("foam")
+        if editor is not None and self.item_id in self.session.scene:
+            self._form.setRowVisible(editor, is_water(self.session.scene.get(self.item_id)))
 
     def _set_bound(self, key: str, value: float) -> None:
         """Range min or max typed: with the automatic range on, it is switched off and
@@ -610,6 +618,7 @@ class PropertiesPanel(QWidget):
         self._show_range(read=self.session.data.quick_to_read(self.item_id))
         self._show_synced()
         self._show_solid()
+        self._show_white_water()
 
     def _case_synced(self) -> bool | None:
         """Whether the item's case has one exaggeration for all items (None: no case)."""

@@ -810,6 +810,9 @@ def test_the_sea_looks_settings(window):
     assert scene.sea_look["spray_strength"] == 1.5 and strength.isEnabled()
     boxes["spray"].click()  # off: its slider is grey
     assert not strength.isEnabled() and strength.value() == 150
+    dialog.amounts["foam"].setValue(35)  # the white on the water, and how long it stays
+    dialog.amounts["foam_life"].setValue(250)
+    assert (scene.sea_look["foam"], scene.sea_look["foam_life"]) == (0.35, 2.5)
     window.session.set_sea_look(ocean=True)  # a script: the window follows
     assert boxes["ocean"].isChecked()
     dialog.own.click()

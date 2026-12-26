@@ -269,6 +269,19 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float | str]] = {
         "resolves. They only tilt the light: the surface keeps its heights. 0 %: none",
         1.0,
     ),
+    "foam": (
+        "Foam",
+        "How much of the white on the water is drawn where the results have it: at breaking "
+        "crests, structures and hulls. 100 %: as by default; 0 %: none. The free surface's White "
+        "water (Properties) sets it with the spray, for one item",
+        1.0,
+    ),
+    "foam_life": (
+        "Foam lasts",
+        "How long foam stays on the water after a crest broke. 100 %: as estimated from the "
+        "water's depth; 0 %: only where the water breaks now",
+        1.0,
+    ),
     "whitecaps": (
         "Whitecaps",
         "Short waves that break in the wind, drawn on the water, as the short waves are: the "
@@ -293,6 +306,8 @@ SEA_GROUPS: dict[str, tuple[str, ...]] = {
         "rapids",
         "wake",
         "ripples",
+        "foam",
+        "foam_life",
         "whitecaps",
         "spray_strength",
     ),
@@ -323,6 +338,8 @@ SEA_MOST: dict[str, float] = {
     "results": 1.0,
     "ripples": 2.0,
     "whitecaps": 2.0,
+    "foam": 2.0,
+    "foam_life": 3.0,
     "spray_strength": 5.0,
     "mountains": 1500.0,
 }

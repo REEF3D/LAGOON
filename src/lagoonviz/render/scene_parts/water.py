@@ -30,6 +30,8 @@ from lagoonviz.render.scene_parts.common import (
 DEPTHS_TINT = 0.72
 #: how far CFD's white water runs out of its domain, in heights of its waves
 FOAM_OUT = 1.6
+#: the tile of the foam's pattern on CFD's surface, in heights of its waves
+CUT_FOAM_TILE = 1.0
 
 
 def _box_of(shown: _Shown, level: float):
@@ -313,7 +315,7 @@ class WaterPart:
         if self.preset.river is not None:  # no wind sea there: shorter ones
             tile = min(tile, water.RIVER_TILE_MOST)
         self._water.set_ripples(water.ripple_time(*self._water_time, tile), tile)
-        caps = self.sea_options["whitecaps"] if self._foam_amount(lead) > 0 else 0.0
+        caps = self.sea_options["whitecaps"] if self._foam_of(lead) > 0 else 0.0
         if caps:
             self._water.set_whitecaps(water.film_time(*self._water_time))
         boxes = [box for _, s in seas if (box := _box_of(s, level)) is not None]
@@ -465,7 +467,7 @@ class WaterPart:
             foam_amount=max(self._foam_amount(lead), 0.05 if caps else 0.0),
             caps_amount=caps,
             caps_tile=water.CAPS_TILE,
-            foam_tile=min(water.FOAM_SHARE * tile, water.FOAM_TILE_MOST),
+            foam_tile=self._foam_tile(lead, tile),
             foam_drift=self._water.foam_drift,
             weather=(falls, weather.storm if river is None else 0.0, beat, 0.0),
             wind=WIND,
@@ -477,7 +479,9 @@ class WaterPart:
         around = [mesh.material for _, mesh in self._around.values() if mesh is not None]
         if self._roller is not None:
             waves = max(float(self._water.waves), 1e-3)
+            share = min(float(self.sea_options["foam"]), 1.0)  # (they shrink with the foam)
             values_of_roller = values | {"roller": waves, "wake_gone": (0.0, 0.0)}
+            values_of_roller["foam_amount"] = share
             self._roller.material.pictures(*self._water.pictures)
             self._roller.material.wakes(self._water.front, wakes[1])
             open_sky.put(self._roller.material)
@@ -571,7 +575,21 @@ class WaterPart:
             made = self._shore = (triangles, box, texture)
         return made[1:]
 
+    def _foam_tile(self, lead: _Shown, ripples: float) -> float:
+        """The size of the foam's pattern [m], with that of the ripples' tile; on CFD's fine
+        cells, which resolve the breaker itself, with the height of its waves."""
+        from lagoonviz.render import water
+
+        size = water.FOAM_SHARE * ripples
+        if self._is_cut(lead):
+            size = max(size, CUT_FOAM_TILE * float(self._water.waves or 0.0))
+        return min(size, water.FOAM_TILE_MOST)
+
     def _foam_amount(self, lead: _Shown) -> float:
+        """How much foam is drawn: as the item has it, and the look's own share of it."""
+        return self._foam_of(lead) * float(self.sea_options["foam"])
+
+    def _foam_of(self, lead: _Shown) -> float:
         from lagoonviz.render.foam_layer import FOAM_AMOUNTS
 
         if not self._water.has_foam or self._tint(lead.display) >= 1:
@@ -628,7 +646,8 @@ class WaterPart:
         wanted = self.sea and not self.plan and not self.two_d and self.sea_options["rollers"]
         if wanted and self._front is not None and seas and self._water is not None:
             lead = max(seas, key=lambda s: len(s.display.triangles))
-            if self._foam_amount(lead) > 0:
+            # (CFD's surface folds over itself where it breaks: nothing to heap on it)
+            if self._foam_amount(lead) > 0 and not self._is_cut(lead):
                 geometry, waves = lead.mesh.geometry, self._water.waves
                 time = groves.wind_time(*self._water_time) % 1024.0
                 key = (self._front, time, lead.display.triangles)

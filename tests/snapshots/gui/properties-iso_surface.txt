@@ -23,6 +23,7 @@ QWidget
   Bar ticks: number 0 in [0, 11] decimals 0
   Colours from: choice 'water side' of ['water side', 'surface']
   Searched: choice 'near the surface' of ['near the surface', 'whole volume']
+  White water: choice 'medium' of ['none', 'light', 'medium', 'heavy'] (hidden)
   Without solids: checkbox '' off
   Grid lines: choice 'off' of ['off', 'dark', 'white']
   Vertical scale: _LogSlider

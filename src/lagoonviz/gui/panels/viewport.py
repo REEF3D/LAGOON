@@ -1274,7 +1274,7 @@ class Viewport3D(QWidget):
             self._update_overlays()  # what the look colours now has a bar
             if any(
                 self.view.sea_options[k] != before[k]
-                for k in ("spray", "spray_strength", "rapids", "wet", "rollers")
+                for k in ("spray", "spray_strength", "rapids", "wet", "rollers", "foam_life")
             ):
                 self._update_foam()
             if self.view.sea_options["rotor_wash"] != before["rotor_wash"]:

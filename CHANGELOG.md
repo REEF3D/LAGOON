@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Foam under control, for CFD too
+
+- *White water* (none, light, medium, heavy) is now a setting of CFD's free surface as well; it was
+  always "medium", and nothing in the window could change it.
+- New sliders in *View → Sea and Harbour look…*, for every solver: *Foam*, how much of the white is
+  drawn (0 to 200 %), and *Foam lasts*, how long it stays after a crest broke (0 to 300 %). Spray has
+  its own. Scripts: `session.set_sea_look(foam=0.5, foam_life=0.3)`.
+- Fixed: foam on CFD's surface was combed into long hair and whorls that the flow does not have: its
+  pattern was a few cells wide and carried through the shear of the breaker for seconds. It goes with
+  the height of the waves now and is taken anew sooner.
+- No rollers are heaped on CFD's surface, which folds over by itself where it breaks.
+
 ### Calm water in films that run fast
 
 - In a film of a flood or a tide that runs many times faster than nature, ripples, foam pattern,

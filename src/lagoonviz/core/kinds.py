@@ -88,6 +88,20 @@ def _data_source(role: str) -> dict[str, PropertySpec]:
     }
 
 
+def _white_water(where: str = "where REEF3D flags breaking") -> dict[str, PropertySpec]:
+    return {
+        "foam": PropertySpec(
+            "medium",
+            "White water",
+            choices=("none", "light", "medium", "heavy"),
+            tip=f"The Sea and Harbour looks (View, Viewport look): foam {where}, and where "
+            "hulls and structures pass through the water (their waterline and wake), and "
+            "spray where they hit hard. It needs the surface's velocity in the output. How "
+            "much foam and how long it lasts: View, Sea and Harbour look",
+        )
+    }
+
+
 def _contours(variable: str = "none") -> dict[str, PropertySpec]:
     return {
         "contour_by": PropertySpec(
@@ -442,15 +456,7 @@ KINDS: dict[str, KindSpec] = {
             **_vectors(),
             **_lic(),
             **_exaggeration("Scales the surface elevation about the still water level"),
-            "foam": PropertySpec(
-                "medium",
-                "White water",
-                choices=("none", "light", "medium", "heavy"),
-                tip="The Sea look (View, Viewport look): foam where REEF3D flags breaking, "
-                "and where hulls and structures pass through the water (their waterline "
-                "and wake), and spray where they hit hard. It needs the surface's velocity "
-                "in the output",
-            ),
+            **_white_water(),
             "hide_dry": PropertySpec(
                 True,
                 "Hide dry land",
@@ -468,15 +474,7 @@ KINDS: dict[str, KindSpec] = {
             **_vectors(),
             **_lic(),
             **_exaggeration("Scales the surface elevation about the still water level"),
-            "foam": PropertySpec(
-                "medium",
-                "White water",
-                choices=("none", "light", "medium", "heavy"),
-                tip="The Sea look (View, Viewport look): foam where REEF3D flags breaking, "
-                "and where hulls and structures pass through the water (their waterline "
-                "and wake), and spray where they hit hard. It needs the surface's velocity "
-                "in the output",
-            ),
+            **_white_water(),
             "patches": PropertySpec(
                 True,
                 "AMR patches",
@@ -661,6 +659,7 @@ KINDS: dict[str, KindSpec] = {
                 "bubbles away from the surface are not found. Whole volume: every level of "
                 "every frame",
             ),
+            **_white_water("where the water breaks (CFD's free surface, phi at 0)"),
             **_without_solids(),
             **_grid_lines("the surface crosses (with AMR: of every level)"),
             **_exaggeration("Scales heights about the still water level"),

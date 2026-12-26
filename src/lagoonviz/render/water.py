@@ -1067,7 +1067,8 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
                 let made = tumbling(p.xy - m.foam_box.xy, front.gb, m.roller, m.weather.z,
                     0.6 * foot);
                 // it ends in round tongues, not in shreds
-                let left = front.r * (0.62 + 0.76 * made.w) - 0.08 - 0.42 * (1.0 - made.x);
+                let left = front.r * min(m.foam_amount, 1.0) * (0.62 + 0.76 * made.w)
+                    - 0.08 - 0.42 * (1.0 - made.x);
                 if (left < 0.0) { discard; }
                 foam = 1.0;
                 let tilt_ = normalize(n0 + vec3<f32>(-made.yz, 0.0) * 1.5);

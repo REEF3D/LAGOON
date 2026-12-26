@@ -83,6 +83,9 @@ JUMP_THROW, JUMP_FLING = 1.3, 0.35
 JUMP_SPRAY = 0.75
 #: the foam's pattern is carried for this share of the foam's life before it is taken anew
 DRIFT = 0.8
+#: on CFD's surface for no longer than so many times sqrt(wave height / g): the shear in a
+#: breaking wave would draw the pattern out into long hair, and into whorls that are none
+CUT_DRIFT = 0.8
 #: pictures that show it while it is carried: with fewer it would be another one in nearly
 #: every picture; films that run that fast carry it slower, so that it shows in this many
 FEWEST, SLOWED = 8.0, 60.0
@@ -438,6 +441,8 @@ class _Body:
 # ======================================================================== the layer
 class FoamLayer(WhiteWater):
     """The foam on a session's free surface at any time (:meth:`picture`)."""
+
+    lasting = 1.0  # how much longer than its life the session wants the foam to last
 
     def __init__(self, session) -> None:
         super().__init__(session)
@@ -994,6 +999,8 @@ class FoamLayer(WhiteWater):
         last = self._before(t0)
         for t in stops:
             start, end = self._output(last), self._output(t)
+            if self.lasting < 1.0:  # (gone sooner than from tick to tick)
+                field *= math.exp(-(t - last) / self.lasts)
             if start is not None and end is not None:
                 self._paint_breaking(field, start, end, t - last)
                 self._paint_bodies(field, start, end, last, t)
@@ -1008,7 +1015,7 @@ class FoamLayer(WhiteWater):
     def _at_tick(self, k: int, status=None) -> np.ndarray:
         """The foam at tick ``k``: from the tick before, or from clear water LIVES lives
         earlier."""
-        first = max(k - int(math.ceil(LIVES * self.life / self.tick)), self._first_tick)
+        first = max(k - int(math.ceil(LIVES * self.lasts / self.tick)), self._first_tick)
         known = [j for j in range(k, first - 1, -1) if j in self._ticks]
         j = known[0] if known else first
         field = self._ticks[j] if known else self.canvas.empty()
@@ -1018,7 +1025,7 @@ class FoamLayer(WhiteWater):
             t0, t1 = i * self.tick, (i + 1) * self.tick
             flow = self._output(self._before(t0))
             if flow is not None:
-                field = self.canvas.carried(field, flow[0], t1 - t0, self.life)
+                field = self.canvas.carried(field, flow[0], t1 - t0, self.lasts)
                 self._came(field, t0, self._stops(t0, t1))
             self._ticks[i + 1] = field
             while len(self._ticks) > 48:
@@ -1049,17 +1056,40 @@ class FoamLayer(WhiteWater):
             (self.session.data.smooth or 0.0) > STROBES,
             look.get("wet"),
             look.get("rollers"),
+            look.get("foam_life"),
             *(look.get(k) for k in ("mud", "debris", "people", "cars")),
         )
         if key in self._pictures:
             self._pictures.move_to_end(key)
             return self._pictures[key]
+        self._want_life()
         made = self._make(time, status)
         if made is not None:
             self._pictures[key] = made
             while len(self._pictures) > 1 and sum(p.bytes for p in self._pictures.values()) > KEPT:
                 self._pictures.popitem(last=False)
         return made
+
+    def _want_life(self) -> None:
+        """How long the foam lasts as the session wants it: other foam, the outputs stay read."""
+        lasting = self._look()["foam_life"]
+        if lasting != self.lasting:
+            self.lasting = lasting
+            self._ticks.clear()
+            self._fields.clear()
+
+    @property
+    def lasts(self) -> float:
+        """The foam's life [s] as the session wants it."""
+        return max(self.lasting, 1e-3) * self.life
+
+    @property
+    def _pattern_life(self) -> float:
+        """How long the water carries the foam's pattern before it is taken anew [s]."""
+        long = DRIFT * self.life
+        if self.session.scene.get(self.item).kind in ("iso_surface", "iso_volume"):
+            long = min(long, CUT_DRIFT * math.sqrt(max(self._waves(), 1e-6) / G))
+        return long
 
     def _begin(self) -> bool:
         """Have the canvas, from the first output found that has water (some runs start
@@ -1093,8 +1123,8 @@ class FoamLayer(WhiteWater):
             spray,
             shaded,
             self._drift(time),
-            self._pattern_time(time) / (DRIFT * self.life),
-            DRIFT * self.life,
+            self._pattern_time(time) / self._pattern_life,
+            self._pattern_life,
             self._wet(time, status),
             self._waves(),
             self._front(time),
@@ -1104,7 +1134,7 @@ class FoamLayer(WhiteWater):
     def _pattern_time(self, time: float) -> float:
         """The pattern's own time at a ``time`` of the run: in films that run fast it goes
         slower, by a fixed factor (as the ripples do), so that a time has one picture."""
-        carried = DRIFT * self.life
+        carried = self._pattern_life
         if not self.step > carried / FEWEST:
             return time
         return time * carried / SLOWED / self.step
@@ -1377,9 +1407,12 @@ class FoamLayer(WhiteWater):
         twin = self._twin  # (it rests: nothing is being made)
         for tick, field in self._ticks.items():
             twin._ticks.setdefault(tick, field)
-        look = self.strength, self.step
-        if (twin.strength, twin.step) != look:
-            twin.strength, twin.step = look
+        look = self.strength, self.step, self.lasting
+        if twin.lasting != self.lasting:
+            twin._ticks.clear()
+            twin._ticks.update(self._ticks)
+        if (twin.strength, twin.step, twin.lasting) != look:
+            twin.strength, twin.step, twin.lasting = look
             twin._places.clear()
         self._coming.clear()  # (made, and never asked for: the time went elsewhere)
 
@@ -1408,8 +1441,10 @@ class FoamLayer(WhiteWater):
                 continue
             if field is None or flow is None:
                 continue
+            if look[2] != self.lasting:
+                continue
             self._fields[t], self._flows[round(t, 9)] = field, flow
-            if places is not None and look == (self.strength, self.step):
+            if places is not None and look[:2] == (self.strength, self.step):
                 self._places[t] = places
                 self._thrown.update(thrown)
 
@@ -1424,7 +1459,7 @@ class FoamLayer(WhiteWater):
         t0 = k * self.tick
         field = self._at_tick(k, status)
         if time > t0:
-            field = self.canvas.carried(field, now[0], time - t0, self.life)
+            field = self.canvas.carried(field, now[0], time - t0, self.lasts)
         else:
             field = field.copy()
         stops = self._stops(t0, output)

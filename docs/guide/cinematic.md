@@ -98,7 +98,10 @@ domain; *Results on the water* shows the velocity on it. Bodies in their default
   It is carried along by the surface's velocity and fades in some seconds, and its pattern
   drifts with the water. Between two outputs a breaking crest is followed on its way; one
   that stands in a stream stays where it is. *White water* (none, light, medium, heavy) of the
-  free surface sets how much; no breaking in the results, no whitecaps in the picture.
+  free surface sets how much (Properties; CFD's too), and *Foam* and *Foam lasts* in *View →
+  Sea and Harbour look...* set it in steps of a per cent: how much of the white is drawn (0 to
+  200 %) and how long it stays after the crest broke (0 to 300 %; 0 %: only where the water
+  breaks now). No breaking in the results, no whitecaps in the picture.
 - **White water in rapids:** REEF3D flags waves that break on their way, not the standing waves
   and hydraulic jumps of a fast river. There it is estimated from the surface flow: where water
   runs together, shears, runs uphill or is supercritical, near water about as fast as its own
@@ -167,7 +170,7 @@ domain; *Results on the water* shows the velocity on it. Bodies in their default
 
 *View → Sea and Harbour look...* turns the background ocean, the spray, the rotor wash, the weathered paint, the
 film camera, the surroundings and what else is described below on or off, and sets how many whitecaps there are (0 to
-200 %), how strong the **short waves** on the water are (0 to 200 %) and how high the **spray**
+200 %), how much **foam** and how long it lasts, how strong the **short waves** on the water are (0 to 200 %) and how high the **spray**
 is thrown (0 to 500 %); the view follows at once. The spray's 100 % is what follows from the
 results.
 The settings are saved with the session and films use them too. In a script:
@@ -175,6 +178,7 @@ The settings are saved with the session and films use them too. In a script:
 ```python
 session.set_sea_look(ocean=False, grass=True, ripples=0.5, whitecaps=1.0, lens=True)
 session.set_sea_look(rapids=False, rubble=True)   # no estimated white water; stones on banks
+session.set_sea_look(foam=0.5, foam_life=0.3)      # half the foam, soon gone
 ```
 
 What is REEF3D's and what is drawn: the surface's shape and its waves inside the domain
