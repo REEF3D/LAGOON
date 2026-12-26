@@ -206,6 +206,48 @@ def test_the_rotor_from_openfast_idling_and_operating(tmp_path):
     assert any(f.where == "rotor" and f.level == "error" for f in model.check())
 
 
+def test_the_rotor_takes_aerodyns_bem_options(tmp_path):
+    """AeroDyn's BEM_Mod, Skew_Mod (SkewMod of AeroDyn 15), AIDrag, TIDrag, TipLoss into
+    CORAL's rotor flags."""
+    folder = openfast_files(tmp_path)
+    aero = tmp_path / "t_AeroDyn15.dat"
+    base = aero.read_text()
+
+    def rotor_line(options: str):
+        aero.write_text(base + options)
+        model, notes = importers.import_turbine(folder)
+        model.rotor.mode, model.rotor.wind = "operating", 12.0
+        text = model.text(f1=0.3)
+        lines = text.splitlines()
+        i = next(k for k, line in enumerate(lines) if line.startswith("rotor "))
+        return " ".join(lines[i : i + 4]), model.rotor, " ".join(notes)
+
+    # OpenFAST v4's r-test: BEM_Mod 1, Pitt-Peters, no drag in the induction
+    line, r, notes = rotor_line(
+        "1   BEM_Mod   - legacy\n1   Skew_Mod   - skew\n"
+        "False   AIDrag   - a\nFalse   TIDrag   - t\n"
+    )
+    assert (r.skew, r.skew_loss, r.drag_induction) == (True, False, False)
+    assert " skew_no_loss no_drag_induction" in line and "no_skew " not in line
+    assert "BEM_Mod 1 skew_no_loss no_drag_induction" in notes
+    # BEM_Mod 2 (polar projection): CORAL's defaults
+    line, r, _ = rotor_line("2   BEM_Mod   - polar\n1   Skew_Mod   - skew\nTrue   AIDrag   - a\n")
+    assert r.skew_loss and r.drag_induction and "skew_no_loss" not in line
+    assert "no_drag_induction" not in line
+    # no skew correction, no tip loss
+    line, r, _ = rotor_line(
+        "2   BEM_Mod   - polar\n0   Skew_Mod   - none\nFalse   TipLoss   - tip\n"
+    )
+    assert (
+        not r.skew and " no_skew" in line and "skew_no_loss" not in line and " no_tip_loss" in line
+    )
+    # AeroDyn 15 (OpenFAST v3): no BEM_Mod, the legacy one; SkewMod 2 Pitt-Peters, 1 none
+    line, r, _ = rotor_line("2   SkewMod   - Pitt/Peters\n")
+    assert r.skew and not r.skew_loss and " skew_no_loss" in line
+    line, r, _ = rotor_line("1   SkewMod   - uncoupled\n")
+    assert not r.skew and " no_skew" in line
+
+
 def test_a_turbine_from_windio(tmp_path):
     pytest.importorskip("yaml")
     tower = {

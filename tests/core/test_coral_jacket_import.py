@@ -93,6 +93,37 @@ def test_the_jacket_writes_coral_txt_and_reads_it_back(jacket):
     )
 
 
+def test_hydrodyns_conventions_come_with_the_jacket(tmp_path):
+    """HydroDyn's AxCp and SeaState's WaveStMod 0 into CORAL's end_pressure and
+    wet_to_swl; members reaching into the seabed without buoyancy."""
+    fst = openfast_jacket_files(tmp_path)
+    model, notes = importers.import_turbine(fst)
+    L = model.loads
+    assert (L.end_pressure, L.wet_to_swl, L.soil_buoyancy) == (False, False, False)
+    morison = [ln for ln in model.text().splitlines() if ln.startswith("morison")]
+    assert not any(w in ln for ln in morison for w in ("end_pressure", "wet_to_swl", "no_buoyancy"))
+    hydro = tmp_path / "t_HydroDyn.dat"
+    hydro.write_text(
+        hydro.read_text() + "---- AXIAL COEFFICIENTS\n1   NAxCoef   - axial\n"
+        "AxCoefID AxCd AxCa AxCp\n(-) (-) (-) (-)\n1 0.0 1.0 1.0\n"
+        "0   WaveStMod   - stretching\n"
+    )
+    # the seabed 1 cm above the legs' feet: the lowest leg members reach into it
+    fst.write_text(fst.read_text().replace("50   WtrDpth", "29.99   WtrDpth"))
+    model, notes = importers.import_turbine(fst)
+    L = model.loads
+    assert (L.end_pressure, L.wet_to_swl, L.soil_buoyancy) == (True, True, False)
+    assert any("pressure on the end faces (AxCp)" in n and "WaveStMod 0" in n for n in notes)
+    morison = [ln for ln in model.text().splitlines() if ln.startswith("morison")]
+    assert all(ln.endswith(" end_pressure wet_to_swl") for ln in morison)
+    in_soil = [ln for ln in morison if " no_buoyancy" in ln]
+    assert len(in_soil) == 12  # the legs and the diagonals from their feet
+    L.end_pressure = L.wet_to_swl = False
+    L.soil_buoyancy = True
+    morison = [ln for ln in model.text().splitlines() if ln.startswith("morison")]
+    assert not any(w in ln for ln in morison for w in ("end_pressure", "wet_to_swl", "no_buoyancy"))
+
+
 def test_the_section_holds_the_growth_and_the_water():
     m = Member(D=1.2, t=0.05, growth=0.1, growth_rho=1100.0, filled=True)
     line = member_section("s", m, 1025.0).split()

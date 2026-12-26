@@ -14,6 +14,24 @@
   the height of the waves now and is taken anew sooner.
 - No rollers are heaped on CFD's surface, which folds over by itself where it breaks.
 
+### A turbine from OpenFAST keeps AeroDyn's blade element momentum options
+
+- A rotor imported from OpenFAST takes AeroDyn's BEM_Mod, Skew_Mod (SkewMod of AeroDyn 15), AIDrag,
+  TIDrag, TipLoss, HubLoss and TanInd into CORAL's rotor: with BEM_Mod 1 the skew correction leaves
+  out the tip loss (`skew_no_loss`, REEF3D patch 0301), with AIDrag off the drag stays out of the
+  induction (`no_drag_induction`). The r-test's turbines (BEM_Mod 1, no drag in the induction) are
+  then modelled as OpenFAST has them; before, CORAL's defaults (BEM_Mod 2, drag in the induction)
+  were used. *Skewed wake*, *Skew correction × tip loss* and *Drag in the induction* in the rotor's
+  form; the import's note names what was taken.
+- A jacket imported from OpenFAST keeps HydroDyn's conventions (REEF3D patches of 26 Dec 2026): the
+  waves' dynamic pressure on the members' end faces (AxCp; CORAL's `end_pressure`), the loads only up
+  to the still water level (SeaState's WaveStMod 0; `wet_to_swl`) and no buoyancy on members that
+  reach into the seabed (the grouted pile stubs). The OC4 jacket's vertical wave load then follows
+  OpenFAST's: std 0.151 MN against 0.154, correlation 0.998 (before 0.109 MN, -0.62). Three checks
+  in the jacket's form; a jacket made in LAGOON keeps CORAL's defaults.
+- The keyword forms know `skew_no_loss` on the rotor and `end_pressure`, `Cp_end` and `wet_to_swl`
+  on `morison`.
+
 ### Calm water in films that run fast
 
 - In a film of a flood or a tide that runs many times faster than nature, ripples, foam pattern,

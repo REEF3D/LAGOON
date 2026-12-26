@@ -184,6 +184,28 @@ class Rotor:
     shear: float = 0.14
     #: the wind's drag on the tower: its drag coefficient (AeroDyn's TwrCd; 0: none)
     tower_cd: float = 1.0
+    #: the blade element momentum's options, as AeroDyn's: the skewed wake (Skew_Mod), its
+    #: correction times the tip and hub loss (BEM_Mod 2; False: BEM_Mod 1), the drag in the
+    #: induction (AIDrag, TIDrag), the tip and hub loss (TipLoss, HubLoss), the tangential
+    #: induction (TanInd)
+    skew: bool = True
+    skew_loss: bool = True
+    drag_induction: bool = True
+    tip_loss: bool = True
+    hub_loss: bool = True
+    tangential: bool = True
+
+    def bem_flags(self) -> str:
+        """CORAL's rotor flags for the options switched off (" no_skew ..." or "")."""
+        flags = [
+            ("no_skew", not self.skew),
+            ("skew_no_loss", self.skew and not self.skew_loss),
+            ("no_drag_induction", not self.drag_induction),
+            ("no_tip_loss", not self.tip_loss),
+            ("no_hub_loss", not self.hub_loss),
+            ("no_tangential", not self.tangential),
+        ]
+        return "".join(f" {name}" for name, off in flags if off)
 
     @property
     def modelled(self) -> bool:
@@ -860,6 +882,7 @@ def rotor_lines(
         + (f" gearbox {r.gearbox:g}" if r.gearbox != 1 else "")
         + (f" efficiency {r.efficiency:g}" if r.efficiency != 1 else "")
         + (f" blade_elements {r.blade_elements}" if r.blade_elements > 0 else "")
+        + r.bem_flags()
         + " \\",
     ]
     if r.mode == "idling":

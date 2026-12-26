@@ -215,6 +215,32 @@ def _hydrodyn_members(path: Path | None):
     return coef, growth, filled, fill_rho, fill_z, notes
 
 
+def _hydrodyn_conventions(hydro: Path | None, sea: Path | None) -> tuple[bool, bool, str]:
+    """HydroDyn's end-face pressure (an AxCp of its axial coefficients above 0) and
+    SeaState's stretching (WaveStMod 0: none): CORAL's end_pressure and wet_to_swl, and
+    the note's part."""
+    end_pressure = False
+    if hydro is not None:
+        rows = _counted(_lines(hydro), "NAxCoef")
+        end_pressure = any(len(r) > 3 and float(r[3]) > 0 for r in rows if r)
+    wet_to_swl = False
+    if sea is not None:
+        keys = _keys(_lines(sea))
+        try:
+            wet_to_swl = int(float(keys.get("WaveStMod", "1"))) == 0
+        except ValueError:
+            wet_to_swl = False
+    parts = [
+        p
+        for p, on in (
+            ("the waves' pressure on the end faces (AxCp)", end_pressure),
+            ("loads up to the still water level (WaveStMod 0)", wet_to_swl),
+        )
+        if on
+    ]
+    return end_pressure, wet_to_swl, "; HydroDyn's " + ", ".join(parts) if parts else ""
+
+
 def _point(p) -> tuple:
     return tuple(round(float(c), 3) for c in p)
 
@@ -409,6 +435,10 @@ def from_openfast(path: str | Path, model=None):
             _num(e, k, 1.0) for k in ("PtfmRIner", "PtfmPIner", "PtfmYIner")
         )
         lowest = min(min(m.p1[2], m.p2[2]) for m in frame)
+        L = model.loads
+        L.end_pressure, L.wet_to_swl, conv = _hydrodyn_conventions(hydro, sea)
+        L.soil_buoyancy = False
+        jnotes = jnotes + ["members reaching into the seabed without buoyancy, as HydroDyn" + conv]
         notes += jnotes
         notes.append(
             f"transition piece {model.tp_mass / 1000:g} t at z = {model.tp_z:g} m "
@@ -712,7 +742,48 @@ def _aerodyn(path: Path, rotor: Rotor) -> tuple[list[tuple[float, float]], str]:
         if rotor.tower_cd > 0
         else ", no tower drag (TwrAero False)"
     )
-    return diameters, f"rotor from {path.name}: {len(rotor.airfoils)} polars{drag}"
+    return (
+        diameters,
+        f"rotor from {path.name}: {len(rotor.airfoils)} polars{drag}{_bem(keys, rotor)}",
+    )
+
+
+def _bem(keys: dict[str, str], rotor: Rotor) -> str:
+    """AeroDyn's blade element momentum options into the rotor; the note's part ("" when
+    all are CORAL's defaults)."""
+
+    def flag(name: str) -> bool | None:
+        value = keys.get(name, "").strip('"').lower()
+        return True if value in ("true", "t") else False if value in ("false", "f") else None
+
+    def number(name: str) -> int | None:
+        try:
+            return int(float(keys[name]))
+        except (KeyError, ValueError):
+            return None
+
+    # AeroDyn 4 (OpenFAST v4): BEM_Mod 1 legacy, 2 polar projection (the skew correction
+    # times F); Skew_Mod -1, 0: no skew correction, 1 Pitt-Peters. AeroDyn 15 (v3): no
+    # BEM_Mod, the legacy one; SkewMod 1 uncoupled (none), 2 Pitt-Peters
+    bem = number("BEM_Mod")
+    rotor.skew_loss = bem != 1 if bem is not None else "SkewMod" not in keys
+    skew = number("Skew_Mod")
+    if skew is not None:
+        rotor.skew = skew == 1
+    elif number("SkewMod") is not None:
+        rotor.skew = number("SkewMod") != 1
+    ai, ti = flag("AIDrag"), flag("TIDrag")
+    if ai is not None or ti is not None:
+        # CORAL has one switch for both: with AeroDyn's axial drag (the larger effect)
+        rotor.drag_induction = ai if ai is not None else bool(ti)
+    for name, attr in (("TipLoss", "tip_loss"), ("HubLoss", "hub_loss"), ("TanInd", "tangential")):
+        value = flag(name)
+        if value is not None:
+            setattr(rotor, attr, value)
+    parts = rotor.bem_flags().split()
+    if bem is not None:
+        parts.insert(0, f"BEM_Mod {bem}")
+    return ", " + " ".join(parts) if parts else ""
 
 
 def _controller(servo: Path, rotor: Rotor) -> str:

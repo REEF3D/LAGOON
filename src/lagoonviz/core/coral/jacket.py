@@ -65,6 +65,14 @@ class JacketLoads:
     Ca: float = 1.0
     strips: int = 2
     plane: bool = False
+    #: HydroDyn's conventions (an import from OpenFAST sets them): the waves' dynamic
+    #: pressure on the members' end faces (CORAL's ``end_pressure``, HydroDyn's AxCp), the
+    #: loads only up to the still water level (``wet_to_swl``, SeaState's WaveStMod 0), no
+    #: buoyancy on members that reach into the soil (``no_buoyancy``; HydroDyn's grouted
+    #: pile stubs)
+    end_pressure: bool = False
+    wet_to_swl: bool = False
+    soil_buoyancy: bool = True
 
 
 @dataclass
@@ -687,6 +695,7 @@ class Jacket(Turbine):
             else:
                 Cd, Ca, D = L.Cd, L.Ca, ""
             if min(p1[2], p2[2]) < 0.6 * self.water_depth:
+                in_soil = min(p1[2], p2[2]) < -self.water_depth
                 lines.append(
                     f"morison {name}_w member {name}{D} Cd {Cd:g} Ca {Ca:g} n {max(1, L.strips)}"
                     + (
@@ -694,6 +703,9 @@ class Jacket(Turbine):
                         if L.plane and self.waves.kind == "reef3d" and not standalone
                         else ""
                     )
+                    + (" no_buoyancy" if in_soil and not L.soil_buoyancy else "")
+                    + (" end_pressure" if L.end_pressure else "")
+                    + (" wet_to_swl" if L.wet_to_swl else "")
                 )
         if first:
             lines.append(f"beam_sensor {n}_twr element {first}.e0")

@@ -419,7 +419,13 @@ lines for a reference turbine).
   simple Cd and Ca (with and without marine growth), the marine growth (the
   members are cut where it starts and ends; its thickness widens the Morison
   diameter, its mass goes into the section) and the water in filled members (its
-  mass, below the fill's surface). The members stay as imported when the case's
+  mass, below the fill's surface). HydroDyn's conventions come along: the waves'
+  pressure on the members' end faces (AxCp; *Waves' pressure on the end faces*), the
+  loads only up to the still water level (SeaState's WaveStMod 0; *Loads up to the
+  still water level*) and no buoyancy on members that reach into the seabed, as the
+  grouted pile stubs (*Buoyancy of members in the soil* off); with them CORAL's
+  vertical wave load on the OC4 jacket follows OpenFAST's (correlation 0.998, CORAL
+  validation 59). The members stay as imported when the case's
   seabed differs (a warning). The joints' sensors go to every brace end on a chord:
   a node where a thicker member goes straight through; Efthymiou's SCFs then use
   each joint's own tubes, its angle and the chord's length between the next nodes
@@ -434,7 +440,10 @@ lines for a reference turbine).
   torque) or **operating** (the controller's torque and pitch), with the wind at
   the hub and its shear. In the wind the tower takes its drag (*Tower drag Cd*,
   CORAL's `wind_drag` on the tower's diameters; from OpenFAST AeroDyn's TwrCd, 0
-  with TwrAero off). The rotor's files are copied into the case's
+  with TwrAero off). AeroDyn's blade element momentum options come along: BEM_Mod 1
+  takes the skew correction without the tip loss, AIDrag off leaves the drag out of
+  the induction, Skew_Mod 0 no skewed wake (*Skewed wake*, *Skew correction × tip
+  loss*, *Drag in the induction*). The rotor's files are copied into the case's
   `coral_files` folder with coral.txt (one undo step). A tip-speed limited rotor
   (IEA 15 and 22 MW) takes K = 0.82 P/Ω³, below DISCON's, so that CORAL's torque
   law reaches the rated power at the rated speed.

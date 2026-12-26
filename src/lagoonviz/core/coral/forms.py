@@ -197,6 +197,15 @@ def _rna() -> list[Group]:
                 Field("KI", "rotor.KI", tip="Pitch loop (0: tuned by CORAL)"),
                 Field("θK (rad)", "rotor.theta_K", tip="Gain schedule (1000: none)"),
                 Check("Floating compensation", "rotor.floating"),
+                Check("Skewed wake", "rotor.skew"),
+                Check(
+                    "Skew correction × tip loss",
+                    "rotor.skew_loss",
+                    tip="As AeroDyn's BEM_Mod 2 (off: BEM_Mod 1)",
+                ),
+                Check(
+                    "Drag in the induction", "rotor.drag_induction", tip="AeroDyn's AIDrag, TIDrag"
+                ),
                 Field("Blade elements", "rotor.blade_elements", tip="Flexible blades (0: rigid)"),
             ],
             visible=lambda m: m.rotor.modelled,
@@ -349,6 +358,21 @@ JACKET = [
             ),
             Field("Cd", "loads.Cd", tip="For members without their own (HydroDyn's are kept)"),
             Field("Ca", "loads.Ca", tip="For members without their own (HydroDyn's are kept)"),
+            Check(
+                "Waves' pressure on the end faces",
+                "loads.end_pressure",
+                tip="HydroDyn's AxCp (CORAL's end_pressure)",
+            ),
+            Check(
+                "Loads up to the still water level",
+                "loads.wet_to_swl",
+                tip="No stretching, as SeaState's WaveStMod 0 (CORAL's wet_to_swl)",
+            ),
+            Check(
+                "Buoyancy of members in the soil",
+                "loads.soil_buoyancy",
+                tip="Off as HydroDyn: no buoyancy on pile stubs that reach into the seabed",
+            ),
         ],
         visible=lambda m: bool(m.frame),
     ),
