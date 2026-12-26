@@ -65,10 +65,19 @@ GAUGES = "gauges"
 #: the river corridor being edited, drawn over everything
 HIGHLIGHT_SKETCH = "#ffd84a"
 #: how long playing waits for the Sea look's white water at a time [s]
-FOAM_PATIENCE = 5.0
+FOAM_PATIENCE = 1.0
+#: the settings of the Sea look that make other white water, not only draw it differently
+FOAM_OPTIONS = (
+    *("spray", "spray_strength", "rapids", "wet", "rollers", "foam_life"),
+    *("mud", "debris", "people", "cars"),
+)
 
 TOP = QColor(COLORS["viewport_top"])
 BOTTOM = QColor(COLORS["viewport_bottom"])
+
+
+class _OtherWanted(Exception):
+    """White water being made for settings of the look that have changed meanwhile."""
 
 
 def _edges_near(box, point, reach: float) -> set[str]:
@@ -635,7 +644,7 @@ class Viewport3D(QWidget):
         self._foam_made.connect(self._on_foam_made)
         self._follow_at: float | None = None  # the time the followed camera was put for
         self._foam_layer = None
-        self._foam_wanted: float | None = None
+        self._foam_wanted: tuple | None = None  # (time, the look it is made for)
         self._foam_busy = False
         self._foam_since = 0.0
         self._foam_pool = None
@@ -1079,12 +1088,17 @@ class Viewport3D(QWidget):
     def _update_foam(self) -> None:
         """The Sea look's white water for the time shown: made in a thread (the first
         one reads some outputs before it), the picture before it stays meanwhile. While
-        one is made the newest time asked for waits; those between are left out."""
+        one is made the newest time asked for waits; those between are left out. One for
+        settings that are no longer wanted is given up."""
         if self.view.wants_foam() is None:
             self._foam_wanted = None
             self.view.set_foam(None)
             return
-        self._foam_wanted = float(self.session.scene.time)
+        options = self.view.sea_options
+        self._foam_wanted = (
+            float(self.session.scene.time),
+            tuple(options[k] for k in FOAM_OPTIONS),
+        )
         if self._foam_busy:
             return
         from lagoonviz.render.foam_layer import FoamLayer
@@ -1096,7 +1110,8 @@ class Viewport3D(QWidget):
         except (OSError, ValueError, KeyError) as error:
             log.warning("no white water: %s", error)
             return
-        layer, time = self._foam_layer, self._foam_wanted
+        layer, making = self._foam_layer, self._foam_wanted
+        time = making[0]
         if not layer.ok:
             self.view.set_foam(None)
             return
@@ -1114,22 +1129,30 @@ class Viewport3D(QWidget):
         def on(_step: str) -> None:
             if quitting.is_set():  # LAGOON closes: it does not wait for the outputs left
                 raise RuntimeError("closing")
+            wanted = self._foam_wanted
+            if wanted is not None and wanted[1] != making[1]:
+                raise _OtherWanted
 
         def make() -> None:
             try:
                 picture, error = layer.picture(time, on), None
+            except _OtherWanted as given_up:
+                picture, error = None, given_up
             except Exception as failed:  # noqa: BLE001 (said, the window goes on)
                 picture, error = None, failed
             try:
-                self._foam_made.emit((layer, time), picture, error)
+                self._foam_made.emit((layer, making), picture, error)
             except RuntimeError:  # the view was closed meanwhile
                 pass
 
         self._foam_pool.submit(make)
 
     def _on_foam_made(self, key, picture, error) -> None:
-        layer, time = key
+        layer, making = key
         self._foam_busy = False
+        if isinstance(error, _OtherWanted):
+            self._update_foam()  # (the picture before stays until the one wanted is there)
+            return
         if error is not None:
             log.error("white water failed: %s", error)
             layer.ok = False  # not tried again until something changes
@@ -1137,7 +1160,7 @@ class Viewport3D(QWidget):
             return
         self.view.set_foam(picture if layer is self._foam_layer else None)
         self.redraw()
-        if self._foam_wanted is not None and self._foam_wanted != time:
+        if self._foam_wanted is not None and self._foam_wanted != making:
             self._update_foam()
 
     def _update_lic(self, item_id: str, mesh, shown) -> None:
@@ -1272,10 +1295,7 @@ class Viewport3D(QWidget):
             self.view.quays = self.session.scene.quays
             self._time_the_water()
             self._update_overlays()  # what the look colours now has a bar
-            if any(
-                self.view.sea_options[k] != before[k]
-                for k in ("spray", "spray_strength", "rapids", "wet", "rollers", "foam_life")
-            ):
+            if any(self.view.sea_options[k] != before[k] for k in FOAM_OPTIONS):
                 self._update_foam()
             if self.view.sea_options["rotor_wash"] != before["rotor_wash"]:
                 self._update_rotors()

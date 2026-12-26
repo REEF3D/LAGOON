@@ -102,6 +102,9 @@ domain; *Results on the water* shows the velocity on it. Bodies in their default
   Sea and Harbour look...* set it in steps of a per cent: how much of the white is drawn (0 to
   200 %) and how long it stays after the crest broke (0 to 300 %; 0 %: only where the water
   breaks now). No breaking in the results, no whitecaps in the picture.
+  On CFD's surface it is laid on from above, from ahead and from the side, by how the surface
+  stands, so that a steep front has the same foam as the water behind it; with *Background ocean*
+  the bed of the domain goes over into the dark of the sea instead of ending at its sides.
 - **White water in rapids:** REEF3D flags waves that break on their way, not the standing waves
   and hydraulic jumps of a fast river. There it is estimated from the surface flow: where water
   runs together, shears, runs uphill or is supercritical, near water about as fast as its own

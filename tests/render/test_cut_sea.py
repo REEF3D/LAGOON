@@ -190,6 +190,20 @@ def test_the_foam_is_as_much_as_wanted(cfd, monkeypatch):
     assert view.scene._roller is None
 
 
+@gpu
+def test_the_bed_of_a_domain_in_the_open_sea_has_no_edge(cfd):
+    """It was a slab with straight sides in the water; without the ocean it is all seen."""
+    view = _view(cfd, "sea")
+    water = next(i.id for i in cfd.scene if i.kind == "iso_surface")
+    for ocean in (True, False):
+        cfd.set_sea_look(ocean=ocean)
+        view.render(1.0)
+        shown = view.scene._shown[water]
+        size = np.asarray(shown.high)[:2] - np.asarray(shown.low)[:2]
+        box = shown.mesh.material.uniform_buffer.data["bed_box"]
+        assert np.allclose(box[2:], size if ocean else 0.0, atol=1e-3)
+
+
 def test_foam_lasts_as_long_as_wanted(cfd, monkeypatch):
     from lagoonviz.render.foam_layer import DRIFT, FoamLayer
 

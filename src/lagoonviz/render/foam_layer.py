@@ -30,6 +30,7 @@ clear water a few lives earlier, and what came since the tick lies over it.
 from __future__ import annotations
 
 import copy
+import itertools
 import math
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -73,6 +74,11 @@ STANDING = 0.35
 ROUGH = 0.13
 #: the pictures kept for playing them again [bytes]
 KEPT = 400_000_000
+#: and for the water of the outputs read [bytes]: another setting of the look makes other
+#: foam from the same water, which is not read and worked through once more
+WATER_KEPT = 200_000_000
+#: outputs whose water keeps what was worked out from it as well
+AT_HAND = 8
 ROUGH_ROLES = ("porous", "rocks", "dem")
 #: how high a breaking crest and a wave at a wall throw water, in their own heights
 CREST_THROW, WALL_THROW, ROUGH_THROW = 1.7, 2.5, 6.0
@@ -274,6 +280,19 @@ class Flow:
         self._moves: tuple | None = None
         self._slope: tuple | None = None
         self._drift: tuple | None = None
+
+    @property
+    def bytes(self) -> int:
+        return sum(f.nbytes for f in self.fields)
+
+    def at_rest(self) -> Flow:
+        """The same water without what was worked out from it (worked out again when needed;
+        another one, as a thread may be at work with this one)."""
+        if self._on is self._over is self._moves is self._slope is self._drift is None:
+            return self
+        rests = copy.copy(self)
+        rests._on = rests._over = rests._moves = rests._slope = rests._drift = None
+        return rests
 
     def over(self, xy: np.ndarray) -> np.ndarray:
         """How high the water stands at points over that around them (a crest's height)."""
@@ -493,8 +512,15 @@ class FoamLayer(WhiteWater):
             float(self.outputs[-1]) if len(self.outputs) else 0.0,
             data.exaggeration(self.item) if self.item else 1.0,
             tuple(items),
-            self._look()["rapids"],
+            # (the white water of rapids is in what is kept of the outputs; CFD has none)
+            self._look()["rapids"] if self._shallow else None,
         )
+
+    @property
+    def _shallow(self) -> bool:
+        """Results with a water depth, not a surface cut out of a volume."""
+        kind = self.session.scene.get(self.item).kind if self.item else ""
+        return kind not in ("iso_surface", "iso_volume")
 
     def _body_items(self) -> list[str]:
         data = self.session.data
@@ -517,7 +543,7 @@ class FoamLayer(WhiteWater):
         without a surface."""
         key = round(float(time), 9)
         if key in self._flows:
-            self._flows.move_to_end(key)
+            self._keep(key, self._flows[key])
             return self._flows[key]
         raw, points = self.raw(time)
         if raw is None or not len(points) or not np.isfinite(points).all(axis=1).any():
@@ -530,10 +556,20 @@ class FoamLayer(WhiteWater):
             self._plan = _Plan(self.canvas, points, self.finest)
         flow = Flow(self.canvas, points, velocity, self._plan)
         made = (flow, self._breaking(raw, points, velocity), self._rapids(raw, points, velocity))
-        self._flows[key] = made
-        while len(self._flows) > 8:
-            self._flows.popitem(last=False)
+        self._keep(key, made)
         return made
+
+    def _keep(self, key: float, made: tuple) -> None:
+        """Keep the water of an output: whole for the last ones, of those before only what it
+        takes to have it again."""
+        self._flows[key] = made
+        self._flows.move_to_end(key)
+        if len(self._flows) > AT_HAND:
+            old = next(itertools.islice(reversed(self._flows), AT_HAND, None))
+            flow, *rest = self._flows[old]
+            self._flows[old] = (flow.at_rest(), *rest)
+        while len(self._flows) > AT_HAND and len(self._flows) * made[0].bytes > WATER_KEPT:
+            self._flows.popitem(last=False)
 
     def _start(self, raw, points: np.ndarray) -> None:
         from lagoonviz.render.water import cell_size
@@ -1042,33 +1078,38 @@ class FoamLayer(WhiteWater):
         if not self.ok:
             return None
         time = float(np.clip(time, self.outputs[0], self.outputs[-1]))
-        look = self.session.scene.sea_look
         step = self.session.data.smooth or self._output_step()
         if step != self.step:  # smooth: the spray at its own pace
             self.step = step
             self._thrown.clear()
-        key = (
+        key = self._key(time)
+        if key in self._pictures:
+            self._pictures.move_to_end(key)
+            return self._pictures[key]
+        self._want_life()
+        made = self._make(time, status)
+        # (a setting changed while it was made: it is neither one's nor the other's)
+        if made is not None and self._key(time) == key:
+            self._pictures[key] = made
+            while len(self._pictures) > 1 and sum(p.bytes for p in self._pictures.values()) > KEPT:
+                self._pictures.popitem(last=False)
+        return made
+
+    def _key(self, time: float) -> tuple:
+        """What a picture is made for."""
+        look = self.session.scene.sea_look
+        return (
             time,
             self.sun,
             look.get("spray"),
             look.get("spray_strength"),
-            step,
+            self.step,
             (self.session.data.smooth or 0.0) > STROBES,
             look.get("wet"),
             look.get("rollers"),
             look.get("foam_life"),
             *(look.get(k) for k in ("mud", "debris", "people", "cars")),
         )
-        if key in self._pictures:
-            self._pictures.move_to_end(key)
-            return self._pictures[key]
-        self._want_life()
-        made = self._make(time, status)
-        if made is not None:
-            self._pictures[key] = made
-            while len(self._pictures) > 1 and sum(p.bytes for p in self._pictures.values()) > KEPT:
-                self._pictures.popitem(last=False)
-        return made
 
     def _want_life(self) -> None:
         """How long the foam lasts as the session wants it: other foam, the outputs stay read."""
@@ -1443,7 +1484,8 @@ class FoamLayer(WhiteWater):
                 continue
             if look[2] != self.lasting:
                 continue
-            self._fields[t], self._flows[round(t, 9)] = field, flow
+            self._fields[t] = field
+            self._keep(round(t, 9), flow)
             if places is not None and look[:2] == (self.strength, self.step):
                 self._places[t] = places
                 self._thrown.update(thrown)

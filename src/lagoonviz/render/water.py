@@ -180,6 +180,7 @@ class Whitecaps:
         self._period = 14.0  # from one breaking of a place in the list to its next
         self._count = 900
         self._offset = rng.random(self._count) * self._period
+        self._numbers: dict = {}  # place in the list -> (turn, its cap's numbers)
         # streaks: long, narrow, wandering a little
         k = np.fft.fftfreq(self.texels, 1.0 / self.texels)
         kx, ky = np.meshgrid(k, k)
@@ -224,7 +225,9 @@ class Whitecaps:
         out = np.zeros((n, n), np.float32)
         for i in range(self._count):
             turn, age = divmod(time + self._offset[i], self._period)
-            x, y, wide, speed, breaks, lasts, bend, phase = self._cap(i, int(turn))
+            if self._numbers.get(i, (None,))[0] != turn:
+                self._numbers[i] = turn, self._cap(i, int(turn))
+            x, y, wide, speed, breaks, lasts, bend, phase = self._numbers[i][1]
             if age > breaks + 3.2 * lasts:
                 continue
             run = speed * breaks  # as far as it runs
@@ -742,6 +745,37 @@ fn foam_two(a: vec2<f32>, b: vec2<f32>, level: f32, part: f32) -> vec2<f32> {
     let whole = sqrt(1.0 - 2.0 * (1.0 - same) * part * (1.0 - part));
     return clamp(0.5 + mix(one, two, part) / whole, vec2<f32>(0.0), vec2<f32>(1.0));
 }
+// the white water on a surface cut from a volume, on one of the planes it is laid on: how much
+// of it is covered, how high it stands and the slope of that. Where it is thick, heaps of
+// bubbles; where it thins out, webs of three sizes that grow faint before they tear
+fn cut_foam(q0: vec2<f32>, q1: vec2<f32>, part: f32, fine: f32, last: f32, thick: f32)
+    -> vec4<f32> {
+    let turn = mat2x2<f32>(0.80, 0.60, -0.60, 0.80);
+    let b0 = (turn * q0) * 2.9 + 0.37;
+    let b1 = (turn * q1) * 2.9 + 0.37;
+    let c0 = (q0 * turn) * 8.3 + 0.11;
+    let c1 = (q1 * turn) * 8.3 + 0.11;
+    let lb = clamp(fine + 1.54, 0.0, last);
+    let lc = clamp(fine + 3.05, 0.0, last);
+    let a = foam_two(q0, q1, fine, part);
+    let b = foam_two(b0, b1, lb, part);
+    let c = foam_two(c0, c1, lc, part);
+    let high = 0.44 * a.r + 0.34 * b.r + 0.22 * c.r;
+    let heaps = smoothstep(0.98 - 0.92 * thick - 0.24, 0.98 - 0.92 * thick + 0.22, high);
+    // (finer than a pixel a web is an even veil of as much white)
+    let webs = max(max(smoothstep(0.52, 0.98, a.g) * (0.45 + 0.75 * b.r),
+        0.80 * smoothstep(0.50, 0.98, b.g) * (0.35 + 0.90 * c.r)),
+        0.42 * smoothstep(0.45, 0.95, c.g));
+    let web = min(webs, 1.0) * smoothstep(0.03, 0.55, thick) * (0.35 + 0.65 * a.r);
+    let film = 0.22 * thick * (0.3 + 0.7 * c.r);
+    let cover = 1.0 - (1.0 - heaps) * (1.0 - web) * (1.0 - film);
+    let e = 0.006;
+    let sx = foam_two(q0 + vec2<f32>(e, 0.0), q1 + vec2<f32>(e, 0.0), fine, part).r - a.r;
+    let sy = foam_two(q0 + vec2<f32>(0.0, e), q1 + vec2<f32>(0.0, e), fine, part).r - a.r;
+    let fx = foam_two(b0 + turn * vec2<f32>(e, 0.0), b1 + turn * vec2<f32>(e, 0.0), lb, part).r;
+    let fy = foam_two(b0 + turn * vec2<f32>(0.0, e), b1 + turn * vec2<f32>(0.0, e), lb, part).r;
+    return vec4<f32>(cover, high, vec2<f32>(sx + 0.8 * (fx - b.r), sy + 0.8 * (fy - b.r)));
+}
 
 // how much more or less light the ripples throw on the bed under them: they bend the sun's
 // rays together or apart (``deep``: how far below them it lies)
@@ -1037,7 +1071,47 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         }
         thick = clamp(thick * (0.55 + 0.9 * broad), 0.0, 1.0);
         if (m.roller > 0.0) { thick = 0.95; }
-        if (thick > 0.01) {
+        if (thick > 0.01 && m.cut > 0.5 && m.roller <= 0.0) {
+            // CFD's: seen from above, from ahead and from the side, by how it stands
+            let last_ = log2(size);
+            var by = pow(abs(n0), vec3<f32>(4.0));
+            by /= by.x + by.y + by.z;
+            by *= step(vec3<f32>(0.06), by);
+            by /= by.x + by.y + by.z;
+            let least = foot * grazing * 1.4;
+            let flat_ = clamp(log2(max(least * size / m.foam_tile, 1.0)), 0.0, last_);
+            let s0 = (ways.x - 0.5 + from_.x) * carried;
+            let s1 = (ways.y - 0.5 + from_.y) * carried;
+            let up = p.z / m.foam_tile;
+            var made = vec4<f32>(0.0);
+            var tilt = vec3<f32>(0.0);
+            if (by.z > 0.0) {
+                let one = cut_foam(q0, q1, part, mix(flat_, fine, 0.6), last_, thick);
+                made += by.z * one;
+                tilt += by.z * vec3<f32>(one.zw, 0.0);
+            }
+            if (by.x > 0.0) {
+                let w = vec2<f32>(place.y + 0.31, up);
+                let one = cut_foam(w - vec2<f32>(s0.y, 0.0), w - vec2<f32>(s1.y, 0.0), part,
+                    mix(flat_, fine, 0.6), last_, thick);
+                made += by.x * one;
+                tilt += by.x * vec3<f32>(0.0, one.zw);
+            }
+            if (by.y > 0.0) {
+                let w = vec2<f32>(place.x + 0.73, up);
+                let one = cut_foam(w - vec2<f32>(s0.x, 0.0), w - vec2<f32>(s1.x, 0.0), part,
+                    mix(flat_, fine, 0.6), last_, thick);
+                made += by.y * one;
+                tilt += by.y * vec3<f32>(one.z, 0.0, one.w);
+            }
+            foam = made.x * smoothstep(0.0, 0.10, thick);
+            // light goes about in it before it leaves: soft, blue in its hollows
+            let turned = dot(normalize(n0 - 5.0 * tilt), sun);
+            let facing = clamp(0.5 + 0.55 * turned, 0.0, 1.05);
+            let open_ = smoothstep(0.20, 0.72, made.y);
+            foam_light = mix(0.60, 1.0, open_) * (0.40 + 0.62 * mix(0.45, 1.0, lit) * facing);
+            creased = 0.9 * (1.0 - open_);
+        } else if (thick > 0.01) {
             let one = foam_two(q0, q1, fine, part);
             let fresh = smoothstep(0.30, 0.75, thick);
             // (the threads of old foam need a wide patch to show in)
@@ -1155,7 +1229,8 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     // air beaten into it makes it pale and green
     let air = mix(vec3<f32>(0.02, 0.05, 0.05), vec3<f32>(0.03), m.still);
     let pale = m.scatter.rgb * (0.55 + 0.75 * lit) + air * m.daylight.rgb;
-    body = mix(body, pale, 0.6 * thick);
+    let milky = select(0.6 * thick, 0.85 * smoothstep(0.0, 0.8, thick), m.cut > 0.5);
+    body = mix(body, pale, milky);
 
     var line = 0.0;
     $$ if use_map
@@ -1201,6 +1276,16 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         // the item's opacity: how clear the water is (it never becomes a film in the air)
         clear = pow(clear, vec3<f32>(max(u_material.opacity, 0.05)));
         if (under.a < -2.9e4) { clear = vec3<f32>(0.0); }
+        if (m.bed_box.z > 0.0) {
+            // the bed of a narrow domain in the open sea ends at its sides: it goes over into
+            // the deep before them, or it would be a slab in the water
+            let hit = (p.xy - v.xy * down / max(v.z, 0.05) - m.bed_box.xy) / m.bed_box.zw;
+            let far = min(hit, 1.0 - hit) * m.bed_box.zw;
+            let reach = min(1.2 * m.wave_height, 0.35 * min(m.bed_box.z, m.bed_box.w));
+            let deep = smoothstep(0.2, 1.0, down * m.absorb.a);
+            clear *= mix(1.0, 0.16 * smoothstep(0.0, reach, min(far.x, far.y)), deep);
+            clear *= 1.0 - 0.8 * milky;
+        }
         // the ripples' net of light on a shallow bed
         let net = noon * lit * smoothstep(0.05, 0.4, down) * (1.0 - smoothstep(3.0, 7.0, down));
         if (net > 0.01) {
@@ -1369,6 +1454,7 @@ def water_classes():
             roller="f4",  # white water heaped on a breaking crest: the waves' height [m]
             faces="f4",  # 1: its normals point out of the water, -1: into it (CFD's)
             cut="f4",  # 1: a surface cut from a volume, which folds over
+            bed_box="4xf4",  # a domain in the open sea: its corner and size (size 0: none)
             wash="2xf4",  # white where it meets rock: down to this depth [m], its phase
             **open_sky.UNIFORMS,
         )
@@ -1388,6 +1474,7 @@ def water_classes():
             self.uniform_buffer.data["faces"] = 1.0
             self.uniform_buffer.data["foam_out"] = 0.0
             self.uniform_buffer.data["cut"] = 0.0
+            self.uniform_buffer.data["bed_box"] = 0.0
             self.uniform_buffer.data["roller"] = self.uniform_buffer.data["mud"] = 0.0
             self.uniform_buffer.data["weather"] = 0.0
 

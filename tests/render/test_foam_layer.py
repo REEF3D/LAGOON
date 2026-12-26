@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from lagoonviz.render.foam_layer import (
+    AT_HAND,
     HULL_LENGTH,
     HULL_SPEED,
     Canvas,
@@ -253,6 +254,42 @@ def test_foam_from_a_run(tmp_path):
     before = foam.signature()
     session.set_sea_look(rapids=False)
     assert foam.signature() != before  # another picture: made anew
+
+
+def test_other_settings_make_other_foam_from_the_water_at_hand(tmp_path):
+    """The water of the outputs is read and worked through once, whatever is set after it."""
+    from reef3d_fixtures import make_run
+
+    from lagoonviz.core import Session
+
+    session = Session()
+    session.open_case(make_run(tmp_path / "run", frames=16, print_interval=0.5, volume=False))
+    foam = FoamLayer(session)
+    if not foam.ok:
+        pytest.skip(foam.reason)
+    session.set_sea_look(wet=False, rollers=False, spray=False)
+    times = [float(t) for t in foam.outputs]
+    first = [foam.picture(t) for t in times]
+    assert sum(flow._on is not None for flow, *_ in foam._flows.values()) <= AT_HAND
+    read = []
+    raw = foam.raw
+    foam.raw = lambda time: (read.append(time), raw(time))[1]
+    for settings in ({"foam_life": 0.5}, {"spray": True}, {"spray": False, "foam_life": 1.0}):
+        session.set_sea_look(**settings)
+        pictures = [foam.picture(t) for t in times]
+        assert not read, settings
+    assert all(a is b for a, b in zip(first, pictures, strict=True))
+    # one that changes while a picture is made: it is not kept as either's
+    foam._pictures.clear()
+    make = foam._make
+
+    def changing(time, status):
+        session.set_sea_look(foam_life=2.0)
+        return make(time, status)
+
+    foam._make = changing
+    foam.picture(times[3])
+    assert not foam._pictures
 
 
 def test_foam_between_outputs(tmp_path):

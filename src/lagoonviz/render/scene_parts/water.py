@@ -495,7 +495,7 @@ class WaterPart:
             material.set(**values)
         if self._is_cut(lead):  # (CFD's domain is narrow: its white water ends at its sides)
             for material in around:
-                material.set(foam_out=FOAM_OUT * wave_height, cut=1.0)
+                material.set(foam_out=FOAM_OUT * wave_height, cut=1.0, bed_box=self._bed_box(lead))
         if scenery is not None and scenery.ground is not None and river is None:
             turn = math.fmod(water.film_time(*self._water_time), 6.3 * 64) / 6.3 * 2 * math.pi
             for material in around:
@@ -506,7 +506,16 @@ class WaterPart:
                 lines=self._lines_of(shown.display),
                 faces=self._faces(shown),
                 cut=float(self._is_cut(shown)),
+                bed_box=self._bed_box(shown),
             )
+
+    def _bed_box(self, shown) -> tuple[float, float, float, float]:
+        """The sides of a CFD domain that lies in the open sea, (corner, size); zeros: none."""
+        ocean = any(mesh is not None and mesh.visible for _, mesh in self._around.values())
+        if not ocean or not self._is_cut(shown) or shown.low is None:
+            return (0.0, 0.0, 0.0, 0.0)
+        low, high = np.asarray(shown.low, float), np.asarray(shown.high, float)
+        return (*map(float, low[:2]), *map(float, high[:2] - low[:2]))
 
     def _open_sky(self, level: float):
         """The shadows of the land round the results and of the clouds, for this draw."""

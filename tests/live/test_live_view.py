@@ -359,6 +359,23 @@ def test_the_harbour_look_in_the_window(live, qtbot, tmp_path):
     assert not live.view.scenery.group.visible and not live.view.scenery.hides
 
 
+def test_a_setting_changed_while_the_white_water_is_made_is_not_lost(live, tmp_path):
+    """It showed the foam of the setting before, until something else changed."""
+    live.window.new_session()
+    live.window.open_case(make_run(tmp_path / "timed", frames=8, print_interval=0.5))
+    live.wait_for_data()
+    live.window.look_actions["sea"].trigger()
+    live.wait_for_data()
+    live.wait_for_foam()
+    port, session = live.window.viewport, live.window.session
+    for life in (0.7, 0.4, 0.0):  # (as a slider is dragged)
+        session.set_sea_look(foam_life=life)
+        assert port._foam_busy
+    live.wait_for_foam()
+    assert port._foam_layer.lasting == 0.0
+    assert port._foam_wanted[1][5] == 0.0
+
+
 def test_playing_waits_for_the_white_water(live):
     """The spray shown is that of the waves shown: the view is busy until it is made."""
     live.window.look_actions["sea"].trigger()
@@ -449,7 +466,7 @@ def test_white_water_in_the_window(live, tmp_path, monkeypatch):
         live.key(Qt.Key_Right, Qt.ControlModifier)
     live.wait_for_data()
     live.wait_for_foam()
-    assert live.viewport._foam_wanted == live.window.session.scene.time
+    assert live.viewport._foam_wanted[0] == live.window.session.scene.time
     live.window.session.set_property("free_surface-1", "foam", "none")
     live.wait_for_data()
     # (what the water made wet is still asked for, but nothing white is drawn)

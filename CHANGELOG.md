@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### CFD's foam looks like foam, and settings of the Sea look answer at once
+
+- White water on CFD's surface is drawn anew: heaps of bubbles where it is thick, webs of three sizes
+  that grow faint where it thins out, milky water under it, soft light in it. It was flat white flakes
+  with hard edges, and flat white round the legs of a structure. On a steep front it is laid on from
+  ahead and from the side: no more long hair down the face of a breaker.
+- A CFD domain in the open sea no longer shows its bed as a slab with straight edges: deep down it goes
+  over into the dark of the sea. *Background ocean* off shows all of it, as before.
+- Fixed: a setting of *View → Sea and Harbour look…* changed while the white water was being made was
+  lost; the picture showed the setting before. What is made for the old one is now given up.
+- Another setting makes other foam from the water already read: every output was read and worked
+  through again, and playing crawled after each change. Playing waits one second for it, not five.
+
 ### Foam under control, for CFD too
 
 - *White water* (none, light, medium, heavy) is now a setting of CFD's free surface as well; it was
