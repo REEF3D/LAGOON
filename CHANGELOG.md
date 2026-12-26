@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### CFD in the Sea and Harbour looks
+
+- Fixed: CFD's free surface was drawn as if seen from under water, one flat colour without
+  reflections, ripples or bed below it (an iso-surface of phi has its normals pointing into the water).
+- The sea now goes on round a CFD domain out to the horizon, as for the other solvers; before, a sheet
+  hung in the air over a block of sand. The waves at its sides run on and die out, foam ends in shreds,
+  and where a breaking wave folds over at a side the water closes it.
+- Natural water as the case opens, without choosing a solid colour first; *Results on the water* brings
+  the velocity back. The still water level is that of `ctrl.txt` (`F 60`), not the middle of the
+  surface, which went up and down with the waves.
+
 ### Dry land the same everywhere, discharge on refined grids
 
 - A run leaves a film of water as thick as its threshold of wetting and drying on dry land (`A 244`,

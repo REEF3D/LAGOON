@@ -28,6 +28,8 @@ from lagoonviz.render.scene_parts.common import (
 
 #: how strongly the water has the colours of its depth
 DEPTHS_TINT = 0.72
+#: how far CFD's white water runs out of its domain, in heights of its waves
+FOAM_OUT = 1.6
 
 
 def _box_of(shown: _Shown, level: float):
@@ -205,6 +207,25 @@ class WaterPart:
             if isinstance(shown.mesh, gfx.Mesh) and self._is_sea(shown.mesh.material)
         ]
 
+    @staticmethod
+    def _is_cut(shown: _Shown) -> bool:
+        """CFD's free surface: an iso-surface of its volume."""
+        return shown.kind == "iso_surface" and bool(getattr(shown.display, "water", False))
+
+    def _faces(self, shown: _Shown) -> float:
+        """1 where a water item's normals point out of the water, -1 where they point into
+        it (:func:`~lagoonviz.render.cut_sea.faces_up`), found once for its surface."""
+        if not self._is_cut(shown):
+            return 1.0
+        from lagoonviz.render.cut_sea import faces_up
+
+        display = shown.display
+        known = self._facing_up.get(display.item_id)
+        if known is None or known[0] is not display.normals:
+            up = faces_up(display.positions, display.normals, display.triangles)
+            known = self._facing_up[display.item_id] = (display.normals, up)
+        return known[1]
+
     def _water_level(self, shown: _Shown) -> float:
         """The still water level of a water item as drawn: the one it brings, else the
         middle of its surface."""
@@ -223,21 +244,23 @@ class WaterPart:
             or not self.sea
             or self.plan
             or self.two_d
-            or shown.kind not in WATER_KINDS
+            or not (shown.kind in WATER_KINDS or self._is_cut(shown))
             or not self.sea_options["ocean"]
             or not self._is_sea(getattr(shown.mesh, "material", None))
         ):
             self._remove_around(item_id)
             return
+        from lagoonviz.render.cut_sea import SeaAroundCut
         from lagoonviz.render.water import SeaAround
 
         display = shown.display
-        maker, mesh = self._around.get(item_id) or (SeaAround(), None)
+        cut = self._is_cut(shown)
+        maker, mesh = self._around.get(item_id) or (SeaAroundCut() if cut else SeaAround(), None)
         beds = [s.display.positions for s in self._shown.values() if s.kind == "bathymetry"]
         made = maker(
             display.positions,
             self._as_computed(shown),
-            display.normals,
+            display.normals * self._faces(shown) if cut else display.normals,
             self._water_level(shown),
             beds[0] if beds else None,
             waves=None if self._sea_waves is None else (self._sea_waves, self._water_time[0]),
@@ -464,13 +487,19 @@ class WaterPart:
             material.wakes(*wakes)
             open_sky.put(material)
             material.set(**values)
+        if self._is_cut(lead):  # (CFD's domain is narrow: its white water ends at its sides)
+            for material in around:
+                material.set(foam_out=FOAM_OUT * wave_height, cut=1.0)
         if scenery is not None and scenery.ground is not None and river is None:
             turn = math.fmod(self._water_time[0], 6.3 * 64) / 6.3 * 2 * math.pi
             for material in around:
                 material.set(wash=(float(np.clip(0.55 * wave_height, 0.25, 1.6)), turn))
         for _, shown in seas:
             shown.mesh.material.set(
-                tint=self._tint(shown.display), lines=self._lines_of(shown.display)
+                tint=self._tint(shown.display),
+                lines=self._lines_of(shown.display),
+                faces=self._faces(shown),
+                cut=float(self._is_cut(shown)),
             )
 
     def _open_sky(self, level: float):
@@ -614,7 +643,7 @@ class WaterPart:
                 self._roller_of = key
                 shape = roller(
                     geometry.positions.data,
-                    geometry.normals.data,
+                    geometry.normals.data * self._faces(lead),
                     geometry.indices.data,
                     self._front,
                     waves,
