@@ -32,11 +32,13 @@ NEVER = -1.0e9
 class Wetness:
     """Where a run's water has been, on a :class:`~lagoonviz.render.foam_layer.Canvas`."""
 
-    def __init__(self, canvas, outputs: np.ndarray, read, life: float) -> None:
+    def __init__(
+        self, canvas, outputs: np.ndarray, read, life: float, most: float = math.inf
+    ) -> None:
         """``read(time)``: (points, which are wet) of the free surface at an output;
-        ``life``: how long things take to dry [s]."""
+        ``life``: how long things take to dry [s]; ``most``: waves are no higher [m]."""
         self.canvas, self.outputs, self.read = canvas, np.asarray(outputs, float), read
-        self.life = float(life)
+        self.life, self.most = float(life), float(most)
         self._near: tuple | None = None
         self._states: OrderedDict = OrderedDict()  # output -> (last wet, how high)
         self._peaks: OrderedDict = OrderedDict()  # output -> how high ever
@@ -113,7 +115,7 @@ class Wetness:
             seen = np.unique(np.linspace(0, len(self.outputs) - 1, 6).astype(int))
             spread = [np.nanstd(z) for z in map(self._heights, seen) if z is not None and
                       np.isfinite(z).any()]  # fmt: skip
-            self.height = 4.0 * max(spread, default=0.0)
+            self.height = min(4.0 * max(spread, default=0.0), self.most)
             self.falls = max(self.height, 1e-3) / (AGO * self.life)
         return self.falls
 

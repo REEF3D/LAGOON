@@ -307,3 +307,11 @@ def test_patch_borders_do_not_lie_on_natural_water(tmp_path):
     assert name not in view._contours
     view.set_style("studio")  # there again
     assert name in view._contours
+
+
+def test_a_film_that_runs_fast_has_no_flicker_of_drops():
+    """With a picture every two seconds each would have others: they are left out."""
+    up = np.array([1.0, 6.0, 20.0])
+    np.testing.assert_allclose(spray.seen(up, 0.04), 1.0)
+    fast = spray.seen(up, 2.0)
+    assert fast[0] == 0.0 and np.all(np.diff(fast) >= 0) and fast[2] > 0.9

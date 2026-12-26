@@ -292,7 +292,7 @@ class WaterPart:
         self._water.set_ripples(water.ripple_time(*self._water_time, tile), tile)
         caps = self.sea_options["whitecaps"] if self._foam_amount(lead) > 0 else 0.0
         if caps:
-            self._water.set_whitecaps(self._water_time[0])
+            self._water.set_whitecaps(water.film_time(*self._water_time))
         boxes = [box for _, s in seas if (box := _box_of(s, level)) is not None]
         if not boxes:
             return  # (points nowhere: nothing to draw)
@@ -465,7 +465,7 @@ class WaterPart:
             open_sky.put(material)
             material.set(**values)
         if scenery is not None and scenery.ground is not None and river is None:
-            turn = math.fmod(self._water_time[0], 6.3 * 64) / 6.3 * 2 * math.pi
+            turn = math.fmod(water.film_time(*self._water_time), 6.3 * 64) / 6.3 * 2 * math.pi
             for material in around:
                 material.set(wash=(float(np.clip(0.55 * wave_height, 0.25, 1.6)), turn))
         for _, shown in seas:

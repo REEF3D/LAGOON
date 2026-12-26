@@ -243,7 +243,13 @@ def test_foam_from_a_run(tmp_path):
     # with it goes the water's velocity, for the pattern to drift with
     picture = foam.picture(3.5)
     assert picture.flow.shape == (*picture.density.shape, 2) and np.isfinite(picture.flow).all()
+    session.data.start_between(0.02)
+    picture = foam.picture(3.5)
     assert picture.phase * picture.period == pytest.approx(3.5)
+    # in a film that runs fast the pattern goes slower: no other one in every picture
+    session.data.start_between(2.0)
+    first, then = foam.picture(1.5), foam.picture(3.5)
+    assert 0.0 < then.phase - first.phase < 0.05
     before = foam.signature()
     session.set_sea_look(rapids=False)
     assert foam.signature() != before  # another picture: made anew
@@ -286,6 +292,47 @@ def test_foam_between_outputs(tmp_path):
     steps = [np.abs(b - a).mean() for a, b in zip(played[:-1], played[1:], strict=True)]
     assert max(steps) < 0.35 * whole  # no jump at the output
     assert np.abs(played[5] - at_outputs[1]).mean() < np.abs(held - at_outputs[1]).mean()
+
+
+def test_outputs_further_apart_than_foam_lives_do_not_blink(tmp_path):
+    """White water that stands at one place, in a film of a flood with outputs 20 s apart."""
+    from reef3d_fixtures import make_run
+
+    from lagoonviz.core import Session
+
+    session = Session()
+    session.open_case(make_run(tmp_path / "run", frames=6, print_interval=20.0, volume=False))
+    foam = FoamLayer(session)
+    if not foam.ok:
+        pytest.skip(foam.reason)
+    read = foam.raw
+
+    def raw(time):
+        mesh, points = read(time)
+        if mesh is not None:
+            x = points[:, 0]
+            there = np.abs(x - np.median(x)) < 0.15 * np.ptp(x)
+            mesh.point_data["breaking"] = there.astype(np.float32)
+        return mesh, points
+
+    foam.raw = raw
+    session.data.start_between(2.0)
+    played = [foam.picture(float(t)).density for t in np.arange(20.0, 81.0, 2.0)]
+    much = np.array([field.sum() for field in played])
+    assert much.min() > 0.85 * much.max() > 0
+    steps = [np.abs(b - a).sum() for a, b in zip(played[:-1], played[1:], strict=True)]
+    assert max(steps) < 0.12 * much.max()
+
+
+def test_the_film_of_water_on_dry_land_is_no_depth(layer):
+    from types import SimpleNamespace
+
+    depth = np.where(np.arange(100) < 30, 2.0, 1e-4)
+    raw = SimpleNamespace(point_data={"WL": depth, "wetdry": (depth > 0.01) * 1.0})
+    assert layer._depth(raw) == pytest.approx(2.0)
+    raw.point_data["wetdry"] = np.zeros(100)  # (none wet: what there is)
+    assert layer._depth(raw) == pytest.approx(2.0)
+    assert layer._depth(SimpleNamespace(point_data={})) is None
 
 
 # ======================================================================== the pattern

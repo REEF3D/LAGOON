@@ -83,6 +83,13 @@ JUMP_THROW, JUMP_FLING = 1.3, 0.35
 JUMP_SPRAY = 0.75
 #: the foam's pattern is carried for this share of the foam's life before it is taken anew
 DRIFT = 0.8
+#: pictures that show it while it is carried: with fewer it would be another one in nearly
+#: every picture; films that run that fast carry it slower, so that it shows in this many
+FEWEST, SLOWED = 8.0, 30.0
+#: water this wide [m] is no flume: its foam lives as long as in water of LIFE_DEPTH
+LIFE_WIDTH = 5000.0
+#: waves are no higher than this many times the water's depth (the rest is a river's slope)
+HIGHEST_WAVE = 1.5
 #: and by a velocity smoothed over so many cells of the flow's grid
 DRIFT_CELLS = 2.0
 #: item kinds that stand or float in the water
@@ -434,6 +441,7 @@ class FoamLayer(WhiteWater):
         super().__init__(session)
         self.canvas: Canvas | None = None
         self.life = LIFE
+        self.depth: float | None = None  # of the water [m]
         self.finest = 1.0
         self._plan: _Plan | None = None
         self._flows: OrderedDict = OrderedDict()  # output -> (flow, breaking dabs)
@@ -527,13 +535,20 @@ class FoamLayer(WhiteWater):
         low, high = finite.min(axis=0), finite.max(axis=0)
         self.finest = cell_size(points, raw.triangles)
         self.canvas = Canvas(low, high, self.finest)
-        self.life = foam_life(self._depth(raw))
+        self.depth = self._depth(raw)
+        wide = float((high - low)[:2].max()) / LIFE_WIDTH
+        self.life = max(foam_life(self.depth), LIFE * min(math.sqrt(wide), 1.0))
 
     def _depth(self, raw) -> float | None:
+        """How deep the water is, most of it; not the film that a run leaves on dry land."""
+        from lagoonviz.core.shoreline import wet_points
+
         for name in ("WL", "depth"):
             if name in raw.point_data:
                 values = np.asarray(raw.point_data[name], float)
-                values = values[np.isfinite(values) & (values > 0)]
+                there = np.isfinite(values) & (values > 0)
+                wet = there & wet_points(raw.point_data.get("wetdry"), values, len(values))
+                values = values[wet if wet.any() else there]
                 if len(values):
                     return float(np.quantile(values, 0.8))
         return None
@@ -935,10 +950,10 @@ class FoamLayer(WhiteWater):
             self.strength = strength
             self._places.clear()
             self._thrown.clear()
-        return self.spray(time)
+        return self.spray(time, self.session.data.smooth or 0.0)
 
-    def spray(self, time: float) -> Spray:
-        """All that is in the air at a time."""
+    def spray(self, time: float, step: float = 0.0) -> Spray:
+        """All that is in the air at a time; ``step``: from picture to picture of a film."""
         # (up to the output that ends the step the time is in)
         k = min(int(np.searchsorted(self.outputs, time - 1e-9)), len(self.outputs) - 1)
         thrown, flies = [], 0.5 * self.life / TICKS
@@ -952,7 +967,7 @@ class FoamLayer(WhiteWater):
             if time - last > flies:
                 break
             k -= 1
-        return fly(thrown, time)
+        return fly(thrown, time, step)
 
     # ------------------------------------------------------------- in time
     @property
@@ -1075,13 +1090,21 @@ class FoamLayer(WhiteWater):
             spray,
             shaded,
             self._drift(time),
-            time / (DRIFT * self.life),
+            self._pattern_time(time) / (DRIFT * self.life),
             DRIFT * self.life,
             self._wet(time, status),
             self._waves(),
             self._front(time),
             *self._flood(time, status),
         )
+
+    def _pattern_time(self, time: float) -> float:
+        """The pattern's own time at a ``time`` of the run: in films that run fast it goes
+        slower, by a fixed factor (as the ripples do), so that a time has one picture."""
+        carried = DRIFT * self.life
+        if not self.step > carried / FEWEST:
+            return time
+        return time * carried / SLOWED / self.step
 
     def _flood(self, time: float, status) -> tuple:
         """(silt, highest, debris) where they are asked for."""
@@ -1142,7 +1165,8 @@ class FoamLayer(WhiteWater):
     def _history(self) -> Wetness:
         if self._wetness is None:
             life = DRIES * self.life / LIFE
-            self._wetness = Wetness(self.canvas, self.outputs, self._stood, life)
+            most = math.inf if self.depth is None else HIGHEST_WAVE * self.depth
+            self._wetness = Wetness(self.canvas, self.outputs, self._stood, life, most)
         return self._wetness
 
     def _crest_of(self, time: float) -> np.ndarray:
@@ -1286,8 +1310,10 @@ class FoamLayer(WhiteWater):
 
     def _field_between(self, time: float, status) -> np.ndarray | None:
         """Between two outputs, when these are drawn between: the foam of the one before
-        carried on, giving way to that of the one after on its way there. None: as at an
-        output."""
+        carried on, giving way to that of the one after on its way there. (That one has what
+        is left of the first by then: it does not fade on its own as well.) Outputs further
+        apart than foam lives: it is carried less far than it gets in its life, and stays
+        where both have it. None: as at an output."""
         if not self.session.data.smooth:
             return None
         last = self._before(time)
@@ -1312,10 +1338,17 @@ class FoamLayer(WhiteWater):
         ends = self._output(last), self._output(after)
         if ends[0] is None or ends[1] is None:  # (one of them has no water)
             return fields[0]
-        ahead = self.canvas.carried(fields[0], ends[0][0], time - last, self.life)
-        back = self.canvas.carried(fields[1], ends[1][0], time - after, math.inf)
+        far = min(self.life / (after - last), 1.0)
+        # (to and fro at each output it would swell and shrink: the less they have to do with
+        # each other, the less it goes)
+        flow = [end[0] for end in ends]
+        ahead = self.canvas.carried(fields[0], flow[0], far**2 * (time - last), math.inf)
+        back = self.canvas.carried(fields[1], flow[1], far**2 * (time - after), math.inf)
         self._prepare(k + 1)
-        return (1.0 - s) * ahead + s * back
+        field = (1.0 - s) * ahead + s * back
+        if far < 1.0:
+            np.maximum(field, (1.0 - far) * np.minimum(*fields), out=field)
+        return field
 
     # An output's foam and the places that throw water take longer than a picture between
     # two outputs: made while the pictures before it are drawn, playing does not stop at

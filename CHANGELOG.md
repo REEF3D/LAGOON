@@ -31,6 +31,16 @@
 - Tests count what is read and how often, so that none of this comes back unseen;
   `tools/benchmark_window.py` measures the window and the tools with a case of yours.
 
+### Foam that does not blink in films
+
+- Fixed: with outputs further apart than foam lives (a flood every 20 s), foam grew to each output
+  and was gone in the picture after it. It now goes over evenly from output to output, and what is
+  white in both stays. With closely spaced outputs it no longer pulses a little either.
+- The foam's pattern goes slower in films that run fast; it was another one in every picture. Spray
+  that would show other drops in every picture is left out there.
+- Fixed: the film of water that a run leaves on dry land counted as the water's depth, so foam in
+  a flooded town lived 0.4 s, as in a flume. And a river's slope counted as the height of waves.
+
 ### Dry land the same everywhere, discharge on refined grids
 
 - A run leaves a film of water as thick as its threshold of wetting and drying on dry land (`A 244`,

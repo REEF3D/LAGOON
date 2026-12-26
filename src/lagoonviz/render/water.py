@@ -113,6 +113,14 @@ def ripple_time(time: float, interval: float | None, tile: float) -> float:
     return float(time) * keep / float(interval)
 
 
+def film_time(time: float, interval: float | None, most: float = 0.1) -> float:
+    """The own time of whitecaps and the wash at a shore: in films with pictures more than
+    ``most`` seconds apart they go slower instead of flickering, by a fixed factor."""
+    if interval is None or not interval > most:
+        return float(time)
+    return float(time) * most / float(interval)
+
+
 class Ripples:
     """A random wind sea of short waves on a tile, travelling along x (REEF3D's usual
     wave direction): slopes with a root mean square of 1, at any time."""

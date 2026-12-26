@@ -145,6 +145,15 @@ def slowed(up, step: float):
     return np.minimum(np.hypot(1.0, SEEN * step / flight), SLOWEST)
 
 
+def seen(up, step: float) -> np.ndarray:
+    """How much there is of water thrown up this fast in a film with a picture every ``step``
+    seconds: all of it while :func:`slowed` keeps it there from picture to picture, nothing
+    where each picture would have other drops, a flicker all over the water."""
+    flight = 2.0 * np.maximum(up, 1e-6) / G
+    needed = np.maximum(SEEN * step / flight, 1e-9)
+    return 1.0 - _smooth(np.log(np.maximum(needed / SLOWEST, 1e-9)) / np.log(3.0))
+
+
 def longest(up: float, step: float = 0.0) -> float:
     """How long [s] water thrown up at most this fast is seen (mist the longest)."""
     up = max(float(up), 0.0)
@@ -305,13 +314,17 @@ def _pieces(rng, places: Sources, kind: int, birth, its_time, cell, fine, step) 
     )
 
 
-def fly(thrown: list[Thrown], time: float) -> Spray:
-    """Where all that is still in the air is at a time."""
+def fly(thrown: list[Thrown], time: float, step: float = 0.0) -> Spray:
+    """Where all that is still in the air is at a time; ``step``: from picture to picture of
+    a film [s] (:func:`seen`)."""
     flying = []
     for t in thrown:
         whole = time - t.birth
         flying.append(t[(whole >= 0) & (whole < t.life)])
     flying = Thrown.together(flying)
+    there = seen(G * flying.rise, step) if step > 0 and len(flying) else None
+    if there is not None and there.min() < 1.0:
+        flying, there = flying[there > 0.02], there[there > 0.02]
     parts = []
     for kind in KINDS:
         of = flying.kind == kind
@@ -319,7 +332,8 @@ def fly(thrown: list[Thrown], time: float) -> Spray:
         if not n:
             continue
         # too many: always the same ones as long as they fly
-        f = flying[of & (flying.seed * n < MOST[kind])]
+        chosen = of & (flying.seed * n < MOST[kind])
+        f = flying[chosen]
         if not len(f):
             continue
         whole = time - f.birth
@@ -348,6 +362,8 @@ def fly(thrown: list[Thrown], time: float) -> Spray:
             size, opacity = f.size, 0.9 * fade_in * (1 - part) ** 0.6
         else:
             size, opacity = f.size * (0.5 + 1.6 * part), 0.26 * np.sin(np.pi * part**0.6)
+        if there is not None:
+            opacity = opacity * there[chosen]
         over = at[:, 2] > f.start[:, 2] - 0.3 * size  # not under the water again
         made = Spray(at, streak, size, opacity, part, f.seed, f.kind, f.start[:, 2])[over]
         parts.append(_torn_alone(made) if kind == SHEET and len(made) else made)
