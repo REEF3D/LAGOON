@@ -68,7 +68,8 @@ coloured by nothing, it takes the look's water colour.
 the graphics card and without Blender, in the 3D view, saved images and films. Water and
 bed in their default colours are drawn as water and sand, without a colour bar. Choose a
 variable, colour map, range or colour of your own and it is kept, the water's under a thin
-gloss. Bodies in their default colour are painted hulls.
+gloss. CFD's free surface (`phi` at 0) is water too as the case opens, with the sea round its
+domain; *Results on the water* shows the velocity on it. Bodies in their default colour are painted hulls.
 
 - **Light on the water:** the sky mirrored in it, more the flatter the view, with the
   sun's glitter (*View → Sun and sky...* moves the sun and its glitter). Crests let light

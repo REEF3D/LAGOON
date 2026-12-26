@@ -3119,7 +3119,7 @@ class DataManager:
             shadow=bool(props.get("shadow", True)),
             bands=bands,
             water=is_water(item),
-            level=self.still_water_level(item_id, mesh) if item.kind in WATER_KINDS else None,
+            level=self._drawn_level(item, mesh),
             stretched=1.0 if self.scene.flat else self.exaggeration(item_id),
             foam=str(props.get("foam", "medium")),
             pressed=item.kind == "free_surface" and self._solver_of(item_id) == "SFLOW",
@@ -3130,6 +3130,23 @@ class DataManager:
             wet=self._wet_points(mesh) if ends else None,
             stretch=exaggeration,
         )
+
+    def _drawn_level(self, item: SceneItem, mesh: SurfaceMesh) -> float | None:
+        """The still water level of a water item as drawn; None: not known. CFD's outputs do
+        not say it, its ctrl.txt does (F 60)."""
+        if item.kind in WATER_KINDS:
+            return self.still_water_level(item.id, mesh)
+        if not is_water(item):
+            return None
+        try:
+            level = self.still_level(item.id)
+        except (OSError, ValueError, KeyError):
+            return None
+        exaggeration = self.exaggeration(item.id)
+        if level is None or exaggeration == 1.0:
+            return level
+        about = self.case_water_level(item.id)
+        return about + exaggeration * (level - about)
 
     @staticmethod
     def _wet_points(mesh: SurfaceMesh) -> np.ndarray | None:
@@ -3189,7 +3206,9 @@ class DataManager:
 
         cache = self.__dict__.setdefault("_sea_waves", {})
         for item_id in self.data_items():
-            if self.scene.get(item_id).kind != "free_surface" or not self.shown(item_id):
+            item = self.scene.get(item_id)
+            cut = item.kind == "iso_surface" and is_water(item)  # CFD's
+            if not (item.kind == "free_surface" or cut) or not self.shown(item_id):
                 continue
             case = self.case(item_id)
             if case is None or case.time_offset or self.exaggeration(item_id) != 1.0:
@@ -4308,7 +4327,10 @@ def _default_colours(item: SceneItem) -> bool:
     props = item.properties
     if "variable" not in specs or props.get("solid_color"):
         return False
-    return props.get("variable") == specs["variable"].default and props.get("colormap") == getattr(
+    variable = specs["variable"].default
+    if item.kind == "iso_surface" and is_water(item):  # CFD's free surface, as a case opens
+        variable = "velocity"
+    return props.get("variable") == variable and props.get("colormap") == getattr(
         specs.get("colormap"), "default", None
     )
 

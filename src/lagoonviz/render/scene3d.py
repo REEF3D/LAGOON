@@ -172,6 +172,8 @@ class SceneRenderer(
         #: each free surface, and the data's time and output interval for the ripples
         self._water = None
         self._around: dict[str, tuple[object, gfx.Mesh | None]] = {}
+        #: CFD's free surfaces: (normals, whether they point out of the water)
+        self._facing_up: dict[str, tuple[np.ndarray, float]] = {}
         #: what this look draws besides the results (lagoonviz.core.looks.SEA_OPTIONS)
         self._sea_changed: dict[str, bool | float] = {}
         self.sea_options = sea_options(None, self.style_name)
@@ -384,7 +386,10 @@ class SceneRenderer(
                 bands=(),
             )
         natural = self.sea and drawn_natural(
-            self.style_name, kind, shown.default_colours, self.sea_options
+            self.style_name,
+            "free_surface" if _is_water(kind, shown) else kind,  # CFD's free surface too
+            shown.default_colours,
+            self.sea_options,
         )
         if not natural or shown.values is None:
             return shown
@@ -584,6 +589,7 @@ class SceneRenderer(
             self.content.remove(shown.mesh)
         self._remove_stand(item_id)
         self._remove_around(item_id)
+        self._facing_up.pop(item_id, None)
         self._rims.pop(item_id, None)
         if shown is not None and shown.kind == "bathymetry":
             self._bed_heights = None

@@ -847,8 +847,12 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     let distance = length(away);
     let v = select(normalize(-away), normalize(u_stdinfo.cam_transform_inv[2].xyz), parallel);
     // the surface's normal faces up; a wave that folds over keeps its own side
-    var n0 = normalize(varyings.normal);
+    var n0 = normalize(varyings.normal) * m.faces;
     let under_water = eye.z < m.level - 0.5 * m.wave_height && !parallel;
+    // CFD's, over water: a jet or a drop is a thin sheet, glass from either side
+    if (m.cut > 0.5 && !under_water && dot(n0, v) < 0.0 && !(n0.z > 0.0 && v.z > 0.0)) {
+        n0 = -n0;
+    }
     let above = dot(n0, v) >= select(0.0, 0.15, under_water) || (n0.z > 0.0 && v.z > 0.0);
 
     // ripples: two layers of the tile, the second finer and turned; as fine as a pixel
@@ -970,8 +974,17 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     }
     if ((m.foam_amount > 0.0 || washed > 0.0) && above) {
         let at = (p.xy - m.foam_box.xy) / m.foam_box.zw;
-        let inside = all(at >= vec2<f32>(0.0)) && all(at <= vec2<f32>(1.0));
-        let lies = textureSampleLevel(t_foam, s_foam, at, 0.0);
+        var inside = all(at >= vec2<f32>(0.0)) && all(at <= vec2<f32>(1.0));
+        var lies = textureSampleLevel(t_foam, s_foam, at, 0.0);
+        if (!inside && m.foam_out > 0.0) {
+            // past the domain's side: as on its other side, torn and soon gone, no straight end
+            let back = clamp(at, vec2<f32>(0.0), vec2<f32>(1.0));
+            let off = length((at - back) * m.foam_box.zw);
+            lies = textureSampleLevel(t_foam, s_foam, 2.0 * back - at, 0.0);
+            let torn = m.foam_out * (0.35 + 1.1 * value_noise(p.xy * 2.2 / m.foam_out));
+            lies *= 1.0 - smoothstep(0.0, torn, off);
+            inside = off < torn;
+        }
         thick = select(0.0, lies.r, inside && m.foam_amount > 0.0);
         strong = select(0.0, lies.a, inside && m.roller <= 0.0);
         if (m.caps_amount > 0.0) {
@@ -1328,6 +1341,7 @@ def water_classes():
             relief="f4",
             foam_box="4xf4",
             foam_amount="f4",
+            foam_out="f4",  # how far it runs out over the sea around [m] (0: not at all)
             foam_tile="f4",
             foam_drift="2xf4",  # the pattern's phase, and how long it is carried along [s]
             caps_amount="f4",
@@ -1348,6 +1362,8 @@ def water_classes():
             wind="2xf4",  # where to it blows
             mud="f4",  # how brown with it
             roller="f4",  # white water heaped on a breaking crest: the waves' height [m]
+            faces="f4",  # 1: its normals point out of the water, -1: into it (CFD's)
+            cut="f4",  # 1: a surface cut from a volume, which folds over
             wash="2xf4",  # white where it meets rock: down to this depth [m], its phase
             **open_sky.UNIFORMS,
         )
@@ -1364,6 +1380,9 @@ def water_classes():
             self._store.caps = caps
             open_sky.nothing(self)
             self.uniform_buffer.data["wash"] = 0.0
+            self.uniform_buffer.data["faces"] = 1.0
+            self.uniform_buffer.data["foam_out"] = 0.0
+            self.uniform_buffer.data["cut"] = 0.0
             self.uniform_buffer.data["roller"] = self.uniform_buffer.data["mud"] = 0.0
             self.uniform_buffer.data["weather"] = 0.0
 

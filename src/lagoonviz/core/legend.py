@@ -208,6 +208,7 @@ def colour_bars(session, loaded: dict | None = None, look: str | None = None) ->
     the scene's order. ``loaded``: item id -> mesh already at hand (the 3D view's);
     items missing there are read (blocking). ``look``: the 3D view's: an item it draws
     in natural colours (:func:`lagoonviz.core.looks.drawn_natural`) has no bar."""
+    from lagoonviz.core.data.manager import is_water
     from lagoonviz.core.looks import DEPTHS_COLOURS, SKY_LOOKS, drawn_natural, sea_options
 
     options = sea_options(session.scene.sea_look, look)
@@ -229,7 +230,8 @@ def colour_bars(session, loaded: dict | None = None, look: str | None = None) ->
                               item_id=item_id, count=5, extend="max")
                 )  # fmt: skip
             continue
-        if drawn_natural(look, item.kind, data.has_default_colours(item_id), options):
+        kind = "free_surface" if is_water(item) else item.kind  # (CFD's: an iso-surface)
+        if drawn_natural(look, kind, data.has_default_colours(item_id), options):
             continue
         case = data.case_item(item_id)
         if case is not None and not case.visible:
