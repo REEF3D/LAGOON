@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Calm water in films that run fast
+
+- In a film of a flood or a tide that runs many times faster than nature, ripples, foam pattern,
+  whitecaps, wash and trees keep the pace they have in nature; ripples went up to
+  five times as fast and made the whole water jump. The water's level, its edge and the foam's
+  places still go with the run.
+- Flotsam is left out of films with more than 0.3 s of the run from picture to picture: it would
+  be metres further in each.
+
 ### Discharge, water balance and flooded land of many runs
 
 - *Post-processing…* and `lagoon-post` work out the discharge through lines, water balances and the

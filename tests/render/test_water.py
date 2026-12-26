@@ -12,6 +12,7 @@ from lagoonviz.render.water import (
     Ripples,
     SeaAround,
     cell_size,
+    film_time,
     flat_sea,
     mirror_matrices,
     ripple_slope,
@@ -72,6 +73,9 @@ def test_ripples_follow_the_grid_and_the_outputs():
     slow = ripple_time(7200.0, 600.0, 40.0) - ripple_time(6600.0, 600.0, 40.0)
     assert 0 < slow < 1.0  # outputs ten minutes apart: no jumps
     assert ripple_time(5.0, None, 1.0) == 5.0
+    # a flood that runs 50 times as fast: ripples on the screen as fast as in nature
+    for clock in (lambda t: ripple_time(t, 2.0, 48.0), lambda t: film_time(t, 2.0)):
+        assert clock(102.0) - clock(100.0) == pytest.approx(0.04)
 
 
 # ======================================================================== the sea around

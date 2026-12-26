@@ -41,7 +41,7 @@ STRETCH = 0.15
 #: how fast [rad/s]: gusts that cross the wood, trunks, limbs, leaves
 BEATS = (0.42, 1.9, 3.1, 7.3)
 #: from picture to picture they go on by at most so much of it [s]
-STEP_MOST = 0.1
+STEP_MOST = 0.04
 
 
 def gusts(time: float) -> tuple[float, float, float, float]:

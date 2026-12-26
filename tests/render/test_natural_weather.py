@@ -52,6 +52,11 @@ def test_silt_and_flotsam_are_made_only_when_asked_for(folder):
     xy, turns, kinds = made.debris
     assert len(xy) == len(turns) == len(kinds) > 0
     assert made.highest.max() == pytest.approx(beach_case.LEVEL + 1.0, abs=0.1)
+    # in a film it drifts; in one that runs fast it would only flash up
+    session.data.start_between(0.04)
+    assert layer.picture(6.0).debris is not None
+    session.data.start_between(2.0)
+    assert layer.picture(6.0).debris is None and layer.picture(6.0).silt is not None
 
 
 @gpu

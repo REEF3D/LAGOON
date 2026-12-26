@@ -85,7 +85,9 @@ JUMP_SPRAY = 0.75
 DRIFT = 0.8
 #: pictures that show it while it is carried: with fewer it would be another one in nearly
 #: every picture; films that run that fast carry it slower, so that it shows in this many
-FEWEST, SLOWED = 8.0, 30.0
+FEWEST, SLOWED = 8.0, 60.0
+#: with pictures further apart than this [s] flotsam is not drawn: metres from one to the next
+STROBES = 0.3
 #: water this wide [m] is no flume: its foam lives as long as in water of LIFE_DEPTH
 LIFE_WIDTH = 5000.0
 #: waves are no higher than this many times the water's depth (the rest is a river's slope)
@@ -1044,6 +1046,7 @@ class FoamLayer(WhiteWater):
             look.get("spray"),
             look.get("spray_strength"),
             step,
+            (self.session.data.smooth or 0.0) > STROBES,
             look.get("wet"),
             look.get("rollers"),
             *(look.get(k) for k in ("mud", "debris", "people", "cars")),
@@ -1115,7 +1118,8 @@ class FoamLayer(WhiteWater):
         if self._ever is None:
             self._ever = self._history().highest(float(self.outputs[-1]), status)
         drifting = None
-        if look["debris"] > 0:
+        # (in a film that runs this fast flotsam would be at another place in every picture)
+        if look["debris"] > 0 and not (self.session.data.smooth or 0.0) > STROBES:
             kept = self._debris
             if kept is None or kept[0] != look["debris"]:
                 first = self._history().highest(float(self.outputs[0]))

@@ -446,7 +446,7 @@ Group *Flood, people and cars*, all off by themselves:
   of a result has none.
 - **Muddy water** (0 to 100 %): brown, and one hardly sees into it. Where it has been it leaves
   silt on the ground and a line on walls at the highest water so far, both from the results.
-- **Flotsam:** planks, branches, crates and barrels lie about on ground that is flooded later,
+- **Flotsam** (not in films that run much faster than nature)**:** planks, branches, crates and barrels lie about on ground that is flooded later,
   are picked up when the water comes, and drift with the **velocity of the run**. They are
   drawn: they do not act on the water, on each other or on buildings.
 - **People** (1.75 m) stand and walk on beaches, quays and in streets, and **parked cars** stand

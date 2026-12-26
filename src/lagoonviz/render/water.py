@@ -42,6 +42,9 @@ RIPPLE_TEXELS = 256
 RIPPLE_CELLS = 24.0
 RIPPLE_TILE_MOST = 60.0
 RIVER_TILE_MOST = 26.0
+#: a film shows a picture for this long [s]; what is only drawn moves no further in one that
+#: runs faster than nature
+PICTURE = 0.04
 #: the ripples' slope (root mean square) at sea: a fresh breeze, as in the yacht film
 RIPPLE_SLOPE = 0.15
 #: the colours of the water: light from inside it (crests, shallows); the deep water is
@@ -106,14 +109,15 @@ def relief_gain(normals: np.ndarray) -> float:
 def ripple_time(time: float, interval: float | None, tile: float) -> float:
     """The ripples' own time at the time ``time`` of the data. Outputs ``interval``
     apart by more than ripples keep their shape would make them jump from frame to
-    frame: then they run slower, by a fixed factor, so a time has one picture."""
-    keep = 0.08 * math.sqrt(max(tile, 1e-9) / 9.81)
+    frame: then they run slower, by a fixed factor, so a time has one picture; as fast
+    as ripples are for who looks on, in a film at its usual rate."""
+    keep = min(0.08 * math.sqrt(max(tile, 1e-9) / 9.81), PICTURE)
     if interval is None or not interval > keep:
         return float(time)
     return float(time) * keep / float(interval)
 
 
-def film_time(time: float, interval: float | None, most: float = 0.1) -> float:
+def film_time(time: float, interval: float | None, most: float = PICTURE) -> float:
     """The own time of whitecaps and the wash at a shore: in films with pictures more than
     ``most`` seconds apart they go slower instead of flickering, by a fixed factor."""
     if interval is None or not interval > most:

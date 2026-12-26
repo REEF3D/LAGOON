@@ -163,7 +163,8 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float | str]] = {
     "debris": (
         "Flotsam",
         "Planks, branches, crates and barrels that the water picks up; they drift with the "
-        "velocity of the run. Drawn: they do not act on the water. 100 %: some",
+        "velocity of the run. Drawn: they do not act on the water. Not in films that run much "
+        "faster than nature, where they would only flash up. 100 %: some",
         0.0,
     ),
     "people": (
