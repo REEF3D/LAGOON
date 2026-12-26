@@ -2,16 +2,18 @@
 
 ## Unreleased
 
-### CFD in the Sea and Harbour looks
+### Discharge, water balance and flooded land of many runs
 
-- Fixed: CFD's free surface was drawn as if seen from under water, one flat colour without
-  reflections, ripples or bed below it (an iso-surface of phi has its normals pointing into the water).
-- The sea now goes on round a CFD domain out to the horizon, as for the other solvers; before, a sheet
-  hung in the air over a block of sand. The waves at its sides run on and die out, foam ends in shreds,
-  and where a breaking wave folds over at a side the water closes it.
-- Natural water as the case opens, without choosing a solid colour first; *Results on the water* brings
-  the velocity back. The still water level is that of `ctrl.txt` (`F 60`), not the middle of the
-  surface, which went up and down with the waves.
+- *Post-processing…* and `lagoon-post` work out the discharge through lines, water balances and the
+  land that was flooded, for every run: the lines are drawn in one run and taken for all
+  (`--lines CASE`), the whole domain is balanced with `--balance`.
+- One table over the runs, *Discharge and flood* in the Run mode or `--table`: what the campaign varied,
+  highest discharge and volume of each line, flooded area, the greatest depth and highest speed on
+  it. In a campaign's *Results* these can be plotted.
+- Figures for each run: the discharges, the balance, the flooded land over time, a map of its greatest
+  depth; with *GIS maps* or `--gis` the maps of the whole run too.
+- The case report has a part *Discharge and flood*.
+- Runs without waves are looked at for flooded land unless switched off (*Never*, `--flood no`).
 
 ### Dry land the same everywhere, discharge on refined grids
 
@@ -27,6 +29,19 @@
   tables and maps that are kept anew.
 - The volume through a line says how uncertain it is when the flow sets in between the first two
   outputs.
+
+### Houses in NHFLOW and CFD runs
+
+- *Buildings of the run as houses* draws houses that are solids too, not only those in the bed:
+  walls, windows, doors, roofs, streets and people round them (`lagoonviz.core.solid_buildings`).
+  Outlines cut out of the grid's cells are drawn straight, as large as before; columns through
+  the whole domain get one or two floors by their size. All 60 houses of the Merewether case with
+  NHFLOW are drawn, as 51 buildings: some touch on its grid of 2 m.
+- Houses with wings (L, T and U shapes) have pitched roofs over each wing instead of a flat one.
+- *One-click film* of a flood on land stays by the town, 20 to 50 m over the water; it flew
+  100 m above it.
+- A long dam along the domain's edge is not taken for a building or for the land.
+- Fixed: solids with textures could not be drawn beside a ship of the same item.
 
 ### A real flood: Merewether 2007
 

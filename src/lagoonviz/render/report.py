@@ -46,6 +46,8 @@ def _series_figures(folder: Path, place: Path) -> list[tuple[str, Path, str]]:
             continue
         if source.group == "6DOF" and not source.name.endswith("motion"):
             continue
+        if source.group == PLACED and {"Q", "net inflow"} & set(source.columns):
+            continue  # (:func:`water_of`)
         table = run.series(source.name)
         lines = _lines(source, table)
         if not lines:
@@ -124,6 +126,50 @@ def report_figures(folder: str | Path, place: str | Path, parts: Parts | None = 
         except (OSError, ValueError):
             pass
     return out
+
+
+#: what the post-processing's figures show, for one that is there already
+_KEPT = {
+    "discharge": "Discharge",
+    "balance": "Water balance",
+    "flood-area": "Land under water over time",
+    "flood": "Greatest depth on the land that was dry at first; grey: under water from the start",
+}
+
+
+def water_of(folder: str | Path, place: str | Path, parts: Parts | None = None, progress=None):
+    """The discharge, water balance and flooded land of a case for its report: (what has
+    ``flows`` and ``flood``, or None; figures as :func:`report_figures`). As the
+    post-processing found them after the last run, else worked out now."""
+    from lagoonviz.core.flood import has_flood, work_out
+    from lagoonviz.core.nwt import POST_FOLDER, Recipe, is_current, read_result
+    from lagoonviz.render.figure import FigureSpec
+    from lagoonviz.render.flood_figures import flood_figures
+
+    folder, parts = Path(folder), parts or Parts()
+    if not (parts.results and parts.water) or not (folder / "ctrl.txt").is_file():
+        return None, []
+    kept = read_result(folder)
+    if kept is not None and has_flood(kept) and is_current(kept):
+        files = [folder / POST_FOLDER / n for n in kept.files if n.endswith(".png")]
+        known = [
+            (p, next((t for k, t in _KEPT.items() if p.stem.startswith(k)), "")) for p in files
+        ]
+        names = iter(f["name"] for f in kept.flows if f["kind"] == "balance")
+        figures = []
+        for path, text in known:
+            if text:
+                more = f": {next(names, '')}" if path.stem.startswith("balance") else ""
+                figures.append(("water", path, text + more))
+        if figures:
+            return kept, figures
+    try:
+        found = work_out(folder, Recipe(), keep=False, progress=progress)
+        spec = FigureSpec(width_mm=160.0, dpi=220)
+        drawn = flood_figures(found, place, spec=spec)
+    except (OSError, ValueError):
+        return None, []
+    return found, [("water", path, text) for _name, path, text in drawn]
 
 
 # ======================================================================== PDF

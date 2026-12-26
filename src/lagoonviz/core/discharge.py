@@ -459,6 +459,119 @@ class Flows:
     solver: str = ""
     label: str = ""
     notes: list[str] = field(default_factory=list)
+    #: how far off the volumes may be, from the outputs' interval [m3]
+    unsure: float = 0.0
+
+
+class _Measured:
+    """A recipe's lines or sides, asked at every output."""
+
+    def __init__(self, dataset, recipe: Recipe, first: Transport, where: origin.Origin) -> None:
+        spacing = 0.5 * (recipe.spacing or _plan_spacing(first.mesh) or _spacing(dataset))
+        corners = np.asarray(recipe.points, np.float64).reshape(-1, 2)
+        corners = where.points(corners) if len(corners) else corners
+        self.sides: list[str] = []
+        self.area: _Area | None = None
+        if recipe.kind == "balance":
+            if len(corners):
+                corners = _anticlockwise(corners)
+                self.sides = [f"side {k + 1}" for k in range(len(corners))]
+            else:
+                corners = rectangle(first.mesh, 2 * spacing)
+                self.sides = list(SIDES)
+            ends = zip(corners, np.roll(corners, -1, axis=0), strict=True)
+            self.area = _Area(corners)
+        else:
+            ends = zip(corners[:-1], corners[1:], strict=True)
+        lines = [_Line(a, b, spacing, recipe.turned) for a, b in ends]
+        self.lines = [line for line in lines if line.length > 0]
+        if not self.lines:
+            raise ValueError("a line needs two different points")
+        self.dataset, self.where, self.corners = dataset, where, corners
+        self.rows: list[list[dict[str, float]]] = []
+        self.stored: list[dict[str, float]] = []
+
+    def ask(self, flow: Transport) -> None:
+        self.rows.append([line.ask(flow) for line in self.lines])
+        if self.area is not None:
+            self.stored.append(self.area.ask(flow))
+
+    def flows(self, times: np.ndarray) -> Flows:
+        """What came out over all outputs."""
+        dataset, lines, rows = self.dataset, self.lines, self.rows
+        out = Flows(times, {}, self.corners.copy(), dataset.solver, dataset.label)
+        out.points[:, :2] += self.where.shift
+        length, outside = sum(ln.length for ln in lines), sum(ln.outside for ln in lines)
+        if outside > 0.999 * length:
+            raise ValueError("the line lies outside the output")
+        if outside > 0.01 * length:
+            out.notes.append(f"{outside:.4g} of {length:.4g} m lie outside the output")
+        if is_approximate(dataset):
+            out.notes.append("from the surface velocity (no 3D output): an estimate")
+        of = {n: np.array([[one[n] for one in row] for row in rows]) for n in rows[0][0]}
+        if self.area is None:
+            out.columns = _through(times, of)
+        else:
+            out.columns = _balance(times, of["Q"], self.sides, self.stored)
+        rate = out.columns["Q" if self.area is None else "net inflow"]
+        out.unsure = max(_unsure(times, v) for v in (rate, *_starting(times, of["Q"])))
+        passed = out.columns["volume" if self.area is None else "inflow volume"]
+        if len(times) < 3 or out.unsure > 0.02 * float(np.ptp(passed)):
+            how = "" if len(times) < 3 else f" (by about {out.unsure:.2g} m3)"
+            out.notes.append(f"the outputs are too far apart for exact volumes{how}")
+        return out
+
+
+def measure_all(
+    dataset,
+    times: np.ndarray,
+    recipes: list[Recipe],
+    progress: Progress | None = None,
+    where: origin.Origin = origin.NONE,
+    wet: float = WET_DEPTH,
+) -> list[Flows | ValueError]:
+    """:func:`measure` for several lines and areas with the outputs read once; the error
+    in place of one that cannot be."""
+    times = np.asarray(times, np.float64)
+    reader = flow_of(dataset, wet)
+    count = min(len(dataset.frames), len(times))
+    if not count:
+        raise ValueError("the output has nothing in it")
+    first = reader.read(0)
+    asked: list[_Measured | ValueError] = []
+    for recipe in recipes:
+        try:
+            asked.append(_Measured(dataset, recipe, first, where))
+        except ValueError as error:
+            asked.append(error)
+    if all(isinstance(one, ValueError) for one in asked):
+        return asked
+    readers = min(READERS, 2 if dataset.kind == "UnstructuredGrid" else READERS)
+    with ThreadPoolExecutor(readers, thread_name_prefix="lagoon-flow") as pool:
+        ahead: deque = deque()
+        try:
+            for k in range(count):
+                while len(ahead) < 2 * readers and k + len(ahead) < count:
+                    n = k + len(ahead)
+                    ahead.append(pool.submit(reader.read, n) if n else pool.submit(lambda: first))
+                if progress is not None:
+                    progress(k / count, f"Output {k + 1} of {count}")
+                flow = ahead.popleft().result()
+                for one in asked:
+                    if isinstance(one, _Measured):
+                        one.ask(flow)
+        finally:
+            for waiting in ahead:
+                waiting.cancel()
+    if progress is not None:
+        progress(1.0, "Written")
+    out: list[Flows | ValueError] = []
+    for one in asked:
+        try:
+            out.append(one.flows(times[:count]) if isinstance(one, _Measured) else one)
+        except ValueError as error:
+            out.append(error)
+    return out
 
 
 def measure(
@@ -471,72 +584,10 @@ def measure(
 ) -> Flows:
     """The discharge through a recipe's line, or the balance of its area, at every output.
     ``wet``: the depth above which land counts as wet [m]."""
-    times = np.asarray(times, np.float64)
-    reader = flow_of(dataset, wet)
-    count = min(len(dataset.frames), len(times))
-    first = reader.read(0)
-    spacing = 0.5 * (recipe.spacing or _plan_spacing(first.mesh) or _spacing(dataset))
-    corners = np.asarray(recipe.points, np.float64).reshape(-1, 2)
-    corners = where.points(corners) if len(corners) else corners
-    sides: list[str] = []
-    if recipe.kind == "balance":
-        if len(corners):
-            corners = _anticlockwise(corners)
-            sides = [f"side {k + 1}" for k in range(len(corners))]
-        else:
-            corners = rectangle(first.mesh, 2 * spacing)
-            sides = list(SIDES)
-        ends = zip(corners, np.roll(corners, -1, axis=0), strict=True)
-        area = _Area(corners)
-    else:
-        ends = zip(corners[:-1], corners[1:], strict=True)
-        area = None
-    lines = [_Line(a, b, spacing, recipe.turned) for a, b in ends]
-    lines = [line for line in lines if line.length > 0]
-    if not lines:
-        raise ValueError("a line needs two different points")
-    rows: list[list[dict[str, float]]] = []
-    stored: list[dict[str, float]] = []
-    readers = min(READERS, 2 if dataset.kind == "UnstructuredGrid" else READERS)
-    with ThreadPoolExecutor(readers, thread_name_prefix="lagoon-flow") as pool:
-        ahead: deque = deque()
-        try:
-            for k in range(count):
-                while len(ahead) < 2 * readers and k + len(ahead) < count:
-                    n = k + len(ahead)
-                    ahead.append(pool.submit(reader.read, n) if n else pool.submit(lambda: first))
-                if progress is not None:
-                    progress(k / count, f"Output {k + 1} of {count}")
-                flow = ahead.popleft().result()
-                rows.append([line.ask(flow) for line in lines])
-                if area is not None:
-                    stored.append(area.ask(flow))
-        finally:
-            for waiting in ahead:
-                waiting.cancel()
-    if progress is not None:
-        progress(1.0, "Written")
-    out = Flows(times[:count], {}, corners.copy(), dataset.solver, dataset.label)
-    out.points[:, :2] += where.shift
-    length, outside = sum(ln.length for ln in lines), sum(ln.outside for ln in lines)
-    if outside > 0.999 * length:
-        raise ValueError("the line lies outside the output")
-    if outside > 0.01 * length:
-        out.notes.append(f"{outside:.4g} of {length:.4g} m lie outside the output")
-    if is_approximate(dataset):
-        out.notes.append("from the surface velocity (no 3D output): an estimate")
-    of = {n: np.array([[one[n] for one in row] for row in rows]) for n in rows[0][0]}
-    if area is None:
-        out.columns = _through(times[:count], of)
-    else:
-        out.columns = _balance(times[:count], of["Q"], sides, stored)
-    rate = out.columns["Q" if area is None else "net inflow"]
-    unsure = max(_unsure(times[:count], v) for v in (rate, *_starting(times[:count], of["Q"])))
-    passed = out.columns["volume" if area is None else "inflow volume"]
-    if count < 3 or unsure > 0.02 * float(np.ptp(passed)):
-        how = "" if count < 3 else f" (by about {unsure:.2g} m3)"
-        out.notes.append(f"the outputs are too far apart for exact volumes{how}")
-    return out
+    (found,) = measure_all(dataset, times, [recipe], progress, where, wet)
+    if isinstance(found, ValueError):
+        raise found
+    return found
 
 
 def _plan_spacing(mesh: SurfaceMesh) -> float:
@@ -706,5 +757,5 @@ def drawn(recipe: Recipe, corners: np.ndarray) -> np.ndarray:
 __all__ = [
     "FLOWS", "Flows", "FlowOfSurface", "FlowOfVolume", "SIDES", "drawn", "flow_of",
     "is_approximate", "line_of",
-    "measure", "rectangle", "sources", "summary", "write",
+    "measure", "measure_all", "rectangle", "sources", "summary", "write",
 ]  # fmt: skip

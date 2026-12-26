@@ -22,6 +22,7 @@ from lagoonviz.core import (
     land_light,
     rubble,
     skerries,
+    solid_buildings,
     streets,
     surroundings,
 )
@@ -106,6 +107,8 @@ class Scenery:
         self._crowd = self._flotsam = None  # (lagoonviz.render.figures_view)
         self.streets = self.street_map = None  # (lagoonviz.core.streets), (box, texture)
         self._planned = None  # (for which bed, its streets)
+        #: item of solids -> (a number, its houses, their triangles): lagoonviz.core.solid_buildings
+        self.blocks: dict = {}
         self._sight = (None, None, 1.0)  # where from, which way and how wide the camera looks
         self._eye = None  # the camera's place
         self._glow = (None, None)  # which lamps are drawn, and the light on the ground
@@ -193,6 +196,7 @@ class Scenery:
         self.hides.clear()
         self.doubles.clear()
         self._rest.clear()
+        self.blocks.clear()
 
     def shown(self, name: str):
         drawn = self._drawn.get(name)
@@ -491,10 +495,75 @@ class Scenery:
         return group
 
     def _as_computed(self, item_id: str) -> None:
-        for name in (f"ships {item_id}", f"others {item_id}"):
+        for name in (f"ships {item_id}", f"others {item_id}", f"blocks {item_id}"):
             self.drop(name)
+        self.blocks.pop(item_id, None)
         self.hides.discard(item_id)
         self._rest.pop(item_id, None)
+
+    def update_blocks(
+        self, item_id: str, mesh, display, bed, level: float, stretched: float = 1.0
+    ) -> bool | None:
+        """The houses among the solids of an item that stand on the ``bed`` (its points; heights
+        drawn ``stretched`` times), with walls, windows and roofs
+        (:mod:`lagoonviz.core.solid_buildings`); whether there are any, None: on its way."""
+        name = f"blocks {item_id}"
+        points, triangles, own = display.positions, display.triangles, display.stretched
+        key = (
+            own,
+            self._as_before(f"{name} triangles", triangles, np.array_equal),
+            self._as_before(f"{name} points", points, np.array_equal),
+            self._as_before("bed", bed, _same_bed),
+            round(level, 1),
+            stretched,
+        )
+
+        def as_it_is(p, by: float) -> np.ndarray:
+            p = np.array(p, float)
+            p[:, 2] = level + (p[:, 2] - level) / by
+            return p
+
+        found = self.made(
+            name,
+            key,
+            lambda: solid_buildings.find(
+                as_it_is(points, own),
+                triangles,
+                buildings.level_ground(as_it_is(bed, stretched), level),
+                level,
+            ),
+        )
+        if found is None and name in self._coming:
+            return None
+        if not found or not found[0]:
+            return False
+        # (a town is often there twice: DIVEMesh's solids and the run's)
+        known = [h for i, (_, some, _) in self.blocks.items() if i < item_id for h in some]
+        houses, blocks = found
+        once = solid_buildings.others(houses, known)
+        self.blocks[item_id] = (key, once, blocks)
+        drawn = (key, len(once))
+        self._show(
+            name,
+            drawn,
+            lambda: [self._dressed(buildings.dressed(once, level, stretched))] if once else [],
+        )
+        self.drop(f"ships {item_id}")
+        self._leftovers(item_id, mesh, blocks)
+        self.hides.add(item_id)
+        return True
+
+    def houses(self) -> tuple[tuple, list]:
+        """(what they are told by, the houses) among all solids."""
+        some = sorted(self.blocks.items())
+        return tuple((i, b[0], len(b[1])) for i, b in some), [h for _, b in some for h in b[1]]
+
+    def around(self, item_id: str, display) -> np.ndarray:
+        """Points of an item nothing is planted near: without those of its houses."""
+        points = display.positions
+        if item_id in self.blocks:
+            points = solid_buildings.bare(points, display.triangles, self.blocks[item_id][2])
+        return points[:: max(len(points) // 4000, 1)]
 
     def _leftovers(self, item_id: str, mesh, ships) -> None:
         """The other bodies of the item, whose mesh is hidden: drawn from the same points."""
@@ -515,8 +584,11 @@ class Scenery:
             geometry = gfx.Geometry(
                 positions=mesh.geometry.positions,
                 indices=np.array(mesh.geometry.indices.data[rest]),
-                normals=mesh.geometry.normals,
-                texcoords=mesh.geometry.texcoords,
+                **{
+                    name: getattr(mesh.geometry, name)
+                    for name in ("normals", "texcoords", "texcoords1", "colors")
+                    if getattr(mesh.geometry, name, None) is not None
+                },
             )
             other = gfx.Mesh(geometry, mesh.material)
             other.cast_shadow = other.receive_shadow = True
@@ -587,8 +659,10 @@ class Scenery:
             self.alpine, self.ground = (0.0, 0.0), None
             return
         ground = self._as_before("bed", bed, _same_bed)
+        told, houses_of_solids = self.houses()
         key = (
             ground,
+            told,
             round(level, 1),
             beyond,
             trees,
@@ -610,7 +684,7 @@ class Scenery:
             # (the land goes on beyond the domain without the buildings at its edge)
             bare = np.array(bed, float)
             bare[:, 2] = level + (bare[:, 2] - level) / stretched
-            as_it_is = buildings.level_ground(bare)
+            as_it_is = buildings.level_ground(bare, level)
             trench = not np.array_equal(as_it_is, bare, equal_nan=True)
             bare, built_on, blocks = buildings.without(as_it_is, level)
             bare[:, 2] = level + (bare[:, 2] - level) * stretched
@@ -619,8 +693,12 @@ class Scenery:
             if land is None:
                 return None
             land.stretched, land.built = stretched, built_on
+            if houses_of_solids:
+                over = solid_buildings.places(houses_of_solids, 3.0)
+                land.built = np.concatenate([np.asarray(built_on, float).reshape(-1, 2), over])
+                blocks = solid_buildings.others(blocks, houses_of_solids) + houses_of_solids
             if between and blocks:
-                land.streets = self._plan(ground, as_it_is, level, blocks)
+                land.streets = self._plan((ground, told), as_it_is, level, blocks)
             if found:
                 land = surroundings.on_land(found, land, level, quays)
             planted = built = None
@@ -671,8 +749,8 @@ class Scenery:
         self._show("houses", key, lambda: [self._dressed(built)] if built else [])
         self._show("skerries", key, lambda: self._skerries(off_shore, colour))
 
-    def _plan(self, number: int, ground, level: float, houses):
-        """The streets between ``houses``, made once for a bed (its ``number``)."""
+    def _plan(self, number, ground, level: float, houses):
+        """The streets between ``houses``, made once for a bed (its ``number``) and solids."""
         key = (number, round(level, 1))
         if self._planned is None or self._planned[0] != key:
             self._planned = (key, streets.plan(ground, level, houses))
@@ -690,15 +768,17 @@ class Scenery:
             self.drop("streets")
             self.streets = self.street_map = None
             return
-        key = (self._as_before("bed", bed, _same_bed), round(level, 1), stretched, between)
+        told, more = self.houses()
+        number = self._as_before("bed", bed, _same_bed), told
+        key = (number, round(level, 1), stretched, between)
 
         def work():
             from scipy.spatial import cKDTree
 
             ground = np.array(bed, float)
             ground[:, 2] = level + (ground[:, 2] - level) / stretched
-            houses = buildings.find(ground, level)
-            plan = self._plan(key[0], ground, level, houses) if between else None
+            houses = solid_buildings.others(buildings.find(ground, level), more)
+            plan = self._plan(number, ground, level, houses + more) if between else None
             posts = None
             if plan is not None:
                 known = ground[np.isfinite(ground).all(axis=1)]

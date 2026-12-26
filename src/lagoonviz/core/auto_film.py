@@ -7,7 +7,9 @@ open sea lies, what stands in it, where and when the highest wave is, whether th
 rises. :func:`moves` turns that into shots (:mod:`lagoonviz.core.shots`): an overview, a
 flight along the structure or the shore, a view from low at the water, a close-up of the
 largest wave, one beside a body that moves, and back out. The camera stays over the ground,
-the structures and the crests. They are ordinary shots: each can be changed.
+the structures and the crests. A flood on land, far above the still water, is filmed where it
+runs through the town, over the drawn roofs, from the side where the land is low. They are
+ordinary shots: each can be changed.
 """
 
 from __future__ import annotations
@@ -47,6 +49,8 @@ class Facts:
     floods: bool = False
     speed: float = 1.0  # times the real speed, of a smooth film
     ground: list = field(default_factory=list)  # (points (n, 3)) the camera stays over
+    #: the water of a flood on land (points (n, 3)), whose level goes with the ground
+    water: np.ndarray | None = None
 
     @property
     def extent(self) -> float:
@@ -83,11 +87,36 @@ def _points(session, item_id: str, time: float):
 def _roofed(session, bed: np.ndarray, level: float) -> np.ndarray:
     """The bed with the roofs that are drawn on its buildings, where they are."""
     from lagoonviz.core import buildings
+
+    return buildings.roofed(bed, level) if _houses_drawn(session) else bed
+
+
+def _houses_drawn(session) -> bool:
     from lagoonviz.core.looks import sea_options
 
-    if not any(sea_options(session.scene.sea_look, k)["buildings"] for k in ("sea", "harbour")):
-        return bed
-    return buildings.roofed(bed, level)
+    return any(sea_options(session.scene.sea_look, k)["buildings"] for k in ("sea", "harbour"))
+
+
+def _without_houses(session, item_id: str, points, mesh, bed, level: float):
+    """(the points of an item of solids that are no houses, points on the roofs of the houses
+    drawn for the others)."""
+    from lagoonviz.core import buildings, solid_buildings
+
+    item = session.scene.get(item_id)
+    none = points, np.zeros((0, 3))
+    if bed is None or item.kind != "structure" or not _houses_drawn(session):
+        return none
+    if session.data.exaggeration(item_id) != 1.0 or not len(mesh.triangles):
+        return none
+    land = buildings.level_ground(bed, level)
+    found, blocks = solid_buildings.find(points, mesh.triangles, land, level)
+    if not found:
+        return none
+    roofs = []
+    for house in found:
+        at = solid_buildings.places([house], 1.5)
+        roofs.append(np.column_stack([at, np.full(len(at), house.top + buildings.rise(house))]))
+    return solid_buildings.bare(points, mesh.triangles, blocks), np.concatenate(roofs)
 
 
 def _thinned(points: np.ndarray, most: int = 60000) -> np.ndarray:
@@ -152,6 +181,8 @@ def scout(session) -> Facts | None:
         p = points[ok]
         low, high = p[:, :2].min(axis=0), p[:, :2].max(axis=0)
         box = (low, high) if box is None else (np.minimum(box[0], low), np.maximum(box[1], high))
+        if not wets or ok.sum() >= max(wets):
+            most_water = p
         wets.append(int(ok.sum()))
         crest = max(crest, float(np.quantile(p[:, 2], 0.999)) - level)
         spread.append(float(np.std(p[:, 2])))
@@ -189,13 +220,16 @@ def scout(session) -> Facts | None:
     facts.floods = len(wets) > 2 and wets[-1] > FLOODS * wets[0]
     # what stands in the water, and the bed
     beds = [_points(session, i, last)[0] for i in _items(session, ("bathymetry",))]
+    whole = max((b for b in beds if b is not None), key=len, default=None)
     beds = [_thinned(_roofed(session, b, level)) for b in beds if b is not None]
-    solid = [
-        (i, _points(session, i, first)[0])
-        for i in _items(session, ("structure", "body", "moving", "dem"))
-    ]
-    solid = [(i, _thinned(p)) for i, p in solid if p is not None]
-    facts.ground = beds + [p for _, p in solid]
+    solid, roofs = [], []
+    for i in _items(session, ("structure", "body", "moving", "dem")):
+        p, mesh = _points(session, i, first)
+        if p is not None:
+            p, over = _without_houses(session, i, p, mesh, whole, level)
+            solid += [(i, _thinned(p))] if len(p) else []
+            roofs += [over] if len(over) else []
+    facts.ground = beds + [p for _, p in solid] + roofs
     land = None
     if beds:
         bed = beds[0]
@@ -218,9 +252,42 @@ def scout(session) -> Facts | None:
     else:
         side = 0.3 * facts.extent * np.array([-facts.sea[1], facts.sea[0]])
         facts.line = np.stack([middle - side, middle + side])
+    if facts.floods and whole is not None:
+        _on_land(facts, most_water, whole, np.concatenate(roofs) if roofs else None)
     moving = session.bodies_to_follow()
     facts.body = next((i for i in moving if _alone(session, i, dict(solid).get(i))), "")
     return facts
+
+
+def _on_land(facts: Facts, water, bed, roofs) -> None:
+    """A flood far above the still water (a river's, a dam break's): the film keeps to where it
+    is highest up, by the town if there is one, and looks from where the land is low."""
+    z = bed[np.isfinite(bed).all(axis=1)]
+    if not np.quantile(z[:, 2], 0.03) > facts.level or len(water) < 30:
+        return
+    facts.water = _thinned(water)
+    near = facts.water
+    if roofs is not None:
+        low, high = np.quantile(roofs[:, :2], (0.02, 0.98), axis=0)
+        there = ((near[:, :2] > low - 15.0) & (near[:, :2] < high + 15.0)).all(axis=1)
+        near = near[there] if there.sum() > 30 else near
+    facts.line = _along(near)
+    facts.level = float(np.median(near[:, 2]))
+    facts.crest = float(np.clip(np.quantile(near[:, 2], 0.9) - facts.level, 0.3, 1.5))
+    facts.top, facts.wave = facts.level, None
+    if roofs is not None:
+        facts.top = max(float(np.quantile(roofs[:, 2], 0.9)), facts.level)
+    middle = facts.line.mean(axis=0)
+    best = None
+    for turn in np.linspace(0, 2 * np.pi, 16, endpoint=False):
+        way = np.array([np.cos(turn), np.sin(turn)])
+        d = z[:, :2] - middle
+        out = d @ way
+        beside = z[(out > 0.1 * facts.extent) & (np.abs(d @ (-way[1], way[0])) < 0.4 * out)]
+        high = float(np.quantile(beside[:, 2], 0.95)) if len(beside) > 10 else np.inf
+        if best is None or high < best[0]:
+            best = high, way
+    facts.sea = best[1]
 
 
 class _Camera:
@@ -232,6 +299,10 @@ class _Camera:
         self.facts = facts
         self.heights = [(Heights(), p) for p in facts.ground if len(p) > 3]
         self.margin = max(0.35 * facts.crest, 0.004 * facts.extent)
+        if facts.water is not None:
+            from scipy.spatial import cKDTree
+
+            self.water = cKDTree(facts.water[:, :2])
 
     def solid(self, xy) -> np.ndarray:
         """How high the ground or what stands on it is at places, -inf where nothing is."""
@@ -246,7 +317,19 @@ class _Camera:
 
     def over(self, xy) -> np.ndarray:
         """The height the camera stays over at places."""
-        return np.maximum(self.solid(xy), self.facts.level + self.facts.crest) + self.margin
+        facts = self.facts
+        water = facts.level + facts.crest
+        if facts.water is not None:  # (as high as it is there)
+            away, near = self.water.query(np.atleast_2d(np.asarray(xy, float)))
+            there = away < 0.05 * facts.extent
+            water = np.where(there, facts.water[near, 2] + 0.3, -np.inf)
+        return np.maximum(self.solid(xy), water) + self.margin
+
+    def wet(self, xy) -> np.ndarray:
+        """Whether there is water at places."""
+        if self.facts.water is None:
+            return self.solid(xy) < self.facts.level
+        return self.water.query(xy)[0] < 0.012 * self.facts.extent
 
     def side(self, target, away: float, wanted) -> np.ndarray:
         """The way (2,) from ``target`` to a camera ``away`` from it with water before it, as
@@ -259,7 +342,7 @@ class _Camera:
             way = np.array([c * wanted[0] - s * wanted[1], s * wanted[0] + c * wanted[1]])
             places = np.asarray(target)[:2] + way * (away * np.linspace(0.35, 1.0, 9))[:, None]
             inside = ((places > facts.low) & (places < facts.high)).all(axis=1)
-            wet = self.solid(places) < facts.level
+            wet = self.wet(places)
             score = float(np.mean(wet * np.where(inside, 1.0, 0.75))) + 0.30 * c
             if score > most + 1e-9:
                 best, most = way, score
@@ -357,6 +440,7 @@ def moves(facts: Facts, long: float = LONG) -> list[dict]:
         ahead = 0.45 * length * d - 1.0 * off * off_
         ats = [at(eye[:2] + ahead, level) for eye in eyes]
         name = "Along the structure" if facts.stands else "Along the shore"
+        name = name if facts.water is None else "Along the flood"
         shot(name, 0.65, camera.way(eyes[0], ats[0], eyes[1], ats[1]))
     # the largest wave from near
     focus = target

@@ -262,7 +262,7 @@ def test_a_run_that_sets_in_between_two_outputs():
 
 def test_dry_land_with_a_film_of_water_is_no_part_of_a_section(tmp_path):
     """A bank from y = 2 on, on which the run leaves its threshold, A 244."""
-    from test_difference import slope_run
+    from flood_fixtures import slope_run
 
     run = slope_run(tmp_path / "run", lambda t: 1.0)
     session, case = opened(run)

@@ -168,7 +168,7 @@ def plan(bed, level: float, found) -> Streets | None:
 
 def _small(house) -> bool:
     return (
-        len(house.outline) == 4
+        len(house.outline) <= 20
         and not house.holes
         and house.area < SMALL_AREA
         and house.height < SMALL_HIGH

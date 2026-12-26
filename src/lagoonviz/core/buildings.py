@@ -33,6 +33,8 @@ MOST = 4000
 ROUND = 0.8
 #: no building where the still water beside it is deeper than this [m]
 IN_WATER = 0.6
+#: a dam along the domain's edge is longer than any house there, and higher than a terrace [m]
+LONG_DAM, HIGH_DAM = 110.0, 8.0
 
 
 @dataclass
@@ -113,7 +115,7 @@ def raised(points, level: float = -np.inf, cell: float | None = None) -> Raised 
         outside = away > 3.0  # (nothing of the run there)
     else:
         outside = np.zeros(shape, bool)
-    ditch = _outfall(z, step)
+    ditch = _outfall(z, step, level)
     if ditch.any():
         near = distance_transform_edt(ditch, return_distances=False, return_indices=True)
         z = z[tuple(near)]
@@ -225,14 +227,10 @@ def roofed(points, level: float = -np.inf) -> np.ndarray:
     stays over them."""
     p = np.array(points, float)
     made = raised(p, level)
-    rise: dict[int, float] = {}
+    up: dict[int, float] = {}
     for house in _found(made, level):
-        ring = house.outline
-        wide = np.linalg.norm(np.roll(ring, -1, 0) - ring, axis=1).min()
-        steep = 0.43 if wide < 11.0 else 0.28
-        up = steep * wide + 1.5 if len(ring) == 4 and wide < 25.0 else 2.7
-        rise[house.part] = max(rise.get(house.part, 0.0), house.top + up)
-    if not rise:
+        up[house.part] = max(up.get(house.part, 0.0), house.top + rise(house))
+    if not up:
         return p
     known = np.isfinite(p).all(axis=1)
     ij = np.clip(
@@ -241,7 +239,7 @@ def roofed(points, level: float = -np.inf) -> np.ndarray:
         np.array(made.parts.shape) - 1,
     )
     high = np.full(int(made.parts.max()) + 1, -np.inf)
-    high[list(rise)] = list(rise.values())
+    high[list(up)] = list(up.values())
     # (and a cell more round them: eaves)
     from scipy.ndimage import maximum_filter
 
@@ -250,10 +248,22 @@ def roofed(points, level: float = -np.inf) -> np.ndarray:
     return p
 
 
-def _outfall(z: np.ndarray, step: float) -> np.ndarray:
-    """A trench along the domain's edge that the water falls into, as an outflow is often made:
-    it belongs to the run and not to the land."""
-    from scipy.ndimage import binary_dilation, maximum_filter
+def rise(house: Building) -> float:
+    """How high a roof and its chimneys may stand over the walls [m]."""
+    ring = house.outline
+    wide = float(np.linalg.norm(np.roll(ring, -1, 0) - ring, axis=1).min())
+    if len(ring) != 4:  # (roofs over wings: the first is no wider than this)
+        wide = min(house.area**0.5, 23.0) if 4 < len(ring) <= 12 and house.area <= 520 else 99.0
+    steep = 0.43 if wide < 11.0 else 0.28
+    return steep * wide + 1.5 if wide < 25.0 else 2.7
+
+
+def _outfall(z: np.ndarray, step: float, level: float = -np.inf) -> np.ndarray:
+    """A trench along the domain's edge that the water falls into, as an outflow is often made,
+    or a long and high dam there on dry land (not a quay: that stands in the water, whose still
+    ``level`` this is) that closes it but for the inflow: these belong to the run and not to the
+    land."""
+    from scipy.ndimage import binary_dilation, maximum_filter, minimum_filter
 
     n = np.array(z.shape)
     most = max(0.10 * float(n.min()), 3.0)  # (so many squares wide)
@@ -268,16 +278,21 @@ def _outfall(z: np.ndarray, step: float) -> np.ndarray:
     if not maybe.any():
         return np.zeros(z.shape, bool)
     rim = _rim(pieces)
+    round_it = np.maximum(np.bincount(pieces[rim], minlength=len(sizes)), 1)
     rises = maximum_filter(z, size=5) - z > WALL
-    share = np.bincount(pieces[rim], rises[rim], len(sizes))
-    share = share / np.maximum(np.bincount(pieces[rim], minlength=len(sizes)), 1)
-    ditch = (maybe & (share > ROUND))[pieces]
+    foot = minimum_filter(z, size=5)
+    falls = (z - foot > WALL) & (foot > level - IN_WATER)
+    ditch, dam, high = (
+        np.bincount(pieces[rim], v[rim], len(sizes)) / round_it for v in (rises, falls, z - foot)
+    )
+    dam = (dam > ROUND) & (high > HIGH_DAM) & (along * step > LONG_DAM)
+    ditch = (maybe & ((ditch > ROUND) | dam))[pieces]
     return binary_dilation(ditch, np.ones((3, 3)), iterations=2) if ditch.any() else ditch
 
 
-def level_ground(points) -> np.ndarray:
+def level_ground(points, level: float = -np.inf) -> np.ndarray:
     """A bed's points with the land beside it in place of a trench along the domain's edge
-    that takes the water out of the run."""
+    that takes the water out of the run, or of a dam that keeps it in."""
     from scipy.ndimage import distance_transform_edt
     from scipy.spatial import cKDTree
 
@@ -293,7 +308,7 @@ def level_ground(points) -> np.ndarray:
     at = low + step * np.stack(np.indices(shape), -1).reshape(-1, 2)
     away, near = cKDTree(q[:, :2]).query(at, workers=-1)
     z = q[near, 2].reshape(shape)
-    ditch = _outfall(z, step) & (away.reshape(shape) < 2 * step)
+    ditch = _outfall(z, step, level) & (away.reshape(shape) < 2 * step)
     if not ditch.any():
         return p
     z = z[tuple(distance_transform_edt(ditch, return_distances=False, return_indices=True))]
@@ -677,7 +692,8 @@ def _dress(b: Builder, house: Building, level: float, stretched: float) -> None:
     square = len(ring) == 4 and not house.holes
     wide = float(min(sides[0], sides[1])) if square else 0.5 * area / max(sides.max(), 1e-9)
     hall = not house.holes and ((area > 900 and high < 9.5) or (area > 420 and high < 5.5))
-    small = square and area < 230 and high < 9.5
+    parts = [] if square or hall or house.holes or area > 520 or high > 9.5 else _wings(ring)
+    small = (square and area < 230 and high < 9.5) or bool(parts)
     # its floors count from the ground on the uphill side
     ground = np.asarray(house.ground, float)
     base = min(float(ground.max()) + 0.12, house.top - min(0.6 * high, 2.3))
@@ -696,7 +712,9 @@ def _dress(b: Builder, house: Building, level: float, stretched: float) -> None:
         return level + (np.asarray(h, float) - level) * stretched
 
     eaves = float(z(house.top)) + 0.06
-    pitched = square and not hall and (wide < 17.0 or (wide < 25.0 and r.random() < 0.55))
+    pitched = bool(parts) or (
+        square and not hall and (wide < 17.0 or (wide < 25.0 and r.random() < 0.55))
+    )
     parapet = 0.0 if pitched else 0.3 if hall else 0.75
     # the door: on a long side where the ground is level with its floor
     after = np.roll(ground, -1)
@@ -711,7 +729,10 @@ def _dress(b: Builder, house: Building, level: float, stretched: float) -> None:
     if pitched:
         steep = r.uniform(0.62, 0.85) if wide < 11.0 else r.uniform(0.40, 0.56)
         tiles = np.array(_TILES[r.integers(len(_TILES))]) * r.uniform(0.8, 1.15)
-        _pitched(b, ring, eaves, steep, wall, tiles, r, hipped=not small and r.random() < 0.6)
+        if parts:
+            _over_wings(b, parts, eaves, steep, wall, tiles, r)
+        else:
+            _pitched(b, ring, eaves, steep, wall, tiles, r, hipped=not small and r.random() < 0.6)
     else:
         _flat(b, house, eaves, parapet, wall, r, hall)
     if r.random() < 0.6:  # a lamp by the door
@@ -743,10 +764,85 @@ def _walls(b, ring, ground, base, eaves, parapet, floors: int, style: int, wall,
         b.add([corners[i] for i in pick], wall, "facade", rest=rest[pick])
 
 
-def _pitched(b, ring, eaves: float, steep: float, wall, tiles, r, hipped: bool) -> None:
-    """A roof over a rectangle, its ridge along the longer side, standing over the walls."""
+def _wings(ring) -> list[tuple[np.ndarray, bool]]:
+    """An outline with square corners as rectangles (their first side the ridge's way): the
+    largest one, then its wings, each reaching into what it stands at; [] where it is none, or
+    too much of a thing."""
     ring = np.asarray(ring, float)
-    if np.hypot(*(ring[1] - ring[0])) < np.hypot(*(ring[2] - ring[1])):
+    d = np.roll(ring, -1, 0) - ring
+    long = np.linalg.norm(d, axis=1)
+    if not 4 < len(ring) <= 12 or long.min() < 0.3:
+        return []
+    d /= long[:, None]
+    if np.abs((d * np.roll(d, -1, 0)).sum(axis=1)).max() > 0.02:
+        return []
+    x = d[int(np.argmax(long))]
+    turn = np.array([x, [-x[1], x[0]]])
+    ab = ring @ turn.T
+    lines = []
+    for k in (0, 1):
+        v = np.sort(ab[:, k])
+        lines.append(v[np.append(True, np.diff(v) > 0.05)])
+    us, vs = lines
+    mu, mv = (0.5 * (w[1:] + w[:-1]) for w in lines)
+    inside = np.zeros((len(mu), len(mv)), bool)
+    for (a0, b0), (a1, b1) in zip(ab, np.roll(ab, -1, 0), strict=True):
+        if abs(b1 - b0) > 0.05:  # (a side across: what lies on one side of it)
+            across = (mv > min(b0, b1)) & (mv < max(b0, b1))
+            inside ^= (mu < 0.5 * (a0 + a1))[:, None] & across[None]
+    parts: list[tuple[float, float, float, float]] = []
+    out = []
+    left = inside.copy()
+    while left.any() and len(parts) < 6:
+        best = None
+        for i, j in np.argwhere(left):
+            for p in range(i + 1, len(mu) + 1):
+                for q in range(j + 1, len(mv) + 1):
+                    if not left[i:p, j:q].all():
+                        break
+                    size = (us[p] - us[i]) * (vs[q] - vs[j])
+                    if best is None or size > best[0] + 1e-6:
+                        best = size, (i, p, j, q)
+        i, p, j, q = best[1]
+        left[i:p, j:q] = False
+        a0, a1, b0, b1 = us[i], us[p], vs[j], vs[q]
+        over = a1 - a0 >= b1 - b0
+        for c0, c1, e0, e1 in parts:  # the one it stands at: its ridge goes in there
+            beside = min(b1, e1) - max(b0, e0) > 0.3
+            if beside and (abs(a0 - c1) < 0.05 or abs(a1 - c0) < 0.05):
+                by = 0.5 * (c1 - c0)
+                a0, a1, over = (a0 - by, a1, True) if abs(a0 - c1) < 0.05 else (a0, a1 + by, True)
+                break
+            before = min(a1, c1) - max(a0, c0) > 0.3
+            if before and (abs(b0 - e1) < 0.05 or abs(b1 - e0) < 0.05):
+                by = 0.5 * (e1 - e0)
+                b0, b1, over = (b0 - by, b1, False) if abs(b0 - e1) < 0.05 else (b0, b1 + by, False)
+                break
+        parts.append((us[i], us[p], vs[j], vs[q]))
+        c = np.array([(a0, b0), (a1, b0), (a1, b1), (a0, b1)]) @ turn
+        out.append((c if over else np.roll(c, -1, 0), len(parts) == 1))
+    return out
+
+
+def _over_wings(b, parts, eaves: float, steep: float, wall, tiles, r) -> None:
+    """Roofs over an outline of rectangles (:func:`_wings`), none higher than the first."""
+    highest = None
+    for ring, main in parts:
+        wide = float(np.hypot(*(ring[2] - ring[1])))
+        rise = 0.5 * steep * wide
+        if highest is None:
+            highest = rise
+        least = min(steep, (highest - 0.12) / (0.5 * wide)) if not main else steep
+        _pitched(b, ring, eaves, max(least, 0.08), wall, tiles, r, False, main, True)
+
+
+def _pitched(
+    b, ring, eaves: float, steep: float, wall, tiles, r, hipped: bool, stacks=True, as_is=False
+) -> None:
+    """A roof over a rectangle, its ridge along the longer side (``as_is``: the first one),
+    standing over the walls; ``stacks``: with chimneys."""
+    ring = np.asarray(ring, float)
+    if not as_is and np.hypot(*(ring[1] - ring[0])) < np.hypot(*(ring[2] - ring[1])):
         ring = np.roll(ring, -1, 0)
     x, y = ring[1] - ring[0], ring[3] - ring[0]
     long, wide = float(np.hypot(*x)), float(np.hypot(*y))
@@ -784,7 +880,7 @@ def _pitched(b, ring, eaves: float, steep: float, wall, tiles, r, hipped: bool) 
         for face in faces:
             for p, q in ((face[1], face[2]), (face[3], face[0])):
                 b.quad(p, q, raise_(q), raise_(p), trim)
-    for _ in range(1 + (long > 14.0) * int(r.integers(0, 3))):
+    for _ in range(stacks * (1 + (long > 14.0) * int(r.integers(0, 3)))):
         u = r.uniform(back + 0.6, max(long - back - 0.6, back + 0.7))
         v = 0.5 * wide + r.choice((-1, 1)) * r.uniform(0.3, 0.16 * wide + 0.3)
         foot = top - steep * abs(v - 0.5 * wide)

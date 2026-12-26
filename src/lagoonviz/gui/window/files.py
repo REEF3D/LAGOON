@@ -16,11 +16,12 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLineEdit,
     QMessageBox,
+    QProgressDialog,
 )
 
 from lagoonviz.core import SESSION_EXTENSION
 from lagoonviz.core.remote import is_remote
-from lagoonviz.gui.jobs import run_job
+from lagoonviz.gui.jobs import Cancelled, run_job
 from lagoonviz.gui.window.common import FOLLOW_SECONDS, SESSION_FILTER
 
 
@@ -419,6 +420,17 @@ class FilesPart:
             and Path(self.session.data.case_folder(item.id)).resolve() == Path(folder).resolve()
             and self.session.inputs_modified(item.id)
         ]
+        dialog = QProgressDialog("Writing the report…", "Cancel", 0, 100, self)
+        dialog.setWindowModality(Qt.WindowModal)
+        dialog.setMinimumDuration(1500)
+
+        def tell(fraction: float, text: str) -> None:
+            """(the outputs read for the discharge and the flooded land)"""
+            dialog.setLabelText(text)
+            dialog.setValue(min(int(100 * fraction), 99))
+            if dialog.wasCanceled():
+                raise Cancelled
+
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             with tempfile.TemporaryDirectory(prefix="lagoon-view-") as place:
@@ -430,12 +442,19 @@ class FilesPart:
                     file = Path(place) / "view.png"
                     image.convertToFormat(QImage.Format_RGB888).save(str(file), "PNG")
                     parts.views = [(file, "The 3D view")]
-                made = write_report(folder, path, parts, title)
+                made = write_report(folder, path, parts, title, tell)
+        except Cancelled:
+            self.statusBar().showMessage("The report was not written: cancelled", 5000)
+            return None
         except (OSError, ValueError) as error:
             QApplication.restoreOverrideCursor()
             QMessageBox.warning(self, "The report was not written", str(error))
+            QApplication.setOverrideCursor(Qt.WaitCursor)
             return None
-        QApplication.restoreOverrideCursor()
+        finally:
+            QApplication.restoreOverrideCursor()
+            dialog.close()
+            dialog.deleteLater()
         more = " (as the files are saved: there are edits that are not)" if unsaved else ""
         self.statusBar().showMessage(f"Report written to {made}{more}", 10000)
         return made

@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Architect: Hans Bihs
 """Run mode › *Post-processing…*: what is made of every run when it is done, and how
-(:class:`lagoonviz.core.nwt.Recipe`): wave spectra, reflection, spurious waves, and
-pictures of the 3D view at the times given. What is left empty is worked out from the
-case's ctrl.txt."""
+(:class:`lagoonviz.core.nwt.Recipe`): wave spectra, reflection, spurious waves; discharge,
+water balance, flooded land and GIS maps; and pictures of the 3D view at the times given.
+What is left empty is worked out from the case's ctrl.txt."""
 
 from __future__ import annotations
 
@@ -21,10 +21,12 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from lagoonviz.core.flood import lines_of
 from lagoonviz.core.nwt import Recipe
 from lagoonviz.gui.theme import COLORS
 
@@ -39,6 +41,9 @@ VIEWS = (
 WAVES = (("As in ctrl.txt (B 92)", "auto"), ("Regular", "regular"), ("Irregular", "irregular"))
 SIZES = ("1600x900", "1920x1080", "2560x1440", "3840x2160", "1600x600")
 FIGURES = ("png", "pdf", "svg")
+FLOODS = (("In runs without waves", "auto"), ("Always", "yes"), ("Never", "no"))
+#: which discharge lines: each run's own, those the settings have, those of another case
+OWN, KEPT, OTHER = "own", "kept", "other"
 
 
 def _number(text: str, name: str) -> float | None:
@@ -53,9 +58,16 @@ def _number(text: str, name: str) -> float | None:
 
 
 class PostDialog(QDialog):
-    """The settings of the post-processing; :meth:`recipe` reads them."""
+    """The settings of the post-processing; :meth:`recipe` reads them. ``cases``: the runs
+    there are, (name, folder), whose discharge lines can be taken for all."""
 
-    def __init__(self, recipe: Recipe, after: bool, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        recipe: Recipe,
+        after: bool,
+        parent: QWidget | None = None,
+        cases: list[tuple[str, str]] | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Post-processing")
         self._recipe = recipe
@@ -102,11 +114,13 @@ class PostDialog(QDialog):
         form.addRow("Gauges", self.gauges)
         form.addRow("Water depth [m]", self.depth)
         form.addRow("Waves", self.waves)
-        tank = QGroupBox("Wave tank")
+        tank = QWidget()
         layout = QVBoxLayout(tank)
         for box in (self.spectra, self.reflection, self.spurious):
             layout.addWidget(box)
         layout.addLayout(form)
+        layout.addStretch(1)
+        water = self._water_page(recipe, edit, cases or [])
 
         self.pictures = QGroupBox("Pictures of the 3D view")
         self.pictures.setCheckable(True)
@@ -164,14 +178,109 @@ class PostDialog(QDialog):
         buttons.accepted.connect(self._keep)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(tank, "Wave tank")
+        self.tabs.addTab(water, "Discharge and flood")
         layout.addWidget(self.after)
-        layout.addWidget(tank)
+        layout.addWidget(self.tabs)
         layout.addWidget(self.pictures)
         layout.addLayout(kind)
         layout.addWidget(note)
         layout.addWidget(self.error)
         layout.addWidget(buttons)
         self.setMinimumWidth(520)
+
+    def _water_page(self, recipe: Recipe, edit, cases) -> QWidget:
+        self.lines = QCheckBox("Discharge through lines, water balance of areas")
+        self.lines.setChecked(recipe.lines)
+        self.lines_of = QComboBox()
+        self.lines_of.setObjectName("postLines")
+        self.lines_of.setToolTip(
+            "Draw them in the 3D view of one run (Discharge in the view's bar, Add › Water "
+            "balance of an area…), and take them for all runs of a series"
+        )
+        self.lines_of.addItem("Those placed in each run itself", OWN)
+        if recipe.flows:
+            names = ", ".join(str(f.get("name", "")) for f in recipe.flows)
+            self.lines_of.addItem(f"The same for all: {names}", KEPT)
+        for name, folder in cases:
+            if folder and (count := len(lines_of(folder))):
+                self.lines_of.addItem(f"The {count} of {name}, for all", folder)
+        self.lines_of.addItem("Those of another case, for all…", OTHER)
+        self.lines_of.setCurrentIndex(1 if recipe.flows else 0)
+        self.lines_of.activated.connect(self._lines_chosen)
+        self.balance = QCheckBox("Water balance of the whole domain")
+        self.balance.setChecked(recipe.balance)
+        self.flood = QComboBox()
+        for text, key in FLOODS:
+            self.flood.addItem(text, key)
+        self.flood.setCurrentIndex(max(self.flood.findData(recipe.flood), 0))
+        self.flood.setToolTip(
+            "The land that was dry at the first output and under water later: its area, the "
+            "greatest depth and the highest speed on it, a map"
+        )
+        self.gis = QGroupBox("GIS maps of the whole run (GeoTIFF, GeoPackage)")
+        self.gis.setCheckable(True)
+        self.gis.setChecked(recipe.gis)
+        self.crs = edit(
+            recipe.crs, "Coordinate system of the maps, e.g. EPSG:25832", "that of each case"
+        )
+        self.cell = edit(recipe.cell, "Size of a pixel [m]", "the grid's")
+        self.depths = edit(
+            ", ".join(f"{d:g}" for d in recipe.depths),
+            "Depths [m] the area under water is divided at, e.g. 0.5, 1, 2",
+            "undivided",
+        )
+        maps = QFormLayout(self.gis)
+        maps.addRow("Coordinate system", self.crs)
+        maps.addRow("Pixel [m]", self.cell)
+        maps.addRow("Areas by depth [m]", self.depths)
+        form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
+        form.addRow("Lines and areas", self.lines_of)
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.addWidget(self.lines)
+        layout.addLayout(form)
+        layout.addWidget(self.balance)
+        form = QFormLayout()
+        form.addRow("Flooded land", self.flood)
+        layout.addLayout(form)
+        layout.addWidget(self.gis)
+        layout.addStretch(1)
+        self.lines.toggled.connect(self.lines_of.setEnabled)
+        self.lines_of.setEnabled(recipe.lines)
+        return page
+
+    def _lines_chosen(self, index: int) -> None:
+        if self.lines_of.itemData(index) != OTHER:
+            return
+        folder = QFileDialog.getExistingDirectory(
+            self, "The case whose lines are taken", str(Path.home())
+        )
+        self.take_lines(folder)
+
+    def take_lines(self, folder: str) -> bool:
+        """The lines of the case in ``folder`` for all runs."""
+        count = len(lines_of(folder)) if folder else 0
+        if not count:
+            self.lines_of.setCurrentIndex(0)
+            if folder:
+                self._say(f"{Path(folder).name} has no discharge lines or balanced areas")
+            return False
+        self.error.setVisible(False)
+        at = self.lines_of.findData(folder)
+        if at < 0:
+            at = self.lines_of.count() - 1
+            self.lines_of.insertItem(at, f"The {count} of {Path(folder).name}, for all", folder)
+        self.lines_of.setCurrentIndex(at)
+        return True
+
+    def _flows(self) -> list[dict]:
+        chosen = self.lines_of.currentData()
+        if chosen in (OWN, OTHER):
+            return []
+        return self._recipe.flows if chosen == KEPT else lines_of(chosen)
 
     def _choose(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -210,6 +319,18 @@ class PostDialog(QDialog):
             size=f"{int(width)}x{int(height)}",
             session=self.session.text().strip(),
             figures=self.figures.currentText(),
+            lines=self.lines.isChecked(),
+            flows=self._flows(),
+            balance=self.balance.isChecked(),
+            flood=self.flood.currentData(),
+            gis=self.gis.isChecked(),
+            crs=self.crs.text().strip(),
+            cell=_number(self.cell.text(), "Pixel") or 0.0,
+            depths=[
+                _number(d, "Areas by depth")
+                for d in self.depths.text().replace(";", ",").split(",")
+                if d.strip()
+            ],
         )
         recipe = Recipe.from_dict(values)
         recipe.start = _number(self.start.text(), "Time window")
@@ -224,10 +345,13 @@ class PostDialog(QDialog):
         try:
             self.recipe()
         except ValueError as error:
-            self.error.setText(str(error))
-            self.error.setVisible(True)
+            self._say(str(error))
             return
         self.accept()
+
+    def _say(self, what: str) -> None:
+        self.error.setText(what)
+        self.error.setVisible(True)
 
 
 __all__ = ["PostDialog"]

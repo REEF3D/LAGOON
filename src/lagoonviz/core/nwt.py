@@ -121,6 +121,21 @@ class Recipe:
     session: str = ""
     #: format of the figures
     figures: str = "png"
+    # ---- discharge and flooded land (:mod:`lagoonviz.core.flood`)
+    #: the discharge through lines and the balance of areas
+    lines: bool = True
+    #: the same ones for every run, {name, kind, points, turned}; empty: each run's own
+    flows: list[dict] = field(default_factory=list)
+    #: the water balance of the whole domain as well
+    balance: bool = False
+    #: the land that was flooded: "auto" (runs without waves), "yes" or "no"
+    flood: str = "auto"
+    #: maps for GIS of the whole run, their coordinate system ("": the case's), a pixel
+    #: [m] (0: the grid's), and the depths [m] the area under water is divided at
+    gis: bool = False
+    crs: str = ""
+    cell: float = 0.0
+    depths: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -132,7 +147,7 @@ class Recipe:
             raise ValueError("a recipe is a JSON object: {...}")
         known = {f.name for f in fields(cls)}
         recipe = cls(**{k: v for k, v in data.items() if k in known and v is not None})
-        for name in ("times", "gauges"):  # ("P1,P2" or one value instead of a list)
+        for name in ("times", "gauges", "flows", "depths"):  # ("P1,P2" or one value)
             value = getattr(recipe, name)
             if isinstance(value, str):
                 value = [v.strip() for v in value.split(",") if v.strip()]
@@ -141,7 +156,7 @@ class Recipe:
 
     def check(self) -> Recipe:
         """Raises ``ValueError`` saying what cannot be; returns itself."""
-        for name in ("start", "end", "depth", "period", "height"):
+        for name in ("start", "end", "depth", "period", "height", "cell"):
             value = getattr(self, name)
             if value is None and name in ("start", "end"):
                 continue
@@ -162,7 +177,29 @@ class Recipe:
         if not (64 <= width <= 8192 and 64 <= height <= 8192):
             raise ValueError(f"size {self.size}: from 64 to 8192 pixels each way")
         picture_times(self.times, 1.0)
+        self._check_flood()
         return self
+
+    def _check_flood(self) -> None:
+        from lagoon_format.geo import epsg_code
+
+        from lagoonviz.core.flood import FLOOD, as_recipe
+        from lagoonviz.core.geo.crs import is_known
+
+        if self.flood not in FLOOD:
+            raise ValueError(f"flood: {self.flood} (one of {', '.join(FLOOD)})")
+        names = [as_recipe(line).name for line in self.flows]
+        twice = {n for n in names if names.count(n) > 1}
+        if twice:
+            raise ValueError(f"two lines are called {', '.join(sorted(twice))}")
+        try:
+            self.depths = sorted(float(d) for d in self.depths)
+        except (TypeError, ValueError):
+            raise ValueError(f"depths: {self.depths} are not numbers") from None
+        if any(not math.isfinite(d) or d <= 0 for d in self.depths):
+            raise ValueError("depths: above 0")
+        if self.crs and epsg_code(self.crs) is None and not is_known(self.crs):
+            raise ValueError(f"{self.crs} is no coordinate system: one is written EPSG:25832")
 
     @property
     def pixels(self) -> tuple[int, int]:
@@ -261,6 +298,9 @@ class Result:
     spurious: dict = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
     files: list[str] = field(default_factory=list)
+    #: discharge lines and balanced areas, and the flooded land (core.flood)
+    flows: list[dict] = field(default_factory=list)
+    flood: dict = field(default_factory=dict)
     data: dict = field(default_factory=dict, repr=False)
 
     def to_dict(self) -> dict:
@@ -1630,10 +1670,15 @@ def _read_result(case: str | Path) -> tuple[Result | None, dict]:
 def up_to_date(case: str | Path, recipe: Recipe) -> bool:
     """Whether a case was post-processed as the ``recipe`` says after its last run and
     the last change of its input files."""
-    folder = Path(case).expanduser()
-    result, made_with = _read_result(folder)
+    result, made_with = _read_result(case)
     if result is None or made_with != json.loads(json.dumps(recipe.to_dict())):
         return False
+    return is_current(result)
+
+
+def is_current(result: Result) -> bool:
+    """Whether a result read from a case is of its last run and input files."""
+    folder = Path(result.case)
     try:
         made = (folder / POST_FOLDER / RESULT_FILE).stat().st_mtime
         if any(not (folder / POST_FOLDER / name).is_file() for name in result.files):
@@ -1643,22 +1688,41 @@ def up_to_date(case: str | Path, recipe: Recipe) -> bool:
             looked.append(output)  # (a folder is newer with a new file in it)
             if output.name.endswith(("_WSF", "_WSFLINE", "_Log")):
                 looked += output.glob("*.dat")
+        looked += (folder / "LAGOON_Gauges").glob("*.dat")  # (lines drawn since)
         return all(path.stat().st_mtime <= made for path in looked if path.exists())
     except OSError:
         return False
 
 
 def write_table(results: list[Result], path: str | Path) -> Path:
-    """A row per case (:data:`COLUMNS`) as CSV, or as Excel (.xlsx)."""
+    """A row per case as CSV or as Excel (.xlsx): the wave tanks (:data:`COLUMNS`), and the
+    discharges and the flooded land (:func:`lagoonviz.core.flood.table`), on a sheet of
+    their own, or beside the CSV when there are both (:func:`flood_table`)."""
+    from lagoonviz.core import flood
+
     path = Path(path).expanduser()
     path.parent.mkdir(parents=True, exist_ok=True)
-    rows = [{k: _plain(v) for k, v in result.row().items()} for result in results]
-    if path.suffix.lower() == ".xlsx":
+    excel = path.suffix.lower() == ".xlsx"
+    floods = [r for r in results if flood.has_flood(r)]
+    tanks = [r for r in results if r.waves or not flood.has_flood(r)]
+    if floods and not excel:
+        beside = flood_table(results, path)
+        _write_csv(*flood.table(floods), beside)
+        if beside == path:
+            return path
+    rows = [{k: _plain(v) for k, v in result.row().items()} for result in tanks]
+    if excel:
         from openpyxl import Workbook
         from openpyxl.styles import Font
 
         book = Workbook()
-        sheet = book.active
+        if floods:
+            _flood_sheet(book, *flood.table(floods))
+        if not tanks:
+            book.remove(book.worksheets[0])
+            book.save(path)
+            return path
+        sheet = book.worksheets[0]
         sheet.title = "Wave tanks"
         sheet.append(list(COLUMNS))
         for row in rows:
@@ -1677,12 +1741,44 @@ def write_table(results: list[Result], path: str | Path) -> Path:
             sheet.column_dimensions[letter].width = width
         book.save(path)
         return path
-    with open(path, "w", newline="", encoding="utf-8-sig") as handle:  # (-sig: for Excel)
-        writer = csv.DictWriter(handle, COLUMNS)
-        writer.writeheader()
-        for row in rows:
-            writer.writerow({k: f"{v:.5g}" if isinstance(v, float) else v for k, v in row.items()})
+    _write_csv(COLUMNS, [[row[k] for k in COLUMNS] for row in rows], path)
     return path
+
+
+def flood_table(results: list[Result], path: str | Path) -> Path:
+    """Where the CSV of the discharges and the flooded land goes: ``path`` itself, or with
+    wave tanks among the cases ``<name>-flood.csv`` beside it."""
+    path = Path(path).expanduser()
+    if any(r.waves or not (r.flows or r.flood) for r in results):
+        return path.with_name(f"{path.stem}-flood{path.suffix}")
+    return path
+
+
+def _write_csv(columns, rows, path: Path) -> None:
+    with open(path, "w", newline="", encoding="utf-8-sig") as handle:  # (-sig: for Excel)
+        writer = csv.writer(handle)
+        writer.writerow(columns)
+        for row in rows:
+            writer.writerow([f"{v:.5g}" if isinstance(v, float) else v for v in row])
+
+
+def _flood_sheet(book, columns, rows) -> None:
+    from openpyxl.styles import Alignment, Font
+
+    sheet = book.create_sheet("Discharge and flood")
+    sheet.append(list(columns))
+    for row in rows:
+        sheet.append(list(row))
+    for cell in sheet[1]:
+        cell.font = Font(bold=True)
+        cell.alignment = Alignment(wrap_text=True, vertical="top")
+        wide = 28 if cell.column == 1 else 90 if cell.value == "notes" else 16
+        sheet.column_dimensions[cell.column_letter].width = wide
+        for below in sheet[cell.column_letter][1:]:
+            if isinstance(below.value, float):
+                digits = 3 - math.floor(math.log10(abs(below.value) or 1.0))  # (four figures)
+                below.number_format = "#,##0" + "." * (digits > 0) + "0" * min(max(digits, 0), 6)
+    sheet.freeze_panes = "B2"
 
 
 __all__ = [
@@ -1696,9 +1792,11 @@ __all__ = [
     "bound_long_wave",
     "difference_coefficient",
     "harmonics",
+    "is_current",
     "picture_times",
     "read_result",
     "doppler_wavenumber",
+    "flood_table",
     "fit_train",
     "separate",
     "suggested_gauges",
