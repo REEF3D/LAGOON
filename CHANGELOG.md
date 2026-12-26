@@ -12,6 +12,8 @@
 - Fixed: foam on CFD's surface was combed into long hair and whorls that the flow does not have: its
   pattern was a few cells wide and carried through the shear of the breaker for seconds. It goes with
   the height of the waves now and is taken anew sooner.
+- Fixed: with *Wet shore* off the foam did not know the height of the waves and shrank to a speckle of
+  tiny tiles. Whitecaps round a CFD domain go with the height of its waves, too.
 - No rollers are heaped on CFD's surface, which folds over by itself where it breaks.
 
 ### A turbine from OpenFAST keeps AeroDyn's blade element momentum options
