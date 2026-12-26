@@ -427,6 +427,7 @@ class TimelinePanel(QWidget):
         self._errors = 0
         #: plays no faster than the frames ahead are read, while few are ready
         self.pacer = Pacer()
+        self._asked: int | None = None  # frames read ahead at a time while playing
         bridge.timeChanged.connect(self._show_time)
         bridge.sceneChanged.connect(self._on_scene)
         self.update_range()
@@ -759,7 +760,7 @@ class TimelinePanel(QWidget):
             low, high = self.play_bounds()
             left = (high - shown) if not self.repeat_button.isChecked() else None
             reading = self.loader is not None and self.loader.busy > 0
-            interval = self.pacer.interval(interval, ready, reading, left)
+            interval = self.pacer.interval(interval, ready, reading, left, self._asked)
         wait = self._last_step + interval - time.monotonic()
         if wait > 0.002:
             self.timer.start(max(int(wait * 1000), 1))
@@ -799,12 +800,13 @@ class TimelinePanel(QWidget):
                 frame = low
             self.go_to_frame(frame)
             if self.loader is not None:
-                self.loader.prefetch(
+                asked = self.loader.prefetch(
                     self.session.data.shown_items(),
                     self.session.scene.time,
                     frames_ahead=_frames_ahead(self.fps.value(), high - low + 1),
                     times=self.times,
                 )
+                self._asked = min(asked, self.loader.queue) if asked else None
             return
         step = self.end_time / STEPS * 2
         time = self.session.scene.time + step

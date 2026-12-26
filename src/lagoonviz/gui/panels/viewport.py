@@ -66,6 +66,8 @@ GAUGES = "gauges"
 HIGHLIGHT_SKETCH = "#ffd84a"
 #: how long playing waits for the Sea look's white water at a time [s]
 FOAM_PATIENCE = 1.0
+#: pictures of the white water made ahead while playing
+FOAM_AHEAD = 4
 #: the settings of the Sea look that make other white water, not only draw it differently
 FOAM_OPTIONS = (
     *("spray", "spray_strength", "rapids", "wet", "rollers", "foam_life"),
@@ -1121,8 +1123,6 @@ class Viewport3D(QWidget):
             self._foam_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lagoon-foam")
             self._foam_quit = quitting = threading.Event()
             QApplication.instance().aboutToQuit.connect(quitting.set)
-        self._foam_busy = True
-        self._foam_since = monotonic()
         layer.sun = tuple(float(v) for v in self.view.sun_direction)
         quitting = self._foam_quit
 
@@ -1132,6 +1132,15 @@ class Viewport3D(QWidget):
             wanted = self._foam_wanted
             if wanted is not None and wanted[1] != making[1]:
                 raise _OtherWanted
+
+        ready = layer.made(time)
+        if ready is not None:  # made ahead: with the waves it belongs to, at once
+            self.view.set_foam(ready)
+            self.redraw()
+            self._foam_pool.submit(self._foam_ahead, layer, making, on)
+            return
+        self._foam_busy = True
+        self._foam_since = monotonic()
 
         def make() -> None:
             try:
@@ -1143,9 +1152,26 @@ class Viewport3D(QWidget):
             try:
                 self._foam_made.emit((layer, making), picture, error)
             except RuntimeError:  # the view was closed meanwhile
-                pass
+                return
+            if error is None:
+                self._foam_ahead(layer, making, on)
 
         self._foam_pool.submit(make)
+
+    def _foam_ahead(self, layer, making: tuple, on) -> None:
+        """In the thread: the white water of the next outputs while playing, as long as
+        nothing else is wanted and their surfaces are read."""
+        data = self.session.data
+        try:
+            for output in layer.after(making[0], FOAM_AHEAD):
+                if self._foam_wanted != making or not data.moving or data.smooth:
+                    return
+                if layer.made(output) is None:
+                    if data.cached(layer.item, output) is None:
+                        return
+                    layer.picture(output, on)
+        except Exception as error:  # noqa: BLE001 (made when it is shown, and said then)
+            log.debug("no white water ahead: %s", error)
 
     def _on_foam_made(self, key, picture, error) -> None:
         layer, making = key

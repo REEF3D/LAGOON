@@ -14,6 +14,12 @@
   lost; the picture showed the setting before. What is made for the old one is now given up.
 - Another setting makes other foam from the water already read: every output was read and worked
   through again, and playing crawled after each change. Playing waits one second for it, not five.
+- Spray: another *Spray strength* throws only the spray again, on several cores; the foam under it and
+  the places it comes from are kept. While playing, foam and spray of the next outputs are made ahead
+  and come with their waves.
+- Fixed: playing a run whose frames are read ahead (CFD's free surface, slices) held itself to the
+  slowest pace it once had, some 4 frames a second with every frame ready: it measured how fast it
+  played, not how fast frames can be read.
 
 ### Foam under control, for CFD too
 

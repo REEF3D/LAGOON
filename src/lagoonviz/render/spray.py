@@ -187,9 +187,11 @@ def _together(xy: np.ndarray, time: np.ndarray, cell: float) -> np.ndarray:
     k, slow, phase = _waves()
     x, t = xy / cell, np.asarray(time) / np.sqrt(cell)
     out = np.empty((3, len(x)))
+    whole = 2 * np.pi
     for f in range(3):
-        turn = np.outer(x[:, 0], k[0, f]) + np.outer(x[:, 1], k[1, f]) + np.outer(t, slow[f])
-        out[f] = np.sin(turn + phase[f]).sum(axis=1)
+        turn = np.column_stack([x, t]) @ np.stack([k[0, f], k[1, f], slow[f]]) + phase[f]
+        turn -= whole * np.floor(turn / whole)  # (small: single precision does for its sine)
+        out[f] = np.sin(turn.astype(np.float32)).sum(axis=1)
     return out / np.sqrt(0.5 * k.shape[2]) * 0.6
 
 

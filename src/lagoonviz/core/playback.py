@@ -91,15 +91,26 @@ class Pacer:
         return (t1 - t0) / (f1 - f0)
 
     def interval(
-        self, frame_interval: float, ready_ahead: int, reading: bool = True, left: int | None = None
+        self,
+        frame_interval: float,
+        ready_ahead: int,
+        reading: bool = True,
+        left: int | None = None,
+        asked: int | None = None,
     ) -> float:
         """The interval to the next frame: ``frame_interval`` (1 / fps), or, while
         frames are being read (``reading``), the read interval if that is longer (at
         most 5 s). Nothing being read (every frame there), or the last frames of the
-        range (``left`` <= ``ready_ahead``): the frame rate."""
+        range (``left`` <= ``ready_ahead``): the frame rate.
+
+        ``asked``: so many frames are read ahead at a time. With most of them there the
+        reading waits for the playing, and what is measured is how fast it plays: held to
+        that, it never got faster again. The more of them are there, the less it counts."""
         if not reading or (left is not None and ready_ahead >= left):
             return frame_interval
         measured = self.read_interval()
         if measured is None:
             return frame_interval
+        if asked:
+            measured *= min(2.0 * (1.0 - min(ready_ahead / asked, 1.0)), 1.0)
         return max(frame_interval, min(measured, 5.0))

@@ -32,8 +32,10 @@ from __future__ import annotations
 import copy
 import itertools
 import math
+import os
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import lru_cache
 
 import numpy as np
 
@@ -79,6 +81,8 @@ KEPT = 400_000_000
 WATER_KEPT = 200_000_000
 #: outputs whose water keeps what was worked out from it as well
 AT_HAND = 8
+#: outputs whose foam is kept: other spray over it does not make it again
+FIELDS_KEPT = 32
 ROUGH_ROLES = ("porous", "rocks", "dem")
 #: how high a breaking crest and a wave at a wall throw water, in their own heights
 CREST_THROW, WALL_THROW, ROUGH_THROW = 1.7, 2.5, 6.0
@@ -457,6 +461,14 @@ class _Body:
     triangles: np.ndarray
 
 
+@lru_cache(maxsize=1)
+def _throwers():
+    """The threads that throw spray side by side."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    return ThreadPoolExecutor(min(max((os.cpu_count() or 2) - 2, 1), 6), "lagoon-spray")
+
+
 # ======================================================================== the layer
 class FoamLayer(WhiteWater):
     """The foam on a session's free surface at any time (:meth:`picture`)."""
@@ -477,6 +489,7 @@ class FoamLayer(WhiteWater):
         self._cuts: OrderedDict = OrderedDict()  # (body, flow) -> its waterline
         self._thrown: OrderedDict = OrderedDict()  # (output, the next) -> what was thrown
         self._places: OrderedDict = OrderedDict()  # output -> the places that throw
+        self._throwing: OrderedDict = OrderedDict()  # the same, however high it is wished
         self._pictures: OrderedDict = OrderedDict()  # (time, look) -> the picture
         #: how high the spray is thrown, in what follows from the results
         self.strength = 1.0
@@ -825,6 +838,12 @@ class FoamLayer(WhiteWater):
         """What is thrown between two outputs next to each other and still flies at a time
         (kept), and how long the highest of it does [s]. A long time between the outputs is
         thrown in parts: only those that are seen are made."""
+        due, flies = self._due(last, now, time)
+        return self._throw(due), flies
+
+    def _due(self, last: float, now: float, time: float) -> tuple[list, float]:
+        """The parts of :meth:`_throws`, not made yet: (between which outputs, which part), and
+        from when to when; and how long the highest flies [s]."""
         before, after = self._sources(last), self._sources(now)
         flies = longest(
             max((float(p.up.max()) for p in (before, after) if len(p)), default=0.0), self.step
@@ -833,33 +852,54 @@ class FoamLayer(WhiteWater):
             return [], 0.0
         n = max(int(np.ceil((now - last) / (1.5 * flies))), 1)
         edges = np.linspace(last, now, n + 1)
-        thrown = []
-        for part in range(n):
-            t0, t1 = float(edges[part]), float(edges[part + 1])
-            if t0 > time or t1 < time - flies:
-                continue
-            key = (last, now, part)
-            if key not in self._thrown:
-                seed = [int(np.searchsorted(self.outputs, now)), part]
-                self._thrown[key] = throw(
-                    after,
-                    t0,
-                    t1,
-                    seed,
-                    self.finest,
-                    before=before,
-                    span=(last, now),
-                    fine=self._fine,
-                    step=self.step,
-                )
-                while len(self._thrown) > 64:
-                    self._thrown.popitem(last=False)
-            thrown.append(self._thrown[key])
-        return thrown, flies
+        parts = [((last, now, k), float(edges[k]), float(edges[k + 1])) for k in range(n)]
+        return [p for p in parts if p[1] <= time and p[2] >= time - flies], flies
+
+    def _throw(self, due: list) -> list:
+        """What is thrown in these parts (kept). Those not made yet side by side: a new
+        strength throws all that is in the air again."""
+
+        def make(part) -> tuple:
+            (last, now, number), t0, t1 = part
+            return throw(
+                self._sources(now),
+                t0,
+                t1,
+                [int(np.searchsorted(self.outputs, now)), number],
+                self.finest,
+                before=self._sources(last),
+                span=(last, now),
+                fine=self._fine,
+                step=self.step,
+            )
+
+        new = [part for part in due if part[0] not in self._thrown]
+        found = {part[0]: self._thrown[part[0]] for part in due if part[0] in self._thrown}
+        for part in new:  # (the places first: they are kept, and not made twice)
+            self._sources(part[0][0]), self._sources(part[0][1])
+        made = _throwers().map(make, new) if len(new) > 2 else map(make, new)
+        for part, thrown in zip(new, made, strict=True):
+            found[part[0]] = self._thrown[part[0]] = thrown
+        while len(self._thrown) > 64:
+            self._thrown.popitem(last=False)
+        return [found[part[0]] for part in due]
 
     def _sources(self, now: float) -> Sources:
-        """The places that throw water at an output (kept)."""
+        """The places that throw water at an output, as high as it is wished (kept)."""
         if now not in self._places:
+            self._places[now] = self._as_wished(self._thrown_from(now))
+            while len(self._places) > 64:
+                self._places.popitem(last=False)
+        return self._places[now]
+
+    def _as_wished(self, places: Sources) -> Sources:
+        """Places that throw water, as high as the session wants it: those one sees."""
+        up = places.up * np.sqrt(self.strength)
+        return replace(places, up=up)[up > slowest(self.finest)]
+
+    def _thrown_from(self, now: float) -> Sources:
+        """The places that throw water at an output, as the results have it (kept)."""
+        if now not in self._throwing:
             k = max(int(np.searchsorted(self.outputs, now)), 1)
             last = float(self.outputs[k - 1])
             start, end = self._output(last), self._output(now)
@@ -870,10 +910,10 @@ class FoamLayer(WhiteWater):
                     self._jump_sources(end),
                     *self._body_sources(start, end, last, now),
                 ]
-            self._places[now] = Sources.together(parts)
-            while len(self._places) > 64:
-                self._places.popitem(last=False)
-        return self._places[now]
+            self._throwing[now] = Sources.together(parts)
+            while len(self._throwing) > 256:
+                self._throwing.popitem(last=False)
+        return self._throwing[now]
 
     def _crest_sources(self, output, before=None, dt: float = 0.0) -> Sources:
         """A breaking crest throws water ahead by its own speed, and up about as high
@@ -891,8 +931,6 @@ class FoamLayer(WhiteWater):
         at = np.column_stack([points, flow.sample(points)[:, 0]])
         long = np.full(len(points), 0.8 * self.finest)
         up = np.sqrt(2 * G * CREST_THROW * flow.over(points) + (0.3 * speed) ** 2)
-        up *= np.sqrt(self.strength)
-        up[up < slowest(self.finest)] = 0.0
         return Sources(at, up, 0.85 * crest + fling, long, crest)
 
     def _jump_sources(self, output) -> Sources:
@@ -907,8 +945,6 @@ class FoamLayer(WhiteWater):
         high = JUMP_THROW * flow.over(points)
         speed = np.linalg.norm(water[:, 1:], axis=1)
         up = np.sqrt(2 * G * high + (0.12 * speed) ** 2) * _smooth(JUMP_SPRAY, 1.0, white)
-        up *= np.sqrt(self.strength)
-        up[up < slowest(self.finest)] = 0.0
         places = Sources(
             np.column_stack([points, water[:, 0]]),
             up,
@@ -949,8 +985,7 @@ class FoamLayer(WhiteWater):
             rises = np.maximum(climbs, 0.6 * into) if rough else climbs
             wall = wall * _smooth(0.0, 0.5, rises / np.maximum(hits, 1e-9))
             up = np.where(still, wall, 0.9 * hits) * strength
-            up = up * np.sqrt(self.strength)
-            keep = up > slowest(self.finest)
+            keep = up > 0.0
             made = Sources(
                 np.column_stack([where, level])[keep],
                 up[keep],
@@ -999,18 +1034,18 @@ class FoamLayer(WhiteWater):
         """All that is in the air at a time; ``step``: from picture to picture of a film."""
         # (up to the output that ends the step the time is in)
         k = min(int(np.searchsorted(self.outputs, time - 1e-9)), len(self.outputs) - 1)
-        thrown, flies = [], 0.5 * self.life / TICKS
+        due, flies = [], 0.5 * self.life / TICKS
         for _ in range(40):  # back as long as something thrown there can still fly
             if k <= 0:
                 break
             last, now = float(self.outputs[k - 1]), float(self.outputs[k])
-            made, highest = self._throws(last, now, time)
-            thrown += made
+            parts, highest = self._due(last, now, time)
+            due += parts
             flies = max(flies, highest)
             if time - last > flies:
                 break
             k -= 1
-        return fly(thrown, time, step)
+        return fly(self._throw(due), time, step)
 
     # ------------------------------------------------------------- in time
     @property
@@ -1095,6 +1130,20 @@ class FoamLayer(WhiteWater):
                 self._pictures.popitem(last=False)
         return made
 
+    def made(self, time: float) -> FoamPicture | None:
+        """The picture at a time if it is there already (asked in any thread)."""
+        if not self.ok or not len(self.outputs):
+            return None
+        time = float(np.clip(time, self.outputs[0], self.outputs[-1]))
+        if (self.session.data.smooth or self._output_step()) != self.step:
+            return None
+        return self._pictures.get(self._key(time))
+
+    def after(self, time: float, count: int) -> list[float]:
+        """The next outputs after a time."""
+        k = int(np.searchsorted(self.outputs, time + 1e-9))
+        return [float(t) for t in self.outputs[k : k + count]]
+
     def _key(self, time: float) -> tuple:
         """What a picture is made for."""
         look = self.session.scene.sea_look
@@ -1148,7 +1197,11 @@ class FoamLayer(WhiteWater):
             return None
         field = self._field_between(time, status)
         if field is None:
+            field = self._fields.get(time)
+        if field is None:
             field = self._field_at(time, status)
+            if field is not None and self._before(time) == time:
+                self._keep_field(time, field)
         if field is None:
             self.ok = False
             return None
@@ -1405,9 +1458,7 @@ class FoamLayer(WhiteWater):
                 made = self._field_at(t, status)
                 if made is None:
                     return None
-                self._fields[t] = made
-                while len(self._fields) > 4:
-                    self._fields.popitem(last=False)
+                self._keep_field(t, made)
             fields.append(self._fields[t])
         s = (time - last) / (after - last)
         ends = self._output(last), self._output(after)
@@ -1440,7 +1491,7 @@ class FoamLayer(WhiteWater):
 
             self._pool = ThreadPoolExecutor(1, thread_name_prefix="lagoon-foam-ahead")
             self._twin = copy.copy(self)
-            for name in ("_flows", "_ticks", "_bodies", "_cuts", "_places"):
+            for name in ("_flows", "_ticks", "_bodies", "_cuts", "_places", "_throwing"):
                 setattr(self._twin, name, OrderedDict(getattr(self, name)))
             for name in ("_thrown", "_pictures", "_fields"):
                 setattr(self._twin, name, OrderedDict())
@@ -1484,11 +1535,16 @@ class FoamLayer(WhiteWater):
                 continue
             if look[2] != self.lasting:
                 continue
-            self._fields[t] = field
+            self._keep_field(t, field)
             self._keep(round(t, 9), flow)
             if places is not None and look[:2] == (self.strength, self.step):
                 self._places[t] = places
                 self._thrown.update(thrown)
+
+    def _keep_field(self, output: float, field: np.ndarray) -> None:
+        self._fields[output] = field
+        while len(self._fields) > FIELDS_KEPT:
+            self._fields.popitem(last=False)
 
     def _field_at(self, time: float, status) -> np.ndarray | None:
         output = self._before(time)

@@ -376,6 +376,32 @@ def test_a_setting_changed_while_the_white_water_is_made_is_not_lost(live, tmp_p
     assert port._foam_wanted[1][5] == 0.0
 
 
+def test_white_water_is_made_ahead_while_playing(live, tmp_path):
+    """The next output's is there with its waves: nothing waits for it."""
+    live.window.new_session()
+    live.window.open_case(make_run(tmp_path / "timed", frames=8, print_interval=0.5))
+    live.wait_for_data()
+    live.window.look_actions["sea"].trigger()
+    live.wait_for_data()
+    live.wait_for_foam()
+    port, session = live.window.viewport, live.window.session
+    data, layer = session.data, port._foam_layer
+    coming = layer.after(session.scene.time, 2)
+    for time_ in coming:  # (read ahead, as playing does)
+        data.load(layer.item, time_)
+    port._foam_ahead(layer, port._foam_wanted, lambda _: None)
+    assert layer.made(coming[0]) is None  # standing still: nothing ahead
+    data.moving = True
+    try:
+        port._foam_ahead(layer, port._foam_wanted, lambda _: None)
+    finally:
+        data.moving = False
+    assert all(layer.made(t) is not None for t in coming)
+    session.set_time(coming[0])
+    live.wait_for_data()
+    assert not port._foam_busy and live.view._things is layer.made(coming[0])
+
+
 def test_playing_waits_for_the_white_water(live):
     """The spray shown is that of the waves shown: the view is busy until it is made."""
     live.window.look_actions["sea"].trigger()

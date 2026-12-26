@@ -141,7 +141,7 @@ def _at_wall(monkeypatch, before, after, dt=0.5, standing=(STANDING,), strength=
     monkeypatch.setattr(layer, "_standing", items.get, raising=False)
     monkeypatch.setattr(layer, "_body_at", lambda *_: _Body(points, faces), raising=False)
     states = [(_sea(layer.canvas, **state), None) for state in (before, after)]
-    return Sources.together(layer._body_sources(*states, 0.0, dt))
+    return layer._as_wished(Sources.together(layer._body_sources(*states, 0.0, dt)))
 
 
 def test_water_that_climbs_a_wall_is_thrown_up(monkeypatch):
@@ -214,6 +214,7 @@ def test_the_spray_is_as_strong_as_wished():
 
     layer = _layer()
     layer.session, layer._places, layer._thrown = Session(), OrderedDict(), OrderedDict()
+    layer._throwing = OrderedDict()
     layer.outputs, layer.life = np.array([0.0, 0.1]), 8.0
     flow = _sea(layer.canvas)
     at = (np.arange(flow.shape[1]) + 0.5) * flow.cell - 50

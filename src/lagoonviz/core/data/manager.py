@@ -4646,7 +4646,7 @@ class BackgroundLoader:
                 if k not in keep and not f.done() and not self._holders.get(k)
             ]
             self._ahead = {k: f for k, f in self._ahead.items() if k in keep and not f.done()}
-            room = max(self.AHEAD_PER_WORKER * self.workers, 4) - len(self._ahead)
+            room = self.queue - len(self._ahead)
         for future in stale:
             future.cancel()  # outside the lock: cancelling runs callbacks that take it
         for key in wanted:
@@ -4664,6 +4664,11 @@ class BackgroundLoader:
 
     #: frames read ahead queued at a time, per worker
     AHEAD_PER_WORKER = 2
+
+    @property
+    def queue(self) -> int:
+        """Frames read ahead queued at a time."""
+        return max(self.AHEAD_PER_WORKER * self.workers, 4)
 
     def cancel_ahead(self) -> None:
         """Drop the frames queued by reading ahead that have not started (playing

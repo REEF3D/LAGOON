@@ -46,7 +46,7 @@ def faces_up(positions, normals, triangles) -> float:
     t = np.asarray(triangles).reshape(-1, 3)
     if not len(t):
         return 1.0
-    t = t[:: max(len(t) // 40000, 1)]
+    t = t[:: max(len(t) // 8000, 1)]
     p, n = np.asarray(positions, np.float64)[t], np.asarray(normals, np.float64)[t]
     area = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1)
     return -1.0 if np.nansum(area * n[..., 2].mean(axis=1)) < 0 else 1.0

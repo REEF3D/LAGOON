@@ -45,6 +45,11 @@ def test_the_pacer_plays_as_fast_as_frames_come():
     # frame rate (a bug paced a short case, every frame read, at 2 s a frame)
     assert pacer.interval(1 / 12, 0, reading=False) == pytest.approx(1 / 12)
     assert pacer.interval(1 / 12, 2, left=2) == pytest.approx(1 / 12)
+    # as many there as are read ahead at a time: the reading waits for the playing, whose own
+    # pace was measured then and kept (4 frames a second with every one of them ready)
+    assert pacer.interval(1 / 12, 8, asked=8) == pytest.approx(1 / 12)
+    assert pacer.interval(1 / 12, 6, asked=8) == pytest.approx(0.25)
+    assert pacer.interval(1 / 12, 2, asked=8) == pytest.approx(0.5)
     # slow frames: 5 s at most
     pacer.reset()
     for step in range(4):
