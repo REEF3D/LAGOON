@@ -396,6 +396,9 @@ PDF file for a project report or a paper's appendix:
 - what the input check says, and the grid
 - how the run went: REEF3D's version, the computing time, warnings; then the main numbers and
   the time series of gauges, forces and motions
+- the discharge through the lines placed in the case, the balance of its areas, and the land that
+  was flooded, with a map ([what they are](plots.md#discharge-and-flood-of-many-runs)). The outputs
+  are read for it, which may take a while, unless the post-processing has done so
 - if you want them: the 3D view as it is now, and the input files
 
 The Word file uses Word's own heading and caption styles, so it takes on the look of the
@@ -455,9 +458,11 @@ mouse on the dash says why.
 
 ### Post-processing
 
-*Post-processing…* says what LAGOON makes of a run when it is done, for numerical wave
-tanks above all: wave spectra, reflection, spurious waves
-([what they are](plots.md#wave-tanks-in-a-batch)) and pictures of the 3D view at the
+*Post-processing…* says what LAGOON makes of a run when it is done: of numerical wave tanks
+the wave spectra, reflection and spurious waves
+([what they are](plots.md#wave-tanks-in-a-batch)); of rivers, floods and harbours the
+discharge, water balance, flooded land and GIS maps
+([what they are](plots.md#discharge-and-flood-of-many-runs)); and pictures of the 3D view at the
 times given (`20, 40, end`, or `10:20:0.5` for every half second from 10 to 20 s). What
 is left empty is worked out from the case. *As in the session* shows every case as a
 saved session shows its own: set the view up once, save the session, choose it.
@@ -475,7 +480,8 @@ saved session shows its own: set the view up once, save the session, choose it.
 *Wave tanks*, above the queue, has a row per post-processed run (of the campaign shown,
 or all): the incident wave height and its share of the target, $K_r$ and its spread, the
 spurious waves, the height lost along the tank, and notes on what could not be told.
-*Save table…* writes Excel or CSV; a double click opens the run's results.
+*Save table…* writes Excel or CSV; a double click opens the run's results. *Discharge and
+flood* beside it is the same for the discharges, balances and flooded land.
 
 ## A running simulation
 

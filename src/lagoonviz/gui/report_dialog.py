@@ -45,6 +45,14 @@ class ReportDialog(QDialog):
             ("settings", "Settings in plain words", True, "What the input files say, by area"),
             ("check", "Check of the input", True, "What the input check finds, the grid"),
             ("results", "Results", True, "The run, the main numbers and time series"),
+            (
+                "water",
+                "Discharge and flood",
+                True,
+                "The discharge through the lines placed in the case, the balance of its areas and "
+                "the land that was flooded; the outputs are read for it unless the "
+                "post-processing has done so",
+            ),
             ("view", "The 3D view as it is now", view, "Turn it as you want it first"),
             ("files", "The input files", False, "control.txt and ctrl.txt at the end"),
         ):
@@ -113,7 +121,9 @@ class ReportDialog(QDialog):
 
     def parts(self) -> Parts:
         on = {name: box.isChecked() for name, box in self.boxes.items()}
-        return Parts(on["sketch"], on["settings"], on["check"], on["results"], on["files"])
+        return Parts(
+            on["sketch"], on["settings"], on["check"], on["results"], on["files"], water=on["water"]
+        )
 
     @property
     def with_view(self) -> bool:

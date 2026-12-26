@@ -8,8 +8,8 @@ import struct
 
 import numpy as np
 import pytest
+from flood_fixtures import slope_run
 from reef3d_fixtures import make_amr, make_run
-from test_difference import slope_run
 from test_discharge import basin
 
 from lagoonviz.core import Session

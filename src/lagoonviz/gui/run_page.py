@@ -19,7 +19,8 @@ click shows its runs only, and *Results* what came out of them
 *Post-processing…* says what is made of a run when it is done: wave spectra,
 reflection, spurious waves, pictures at given times (``lagoonviz.core.nwt``); *Post-
 process* does it for the selected run, *Add results…* takes cases that ran elsewhere.
-*Wave tanks* shows a row of its numbers per run (``gui.post_results``).
+*Wave tanks* and *Discharge and flood* show a row of its numbers per run
+(``gui.post_results``).
 
 The queue (``lagoonviz.core.runs.RunQueue``) starts the waiting runs up to the cores
 allowed, DIVEMesh first where the grid is missing or old; the runs go on when LAGOON
@@ -80,7 +81,7 @@ from lagoonviz.core.runs import (
 from lagoonviz.core.validation import is_suite, make_suite
 from lagoonviz.gui.campaign_results import ResultsView
 from lagoonviz.gui.panels.run_monitor import Sparkline
-from lagoonviz.gui.post_results import PostResults
+from lagoonviz.gui.post_results import FloodResults, PostResults
 from lagoonviz.gui.schedule_dialog import ScheduleDialog, WhenDialog, when_words
 from lagoonviz.gui.theme import COLORS
 from lagoonviz.gui.validation import ValidationDialog, ValidationView
@@ -612,7 +613,7 @@ class RunPage(QWidget):
         self.post_settings_button = QPushButton("Post-processing…")
         self.post_settings_button.setToolTip(
             "What is made of a run when it is done: wave spectra, reflection, spurious waves, "
-            "pictures at given times"
+            "discharge, flooded land, GIS maps, pictures at given times"
         )
         self.post_settings_button.clicked.connect(self.post_dialog)
         self.programs_button = QPushButton("Programs…")
@@ -737,6 +738,15 @@ class RunPage(QWidget):
         self.tanks_button.setCheckable(True)
         self.tanks_button.clicked.connect(lambda _c=False: self.show_tanks())
         heading.addWidget(self.tanks_button)
+        self.floods_button = QPushButton("Discharge and flood")
+        self.floods_button.setObjectName("floodTable")
+        self.floods_button.setToolTip(
+            "A row per post-processed run: highest discharge and volume through each line, "
+            "water balance, flooded land"
+        )
+        self.floods_button.setCheckable(True)
+        self.floods_button.clicked.connect(lambda _c=False: self.show_floods())
+        heading.addWidget(self.floods_button)
         middle_layout.addLayout(heading)
         self.notice = QLabel()
         self.notice.setObjectName("runNotice")
@@ -757,10 +767,11 @@ class RunPage(QWidget):
         self.validation_view.openRequested.connect(self.openRequested)
         self.validation_view.againRequested.connect(self._validate_again)
         self.middle.addWidget(self.validation_view)
-        self.tanks = PostResults()
-        self.tanks.chosen.connect(self.select)
-        self.tanks.opened.connect(self._open_job)
-        self.middle.addWidget(self.tanks)
+        self.tanks, self.floods = PostResults(), FloodResults()
+        for table in (self.tanks, self.floods):
+            table.chosen.connect(self.select)
+            table.opened.connect(self._open_job)
+            self.middle.addWidget(table)
         self._tanks_of: list | None = None  # the runs in the table, and when they were made
         middle_layout.addWidget(self.middle, 1)
 
@@ -815,7 +826,9 @@ class RunPage(QWidget):
             buttons.addWidget(button)
         buttons.addStretch(1)
         self.post_button = QPushButton("Post-process")
-        self.post_button.setToolTip("Wave spectra, reflection, spurious waves and pictures, now")
+        self.post_button.setToolTip(
+            "Wave spectra, reflection, discharge, flooded land and pictures, now"
+        )
         self.post_button.clicked.connect(lambda: self._act("post"))
         self.show_post_button = QPushButton("Show figures")
         self.show_post_button.setToolTip("The folder of the figures, pictures and numbers")
@@ -1123,6 +1136,16 @@ class RunPage(QWidget):
     @property
     def tanks_shown(self) -> bool:
         return self.middle.currentWidget() is self.tanks
+
+    @property
+    def floods_shown(self) -> bool:
+        return self.middle.currentWidget() is self.floods
+
+    def show_floods(self) -> None:
+        """The discharges and the flooded land of the post-processed runs."""
+        self.middle.setCurrentWidget(self.floods)
+        self.refresh()
+        self.floods.select_run(self.selected)
 
     def show_tanks(self) -> None:
         """The numbers of the post-processed runs (of the campaign shown, or all)."""
@@ -1473,13 +1496,20 @@ class RunPage(QWidget):
             card.show_runs(jobs, self.queue.cores, folder == self.campaign, held)
         self.all_button.setVisible(bool(self.campaign))
         self._refresh_tanks()
-        if not self.campaign and self.results_shown or not self.tanks.results and self.tanks_shown:
+        shown = self.middle.currentWidget()
+        if (
+            (not self.campaign and self.results_shown)
+            or shown in (self.tanks, self.floods)
+            and not shown.results
+        ):
             self.middle.setCurrentIndex(0)
-        other = self.results_shown or self.tanks_shown
+        other = self.results_shown or self.tanks_shown or self.floods_shown
+        posted = bool(self.tanks.results or self.floods.results)
         for button, on, there in (
-            (self.runs_button, not other, bool(self.campaign or self.tanks.results)),
+            (self.runs_button, not other, bool(self.campaign or posted)),
             (self.results_button, self.results_shown, bool(self.campaign)),
             (self.tanks_button, self.tanks_shown, bool(self.tanks.results)),
+            (self.floods_button, self.floods_shown, bool(self.floods.results)),
         ):
             button.setVisible(there)
             button.setChecked(on)
@@ -1497,9 +1527,10 @@ class RunPage(QWidget):
         if shown == self._tanks_of:
             return
         self._tanks_of = shown
-        found = [(j.id, self.queue.result(j)) for j in done]
-        self.tanks.show_results([(i, one) for i, one in found if one is not None])
-        self.tanks.select_run(self.selected)
+        found = [(j.id, one) for j in done if (one := self.queue.result(j)) is not None]
+        for table in (self.tanks, self.floods):
+            table.show_results(found)
+            table.select_run(self.selected)
 
     def select(self, job_id: str) -> None:
         job = self.queue.get(job_id)
@@ -1508,6 +1539,7 @@ class RunPage(QWidget):
         self.selected = job_id
         self.refresh()
         self.tanks.select_run(job_id)
+        self.floods.select_run(job_id)
 
     def _show_detail(self) -> None:
         job = self.queue.get(self.selected) if self.selected else None
@@ -1607,7 +1639,8 @@ class RunPage(QWidget):
             "failed": f"Not post-processed: {job.post_message}",
         }.get(job.post, "")
         if job.post == "done":
-            result = next((r for i, r in self.tanks.results if i == job.id), None)
+            every = [*self.tanks.results, *self.floods.results]
+            result = next((r for i, r in every if i == job.id), None)
             if result is not None:
                 from lagoonviz.render.post import summary
 
@@ -1726,7 +1759,8 @@ class RunPage(QWidget):
     def post_dialog(self) -> bool:
         from lagoonviz.gui.post_dialog import PostDialog
 
-        dialog = PostDialog(self.queue.recipe, self.queue.post_after, self)
+        runs = [(j.name, str(j.results)) for j in self.queue.jobs if j.state == "done"]
+        dialog = PostDialog(self.queue.recipe, self.queue.post_after, self, runs)
         kept = dialog.exec() == QDialog.Accepted
         if kept:
             kept = self._change(

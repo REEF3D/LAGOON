@@ -104,3 +104,38 @@ def test_from_a_terminal(run, capsys):
     assert (run / "flume_0.1-report.docx").is_file()
     assert main([str(run / "nothing")]) == 1
     assert "lagoon-report:" in capsys.readouterr().err
+
+
+def test_a_flood_run_with_its_discharge_and_flooded_land(tmp_path):
+    from flood_fixtures import rising
+
+    from lagoonviz.core import Session
+    from lagoonviz.core.nwt import Recipe
+    from lagoonviz.render.post import post_process
+
+    case = rising(tmp_path / "flood", 1.4)
+    session = Session()
+    session.open_case(str(case))
+    session.add_discharge([(2, 2), (2, 0)], name="Weir")
+    before = {p for p in case.rglob("*") if p.is_file()}
+
+    def words(**parts) -> str:
+        path = write_report(case, tmp_path / "flood.docx", Parts(check=False, **parts))
+        with zipfile.ZipFile(path) as archive:
+            pictures = sum(n.startswith("word/media/") for n in archive.namelist())
+            return archive.read("word/document.xml").decode(), pictures
+
+    body, pictures = words()
+    for said in ("Discharge and flood", "Highest discharge", "Weir", "Flooded land"):
+        assert said in body
+    # the discharge, the map, the land over time; nothing left in the case
+    assert "Discharge: Weir" in body and "Land under water over time" in body
+    assert {p for p in case.rglob("*") if p.is_file()} == before
+    plain, fewer = words(water=False)
+    assert "Flooded land" not in plain and fewer == pictures - 3
+    # post-processed: taken from there, with a balance only it has
+    post_process(
+        case, Recipe(times=[], flows=[{"name": "Weir", "points": [[2, 2], [2, 0]]}], balance=True)
+    )
+    body, more = words()
+    assert "Water balance: Domain" in body and more == pictures + 1

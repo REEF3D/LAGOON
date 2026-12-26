@@ -14,21 +14,27 @@ import tempfile
 from pathlib import Path
 
 from lagoonviz.core.report import Block, Heading, Parts, case_blocks, write_docx
-from lagoonviz.render.report import report_figures, to_html
+from lagoonviz.render.report import report_figures, to_html, water_of
 
 FORMATS = (".docx", ".pdf")
 
 
 def write_report(
-    folder: str | Path, path: str | Path, parts: Parts | None = None, title: str = ""
+    folder: str | Path,
+    path: str | Path,
+    parts: Parts | None = None,
+    title: str = "",
+    progress=None,
 ) -> Path:
-    """The report of a case in a file: .docx or .pdf by its name."""
+    """The report of a case in a file: .docx or .pdf by its name. ``progress(done of 1,
+    text)`` while outputs are read for the discharge and the flooded land."""
     path = Path(path).expanduser()
     if path.suffix.lower() not in FORMATS:
         raise ValueError(f"{path.name}: a report is a .docx or a .pdf")
     with tempfile.TemporaryDirectory(prefix="lagoon-report-") as place:
         figures = report_figures(folder, place, parts)
-        blocks = case_blocks(folder, parts, title, figures)
+        water, drawn = water_of(Path(folder).expanduser(), place, parts, progress)
+        blocks = case_blocks(folder, parts, title, figures + drawn, water)
         path.parent.mkdir(parents=True, exist_ok=True)
         return (
             write_docx(blocks, path) if path.suffix.lower() == ".docx" else write_pdf(blocks, path)
@@ -98,11 +104,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("output", nargs="?", help="report.docx or report.pdf")
     parser.add_argument("--title", default="", help="instead of the folder's name")
     parser.add_argument("--files", action="store_true", help="with the input files at the end")
+    parser.add_argument(
+        "--no-water",
+        action="store_true",
+        help="without discharge, water balance and flooded land (they may take a while)",
+    )
     given = parser.parse_args(argv)
     folder = Path(given.case).expanduser()
     path = Path(given.output) if given.output else folder / f"{folder.resolve().name}-report.docx"
     try:
-        print(write_report(folder, path, Parts(files=given.files), given.title))
+        print(
+            write_report(
+                folder, path, Parts(files=given.files, water=not given.no_water), given.title
+            )
+        )
     except (OSError, ValueError) as error:
         print(f"lagoon-report: {error}", file=sys.stderr)
         return 1

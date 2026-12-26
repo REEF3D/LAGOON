@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Architect: Hans Bihs
 """Run mode › *Wave tanks*: a row of numbers per post-processed run (incident height,
-Kr, spurious waves, the height lost along the tank, notes), saved for a spreadsheet
-(the numbers: :mod:`lagoonviz.core.nwt`)."""
+Kr, spurious waves, the height lost along the tank, notes), and › *Discharge and flood*
+(:class:`FloodResults`: discharges, water balances, flooded land), saved for a spreadsheet
+(the numbers: :mod:`lagoonviz.core.nwt`, :mod:`lagoonviz.core.flood`)."""
 
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from lagoonviz.core import flood
 from lagoonviz.core.nwt import Result, write_table
 from lagoonviz.gui.theme import COLORS
 
@@ -76,16 +78,16 @@ class PostResults(QWidget):
 
     chosen = Signal(str)
     opened = Signal(str)
+    NAME, FILE = "postResults", "wave tanks.xlsx"
+    HINT = "A dash: the gauges do not tell it, the notes say why."
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setObjectName("postResults")
+        self.setObjectName(self.NAME)
         self.results: list[tuple[str, Result]] = []
-        self.table = QTableWidget(0, len(RESULT_COLUMNS))
-        self.table.setObjectName("postResultsTable")
-        self.table.setHorizontalHeaderLabels([c[0] for c in RESULT_COLUMNS])
-        for index, column in enumerate(RESULT_COLUMNS):
-            self.table.horizontalHeaderItem(index).setToolTip(column[3])
+        self.table = QTableWidget(0, 0)
+        self.table.setObjectName(f"{self.NAME}Table")
+        self._heads([(c[0], c[3]) for c in RESULT_COLUMNS])
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -97,7 +99,7 @@ class PostResults(QWidget):
         self.save_button = QPushButton("Save table…")
         self.save_button.setToolTip("The table as Excel or CSV")
         self.save_button.clicked.connect(lambda: self.save())
-        self.hint = QLabel("A dash: the gauges do not tell it, the notes say why.")
+        self.hint = QLabel(self.HINT)
         self.hint.setStyleSheet(f"color: {COLORS['dim']};")
         top = QHBoxLayout()
         top.addWidget(self.hint, 1)
@@ -107,8 +109,24 @@ class PostResults(QWidget):
         layout.addLayout(top)
         layout.addWidget(self.table, 1)
 
+    def _heads(self, heads: list[tuple[str, str]]) -> None:
+        """The columns: (title, what it is)."""
+        self.table.setColumnCount(len(heads))
+        self.table.setHorizontalHeaderLabels([title for title, _tip in heads])
+        for index, (_title, tip) in enumerate(heads):
+            self.table.horizontalHeaderItem(index).setToolTip(tip)
+
+    @staticmethod
+    def has(result: Result) -> bool:
+        """Whether a run belongs in this table."""
+        return bool(result.waves) or not flood.has_flood(result)
+
     def show_results(self, results: list[tuple[str, Result]]) -> None:
-        self.results = results
+        self.results = [(i, one) for i, one in results if self.has(one)]
+        self._fill()
+
+    def _fill(self) -> None:
+        results = self.results
         self.table.setRowCount(len(results))
         for r, (_job_id, result) in enumerate(results):
             row = result.row()
@@ -133,7 +151,7 @@ class PostResults(QWidget):
             path, _ = QFileDialog.getSaveFileName(
                 self,
                 "Save the table",
-                str(Path.home() / "wave tanks.xlsx"),
+                str(Path.home() / self.FILE),
                 "Excel (*.xlsx);;CSV (*.csv)",
             )
         if not path:
@@ -145,4 +163,37 @@ class PostResults(QWidget):
             return None
 
 
-__all__ = ["RESULT_COLUMNS", "PostResults", "shown_value"]
+class FloodResults(PostResults):
+    """Discharges through lines, water balances and the flooded land, a row per run: the
+    columns are the lines the runs have, after what their campaign varied."""
+
+    NAME, FILE = "floodResults", "discharge and flood.xlsx"
+    HINT = "The same lines for all runs of a series: Post-processing…, Discharge and flood."
+
+    @staticmethod
+    def has(result: Result) -> bool:
+        return flood.has_flood(result)
+
+    def _fill(self) -> None:
+        columns, rows = flood.table([one for _id, one in self.results])
+        self._heads([(_two_lines(name), name) for name in columns])
+        self.table.setRowCount(len(rows))
+        for r, row in enumerate(rows):
+            for c, value in enumerate(row):
+                number = isinstance(value, int | float) or value is None
+                cell = QTableWidgetItem(flood.said(value) if number else str(value))
+                if number:
+                    cell.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                elif columns[c] == "notes":
+                    cell.setToolTip("\n".join(self.results[r][1].notes))
+                self.table.setItem(r, c, cell)
+
+
+def _two_lines(name: str) -> str:
+    """A line's name over its number's: "Weir: volume [m3]"."""
+    line, colon, rest = name.partition(": ")
+    text = f"{line}\n{rest}" if colon else name[:1].upper() + name[1:]
+    return text.replace("m3", "m³").replace("m2", "m²").replace("+/-", "±")
+
+
+__all__ = ["RESULT_COLUMNS", "FloodResults", "PostResults", "shown_value"]

@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
 )
 
 from lagoonviz.core.campaign_results import (
+    FLOODED,
     REFLECTION,
     RUN_FACTS,
     STATISTICS,
@@ -877,6 +878,7 @@ class NumberDialog(QDialog):
         gauges = self.sources.get("Wave gauges")
         if gauges is not None and len(gauges.columns) > 1:
             self.source.addItem("Reflection and spurious waves (wave gauges)", "reflection")
+        self.source.addItem("Flooded land (post-processing)", "flood")
         self.source.addItem("The run itself", "run")
         self.gauges = QLineEdit()
         self.gauges.setPlaceholderText("those in front of a structure, or e.g. P1 P2 P3")
@@ -923,9 +925,11 @@ class NumberDialog(QDialog):
             if source.locations:
                 note = "The places are those of the first run: they may follow the parameters."
         else:
-            facts = REFLECTION if name == "reflection" else RUN_FACTS
+            facts = {"reflection": REFLECTION, "flood": FLOODED}.get(name, RUN_FACTS)
             for key, (label, unit, _symbol) in facts.items():
                 self.statistic.addItem(f"{label} [{unit}]" if unit else label, key)
+            if name == "flood":
+                note = "Of runs that Post-processing… looked at for the land that was flooded."
             if name == "reflection":
                 note = (
                     "The incident and the reflected wave that fit the gauges best, and the free "
@@ -941,6 +945,7 @@ class NumberDialog(QDialog):
         column = {
             "reflection": " ".join(self.gauges.text().replace(",", " ").split()),
             "run": "",
+            "flood": "",
         }.get(name, self.column.currentData() or "")
         return Number(name, column, statistic)
 

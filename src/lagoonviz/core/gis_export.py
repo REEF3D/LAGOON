@@ -304,6 +304,7 @@ class Order:
     name: str = ""
     shapefiles: bool = False
     wet_depth: float = WET_DEPTH  # (dry land may keep a film of water as thin)
+    write: bool = True  # (no files: the numbers and maps in :class:`Made` alone)
 
 
 @dataclass
@@ -316,6 +317,26 @@ class Made:
     cell: float = 0.0
     crs: str = ""
     notes: list[str] = field(default_factory=list)
+    #: over the whole run: how much land was flooded
+    flooded: Flooded | None = None
+
+
+@dataclass
+class Flooded:
+    """The land that was dry at the first output and under water at a later one."""
+
+    area: float  # [m2]
+    depth: float  # the greatest on it [m]
+    speed: float  # the highest on it [m/s], NaN without velocities
+    #: under water at every output, and how much of it was dry at first [m2]
+    times: np.ndarray
+    water: np.ndarray
+    land: np.ndarray
+    # ---- for a picture: images of the pixels
+    raster: Raster
+    deepest: np.ndarray
+    bed: np.ndarray | None
+    was_dry: np.ndarray  # (land of :attr:`area`)
 
 
 class Export:
@@ -424,7 +445,8 @@ class Export:
         tell = progress or (lambda _f, _t: None)
         order = self.order
         folder = Path(order.folder).expanduser()
-        folder.mkdir(parents=True, exist_ok=True)
+        if order.write:
+            folder.mkdir(parents=True, exist_ok=True)
         self.folder = folder
         tell(0.0, "Laying the pixels")
         raster = self.r = self.raster()
@@ -432,7 +454,7 @@ class Export:
         if self.bed is not None:
             mesh = self.bed.read(self._bed_output(), [])
             raster.look(mesh)
-            bed = raster.image(raster.values(mesh.points[:, 2]))
+            bed = self.ground = raster.image(raster.values(mesh.points[:, 2]))
         self.layers = list(self.layers)
         if "bed" in self.maps:
             self._write("bed", [bed + self.place.z_offset], raster)
@@ -458,6 +480,9 @@ class Export:
                     found = water.read(k, set(self.maps))
                     self._output(k, found, areas)
         tell(0.97, "Areas and lines")
+        if not order.write:
+            tell(1.0, "Done")
+            return self.made
         if areas.shapes:
             self.layers.insert(0, areas)
         self._layers()
@@ -508,8 +533,11 @@ class Export:
         lasted = np.zeros(n)
         depth_first = np.full(n, np.nan, np.float32)
         total, squares, seen = np.zeros(n), np.zeros(n), np.zeros(n)
+        covered = np.zeros((2, len(self.outputs)))
         waves = "wave_height" in self.maps
         names = {m.removeprefix("max_") for m in self.maps if m.startswith("max_")} | {"depth"}
+        if self.order.areas and water.flows:
+            names.add("speed")
         for number, k in enumerate(self.outputs):
             tell(0.95 * number / len(self.outputs), f"Output {number + 1} of {len(self.outputs)}")
             found = water.read(k, set())
@@ -522,6 +550,7 @@ class Export:
             lasted[begin] += edges[number + 1] - edges[number]
             if number == 0:
                 depth_first[at] = found["depth"]
+            covered[:, number] = len(begin), np.count_nonzero(depth_first[begin] <= self.wet)
             if waves:
                 z = found["level"]
                 ok = np.isfinite(z)
@@ -558,11 +587,36 @@ class Export:
         table = {"area_m2": []}
         flooded = Layer("flooded_land", "polygon", [], table, "Dry at first, then under water")
         parts = Field(land).between(1e-6)
+        shape_, area = self._mapped(parts) if parts else ([], 0.0)
+        was_dry = land > 0
+        pixel = raster.cell**2
+        under = self.bed is not None and hasattr(self, "ground")
+        self.made.flooded = Flooded(
+            area, self._peak(deepest, was_dry, "depth", "m"),
+            self._peak(highest.get("speed"), was_dry, "speed", "m/s"),
+            times, covered[0] * pixel, covered[1] * pixel,
+            raster, maps["max_depth"].reshape(shape), self.ground if under else None, was_dry,
+        )  # fmt: skip
         if parts:
-            shape_, area = self._mapped(parts)
             flooded.shapes.append(shape_)
             table["area_m2"].append(area)
             self.layers.append(flooded)
+
+    def _peak(self, values, where: np.ndarray, what: str, unit: str) -> float:
+        """The highest on the flooded land; one place far above all others is said."""
+        if values is None:
+            return float("nan")
+        there = values.reshape(where.shape)[where]
+        there = there[np.isfinite(there)]
+        if not len(there):
+            return 0.0 if not where.any() else float("nan")
+        most, usual = float(there.max()), float(np.percentile(there, 99.5))
+        if usual > 0 and most > 10 * usual:
+            self.made.notes.append(
+                f"the greatest {what} on the flooded land, {most:.3g} {unit}, is of a few places "
+                f"only: 99.5 % of it has less than {usual:.3g} {unit}"
+            )
+        return most
 
     # ------------------------------------------------------------- areas and lines
     def _areas(self, layer: Layer, depth: np.ndarray, time: float | None) -> None:
@@ -606,6 +660,8 @@ class Export:
 
     # ------------------------------------------------------------- the files
     def _write(self, name: str, bands, raster: Raster, stamp: str = "", time=None) -> None:
+        if not self.order.write:
+            return
         what, unit = self.offered[name]
         if unit == "s" and not self.seconds:
             unit = "outputs"

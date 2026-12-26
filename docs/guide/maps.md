@@ -359,5 +359,6 @@ to ten letters there.
   any, the files are in the case's own coordinates.
 - The pixel is as large as the grid's finer cells unless you say so; for a grid with more than nine
   million of these it is larger, which is said.
+- For all runs of a series: [*Post-processing…*](plots.md#discharge-and-flood-of-many-runs).
 - The files go to `LAGOON_GIS` in the case folder, or where you say. Those of the same name are
   replaced.

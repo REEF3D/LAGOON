@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Discharge, water balance and flooded land of many runs
+
+- *Post-processing…* and `lagoon-post` work out the discharge through lines, water balances and the
+  land that was flooded, for every run: the lines are drawn in one run and taken for all
+  (`--lines CASE`), the whole domain is balanced with `--balance`.
+- One table over the runs, *Discharge and flood* in the Run mode or `--table`: what the campaign varied,
+  highest discharge and volume of each line, flooded area, the greatest depth and highest speed on
+  it. In a campaign's *Results* these can be plotted.
+- Figures for each run: the discharges, the balance, the flooded land over time, a map of its greatest
+  depth; with *GIS maps* or `--gis` the maps of the whole run too.
+- The case report has a part *Discharge and flood*.
+- Runs without waves are looked at for flooded land unless switched off (*Never*, `--flood no`).
+
 ### Dry land the same everywhere, discharge on refined grids
 
 - A run leaves a film of water as thick as its threshold of wetting and drying on dry land (`A 244`,

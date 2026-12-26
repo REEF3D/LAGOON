@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Architect: Hans Bihs
-"""Post-processing of wave tank runs in a batch, without a screen: for every case the
-wave spectra, the reflection, the spurious waves and pictures of the 3D view, and a
-table over all cases (the analysis: :mod:`lagoonviz.core.nwt`)::
+"""Post-processing of runs in a batch, without a screen: for every case the wave spectra,
+the reflection, the spurious waves (:mod:`lagoonviz.core.nwt`), the discharge through lines,
+the water balance and the flooded land (:mod:`lagoonviz.core.flood`) and pictures of the 3D
+view, and a table over all cases::
 
     lagoon-post run/                                   # one case
     lagoon-post campaign/ --table nwt.csv              # every case folder in it
@@ -10,10 +11,12 @@ table over all cases (the analysis: :mod:`lagoonviz.core.nwt`)::
     lagoon-post a/ b/ --from 40 --to 80 --gauges P1,P2,P3
     lagoon-post a/ b/ --time 30 --session look.lagoon-session
     lagoon-post campaign/ --new --jobs 4 --table nwt.xlsx   # only the runs new since
+    lagoon-post floods/ --lines floods/Q100 --balance --gis --table floods.xlsx
 
 Into ``<case>/LAGOON_Post``: ``nwt.json`` (all numbers, the recipe and notes),
-``gauges.csv``, ``spectra.png``, ``reflection.png``, ``spurious.png`` and
-``view-t<time>.png``. The Run mode does the same after every run.
+``gauges.csv``, ``spectra.png``, ``reflection.png``, ``spurious.png``, ``discharge.png``,
+``balance.png``, ``flood.png``, ``flood-area.png``, ``view-t<time>.png`` and the GIS maps.
+The Run mode does the same after every run.
 """
 
 from __future__ import annotations
@@ -35,6 +38,7 @@ from lagoonviz.core.nwt import (
     Recipe,
     Result,
     analyse,
+    flood_table,
     picture_times,
     read_result,
     up_to_date,
@@ -313,6 +317,11 @@ def post_process(
             result.notes.append(f"not all figures: {_why(error)}")
     else:
         result = Result(str(folder), folder.name)
+    try:
+        written += _flood(result, folder, recipe, out)
+    except Exception as error:  # noqa: BLE001 (an output cut short: the others are made)
+        log.exception("discharge and flood of %s", folder)
+        result.notes.append(f"no discharge, no flooded land: {_why(error)}")
     if recipe.times:
         try:
             images, notes = pictures(folder, recipe, out)
@@ -321,11 +330,32 @@ def post_process(
         except Exception as error:  # noqa: BLE001 (no GPU, a session that does not fit ...)
             log.exception("the pictures of %s", folder)
             result.notes.append(f"no pictures: {_why(error)}")
-    if not written and not result.gauges:
+    if not (written or result.gauges or result.flows or result.flood):
         raise ValueError("; ".join(result.notes) or "nothing to make")
     result.files = [p.name for p in written] + (["gauges.csv"] if result.gauges else [])
     write_result(result, out, recipe)
     return result
+
+
+def _flood(result: Result, folder: Path, recipe: Recipe, out: Path) -> list[Path]:
+    """Discharge, water balance and flooded land into ``result``; the files."""
+    from lagoonviz.core import flood
+    from lagoonviz.core.data.setup import read_setup
+    from lagoonviz.render.flood_figures import flood_figures
+
+    found = flood.work_out(folder, recipe, out)
+    result.flows, result.flood = found.flows, found.flood
+    if found and not result.waves and not flood.makes_waves(read_setup(folder)):
+        # (that a river's run has no waves to analyse needs no saying)
+        result.notes = [n for n in result.notes if not n.startswith("no wave analysis")]
+    result.notes += found.notes
+    written = list(found.files)
+    try:
+        written += [path for _name, path, _text in flood_figures(found, out, recipe.figures)]
+    except Exception as error:  # noqa: BLE001 (the numbers are there)
+        log.exception("the figures of %s", folder)
+        result.notes.append(f"not all figures: {_why(error)}")
+    return written
 
 
 def case_folders(paths) -> list[Path]:
@@ -359,13 +389,17 @@ def summary(result: Result) -> str:
     free = result.spurious.get("free_long")
     if free is not None:
         parts.append(f"free long waves {free:.1%}")
+    from lagoonviz.core.flood import in_words
+
+    parts += in_words(result)
     return ", ".join(parts) or "no wave analysis"
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="lagoon-post",
-        description="Wave spectra, reflection, spurious waves and pictures of wave tank runs",
+        description="Wave spectra, reflection, spurious waves, discharge, water balance, flooded "
+        "land and pictures of runs, and a table over them",
     )
     parser.add_argument("cases", nargs="+", help="case folders, or folders of case folders")
     parser.add_argument("--table", help="write a table with a row per case (CSV or .xlsx)")
@@ -381,7 +415,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--recipe", help="settings from a JSON file (the options below go first)")
     parser.add_argument(
         "--skip",
-        help="leave out, comma separated: spectra, reflection, spurious, pictures",
+        help="leave out, comma separated: spectra, reflection, spurious, discharge, flood, "
+        "pictures",
     )
     parser.add_argument("--token", help=argparse.SUPPRESS)  # (the Run mode's: finds it again)
     waves = parser.add_argument_group("the wave analysis (default: worked out from ctrl.txt)")
@@ -392,6 +427,27 @@ def main(argv: list[str] | None = None) -> int:
     waves.add_argument("--waves", choices=["auto", "regular", "irregular"], help="kind of waves")
     waves.add_argument("--period", type=float, help="wave period, or Tp [s]")
     waves.add_argument("--height", type=float, help="target wave height, or Hs [m]")
+    water = parser.add_argument_group("discharge and flooded land")
+    water.add_argument(
+        "--lines",
+        metavar="CASE",
+        help="the discharge lines and balanced areas placed in this case, for every case "
+        "(default: each case's own)",
+    )
+    water.add_argument(
+        "--balance", action="store_true", help="the water balance of the whole domain as well"
+    )
+    water.add_argument(
+        "--flood",
+        choices=["auto", "yes", "no"],
+        help="the land that was flooded (default auto: of runs without waves)",
+    )
+    water.add_argument(
+        "--gis", action="store_true", help="maps of the whole run as GeoTIFF and GeoPackage"
+    )
+    water.add_argument("--crs", help="their coordinate system, EPSG:25832 (default: the case's)")
+    water.add_argument("--cell", type=float, help="their pixel [m] (default: the grid's)")
+    water.add_argument("--depths", help="depths [m] the area under water is divided at: 0.5,1,2")
     looks = parser.add_argument_group("the pictures and figures")
     looks.add_argument(
         "--time", help='times to show, comma separated: seconds, "end", from:to:step (default end)'
@@ -409,12 +465,21 @@ def main(argv: list[str] | None = None) -> int:
             recipe = Recipe.from_dict(json.loads(text))
         for name in (
             "start", "end", "depth", "waves", "period", "height",
-            "view", "size", "style", "session", "figures",
+            "view", "size", "style", "session", "figures", "flood", "crs", "cell",
         ):  # fmt: skip
             if getattr(args, name) is not None:
                 setattr(recipe, name, getattr(args, name))
         if args.gauges:
             recipe.gauges = [g.strip() for g in args.gauges.split(",") if g.strip()]
+        if args.lines:
+            from lagoonviz.core.flood import lines_of
+
+            recipe.flows = lines_of(args.lines)
+            if not recipe.flows:
+                raise ValueError(f"--lines {args.lines}: no discharge line or area placed there")
+        recipe.balance, recipe.gis = recipe.balance or args.balance, recipe.gis or args.gis
+        if args.depths:
+            recipe.depths = [d.strip() for d in args.depths.split(",") if d.strip()]
         if args.time:
             recipe.times = [t.strip() for t in args.time.split(",") if t.strip()]
         for name in (args.skip or "").split(","):
@@ -423,8 +488,13 @@ def main(argv: list[str] | None = None) -> int:
                 recipe.times = []
             elif name in ("spectra", "reflection", "spurious"):
                 setattr(recipe, name, False)
+            elif name == "discharge":
+                recipe.lines = recipe.balance = False
+            elif name == "flood":
+                recipe.flood, recipe.gis = "no", False
             elif name:
-                raise ValueError(f"--skip {name}: spectra, reflection, spurious or pictures")
+                known = "spectra, reflection, spurious, discharge, flood or pictures"
+                raise ValueError(f"--skip {name}: {known}")
         recipe.check()
         if args.jobs < 1:
             raise ValueError("--jobs: 1 or more")
@@ -451,7 +521,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"    {note}", flush=True)
     if args.table and found:
         try:
-            print(f"wrote {write_table([found[c] for c in cases if c in found], args.table)}")
+            results = [found[c] for c in cases if c in found]
+            path = write_table(results, args.table)
+            print(f"wrote {path}")
+            beside = flood_table(results, path)
+            if beside != path and path.suffix.lower() != ".xlsx" and beside.is_file():
+                if any(r.flows or r.flood for r in results):
+                    print(f"wrote {beside}")
         except OSError as error:
             print(f"{args.table}: {error.strerror or error}", file=sys.stderr)
             return 1

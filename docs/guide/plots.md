@@ -142,6 +142,35 @@ flow sets in between the first two, the status bar and the table say by about ho
 Dry land has no part in the wetted section: it is dry up to 1 cm of water, or a little more than the
 film the run leaves there (`A 244`, `A 544`). Statistics, differences, sections and maps count alike.
 
+### Discharge and flood of many runs
+
+The same for all runs of a series, with nothing to click: after every run of the
+[Run mode](runs.md#post-processing), or with [`lagoon-post`](../reference/cli.md#lagoon-post).
+
+1. Open one run, draw the lines and areas that matter, and give them names.
+2. *Post-processing…*, page *Discharge and flood*: *Lines and areas* takes those of that run for all.
+   Without that, each run's own are read again.
+3. *Post-process its finished runs* in the campaign's right-click menu.
+
+*Discharge and flood* above the queue then has a row per run, after what the campaign varied:
+
+| | |
+| --- | --- |
+| each line | the highest discharge and when, the one at the end, the volume and how sure it is |
+| each area, and the whole domain if you want | net inflow, change of storage, what is unaccounted |
+| flooded land | its area, the greatest depth and the highest speed on it |
+| largest area under water | at one output, and when |
+
+**Flooded land** was dry at the first output and under water at a later one. A river that starts
+empty, or a trench that takes the water out at the domain's edge, counts as well. It is looked at in runs
+of SFLOW, NHFLOW and FNPF without waves; *Always* does it with waves (the run-up on a beach) and for CFD.
+
+Into each run's `LAGOON_Post` go the discharge, the balances, the flooded land over time and a map of
+the greatest depth on it, and with *GIS maps* those [of the whole run](maps.md#gis-maps-of-the-run). The
+lines are placed in every run, so it opens with them; one of the same name that a run has elsewhere stays,
+the common one is then called *(series)*. In a campaign's *Results* the numbers can be plotted against what
+was varied: *Add a number*, *Flooded land* or the line's name.
+
 ## Measured data
 
 A time series item takes a **Measured file** (*…* to choose it; a path relative to

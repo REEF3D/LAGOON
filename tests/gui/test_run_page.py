@@ -292,6 +292,71 @@ def test_the_post_processing_settings(qtbot, tmp_path):
     assert dialog.result() == 1
 
 
+def test_discharge_and_flood_of_a_series(window, qtbot, tmp_path, monkeypatch):
+    """The lines of one run chosen for all in the settings; their table."""
+    from flood_fixtures import rising
+    from PySide6.QtWidgets import QDialog
+
+    from lagoonviz.core import Session
+    from lagoonviz.gui.post_dialog import PostDialog
+
+    for name, top in (("a", 1.2), ("b", 1.4)):
+        rising(tmp_path / "floods" / name, top, solver="SFLOW")
+    session = Session()
+    session.open_case(str(tmp_path / "floods" / "a"))
+    session.add_discharge([(2, 2), (2, 0)], name="Weir")
+    window.set_mode("run")
+    page = window.run_page
+    jobs = page.add_results(tmp_path / "floods")
+
+    def fill(dialog):
+        dialog.pictures.setChecked(False)
+        texts = [dialog.lines_of.itemText(k) for k in range(dialog.lines_of.count())]
+        assert texts[1] == "The 1 of a, for all" and len(texts) == 3  # (b has none)
+        dialog.lines_of.setCurrentIndex(1)
+        dialog.balance.setChecked(True)
+        return QDialog.Accepted
+
+    monkeypatch.setattr(PostDialog, "exec", fill)
+    assert page.floods_button.isHidden() and page.post_dialog()
+    assert [f["name"] for f in page.queue.recipe.flows] == ["Weir"]
+    page._change(lambda: page.queue.post_process(*jobs))
+    assert _wait(qtbot, page, lambda: all(j.post == "done" for j in jobs), 60.0)
+    page.wait()
+    assert not page.floods_button.isHidden() and page.tanks_button.isHidden()
+    page.floods_button.click()
+    table = page.floods.table
+    assert page.floods_shown and table.rowCount() == 2
+    heads = [table.horizontalHeaderItem(c).text() for c in range(table.columnCount())]
+    assert "Weir\nhighest discharge [m³/s]" in heads and "Domain\nunaccounted [m³]" in heads
+    land = [float(table.item(r, heads.index("Flooded land [m²]")).text()) for r in range(2)]
+    assert land == [pytest.approx(2.0, rel=0.08), pytest.approx(4.0, rel=0.05)]
+    page.select(jobs[1].id)
+    assert "m² of land flooded" in page.detail_post.text()
+    path = page.floods.save(str(tmp_path / "floods.xlsx"))
+    assert path and open(path, "rb").read(2) == b"PK"
+
+
+def test_the_lines_of_another_case(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+
+    from lagoonviz.core.nwt import Recipe
+    from lagoonviz.gui.post_dialog import OTHER, PostDialog
+
+    weir = {"kind": "discharge", "name": "Weir", "points": [[4.0, 4.0], [4.0, 0.0]]}
+    recipe = Recipe(flows=[weir], gis=True, crs="EPSG:25832", cell=2.0, depths=[0.5, 1.0])
+    dialog = PostDialog(recipe, False)
+    qtbot.addWidget(dialog)
+    assert dialog.recipe().to_dict() == {**recipe.to_dict(), "times": ["end"]}
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_a, **_k: str(tmp_path))
+    dialog.lines_of.setCurrentIndex(dialog.lines_of.findData(OTHER))
+    dialog.lines_of.activated.emit(dialog.lines_of.currentIndex())
+    assert "no discharge lines" in dialog.error.text() and dialog.recipe().flows == []
+    dialog.crs.setText("UTM 32")
+    dialog._keep()
+    assert "EPSG:25832" in dialog.error.text() and dialog.result() == 0
+
+
 def test_the_clock_and_going_on(window, qtbot, tmp_path, monkeypatch):
     """Schedule…, Not before…, End it once it has settled, Go on… (core: test_run_clock)."""
     from PySide6.QtCore import QTime

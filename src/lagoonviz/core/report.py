@@ -70,6 +70,8 @@ class Parts:
     files: bool = False
     #: pictures of the 3D view: (PNG file, caption)
     views: list[tuple[Path, str]] = field(default_factory=list)
+    #: with the results: discharge, water balance and flooded land
+    water: bool = True
 
 
 # ======================================================================== the content
@@ -180,15 +182,71 @@ def run_facts(folder: str | Path) -> list[tuple[str, str]]:
     return facts
 
 
+def _of_water(number) -> bool:
+    """Whether :func:`water_blocks` shows it."""
+    return number.source == "flood" or number.column in ("Q", "volume")
+
+
 def result_rows(folder: str | Path) -> list[tuple[str, str]]:
     """The numbers a campaign's table would start with, of one run."""
     from lagoonviz.core.campaign_results import Window, single_run_numbers
 
     rows = []
     for number, value, unit, _why in single_run_numbers(folder, Window()):
-        if math.isfinite(value):
+        if math.isfinite(value) and not _of_water(number):
             rows.append((number.label, f"{value:.4g} {unit}".strip()))
     return rows
+
+
+def water_blocks(found) -> list[Block]:
+    """The discharges, the balances and the flooded land (``flows`` and ``flood`` of
+    :mod:`lagoonviz.core.flood`) as tables."""
+    lines = [f for f in found.flows if f["kind"] == "discharge"]
+    areas = [f for f in found.flows if f["kind"] == "balance"]
+    if not lines and not areas and not found.flood:
+        return []
+
+    from lagoonviz.core.flood import said as number
+
+    def said(value, unit: str) -> str:
+        text = number(value)
+        return text if text == "–" else f"{text} {unit}"
+
+    out: list[Block] = [Heading("Discharge and flood", 2)]
+    if lines:
+        rows = [
+            (f["name"], said(f["highest"], "m³/s"), said(f["time"], "s"), said(f["last"], "m³/s"),
+             said(f["volume"], "m³"))
+            for f in lines
+        ]  # fmt: skip
+        out.append(Table(rows, ("Line", "Highest discharge", "At", "At the end", "Volume")))
+    if areas:
+        rows = [
+            (f["name"], *(said(f[k], "m³") for k in ("inflow", "stored", "unaccounted")))
+            for f in areas
+        ]
+        out.append(Table(rows, ("Area", "Net inflow", "Change of storage", "Unaccounted")))
+    notes = [f"{f['name']}: {note}" for f in found.flows for note in f.get("notes", [])]
+    land = found.flood
+    if land:
+        rows = [("Flooded land", said(land.get("area"), "m²"))]
+        if land.get("area"):
+            rows += [
+                ("Greatest depth on it", said(land.get("depth"), "m")),
+                ("Highest speed on it", said(land.get("speed"), "m/s")),
+            ]
+        rows.append(
+            ("Largest area under water",
+             f"{said(land.get('water'), 'm²')} at {said(land.get('water_time'), 's')}")
+        )  # fmt: skip
+        out.append(Table(rows))
+        notes.append(
+            "Flooded land: dry at the first output, under more than "
+            f"{said(land.get('wet_from'), 'm')} of water at a later one"
+        )
+        notes += land.get("notes", [])
+    out += [Paragraph(f"{note}.", "note") for note in notes]
+    return out
 
 
 def case_blocks(
@@ -196,9 +254,11 @@ def case_blocks(
     parts: Parts | None = None,
     title: str = "",
     figures: list[tuple[str, Path, str]] | None = None,
+    water=None,
 ) -> list[Block]:
     """The report of a case. ``figures``: (section, PNG, caption) drawn for it, section
-    "sketch" or "results"."""
+    "sketch", "results" or "water"; ``water``: its discharge and flood
+    (:func:`water_blocks`)."""
     from lagoonviz import __version__
     from lagoonviz.core.campaigns import case_scenario
     from lagoonviz.core.input_check import check_case
@@ -255,7 +315,9 @@ def case_blocks(
         facts = run_facts(folder)
         rows = result_rows(folder)
         drawn = [Figure(image, text) for section, image, text in figures if section == "results"]
-        if facts or rows or drawn:
+        flows = water_blocks(water) if water is not None else []
+        flows += [Figure(image, text) for section, image, text in figures if section == "water"]
+        if facts or rows or drawn or flows:
             out.append(Heading("Results"))
             if facts:
                 out += [Heading("The run", 2), Table(facts)]
@@ -269,7 +331,7 @@ def case_blocks(
                         "note",
                     ),
                 ]
-            out += drawn
+            out += drawn + flows
         else:
             out += [Heading("Results"), Paragraph("The case has not run yet.")]
     if parts.files:
@@ -514,5 +576,6 @@ __all__ = [
     "result_rows",
     "run_facts",
     "settings_tables",
+    "water_blocks",
     "write_docx",
 ]

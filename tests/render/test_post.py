@@ -155,8 +155,9 @@ def test_pictures_at_the_times_asked_for(tmp_path):
         "view-t8.00s.png",
     ]
     assert any("no picture at 50 s" in n for n in result.notes)
-    assert any("no wave analysis" in n for n in result.notes)
-    images = [Image.open(case / POST_FOLDER / f) for f in result.files]
+    # no waves to analyse, which goes without saying: its land is looked at instead
+    assert not any("no wave analysis" in n for n in result.notes) and "area" in result.flood
+    images = [Image.open(case / POST_FOLDER / f) for f in result.files if f.startswith("view")]
     assert images[0].size == (320, 180)
     assert len(images[0].convert("RGB").getcolors(1 << 20)) > 200
     assert images[0].tobytes() != images[1].tobytes()
@@ -206,3 +207,37 @@ def test_a_cfd_flume_shows_its_water(tmp_path):
     shown = {i.kind: i for i in session.scene if i.visible}
     assert shown["iso_volume"].name == "Water" and shown["iso_volume"].properties["iso_by"] == "phi"
     assert "volume" not in shown and "iso_surface" not in shown
+
+
+def test_a_series_of_floods(tmp_path, capsys):
+    """The lines of one run through all, GIS maps, one table; wave tanks among them."""
+    from flood_fixtures import rising
+
+    from lagoonviz.core import Session
+
+    runs = tmp_path / "runs"
+    for name, top in (("a", 1.2), ("b", 1.4)):
+        rising(runs / name, top, solver="SFLOW")
+    regular_tank(runs / "tank")
+    command = [str(runs), "--lines", str(runs / "a"), "--balance", "--gis", "--depths", "0.1,0.2"]
+    command += ["--skip", "pictures", "--table", str(tmp_path / "all.csv")]
+    with pytest.raises(SystemExit):
+        main(command)  # no line there yet
+    assert "no discharge line" in capsys.readouterr().err
+    session = Session()
+    session.open_case(str(runs / "a"))
+    session.add_discharge([(2, 2), (2, 0)], name="Weir")
+    assert main(command) == 0
+    said = capsys.readouterr().out
+    assert "a: Weir" in said and "m² of land flooded" in said and "no wave analysis" not in said
+    assert "all.csv" in said and "all-flood.csv" in said
+    rows = list(csv.DictReader((tmp_path / "all-flood.csv").open(encoding="utf-8-sig")))
+    assert [r["case"] for r in rows if r["flooded land [m2]"]][:2] == ["a", "b"]
+    files = {p.name for p in (runs / "b" / POST_FOLDER).iterdir()}
+    assert {"discharge.png", "balance.png", "flood.png", "flood-area.png"} <= files
+    assert {"b_max_depth.tif", "b_max_depth.qml", "b.gpkg", "nwt.json"} <= files
+    # again: nothing to do; then without maps: those of before are gone
+    assert main([*command, "--new"]) == 0
+    assert "3 of 3 cases are up to date" in capsys.readouterr().out
+    assert main([str(runs / "b"), "--skip", "pictures,discharge,flood"]) == 1  # nothing left
+    assert not (runs / "b" / POST_FOLDER / "b_max_depth.tif").exists()

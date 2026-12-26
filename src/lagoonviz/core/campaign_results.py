@@ -15,8 +15,9 @@ out numbers from what its finished runs wrote::
 
 A number is a statistic (:data:`STATISTICS`) of a column of a time series REEF3D wrote
 (wave gauges, force boxes, run-up gauges, floating bodies, probes ...), a reflection
-coefficient or a share of spurious waves from the wave gauges, or a fact of the run (how
-long it took). It is taken over the :class:`Window`; by default the last eight periods of
+coefficient or a share of spurious waves from the wave gauges, the land that was flooded as
+the post-processing found it (:mod:`lagoonviz.core.flood`), or a fact of the run (how long
+it took). It is taken over the :class:`Window`; by default the last eight periods of
 regular waves, all but the first quarter of irregular ones, else the whole run. The
 reflection and the spurious waves are those of :mod:`lagoonviz.core.nwt`, by default from
 when the waves have passed the last gauge; without gauges named, those in front of a
@@ -89,6 +90,13 @@ RUN_FACTS = {
     "simulated": ("Simulated time", "s", "t_sim"),
     "cells": ("Cells", "", "cells"),
 }
+#: the land that was flooded, as the post-processing found it: key of its numbers
+FLOODED = {
+    "area": ("Flooded land", "m2", "A_flood"),
+    "depth": ("Greatest depth on flooded land", "m", "d_flood"),
+    "speed": ("Highest speed on flooded land", "m/s", "u_flood"),
+    "water": ("Largest area under water", "m2", "A_water"),
+}
 #: REEF3D's deepest erosion of a sediment bed over time (P 122)
 SCOUR = ("Maximum bed change", "maximum erosion")
 REFLECTION = {
@@ -123,10 +131,14 @@ class Number:
         """Its short name, for formulas and the table's head."""
         if self.source == "run":
             return RUN_FACTS[self.statistic][2]
+        if self.source == "flood":
+            return FLOODED[self.statistic][2]
         if self.source == "reflection":
             gauges = "_" + self.column.replace(" ", "") if self.column else ""
             return REFLECTION[self.statistic][2] + gauges
         found = re.search(r"(\d+)$", self.source)
+        if self.column in ("Q", "volume") and "discharge" not in self.source.lower():
+            return f"{self.column}_{name_of(self.source)}"  # (a line's own name)
         number = f"{found[1]}" if found and found[1] != "1" else ""
         name = re.sub(r"\W", "", self.column) + number
         if self.source == SCOUR[0] and self.statistic == "min":
@@ -148,6 +160,8 @@ class Number:
     def label(self) -> str:
         if self.source == "run":
             return RUN_FACTS[self.statistic][0]
+        if self.source == "flood":
+            return FLOODED[self.statistic][0]
         if self.source == "reflection":
             return REFLECTION[self.statistic][0] + (f" ({self.column})" if self.column else "")
         if self.source == SCOUR[0] and self.statistic == "min":
@@ -317,6 +331,8 @@ class Run:
             return self._fact(number.statistic)
         if number.source == "reflection":
             return self._reflection(number, window)
+        if number.source == "flood":
+            return self._flooded(number.statistic)
         table = self.series(number.source)
         if table is None:
             raise ValueError(f"no {number.source.lower()} in this run")
@@ -349,6 +365,15 @@ class Run:
             if table is not None and "theor" not in name.lower():
                 return float(np.nanmax(table.time))
         raise ValueError("no time series in this run")
+
+    def _flooded(self, what: str) -> float:
+        from lagoonviz.core.nwt import read_result
+
+        result = read_result(self.folder)
+        value = result.flood.get(what) if result is not None else None
+        if value is None or not math.isfinite(value):
+            raise ValueError("not post-processed with its flooded land (Post-processing…)")
+        return value
 
     def _reflection(self, number: Number, window: Window) -> float:
         result = self._tank(number.column, window)
@@ -490,8 +515,15 @@ def default_numbers(first: Run, sources: list[Source]) -> list[Number]:
                     for c in free
                     for what in ("decay_period", "decay_damping")
                 ]
+        elif source.group == PLACED and "Q" in source.columns:
+            out += [Number(source.name, c, "absmax") for c in ("Q", "volume")]
         elif (source.name, SCOUR[1]) == SCOUR and SCOUR[1] in source.columns:
             out.append(Number(*SCOUR, "min"))
+    try:
+        first.number(Number("flood", "", "area"), Window())
+        out.insert(0, Number("flood", "", "area"))
+    except ValueError:
+        pass
     return out[:12]
 
 
@@ -601,7 +633,9 @@ class Results:
 
     def number(self, source: str, column: str = "", statistic: str = "") -> Number:
         """A number to choose; ValueError when there is no such statistic."""
-        known = {"run": RUN_FACTS, "reflection": REFLECTION}.get(source, STATISTICS)
+        known = {"run": RUN_FACTS, "reflection": REFLECTION, "flood": FLOODED}.get(
+            source, STATISTICS
+        )
         if statistic not in known:
             raise ValueError(f"{statistic!r} is none of {', '.join(known)}")
         return Number(source, column, statistic)
@@ -952,16 +986,21 @@ def _exit(run: Path) -> int | None:
 
 
 def _stamp(run: Path) -> float:
-    """When the run ended: another one in the folder is read anew."""
-    try:
-        return (run / "LAGOON_Run" / "exit").stat().st_mtime
-    except OSError:
-        return 0.0
+    """When the run ended, or what was worked out of it since: then it is read anew."""
+    newest = 0.0
+    for path in (run / "LAGOON_Run" / "exit", run / "LAGOON_Gauges", run / "LAGOON_Post"):
+        try:
+            newest = max(newest, path.stat().st_mtime)
+        except OSError:
+            pass
+    return newest
 
 
 def _unit(number: Number, source: Source | None) -> str:
     if number.source == "run":
         return RUN_FACTS[number.statistic][1]
+    if number.source == "flood":
+        return FLOODED[number.statistic][1]
     if number.source == "reflection":
         return REFLECTION[number.statistic][1]
     if STATISTICS[number.statistic].kind == "time":
