@@ -169,7 +169,7 @@ class PropertiesPanel(QWidget):
         if item.kind != "difference":
             self._add_info(form)
         self._scroll.setWidget(body)
-        self._show_range()
+        self._show_range(read=self.session.data.quick_to_read(self.item_id))
         self._show_synced()
         self._show_solid()
 
@@ -607,7 +607,7 @@ class PropertiesPanel(QWidget):
                 editor.setText(str(value))
             editor.blockSignals(False)
         self.info.setText(self._data_info(self.item_id))
-        self._show_range()
+        self._show_range(read=self.session.data.quick_to_read(self.item_id))
         self._show_synced()
         self._show_solid()
 
@@ -667,8 +667,9 @@ class PropertiesPanel(QWidget):
 
     def _show_range(self, read: bool = True) -> None:
         """With an automatic range, the min and max boxes show it; typing in them fixes
-        the range. In a solid colour (Colour by: Solid colour), the colour map and range are
-        greyed out."""
+        the range. ``read``: from the disk if need be, here (small frames only: the window
+        waits; else the range comes with the frame, :meth:`frame_shown`). In a solid colour
+        (Colour by: Solid colour), the colour map and range are greyed out."""
         low_box, high_box = self.editors.get("vmin"), self.editors.get("vmax")
         if low_box is None or high_box is None or self.item_id not in self.session.scene:
             return

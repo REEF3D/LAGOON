@@ -26,8 +26,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import zipfile
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -45,6 +48,9 @@ AUTO = {
 }
 
 Progress = Callable[[float, str], None]
+#: points worked on at a time, and by how many threads
+PIECE = 262_144
+WORKERS = min(8, os.cpu_count() or 1)
 
 
 @dataclass
@@ -187,6 +193,86 @@ def _water_depth(point_data, names: tuple[str, ...]) -> np.ndarray:
     return values[0] if len(values) == 1 else values[0] + values[1]
 
 
+def _single(values: np.ndarray) -> np.ndarray:
+    return np.asarray(values, np.float32)
+
+
+@dataclass
+class _Output:
+    """What an output adds: its time and the seconds it stands for, the heights and the water
+    level, the depth or how wet its points are (None: not known so), the variables."""
+
+    time: float
+    weight: float
+    z: np.ndarray
+    level: np.ndarray
+    depth: np.ndarray | None
+    wetness: np.ndarray | None
+    wet_depth: float
+    series: dict[str, np.ndarray]
+
+
+class _Water:
+    """Where and when there was water at every point, while the outputs go by."""
+
+    def __init__(self, n: int) -> None:
+        self.z, self.wet_time = np.zeros(n), np.zeros(n)
+        self.ever = np.zeros(n, bool)
+        self.first_wet = np.full(n, np.nan)
+        self.max_depth, self.max_level = np.full(n, -np.inf), np.full(n, -np.inf)
+
+
+def _add(water: _Water, kept: dict, one: _Output, s: slice) -> None:
+    """An output added at the points ``s``."""
+    water.z[s] += one.z[s]
+    if one.depth is not None:
+        depth, most = one.depth[s], water.max_depth[s]
+        wet = depth > one.wet_depth
+        np.copyto(most, depth, where=np.isfinite(depth) & (depth > most))
+    elif one.wetness is not None:
+        wet = one.wetness[s].astype(np.float64) > 0.5
+    else:
+        wet = np.ones(len(one.z[s]), bool)
+    if one.depth is not None or one.wetness is not None:
+        first, level = water.first_wet[s], water.max_level[s]
+        np.copyto(first, one.time, where=np.isnan(first) & wet)
+        water.wet_time[s] += np.where(wet, one.weight, 0.0)
+        np.maximum(level, np.where(wet, one.level[s], -np.inf), out=level)
+    water.ever[s] |= wet
+    for name, values in one.series.items():
+        # waves and velocities only while wet (the depth itself always)
+        always = name in ("WL", "waterlevel", "depth", "elevation")
+        kept[name].add(s, np.asarray(values)[s], None if always else wet, one.time, one.weight)
+
+
+class _Kept:
+    """What is kept of a variable at every point while the outputs go by."""
+
+    def __init__(self, values: np.ndarray) -> None:
+        n, kind = len(values), values.dtype
+        kind = kind if kind in (np.float32, np.float64) else np.float64
+        self.most, self.least = np.full(n, -np.inf, kind), np.full(n, np.inf, kind)
+        self.when = np.full(n, np.nan, np.float32)
+        self.sum, self.square, self.weight = np.zeros(n), np.zeros(n), np.zeros(n)
+        self.first, self.last = values.astype(kind), values.astype(kind)
+
+    def add(self, s: slice, values: np.ndarray, wet, time: float, w: float) -> None:
+        """An output's values at the points ``s``, which stands for ``w`` seconds; counted
+        where ``wet`` (None: everywhere)."""
+        finite = np.isfinite(values)
+        use = finite if wet is None else finite & wet
+        most, least = self.most[s], self.least[s]
+        higher = use & (values > most)
+        np.copyto(self.when[s], np.float32(time), where=higher)
+        np.copyto(most, values, where=higher)
+        np.copyto(least, values, where=use & (values < least))
+        v = np.where(use, values, 0.0).astype(np.float64)
+        self.sum[s] += v * w
+        self.square[s] += v * v * w
+        self.weight[s] += np.where(use, w, 0.0)
+        np.copyto(self.last[s], values, where=finite)
+
+
 def compute(
     dataset, times: np.ndarray, recipe: Recipe, progress: Progress | None = None
 ) -> tuple[SurfaceMesh, dict]:
@@ -212,101 +298,78 @@ def compute(
     t = times[chosen]
     edges = np.concatenate([[t[0]], 0.5 * (t[1:] + t[:-1]), [t[-1]]])
     weight = np.diff(edges)
-    first = None
-    acc: dict[str, dict[str, np.ndarray]] = {}
-    z_sum = None
-    for number, (k, w) in enumerate(zip(chosen, weight, strict=True)):
-        if progress is not None:
-            progress(number / len(chosen), f"Output {number + 1} of {len(chosen)}")
-        mesh = dataset.read(k, arrays)
-        n = mesh.n_points
-        if first is None:
-            first = mesh
-            z_sum = np.zeros(n)
-            wet_time = np.zeros(n)
-            wet_count = np.zeros(n)
-            first_wet = np.full(n, np.nan)
-            max_depth = np.full(n, -np.inf)
-            max_level = np.full(n, -np.inf)
-        elif n != first.n_points:
-            raise ValueError(
-                f"{dataset.label}: its points change from output to output (AMR, a "
-                "restart with another grid): statistics need the same points throughout"
-            )
-        z = mesh.points[:, 2].astype(np.float64)
-        z_sum += z
-        if wet_by and wet_by != ("wetdry",):
-            depth = _water_depth(mesh.point_data, wet_by)
-            wet = depth > recipe.wet_depth
-            max_depth = np.maximum(max_depth, np.where(np.isfinite(depth), depth, -np.inf))
-            if share:
-                level = water_level(mesh, depth, recipe.wet_depth, mesh.point_data[share[0]])
-                z = np.where(wet, level, z)
-        elif wet_by:
-            wet = np.asarray(mesh.point_data["wetdry"], np.float64) > 0.5
-        else:
-            wet = np.ones(n, bool)
-        if wet_by:
-            first_wet = np.where(np.isnan(first_wet) & wet, times[k], first_wet)
-            wet_time += np.where(wet, w, 0.0)
-            max_level = np.maximum(max_level, np.where(wet, z, -np.inf))
-        wet_count += wet
-        series = {v: scalar_values(mesh.point_data, v) for v in variables}
-        if eta and eta not in series:
-            series[eta] = scalar_values(mesh.point_data, eta)
-        for name, values in series.items():
-            values = np.asarray(values, np.float64)
-            a = acc.get(name)
-            if a is None:
-                a = acc[name] = {
-                    "max": np.full(n, -np.inf),
-                    "min": np.full(n, np.inf),
-                    "sum": np.zeros(n),
-                    "sq": np.zeros(n),
-                    "weight": np.zeros(n),
-                    "tmax": np.full(n, np.nan),
-                    "first": values.copy(),
-                    "last": values.copy(),
-                }
-            # waves and velocities only while wet (the depth itself always)
-            always = name in ("WL", "waterlevel", "depth", "elevation")  # depths: always
-            use = (np.ones(n, bool) if always else wet) & (np.isfinite(values))
-            higher = use & (values > a["max"])
-            a["tmax"] = np.where(higher, times[k], a["tmax"])
-            a["max"] = np.where(higher, values, a["max"])
-            a["min"] = np.where(use & (values < a["min"]), values, a["min"])
-            a["sum"] += np.where(use, values * w, 0.0)
-            a["sq"] += np.where(use, values * values * w, 0.0)
-            a["weight"] += np.where(use, w, 0.0)
-            a["last"] = np.where(np.isfinite(values), values, a["last"])
+    first = water = None
+    acc: dict[str, _Kept] = {}
+    # outputs are read ahead of the sums, and the sums made in pieces side by side: a grid of
+    # millions fits no processor's cache, and NumPy lets the others work meanwhile
+    plain = getattr(dataset, "read_plain", dataset.read)
+    with (
+        ThreadPoolExecutor(1, thread_name_prefix="lagoon-read") as reading,
+        ThreadPoolExecutor(WORKERS, thread_name_prefix="lagoon-sum") as pool,
+    ):
+        ahead = reading.submit(plain, chosen[0], arrays)
+        for number, (k, w) in enumerate(zip(chosen, weight, strict=True)):
+            if progress is not None:
+                progress(number / len(chosen), f"Output {number + 1} of {len(chosen)}")
+            mesh = ahead.result()
+            if number + 1 < len(chosen):
+                ahead = reading.submit(plain, chosen[number + 1], arrays)
+            n = mesh.n_points
+            if first is None:
+                first, water = mesh, _Water(n)
+            elif n != first.n_points:
+                raise ValueError(
+                    f"{dataset.label}: its points change from output to output (AMR, a "
+                    "restart with another grid): statistics need the same points throughout"
+                )
+            z = level = mesh.points[:, 2].astype(np.float64)
+            depth = says = None
+            if wet_by and wet_by != ("wetdry",):
+                depth = _water_depth(mesh.point_data, wet_by)
+                if share:  # (at the water's edge: that of the water beside)
+                    level = water_level(mesh, depth, recipe.wet_depth, mesh.point_data[share[0]])
+            elif wet_by:
+                says = np.asarray(mesh.point_data["wetdry"])
+            series = {v: scalar_values(mesh.point_data, v) for v in variables}
+            if eta and eta not in series:
+                series[eta] = scalar_values(mesh.point_data, eta)
+            for name, values in series.items():
+                if name not in acc:
+                    acc[name] = _Kept(np.asarray(values))
+            one = _Output(times[k], w, z, level, depth, says, recipe.wet_depth, series)
+            pieces = [slice(i, min(i + PIECE, n)) for i in range(0, n, PIECE)]
+            list(pool.map(partial(_add, water, acc, one), pieces))
+            del mesh, z, level, depth, says, series, one
     if progress is not None:
         progress(1.0, "Statistics")
     data: dict[str, np.ndarray] = {}
-    for name, a in acc.items():
+    for name in list(acc):
+        a = acc.pop(name)
         with np.errstate(invalid="ignore", divide="ignore"):
-            mean = np.where(a["weight"] > 0, a["sum"] / a["weight"], np.nan)
-            var = np.where(a["weight"] > 0, a["sq"] / a["weight"] - mean * mean, np.nan)
-        never = a["weight"] <= 0
+            mean = np.where(a.weight > 0, a.sum / a.weight, np.nan)
+            var = np.where(a.weight > 0, a.square / a.weight - mean * mean, np.nan)
+        never = a.weight <= 0
         base = name.replace(".", "_")
         if name in variables:
-            data[f"{base}_max"] = np.where(never, np.nan, a["max"])
-            data[f"{base}_min"] = np.where(never, np.nan, a["min"])
-            data[f"{base}_mean"] = mean
-            data[f"{base}_time_of_max"] = np.where(never, np.nan, a["tmax"])
-            data[f"{base}_change"] = a["last"] - a["first"]
+            data[f"{base}_max"] = _single(np.where(never, np.nan, a.most))
+            data[f"{base}_min"] = _single(np.where(never, np.nan, a.least))
+            data[f"{base}_mean"] = _single(mean)
+            data[f"{base}_time_of_max"] = _single(np.where(never, np.nan, a.when))
+            data[f"{base}_change"] = _single(a.last.astype(np.float64) - a.first)
         if name == eta:
-            data["Hs"] = 4.0 * np.sqrt(np.clip(var, 0.0, None))
-            data["eta_range"] = np.where(never, np.nan, a["max"] - a["min"])
-            data["setup"] = mean
+            data["Hs"] = _single(4.0 * np.sqrt(np.clip(var, 0.0, None)))
+            height = a.most.astype(np.float64) - a.least
+            data["eta_range"] = _single(np.where(never, np.nan, height))
+            data["setup"] = _single(mean)
     if wet_by:
-        data["first_wet"] = first_wet
-        data["wet_duration"] = wet_time
-        data["ever_wet"] = (wet_count > 0).astype(np.float64)
-        data["max_level"] = np.where(np.isfinite(max_level), max_level, np.nan)
+        data["first_wet"] = water.first_wet
+        data["wet_duration"] = water.wet_time
+        data["ever_wet"] = water.ever.astype(np.float32)
+        data["max_level"] = np.where(np.isfinite(water.max_level), water.max_level, np.nan)
         if wet_by != ("wetdry",):
-            data["max_depth"] = np.where(np.isfinite(max_depth), max_depth, np.nan)
+            data["max_depth"] = np.where(np.isfinite(water.max_depth), water.max_depth, np.nan)
     points = first.points.copy()
-    points[:, 2] = (z_sum / len(chosen)).astype(points.dtype)
+    points[:, 2] = (water.z / len(chosen)).astype(points.dtype)
     out = SurfaceMesh(
         points,
         first.triangles.copy(),
@@ -324,6 +387,15 @@ def compute(
     return out, facts
 
 
+def _write_npz(handle, **arrays) -> None:
+    """As ``numpy.savez_compressed``, packed lightly: four times as fast for a large map, and
+    hardly larger."""
+    with zipfile.ZipFile(handle, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
+        for name, values in arrays.items():
+            with archive.open(f"{name}.npy", "w", force_zip64=True) as member:
+                np.lib.format.write_array(member, np.asarray(values), allow_pickle=False)
+
+
 def save(path: Path, mesh: SurfaceMesh, facts: dict, recipe: Recipe) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -332,7 +404,7 @@ def save(path: Path, mesh: SurfaceMesh, facts: dict, recipe: Recipe) -> Path:
     # shown meanwhile) was half a file
     part = path.with_name(path.name + ".part")
     with open(part, "wb") as handle:
-        np.savez_compressed(
+        _write_npz(
             handle,
             points=mesh.points,
             triangles=mesh.triangles,

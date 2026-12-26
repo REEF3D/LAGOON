@@ -39,6 +39,7 @@ import numpy as np
 
 from lagoonviz.core.data import origin
 from lagoonviz.core.data.mesh import SurfaceMesh
+from lagoonviz.core.data.near import near
 from lagoonviz.core.data.profiles import Profile, ProfileLine, ProfileSet
 
 GAUGES, SECTIONS = "LAGOON_Gauges", "LAGOON_Sections"
@@ -396,6 +397,8 @@ class _Reader:
                 self.planes.append((float(value), at, Places(places[at][:, axes], axes)))
         else:
             self.places = Places(places[:, :2])
+        #: only the cells round the places are read, where the output lets it
+        self.near = near(dataset, places) if flat else None
         self.count = len(places)
 
     def fetch(self, index: int) -> list[SurfaceMesh]:
@@ -407,7 +410,7 @@ class _Reader:
             name, value = self.level
             options = {"grid_lines": False, "water_side": name == "phi"}
             return [self.dataset.read_iso(index, name, value, self.arrays, **options)]
-        return [self.dataset.read(index, self.arrays)]
+        return [(self.near or self.dataset).read(index, self.arrays)]
 
     def values(self, meshes: list[SurfaceMesh]) -> dict[str, np.ndarray]:
         """The values at the places, from what :meth:`fetch` read (one output at a time)."""
@@ -602,13 +605,14 @@ class _Bed:
     def __init__(self, dataset, times, places) -> None:
         self.dataset, self.times = dataset, np.asarray(times, np.float64)
         self.places = Places(places[:, :2])
+        self.near = near(dataset, places)
         self._last: tuple[int, np.ndarray] | None = None
 
     def at(self, time: float) -> np.ndarray:
         k = max(int(np.searchsorted(self.times, time + 1e-9, "right")) - 1, 0)
         k = min(k, len(self.dataset.frames) - 1)
         if self._last is None or self._last[0] != k:
-            mesh = self.dataset.read(k, [])
+            mesh = (self.near or self.dataset).read(k, [])
             self.places.look(mesh)
             self._last = (k, self.places.values(mesh.points[:, 2]))
         return self._last[1]

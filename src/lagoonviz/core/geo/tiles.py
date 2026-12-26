@@ -21,6 +21,7 @@ import math
 import os
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -222,6 +223,10 @@ def http_fetch(url: str, timeout: float = 20.0) -> bytes:
         return answer.read()
 
 
+#: so many tiles of a source in a row that could not be had: it is out of reach
+GIVE_UP = 12
+
+
 class TileCache:
     """Tiles on disk by source and z/x/y; missing ones are fetched (``fetch``)."""
 
@@ -231,6 +236,8 @@ class TileCache:
         self._lock = threading.Lock()
         #: tiles that could not be fetched this session (not asked for again)
         self.missing: set[str] = set()
+        #: per source: tiles in a row that could not be had, and when the last one was
+        self._unanswered: dict[str, tuple[int, float]] = {}
 
     def _path(self, source: TileSource, zoom: int, col: int, row: int) -> Path:
         name = source.key
@@ -238,6 +245,12 @@ class TileCache:
             name = "custom-" + hashlib.sha1(source.url.encode()).hexdigest()[:12]
         suffix = ".jpg" if source.url.endswith(".jpg") or source.url.endswith(".jpeg") else ".png"
         return self.folder / name / str(zoom) / str(col) / f"{row}{suffix}"
+
+    def _out_of_reach(self, source: TileSource) -> bool:
+        """No network, or a server that does not answer: not every tile of a map is waited
+        for in vain (each up to 20 s); tried again after a minute."""
+        count, last = self._unanswered.get(source.url, (0, 0.0))
+        return count >= GIVE_UP and time.monotonic() - last < 60.0
 
     def tile(self, source: TileSource, zoom: int, col: int, row: int) -> np.ndarray | None:
         """A tile as (256, 256, 4) uint8 RGBA, or None when it cannot be had."""
@@ -250,14 +263,20 @@ class TileCache:
             except OSError:
                 data = None
         if data is None:
-            if url in self.missing:
+            if url in self.missing or self._out_of_reach(source):
                 return None
             try:
                 data = self.fetch(url)
-            except (OSError, urllib.error.URLError, ValueError):
+            except (OSError, urllib.error.URLError, ValueError) as error:
                 with self._lock:
                     self.missing.add(url)
+                    if isinstance(error, urllib.error.HTTPError):
+                        return None  # (the server answered: it has no such tile)
+                    count, _ = self._unanswered.get(source.url, (0, 0.0))
+                    self._unanswered[source.url] = (count + 1, time.monotonic())
                 return None
+            with self._lock:
+                self._unanswered.pop(source.url, None)
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 temporary = path.with_suffix(path.suffix + ".part")

@@ -15,6 +15,22 @@
 - The case report has a part *Discharge and flood*.
 - Runs without waves are looked at for flooded land unless switched off (*Never*, `--flood no`).
 
+### Faster, and large cases in less memory
+
+- Opening a case holds the window for a fraction of the time (5 to 10 times less in the cases
+  measured): its items come into the window together, not one after the other, and nothing large
+  is read while the window waits. Reloading a large case the same.
+- Cases with a background map read their bed again and again, some ten times for every picture; now
+  once. A surface of 4 million points: 5 s less a picture.
+- Placed gauges and sections read only the part of the grid they lie in: 40 and 10 times faster
+  on 4 million points, with the same values to the last digit.
+- Statistics maps are worked out on all cores and in half the memory; *Export to map…* of a large
+  surface ran out of memory (KMZ), and takes a fifth of it now.
+- Breaking waves in the Sea look: their white water is found three times as fast.
+- Without a network a background map gives up after a dozen tiles, not after every one of them.
+- Tests count what is read and how often, so that none of this comes back unseen;
+  `tools/benchmark_window.py` measures the window and the tools with a case of yours.
+
 ### Dry land the same everywhere, discharge on refined grids
 
 - A run leaves a film of water as thick as its threshold of wetting and drying on dry land (`A 244`,

@@ -365,6 +365,40 @@ class StoreDataset(Dataset):
         connectivity, offsets, types = cells
         return Piece(self.kind, points, connectivity, offsets, types, data)
 
+    def _read_bounds(self, index: int) -> tuple[np.ndarray, np.ndarray]:
+        """From the coordinates and the lowest and highest heights of each block, not from
+        all points put together (a grid of millions, only to know its box)."""
+        output = self.output
+        if output.moving or not output.blocks:
+            return super()._read_bounds(index)
+        t = int(self.frames[index].pieces[0].name[1:]) if self.frames[index].pieces else index
+
+        def heights(block) -> tuple[float, float]:
+            z = output.heights(t, block)
+            z = z[np.isfinite(z)]
+            return (float(z.min()), float(z.max())) if z.size else (np.inf, -np.inf)
+
+        parts = list(_READS.map(heights, output.blocks))
+        (x0, y0), (x1, y1) = self._plan_box()
+        low, high = min(a for a, _ in parts), max(b for _, b in parts)
+        if low > high:
+            return super()._read_bounds(index)
+        return np.array([x0, y0, low], np.float32), np.array([x1, y1, high], np.float32)
+
+    def _plan_box(self) -> tuple[tuple[float, float], tuple[float, float]]:
+        output = self.output
+        x, y = (output.x, output.y) if output.xc is None else (output.xc, output.yc)
+        return (float(np.nanmin(x)), float(np.nanmin(y))), (
+            float(np.nanmax(x)),
+            float(np.nanmax(y)),
+        )
+
+    def plan_bounds(self, index: int = 0) -> tuple[np.ndarray, np.ndarray]:
+        if self.output.moving:
+            return super().plan_bounds(index)
+        low, high = self._plan_box()
+        return np.array(low, np.float32), np.array(high, np.float32)
+
     # ------------------------------------------------------------- iso-surfaces
     def _iso_piece(
         self,
@@ -601,11 +635,13 @@ class StoreDataset(Dataset):
         mesh = self._surface(index, wanted, detail)
         return replace(mesh, point_data=add_derived(mesh.point_data))
 
-    def _surface(self, index: int, names: list[str], detail: int = 1) -> SurfaceMesh:
+    def _surface(
+        self, index: int, names: list[str], detail: int = 1, plain: bool = False
+    ) -> SurfaceMesh:
         """A free surface or bed as one grid: the blocks joined, two triangles per
         grid cell whose corners all have a point (made once). ``detail`` > 1: every
         so many grid lines only (the first and last always), for playing very large
-        surfaces (the streaming memory mode)."""
+        surfaces (the streaming memory mode); ``plain``: without the normals."""
         output = self.output
         if self.role == "free_surface" and "eta" in output.variables and "eta" not in names:
             names = [*names, "eta"]  # needed for the vertical scale
@@ -629,16 +665,41 @@ class StoreDataset(Dataset):
                 self._cells_cache[("surface", detail)] = triangles
         if xc is not None:  # a curvilinear grid
             points = plan_points(xc, yc, z)
-            normals = plan_normals(points.reshape(*z.shape, 3)).reshape(-1, 3)
+            normals = None if plain else plan_normals(points.reshape(*z.shape, 3)).reshape(-1, 3)
         else:
             points = grid_points(x, y, z)
             # the normals from the grid's slopes: much faster than from the triangles
-            normals = grid_normals(z, x, y).reshape(-1, 3)
+            normals = None if plain else grid_normals(z, x, y).reshape(-1, 3)
         data = {name: future.result() for name, future in reads.items()}
         values = {n: _flat(v, z.size) for n, v in data.items()}
         if self.role == "free_surface" and self.solver == "FNPF":
             values = whole_eta(points, values)
         return SurfaceMesh(points, triangles, values, normals=normals)
+
+    def read_plain(self, index: int, names: list[str]) -> SurfaceMesh:
+        """A frame to be worked with, not drawn: a surface without its normals."""
+        output = self.output
+        known = all(n in output.variables for n in names)
+        if output.grid != "surface" or output.moving or self.role == "seastate" or not known:
+            return self.read(index, names)
+        return self._surface(index, list(names), plain=True)
+
+    def parts(self, index: int, names: list[str], least: int = 300_000):
+        """A large surface piece by piece, the middle one first, each as points and values
+        without triangles: for what any of them tells (the still water level). A small one
+        whole."""
+        output = self.output
+        if output.grid != "surface" or len(output.x) * len(output.y) <= least:
+            yield self.read(index, names)
+            return
+        pieces = self.frames[index].pieces
+        order = sorted(range(len(pieces)), key=lambda k: abs(k - len(pieces) // 2))
+        for k in order:
+            piece = self._piece(pieces[k], names, with_cells=False)
+            values = piece.point_data
+            if self.role == "free_surface" and self.solver == "FNPF":
+                values = whole_eta(piece.points, values)
+            yield SurfaceMesh(piece.points, np.zeros((0, 3), np.int32), values)
 
     def _lines(self, detail: int) -> tuple[np.ndarray | None, np.ndarray | None]:
         """The rows and columns of the grid kept at a ``detail`` (None, None: all)."""

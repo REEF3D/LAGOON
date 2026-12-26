@@ -36,6 +36,10 @@ class SceneTreePanel(QWidget):
         self.bridge = bridge
         self.session = bridge.session
         self._updating = False
+        #: items came or went while more was coming: the tree is made again after the last,
+        #: and the newest item selected
+        self._due = False
+        self._newest = ""
 
         self.tree = QTreeWidget(self)
         self.tree.setObjectName("sceneTree")
@@ -86,8 +90,9 @@ class SceneTreePanel(QWidget):
         else:
             self.tree.clearSelection()
 
-    def rebuild(self) -> None:
-        selected = self.selected_id()
+    def rebuild(self, select: str = "") -> None:
+        """All entries made again; the one selected stays so, unless another is to be."""
+        selected = select if select in self.session.scene else self.selected_id()
         self._updating = True
         self.tree.blockSignals(True)
         self.tree.clear()
@@ -130,6 +135,15 @@ class SceneTreePanel(QWidget):
         return None
 
     def _on_scene(self, event: str, item_id: str) -> None:
+        if self.bridge.more_coming:
+            self._due = self._due or event in ("added", "removed", "reset")
+            self._newest = item_id if event == "added" else self._newest
+            return
+        if self._due:
+            newest = item_id if event == "added" else self._newest
+            self._due, self._newest = False, ""
+            self.rebuild(newest)
+            return
         if event in VIEW_EVENTS or event == "inputs":
             return  # nothing in the tree changes (input files: the set-up panel's)
         if event == "changed":

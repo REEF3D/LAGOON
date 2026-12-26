@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import json
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -175,11 +176,29 @@ class Scene:
         self.mode: str = "results"
         #: whether each set-up item is shown in the other mode (it keeps its own
         #: check box in each mode): item id -> visible
+        #: changes that belong together are being made (:meth:`together`), and who is told
+        #: when they are done
+        self.gathering = 0
+        self.gathered: list[Callable[[], None]] = []
         self.other_visibility: dict[str, bool] = {}
 
     # ------------------------------------------------------------- observers
     def subscribe(self, callback: Observer) -> None:
         self._observers.append(callback)
+
+    @contextmanager
+    def together(self):
+        """Several changes that belong together (a case and its items): who shows the scene
+        may wait for the last one (:attr:`gathering`, :attr:`gathered`) rather than do all
+        its work after each."""
+        self.gathering += 1
+        try:
+            yield
+        finally:
+            self.gathering -= 1
+            if not self.gathering:
+                for callback in list(self.gathered):
+                    callback()
 
     def unsubscribe(self, callback: Observer) -> None:
         self._observers.remove(callback)

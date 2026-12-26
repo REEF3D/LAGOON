@@ -789,12 +789,29 @@ class Dataset:
         return read_piece(path, point_arrays=point_arrays, with_cells=with_cells)
 
     def bounds(self, index: int = 0) -> tuple[np.ndarray, np.ndarray]:
-        """Lower and upper corner of a frame's points."""
+        """Lower and upper corner of a frame's points. Read once and kept: it is asked for
+        again with every picture (the domain under a background map), and a frame does not
+        change while the case stays as it was read (a reload makes new datasets)."""
+        index = range(len(self.frames))[index]  # (-1: the last)
+        kept = self.__dict__.setdefault("_bounds", {})
+        found = kept.get(index)
+        if found is None:
+            found = kept[index] = self._read_bounds(index)
+        low, high = found
+        return low.copy(), high.copy()
+
+    def _read_bounds(self, index: int) -> tuple[np.ndarray, np.ndarray]:
         pieces = [
             self._piece(p, point_arrays=[], with_cells=False) for p in self.frames[index].pieces
         ]
         points = np.concatenate([p.points for p in pieces])
         return points.min(axis=0), points.max(axis=0)
+
+    def plan_bounds(self, index: int = 0) -> tuple[np.ndarray, np.ndarray]:
+        """The lower and upper corner seen from above, (x, y): where the coordinates of the
+        grid tell (a store), without reading the heights."""
+        low, high = self.bounds(index)
+        return low[:2], high[:2]
 
     def _arrays(self, variables: list[str] | None) -> list[str] | None:
         if variables is None:

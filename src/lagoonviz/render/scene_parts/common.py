@@ -12,6 +12,7 @@ import pygfx as gfx
 
 from lagoonviz.core.colormaps import lut, normalize
 from lagoonviz.core.data.manager import DisplaySurface
+from lagoonviz.core.data.mesh import corners
 from lagoonviz.core.looks import DEFAULT_SUN
 from lagoonviz.render.cinematic import PRESETS, uses_picture
 
@@ -268,12 +269,12 @@ def _rgba(color: str) -> tuple[float, float, float, float]:
 
 def _corners(positions: np.ndarray) -> tuple[np.ndarray | None, np.ndarray | None]:
     """(low, high) of finite vertex positions; (None, None) if there are none."""
-    low, high = positions.min(axis=0), positions.max(axis=0)
+    low, high = corners(positions)
     if not (np.isfinite(low).all() and np.isfinite(high).all()):
         finite = positions[np.isfinite(positions).all(axis=1)]
         if not finite.size:
             return None, None
-        low, high = finite.min(axis=0), finite.max(axis=0)
+        low, high = corners(finite)
     return low.astype(float), high.astype(float)
 
 

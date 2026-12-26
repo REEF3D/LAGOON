@@ -15,14 +15,37 @@ NumPy only.
 from __future__ import annotations
 
 import math
+import os
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
 
 #: pixels looked at in one go (memory)
 CHUNK = 2_000_000
+#: triangles looked at in one go
+TRIANGLES = 500_000
+WORKERS = min(6, os.cpu_count() or 1)
 #: a pixel's centre this far outside a triangle [pixels] still counts: no gaps along edges
 _RIM = 1e-6
+
+
+def _side_by_side(work, count: int):
+    """``work(first)`` of each piece of ``count`` triangles, on several threads, handed out in
+    their order, no more of them at a time than there are threads."""
+    pieces = range(0, count, TRIANGLES)
+    if len(pieces) < 2:
+        yield from map(work, pieces)
+        return
+    with ThreadPoolExecutor(WORKERS, thread_name_prefix="lagoon-plan") as pool:
+        ahead: deque = deque()
+        for first in pieces:
+            ahead.append(pool.submit(work, first))
+            if len(ahead) > WORKERS:
+                yield ahead.popleft().result()
+        while ahead:
+            yield ahead.popleft().result()
 
 
 @dataclass(frozen=True)
@@ -102,41 +125,55 @@ class Finder:
             ):
                 if height is None:
                     return
-        tri = np.asarray(triangles, np.int64)
-        corners = pixels[tri]
-        good = np.isfinite(corners).all(axis=(1, 2)) & (
-            np.abs(_twice_area(corners[:, 0], corners[:, 1], corners[:, 2])) > 1e-12
-        )
-        tri, corners = tri[good], corners[good]
-        if height is not None and len(tri):
-            order = np.argsort(np.nanmean(np.asarray(height)[tri], axis=1), kind="stable")
-            tri, corners = tri[order], corners[order]
+        triangles = np.asarray(triangles)
+        order = None
+        if height is not None and len(triangles):  # the highest last
+            up = np.asarray(height, np.float32)
+            order = np.argsort(up[triangles].mean(axis=1), kind="stable")
         rows, cols = self.grid.rows, self.grid.cols
-        which = np.full(rows * cols, -1, np.int64)
-        for owner, col, row in _covered(corners, cols, rows):
-            which[row * cols + col] = owner  # (the last, the highest, stays)
+        which = np.full(rows * cols, -1, np.int32)
+
+        # (some hundred thousand triangles at a time: a grid of millions would take gigabytes)
+        def covered(first: int) -> list[tuple[np.ndarray, np.ndarray]]:
+            some = slice(first, first + TRIANGLES)
+            mine = np.arange(first, min(first + TRIANGLES, len(triangles)))
+            if order is not None:
+                mine = order[some]
+            corners = pixels[triangles[mine]]
+            good = np.isfinite(corners).all(axis=(1, 2)) & (
+                np.abs(_twice_area(corners[:, 0], corners[:, 1], corners[:, 2])) > 1e-12
+            )
+            mine, corners = mine[good], corners[good]
+            return [
+                (row * cols + col, mine[own]) for own, col, row in _covered(corners, cols, rows)
+            ]
+
+        for parts in _side_by_side(covered, len(triangles)):
+            for at, owner in parts:
+                which[at] = owner  # (the last, the highest, stays)
         self.at = np.flatnonzero(which >= 0)
-        owner = which[self.at]
-        weights = np.empty((len(owner), 3), np.float32)
-        for k in range(0, len(owner), CHUNK):
+        self.nodes = np.empty((len(self.at), 3), np.int32)
+        self.weights = np.empty((len(self.at), 3), np.float32)
+        for k in range(0, len(self.at), CHUNK):
             some = slice(k, k + CHUNK)
-            a, b, c = (corners[owner[some], n] for n in range(3))
-            p = np.column_stack([self.at[some] % cols + 0.5, self.at[some] // cols + 0.5])
+            at = self.at[some]
+            nodes = self.nodes[some] = triangles[which[at]]
+            a, b, c = (pixels[nodes[:, n]] for n in range(3))
+            p = np.column_stack([at % cols + 0.5, at // cols + 0.5])
             whole = _twice_area(a, b, c)
-            weights[some, 0] = _twice_area(p, b, c) / whole
-            weights[some, 1] = _twice_area(a, p, c) / whole
-        weights[:, :2] = np.clip(weights[:, :2], 0.0, 1.0)
-        weights[:, 2] = np.clip(1.0 - weights[:, 0] - weights[:, 1], 0.0, 1.0)
-        self.nodes, self.weights = tri[owner], weights
+            one = np.clip(_twice_area(p, b, c) / whole, 0.0, 1.0)
+            two = np.clip(_twice_area(a, p, c) / whole, 0.0, 1.0)
+            self.weights[some, 0], self.weights[some, 1] = one, two
+            self.weights[some, 2] = np.clip(1.0 - one - two, 0.0, 1.0)
         self._of = (np.array(pixels), triangles)
 
     def raster(self, values: np.ndarray) -> np.ndarray:
         """A point array as (rows, cols) float32, NaN where there is no surface."""
         out = np.full(self.grid.rows * self.grid.cols, np.nan, np.float32)
-        values = np.asarray(values, np.float64)
+        values = np.asarray(values)
         for k in range(0, len(self.at), CHUNK):
             some = slice(k, k + CHUNK)
-            corner = values[self.nodes[some]]
+            corner = values[self.nodes[some]].astype(np.float64)
             out[self.at[some]] = np.einsum("ij,ij->i", corner, self.weights[some])
         return out.reshape(self.grid.rows, self.grid.cols)
 
@@ -208,58 +245,89 @@ def areas(
     (x, y), the area on their left (outlines counter-clockwise, holes clockwise). The value is
     linear in a triangle, so the edge of the area is cut through it; the surface's own rim is
     an edge too. Triangles with a value missing are left out."""
-    plan = np.asarray(points, np.float64)[:, :2]
-    v = np.asarray(values, np.float64)
-    tri = np.asarray(triangles, np.int64)
-    tri = tri[(tri[:, 0] != tri[:, 1]) & (tri[:, 1] != tri[:, 2]) & (tri[:, 0] != tri[:, 2])]
-    tri = tri[np.isfinite(v[tri]).all(axis=1) & np.isfinite(plan[tri]).all(axis=(1, 2))]
-    turn = _twice_area(plan[tri[:, 0]], plan[tri[:, 1]], plan[tri[:, 2]])
-    tri = np.where((turn < 0)[:, None], tri[:, ::-1], tri)[turn != 0]
-    some = v[tri]
-    tri = tri[(some.max(axis=1) >= low) & (some.min(axis=1) < high)]
-    if not len(tri):
+    points, values = np.asarray(points), np.asarray(values)
+    triangles = np.asarray(triangles)
+    n = len(points)
+    # piece by piece; within one most sides are shared by two of its triangles and go
+    parts = list(
+        _side_by_side(
+            lambda k: _sides(points, triangles[k : k + TRIANGLES], values, low, high),
+            len(triangles),
+        )
+    )
+    if not parts:
         return []
-    n = len(plan)
+    start, stop = _unshared(*(np.concatenate(p) for p in zip(*parts, strict=True)))
+    if not len(start):
+        return []
+    names, inside = np.unique(np.concatenate([start, stop]), return_inverse=True)
+    i, j = inside[: len(start)], inside[len(start) :]
+    where = np.empty((len(names), 2))
+    node = names < n
+    where[node] = points[names[node], :2]
+    cross = names[~node] - n
+    pair = cross // 2
+    p, q = pair // n, pair % n
+    vp, vq = values[p].astype(np.float64), values[q].astype(np.float64)
+    level = np.where(cross % 2 == 0, low, high)
+    t = np.clip((level - vp) / (vq - vp), 0.0, 1.0)
+    from_, to = points[p, :2].astype(np.float64), points[q, :2].astype(np.float64)
+    where[~node] = from_ + t[:, None] * (to - from_)
+    return [ring for ring in (_plain(where[r]) for r in _rings(i, j)) if len(ring) >= 3]
+
+
+def _unshared(start: np.ndarray, stop: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The directed sides that have no counterpart the other way round: a side two triangles
+    share is no edge of the area."""
+    if not len(start):
+        return start, stop
+    names, inside = np.unique(np.concatenate([start, stop]), return_inverse=True)
+    m = len(names)
+    i, j = inside[: len(start)], inside[len(start) :]
+    own = ~np.isin(i * m + j, j * m + i)
+    return start[own], stop[own]
+
+
+def _sides(points, tri, values, low: float, high: float) -> tuple[np.ndarray, np.ndarray]:
+    """The sides of the part of each triangle that lies between the values, from point to
+    point, anticlockwise, without those two of these triangles share. A point is a corner (its
+    number) or where a side crosses a value (its two corners and which value)."""
+    none = np.zeros(0, np.int64), np.zeros(0, np.int64)
+    n = len(points)
+    tri = tri.astype(np.int64)
+    tri = tri[(tri[:, 0] != tri[:, 1]) & (tri[:, 1] != tri[:, 2]) & (tri[:, 0] != tri[:, 2])]
+    some = values[tri].astype(np.float64)
+    keep = np.isfinite(some).all(axis=1)
+    keep &= (some.max(axis=1) >= low) & (some.min(axis=1) < high)
+    tri = tri[keep]
+    plan = points[tri, :2].astype(np.float64)
+    turn = _twice_area(plan[:, 0], plan[:, 1], plan[:, 2])
+    tri = np.where((turn < 0)[:, None], tri[:, ::-1], tri)[np.isfinite(turn) & (turn != 0)]
+    if not len(tri):
+        return none
     a, b = tri, np.roll(tri, -1, axis=1)
-    pairs = np.sort(np.stack([a, b], axis=2).reshape(-1, 2), axis=1)
-    keys, edge = np.unique(pairs[:, 0] * n + pairs[:, 1], return_inverse=True)
-    edge = edge.reshape(tri.shape)
-    ends = np.column_stack([keys // n, keys % n])
-    va, vb = v[a], v[b]
+    pair = np.minimum(a, b) * n + np.maximum(a, b)
+    va, vb = values[a].astype(np.float64), values[b].astype(np.float64)
     # round a triangle: its corners inside, and where its sides cross the two values
     slots = np.full((len(tri), 9), -1, np.int64)
     slots[:, 0::3] = np.where((va >= low) & (va < high), a, -1)
-    at_low = np.where((va >= low) != (vb >= low), n + 2 * edge, -1)
-    at_high = np.where((va >= high) != (vb >= high), n + 2 * edge + 1, -1)
+    at_low = np.where((va >= low) != (vb >= low), n + 2 * pair, -1)
+    at_high = np.where((va >= high) != (vb >= high), n + 2 * pair + 1, -1)
     rising = vb > va
     slots[:, 1::3] = np.where(rising, at_low, at_high)
     slots[:, 2::3] = np.where(rising, at_high, at_low)
     used = slots >= 0
     count = used.sum(axis=1)
-    slots, used, count = slots[count >= 3], used[count >= 3], count[count >= 3]
+    whole = count >= 3
+    slots, used, count = slots[whole], used[whole], count[whole]
     if not len(slots):
-        return []
+        return none
     start = slots[used]
     stop = np.roll(start, -1)
     last = np.cumsum(count) - 1
     stop[last] = start[last - count + 1]
     differ = start != stop
-    start, stop = start[differ], stop[differ]
-    # a side two triangles share is no edge of the area
-    names, inside = np.unique(np.concatenate([start, stop]), return_inverse=True)
-    m = len(names)
-    i, j = inside[: len(start)], inside[len(start) :]
-    own = ~np.isin(i * m + j, j * m + i, assume_unique=False)
-    i, j = i[own], j[own]
-    where = np.empty((m, 2))
-    node = names < n
-    where[node] = plan[names[node]]
-    cross = names[~node] - n
-    p, q = ends[cross // 2, 0], ends[cross // 2, 1]
-    level = np.where(cross % 2 == 0, low, high)
-    t = np.clip((level - v[p]) / (v[q] - v[p]), 0.0, 1.0)
-    where[~node] = plan[p] + t[:, None] * (plan[q] - plan[p])
-    return [ring for ring in (_plain(where[r]) for r in _rings(i, j)) if len(ring) >= 3]
+    return _unshared(start[differ], stop[differ])
 
 
 def _rings(start: np.ndarray, stop: np.ndarray) -> list[np.ndarray]:

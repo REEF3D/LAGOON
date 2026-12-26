@@ -34,8 +34,15 @@ class Front:
     size: tuple[float, float]
     field: np.ndarray
 
+    def strength(self, xy: np.ndarray) -> np.ndarray:
+        """(n,) how strongly it breaks at points: the first of :meth:`at`."""
+        return self._between(xy, self.field[..., :1])[:, 0]
+
     def at(self, xy: np.ndarray) -> np.ndarray:
         """(n, 3) at points, 0 outside."""
+        return self._between(xy, self.field)
+
+    def _between(self, xy: np.ndarray, f: np.ndarray) -> np.ndarray:
         ny, nx = self.field.shape[:2]
         x = (xy[:, 0] - self.low[0]) / self.size[0] * nx - 0.5
         y = (xy[:, 1] - self.low[1]) / self.size[1] * ny - 0.5
@@ -43,7 +50,6 @@ class Front:
         ok = (i >= 0) & (j >= 0) & (i < nx - 1) & (j < ny - 1)
         i, j = np.where(ok, i, 0), np.where(ok, j, 0)
         s, t = (x - i)[:, None], (y - j)[:, None]
-        f = self.field
         out = (1 - t) * ((1 - s) * f[j, i] + s * f[j, i + 1])
         out += t * ((1 - s) * f[j + 1, i] + s * f[j + 1, i + 1])
         return np.where(ok[:, None], out, 0.0)
@@ -107,6 +113,37 @@ def period(waves: float) -> float:
     return 0.4 + 1.1 * float(np.sqrt(max(waves, 0.0)))
 
 
+def _breaking(points, triangles, front: Front) -> np.ndarray:
+    """The triangles in whose middle the water breaks. Of a surface of millions nearly all lie
+    where nothing does: these are told by the canvas' point beside them alone, and only the
+    others are looked at closely."""
+    ny, nx = front.field.shape[:2]
+    hot = front.field[..., 0] > LEAST
+    wide = np.zeros((ny + 2, nx + 2), bool)  # (a point further each way; the rim: never)
+    for j in range(-1, 3):
+        for i in range(-1, 3):
+            rows, cols = slice(max(j, 0), min(ny, ny + j)), slice(max(i, 0), min(nx, nx + i))
+            wide[
+                rows.start - j + 1 : rows.stop - j + 1, cols.start - i + 1 : cols.stop - i + 1
+            ] |= hot[rows, cols]
+    at = []
+    for d, (low, size, n) in enumerate(zip(front.low, front.size, (nx, ny), strict=True)):
+        own = np.ascontiguousarray(points[:, d], np.float32)
+        middle = own[triangles[:, 0]] + own[triangles[:, 1]]
+        middle += own[triangles[:, 2]]
+        middle -= np.float32(3.0 * low)
+        middle *= np.float32(n / (3.0 * size))
+        middle -= 0.5
+        np.nan_to_num(middle, copy=False, nan=-9.0)
+        at.append((np.clip(middle, -1.0, n) + 1.0).astype(np.int32))
+    there = wide[at[1], at[0]]
+    some = np.flatnonzero(there & (triangles[:, 0] != triangles[:, 1]))
+    middle = points[triangles[some], :2].mean(axis=1)
+    there[:] = False
+    there[some] = (front.strength(np.nan_to_num(middle)) > LEAST) & np.isfinite(middle).all(axis=1)
+    return there
+
+
 def roller(points, normals, triangles, front: Front, waves: float, time: float, cell: float = 0.0):
     """(points, normals, triangles) of the rollers on a surface, None where nothing breaks.
     ``waves``: their height in the run [m]; ``time``: of the run [s]; ``cell``: of its grid
@@ -115,15 +152,14 @@ def roller(points, normals, triangles, front: Front, waves: float, time: float, 
     triangles = np.asarray(triangles)
     if not waves > 0 or not (front.field[..., 0] > LEAST).any():
         return None
-    middle = points[triangles, :2].mean(axis=1)
-    there = front.at(np.nan_to_num(middle))[:, 0] > LEAST
-    there &= np.isfinite(middle).all(axis=1) & (triangles[:, 0] != triangles[:, 1])
+    there = _breaking(points, triangles, front)
     if not there.any():
         return None
     # the ones beside them too: it runs out to nothing on them
     mark = np.zeros(len(points), bool)
     mark[triangles[there]] = True
-    chosen = triangles[mark[triangles].any(axis=1) & (triangles[:, 0] != triangles[:, 1])]
+    beside = mark[triangles[:, 0]] | mark[triangles[:, 1]] | mark[triangles[:, 2]]
+    chosen = triangles[beside & (triangles[:, 0] != triangles[:, 1])]
     corners = points[chosen].astype(np.float64)  # (k, 3, 3)
     ok = np.isfinite(corners).all(axis=(1, 2))
     chosen, corners = chosen[ok], corners[ok]
@@ -137,7 +173,7 @@ def roller(points, normals, triangles, front: Front, waves: float, time: float, 
     each = (n + 1) * (n + 2) // 2
     if len(chosen) * each > MOST:
         # the strongest ones
-        strong = front.at(corners[:, :, :2].mean(axis=1))[:, 0]
+        strong = front.strength(corners[:, :, :2].mean(axis=1))
         keep = np.argsort(-strong, kind="stable")[: MOST // each]
         chosen, corners = chosen[keep], corners[keep]
     shares, small = _split(n)
@@ -162,8 +198,8 @@ def roller(points, normals, triangles, front: Front, waves: float, time: float, 
 
     e = 0.25 * cell
     here = thick(made[:, 0])
-    dx = thick(front.at(base[:, :2] + (e, 0.0))[:, 0]) - here
-    dy = thick(front.at(base[:, :2] + (0.0, e))[:, 0]) - here
+    dx = thick(front.strength(base[:, :2] + (e, 0.0))) - here
+    dy = thick(front.strength(base[:, :2] + (0.0, e))) - here
     out = base.copy()
     out[:, 2] += high * here
     out[:, :2] += way * (LEAN * high * here**2)[:, None]

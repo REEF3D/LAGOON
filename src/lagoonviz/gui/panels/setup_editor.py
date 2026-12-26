@@ -742,6 +742,7 @@ class SetupPanel(QWidget):
         layout.addWidget(self.tabs, 1)
         layout.addWidget(self.message)
 
+        self._due = False  # cases came or went while more was coming
         bridge.sceneChanged.connect(self._on_scene)
         self._fill_cases()
 
@@ -863,10 +864,18 @@ class SetupPanel(QWidget):
         self.message.setText(text)
 
     def _on_scene(self, event: str, item_id: str) -> None:
-        if event in ("added", "removed", "reset") or (
-            event == "changed"
-            and item_id in self.session.scene
-            and self.session.scene.get(item_id).kind == "case"
+        if self.bridge.more_coming:
+            self._due = self._due or event in ("added", "removed", "reset")
+            return
+        due, self._due = self._due, False
+        if (
+            due
+            or event in ("added", "removed", "reset")
+            or (
+                event == "changed"
+                and item_id in self.session.scene
+                and self.session.scene.get(item_id).kind == "case"
+            )
         ):
             self._fill_cases()
         elif event == "inputs" and item_id == self.case_id:

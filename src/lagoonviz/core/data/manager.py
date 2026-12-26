@@ -155,6 +155,9 @@ HEIGHT_VARIABLES = frozenset({"elevation", "z", "bed", "topo", "bedlevel", "zb"}
 DEPTH_VARIABLES = frozenset({"depth", "water_depth", "still_depth"})
 #: the colours of a slice's iso-line ("iso_line_colour")
 ISO_LINE_COLOURS = {"white": "#ffffff", "black": "#000000", "red": "#e0302a", "yellow": "#ffd000"}
+#: frames the window may wait for (:meth:`DataManager.quick_to_read`): the points of a surface,
+#: of a volume to be cut, the size of VTK files
+QUICK_POINTS, QUICK_CUT, QUICK_BYTES = 300_000, 100_000, 8_000_000
 #: while the time moves, the iso-surface of a volume of more points than this is cut
 #: from every 2nd (3rd, ...) grid line across, to about this many points
 ISO_PREVIEW_POINTS = 1_500_000
@@ -2823,6 +2826,30 @@ class DataManager:
             busy.set()
         return found
 
+    def quick_to_read(self, item_id: str) -> bool:
+        """Whether the frame an item shows is at hand or small, so that the window may wait
+        for it; not a large grid, a cut through a volume, or a structure that is worked out
+        from many shapes."""
+        if item_id not in self.scene:
+            return False
+        key = self.frame_key(item_id)
+        if key is None or self.cache.get(key) is not None:
+            return True
+        dataset = self.dataset(item_id)
+        if dataset is None:
+            return True
+        if dataset.role == "porous":
+            return False
+        cut = dataset.role == "volume" or bool(key.extra)
+        points = dataset.points_per_frame()
+        if points is not None:
+            return points <= (QUICK_CUT if cut else QUICK_POINTS)
+        try:  # (VTK files: by their size)
+            size = sum(p.stat().st_size for p in dataset.frames[key.index].pieces)
+            return size <= (QUICK_BYTES // 2 if cut else QUICK_BYTES)
+        except (OSError, AttributeError, IndexError):
+            return True
+
     def automatic_range(self, item_id: str, read: bool = True) -> tuple[float, float] | None:
         """The automatic colour range of an item: that of its current frame (the one
         shown, or read now; ``read=False``: None while it is not read yet). None
@@ -3548,7 +3575,10 @@ class DataManager:
             if not 0 <= index < n:
                 continue
             try:
-                level = _level_of(dataset.read(index, arrays))
+                # (a large store block by block: the first with water tells)
+                parts = getattr(dataset, "parts", None)
+                meshes = parts(index, arrays) if parts else (dataset.read(index, arrays),)
+                level = next((v for m in meshes if (v := _level_of(m)) is not None), None)
             except (OSError, ValueError):
                 continue
             if level is not None:
@@ -4307,7 +4337,7 @@ def _results_span(case: Case, axis: int) -> tuple[float, float] | None:
             continue
         for index in dict.fromkeys((0, len(dataset) - 1)):
             try:
-                low, high = dataset.bounds(index)
+                low, high = dataset.plan_bounds(index) if axis < 2 else dataset.bounds(index)
             except (OSError, ValueError, KeyError, IndexError, AttributeError):
                 try:  # an AMR surface: read (once, when the mirror is switched on)
                     low, high = dataset.read(index, []).bounds()

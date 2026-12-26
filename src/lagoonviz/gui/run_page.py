@@ -884,7 +884,15 @@ class RunPage(QWidget):
         self.pause_button.blockSignals(True)
         self.pause_button.setChecked(self.queue.paused)
         self.pause_button.blockSignals(False)
-        self.refresh()
+        # (the cards of a long queue are made when the page is first shown, not at the start)
+        self._to_fill = len(self.queue.jobs) > 20
+        if not self._to_fill:
+            self.refresh()
+
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        super().showEvent(event)
+        if self._to_fill:
+            self.refresh()
 
     # --------------------------------------------------------------- the queue
     def add(self, folder: str | Path, ask: bool = True) -> Job | None:
@@ -1408,6 +1416,7 @@ class RunPage(QWidget):
 
     # --------------------------------------------------------------- the view
     def refresh(self) -> None:
+        self._to_fill = False
         jobs = self.queue.jobs
         self.empty.setVisible(not jobs)
         alive = {job.id for job in jobs}

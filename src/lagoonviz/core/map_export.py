@@ -63,6 +63,8 @@ _LEVELS = {"level", "level_ref", "max_level", "max_level_ref"}
 _DEPTHS = ("WL", "waterlevel", "max_depth", "water_depth")
 #: pixels of a picture for Google Earth at least and at most along its longer side
 _PICTURE = (1200, 4096)
+#: points from which the outline of the domain is made
+OUTLINE = 100_000
 #: pixels of a GeoTIFF at most
 MOST = 60_000_000
 _UNITS = {
@@ -180,6 +182,7 @@ class MapExport:
         self.times = self._outputs(times, session.scene.time)
         self.offset = self.georef.z_offset if is_height(self.variable) else 0.0
         self.notes: list[str] = []
+        self._placed: tuple | None = None
 
     # ------------------------------------------------------------- what
     def _outputs(self, wanted, now: float) -> list[float]:
@@ -239,10 +242,14 @@ class MapExport:
         return mesh, self.data.display(self.item, mesh)
 
     def _world(self, mesh, crs: str) -> tuple[np.ndarray, np.ndarray]:
-        x, y = self.georef.to_world(mesh.points[:, 0], mesh.points[:, 1])
-        if crs == self.georef.crs:
-            return x, y
-        return transformer(self.georef.crs, crs)(x, y)
+        """The points in a CRS; kept, as most surfaces only move up and down."""
+        plan = mesh.points[:, :2]
+        if self._placed is None or not np.array_equal(self._placed[0], plan):
+            x, y = self.georef.to_world(plan[:, 0], plan[:, 1])
+            if crs != self.georef.crs:
+                x, y = transformer(self.georef.crs, crs)(x, y)
+            self._placed = (np.array(plan), x, y)
+        return self._placed[1:]
 
     def _over_itself(self, mesh):
         """The heights, where a surface may lie over itself (CFD's water)."""
@@ -429,7 +436,13 @@ class MapExport:
         return image
 
     def _outline(self, mesh) -> np.ndarray | None:
-        """The rim of the whole surface, dry land too, in longitude and latitude."""
+        """The rim of the whole surface, dry land too, in longitude and latitude; of a large
+        one from every so many grid lines (the first and the last always)."""
+        detail = self.dataset.detail_stride(OUTLINE)
+        if detail > 1 and not self.dataset.output.moving:
+            mesh = self.dataset.read(
+                self.data.frame_index(self.item, self.times[0]) or 0, [], detail
+            )
         rings = areas(mesh.points, mesh.triangles, np.zeros(mesh.n_points), -1.0, 1.0)
         if not rings:
             return None

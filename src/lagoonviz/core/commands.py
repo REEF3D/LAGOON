@@ -254,15 +254,17 @@ class OpenCase(Command):
         return self.case.item_id
 
     def do(self, scene: Scene) -> None:
-        self.case.do(scene)
-        for child in self.children:
-            child.properties["case"] = self.case.item_id
-            child.do(scene)
+        with scene.together():
+            self.case.do(scene)
+            for child in self.children:
+                child.properties["case"] = self.case.item_id
+                child.do(scene)
 
     def undo(self, scene: Scene) -> None:
-        for child in reversed(self.children):
-            child.undo(scene)
-        self.case.undo(scene)
+        with scene.together():
+            for child in reversed(self.children):
+                child.undo(scene)
+            self.case.undo(scene)
 
     def to_script(self) -> str:
         args = [_py(self.path)]
@@ -406,12 +408,14 @@ class Batch(Command):
         self.label = label
 
     def do(self, scene: Scene) -> None:
-        for command in self.commands:
-            command.do(scene)
+        with scene.together():
+            for command in self.commands:
+                command.do(scene)
 
     def undo(self, scene: Scene) -> None:
-        for command in reversed(self.commands):
-            command.undo(scene)
+        with scene.together():
+            for command in reversed(self.commands):
+                command.undo(scene)
 
     def to_script(self) -> str:
         return self.script
