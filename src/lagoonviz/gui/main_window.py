@@ -166,6 +166,10 @@ class MainWindow(
         ):
             tab.drawArea.connect(self.viewport.start_domain_drawing)
             self.viewport.areaDrawn.connect(tab.area_drawn)
+        # weirs, gates, culverts, pumps, plants: traced point by point there
+        for tab in self.setup_panel.block_file_tabs():
+            tab.drawLine.connect(self.viewport.start_line_drawing)
+            self.viewport.lineDrawn.connect(tab.line_drawn)
         # the River tab: an area drawn, the banks' points dragged there
         river = self.setup_panel.river_tab
         river.drawArea.connect(self.viewport.start_domain_drawing)

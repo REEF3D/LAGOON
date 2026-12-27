@@ -54,9 +54,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from lagoonviz.core.block_files import STRUCTURES, TRANSPORT, VEGETATION
 from lagoonviz.core.data.controlfile import CommandInfo, catalog_for, format_value
 from lagoonviz.core.divemesh_run import LOG, divemesh_command, find_divemesh
 from lagoonviz.gui.bridge import SessionBridge
+from lagoonviz.gui.panels.blockfiles_setup import BlockFileTab, SubgridTab
 from lagoonviz.gui.panels.coral_setup import CoralTab
 from lagoonviz.gui.panels.corridor_setup import CorridorTab
 from lagoonviz.gui.panels.map_setup import MapTab
@@ -712,6 +714,10 @@ class SetupPanel(QWidget):
         # the tools: shown in the Guided tab's nodes (TOOLS)
         self.porous_tab = StructuresTab(self, "porous")
         self.solids_tab = StructuresTab(self, "solid")
+        self.hydraulic_tab = BlockFileTab(self, STRUCTURES)
+        self.plants_tab = BlockFileTab(self, VEGETATION)
+        self.transport_tab = BlockFileTab(self, TRANSPORT)
+        self.subgrid_tab = SubgridTab(self)
         self.refinement_tab = RefinementTab(self)
         self.river_tab = CorridorTab(self)
         self.blocks_tab = MultiblockTab(self)
@@ -793,6 +799,8 @@ class SetupPanel(QWidget):
             self.porous_tab.refresh()
             self.solids_tab.refresh()
             self.refinement_tab.refresh()
+            for tab in (*self.block_file_tabs(), self.subgrid_tab):
+                tab.refresh()
         if hasattr(self, "river_tab"):
             self.river_tab.refresh()
         if hasattr(self, "blocks_tab"):
@@ -887,10 +895,13 @@ class SetupPanel(QWidget):
             self.session.data.set_highlight(self.case_id, file, code, occurrence)
 
     def tools(self) -> list[QWidget]:
-        """The set-up's tools (Porous, Solids, Refinement, River, Blocks, Map, Sea, CORAL)."""
+        """The set-up's tools (Porous, Solids, hydraulic structures, plants, water
+        quality, Subgrid, Refinement, River, Blocks, Map, Sea, CORAL)."""
         return [
             self.porous_tab,
             self.solids_tab,
+            *self.block_file_tabs(),
+            self.subgrid_tab,
             self.refinement_tab,
             self.river_tab,
             self.blocks_tab,
@@ -899,6 +910,10 @@ class SetupPanel(QWidget):
             self.coral_tab,
             self.ready_tab,
         ]
+
+    def block_file_tabs(self) -> list[BlockFileTab]:
+        """Hydraulic structures, plants, water quality and mud (their .dat files)."""
+        return [self.hydraulic_tab, self.plants_tab, self.transport_tab]
 
     def show_tool(self, tool: QWidget) -> None:
         """The Guided tab at the node of a tool (``self.map_tab`` ...)."""
@@ -909,7 +924,8 @@ class SetupPanel(QWidget):
 
     def tool_shown(self, tool: QWidget) -> None:
         """A tool came into sight in the Guided tab."""
-        if tool in (self.porous_tab, self.solids_tab, self.refinement_tab, self.coral_tab):
+        lit = (self.porous_tab, self.solids_tab, self.refinement_tab, self.coral_tab)
+        if tool in (*lit, *self.block_file_tabs()):
             tool.highlight()  # its selected structure, the CORAL structure
         elif self.case_id:
             self.session.data.set_highlight(self.case_id, "", "")

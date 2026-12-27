@@ -39,6 +39,21 @@
   Scripts that name `turbo` now get this one, not `rainbow`; saved sessions keep the `rainbow` they
   hold.
 
+### Weirs, gates, culverts, plants, water quality and the subgrid in the set-up
+
+- *Structures › Weirs, gates, culverts and pumps*: SFLOW's hydraulic structures (`structures.dat`,
+  A 238) drawn in the 2D view or added, with their values in a form: weirs and dams that breach,
+  gates, bridges, culverts, pumps. Levels start from the still water and the bed.
+- *Structures › Vegetation*: patches of plants for SFLOW and NHFLOW (`vegetation.dat`, A 239).
+- *Modules › Water quality and mud*: substances, temperature, oxygen, bacteria and mud for SFLOW
+  (`transport.dat`, A 245).
+- *Bed and terrain › Subgrid bathymetry*: `subgrid-topo.asc` from `geo.dat` (A 237).
+- They are shown in the set-up's 2D and 3D view, and *Check* finds what REEF3D would stop at. Files
+  written by hand are read, and keep their comments. Scripts: `session.block_file`,
+  `session.set_block_file`, `session.make_subgrid`.
+- 52 newer commands of REEF3D are in the editor and the Guided tab, among them the NetCDF output
+  (P 17) and the device (N 60); A 231 and A 232 have their new defaults.
+
 ### CFD's foam looks like foam, and settings of the Sea look answer at once
 
 - White water on CFD's surface is drawn anew: heaps of bubbles where it is thick, webs of three sizes

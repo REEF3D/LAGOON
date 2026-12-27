@@ -429,10 +429,81 @@ FROM_READER = {
 }
 
 
+def _newer(title: str, text: str, modules: str, options=None, unit_type="int", default="0"):
+    """An entry of one value the user guide does not have yet."""
+    return {
+        "title": title,
+        "repeat": False,
+        "params": [{"name": "", "type": unit_type}],
+        "values": 1,
+        "options": options or {},
+        "default": [default],
+        "text": text + " Not in the user guide yet.",
+        "modules": modules,
+        "documented": False,
+    }
+
+
+#: what changed since the user guide: code -> (default, sentence added to its text)
+CHANGED = {
+    "A 231": (
+        "-1",
+        "Default since December 2026: -1, on (1) in the semi-implicit scheme with the "
+        "hydrostatic pressure (A 220 0), off with the non-hydrostatic one.",
+    ),
+    "A 232": ("0.005", "Default since December 2026: 0.005 m (0.05 m before)."),
+}
+
+#: choices the user guide does not have yet
+CHOICES = {
+    "A 210": {
+        "11": "semi-implicit, one-step (BCG) predictor",
+        "12": "semi-implicit, SSP-RK2 predictor",
+        "13": "semi-implicit, SSP-RK3 predictor",
+    },
+}
+
 #: commands newer than the reader the catalogue was made from, per program: their
 #: whole entry
 NEWER = {
     "reef3d": {
+        "A 237": _newer(
+            "Subgrid bathymetry",
+            "SFLOW semi-implicit (A 210 11, 12, 13), hydrostatic: the bed inside the cells and "
+            "along the faces from subgrid-topo.asc, a raster finer than the grid.",
+            "S",
+            {"0": "off", "1": "on, from subgrid-topo.asc"},
+        ),
+        "A 238": _newer(
+            "Hydraulic structures",
+            "SFLOW semi-implicit (A 210 11, 12, 13), hydrostatic: weirs, dams that breach, gates, "
+            "bridges, culverts and pumps from structures.dat.",
+            "S",
+            {"0": "off", "1": "on, from structures.dat"},
+        ),
+        "A 239": _newer(
+            "Vegetation from a file",
+            "SFLOW, NHFLOW: the drag of rigid plants from vegetation.dat: patches with height, "
+            "stem diameter, density and drag coefficient.",
+            "SN",
+            {"0": "off", "1": "on, from vegetation.dat"},
+        ),
+        "A 245": _newer(
+            "Transport of substances",
+            "SFLOW: tracers and nutrients, temperature, oxygen, bacteria and mud from "
+            "transport.dat.",
+            "S",
+            {"0": "off", "1": "on, from transport.dat"},
+        ),
+        "P 17": _newer(
+            "NetCDF output",
+            "SFLOW, NHFLOW: the fields every so many seconds into one file with CF names, "
+            "REEF3D_SFLOW.nc or REEF3D_NHFLOW.nc; 0: off.",
+            "SN",
+            None,
+            "double",
+            "0.0",
+        ),
         "G 50": {
             "title": "Curvilinear horizontal grid",
             "repeat": False,
@@ -565,6 +636,16 @@ def describe_from_reader(commands: dict, program: str = "reef3d") -> dict:
     for code, entry in NEWER.get(program, {}).items():
         if code not in commands or not commands[code].get("documented", True):
             commands[code] = dict(entry)
+    if program == "reef3d":
+        for code, options in CHOICES.items():
+            if commands.get(code, {}).get("options"):
+                commands[code]["options"].update(options)
+        for code, (default, text) in CHANGED.items():
+            entry = commands.get(code)
+            if entry is not None and text not in entry["text"]:
+                entry["default"] = [default]
+                entry.pop("default_text", None)
+                entry["text"] += " " + text
     for code, (title, names, modules, text) in FROM_READER.items():
         entry = commands.get(code)
         if entry is None or entry.get("documented", True):

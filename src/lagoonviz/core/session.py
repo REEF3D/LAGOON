@@ -26,6 +26,7 @@ from lagoonviz.core.commands import (
 from lagoonviz.core.data.manager import DataManager
 from lagoonviz.core.data.reef3d import ROLES
 from lagoonviz.core.scene import Scene
+from lagoonviz.core.session_parts.blockfiles import BlockFilesPart
 from lagoonviz.core.session_parts.blocks import BlocksPart
 from lagoonviz.core.session_parts.cases import CasesPart
 from lagoonviz.core.session_parts.common import (  # noqa: F401
@@ -67,6 +68,7 @@ class Session(
     CasesPart,
     InputsPart,
     RiversPart,
+    BlockFilesPart,
     CoralPart,
     BlocksPart,
     EarthPart,

@@ -12,7 +12,8 @@ leaves out what it does not use; a module that is off (floating bodies without
 X 10) shows only its switch. A command already in a file is always there.
 
 The set-up's tools sit in their nodes: *Map* in Bed and terrain › Bathymetry,
-*River*, *Blocks*, *Porous*, *Solids* in theirs, *Sea* in Waves, *CORAL* (a
+*River*, *Blocks*, *Porous*, *Solids*, the hydraulic structures, plants, water
+quality and the subgrid in theirs, *Sea* in Waves, *CORAL* (a
 turbine on a monopile as coral.txt) in Modules › CORAL structure. Each node page
 ends with the lines it writes, so the keys stay in sight; ctrl.txt and control.txt
 are what REEF3D and DIVEMesh read, and their own tabs edit them line by line. Every
@@ -71,6 +72,10 @@ TOOLS = {
     "grid.multiblock": "blocks_tab",
     "structures.porous": "porous_tab",
     "structures.solids": "solids_tab",
+    "structures.hydraulic": "hydraulic_tab",
+    "structures.vegetation": "plants_tab",
+    "bed.subgrid": "subgrid_tab",
+    "modules.transport": "transport_tab",
     "waves.sea": "sea_tab",
     "modules.coral": "coral_tab",
     "ready": "ready_tab",

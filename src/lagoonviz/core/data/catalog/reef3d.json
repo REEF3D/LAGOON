@@ -76,7 +76,10 @@
    "values": 1,
    "options": {
     "2": "2nd-order Runge-Kutta",
-    "3": "3rd-order Runge-Kutta"
+    "3": "3rd-order Runge-Kutta",
+    "11": "semi-implicit, one-step (BCG) predictor",
+    "12": "semi-implicit, SSP-RK2 predictor",
+    "13": "semi-implicit, SSP-RK3 predictor"
    },
    "default": [
     "3"
@@ -425,9 +428,10 @@
    ],
    "values": 1,
    "options": {},
-   "default": [],
-   "text": "Used with A 226 1. Adds the implicit dissipation K = A 231·(|u|+√(gh)) Δ x/2 to the face discharges in the water level system, i.e.\\ the Rusanov dissipation of the continuity equation. It is ramped up from zero at Froude number 0.5 to full strength at Froude number 1 and is meant for hydraulic jumps and transcritical flow. Dimensionless factor; use 0 to turn it off.",
-   "default_text": "0.0 (OFF)",
+   "default": [
+    "-1"
+   ],
+   "text": "Used with A 226 1. Adds the implicit dissipation K = A 231·(|u|+√(gh)) Δ x/2 to the face discharges in the water level system, i.e.\\ the Rusanov dissipation of the continuity equation. It is ramped up from zero at Froude number 0.5 to full strength at Froude number 1 and is meant for hydraulic jumps and transcritical flow. Dimensionless factor; use 0 to turn it off. Default since December 2026: -1, on (1) in the semi-implicit scheme with the hydrostatic pressure (A 220 0), off with the non-hydrostatic one.",
    "modules": "S"
   },
   "A 232": {
@@ -442,9 +446,9 @@
    "values": 1,
    "options": {},
    "default": [
-    "0.05"
+    "0.005"
    ],
-   "text": "Used with A 226 1. In wet cells with water depth h below A 232 (m), the velocities of the predictor stages are computed from the discharge uh as u = √(2) h (uh)/√(h^4 + h_v^4) with h_v = A 232 (Kurganov and Petrova 2007), instead of (uh)/h. This is continuous at h_v and lets u go to zero with h, so that cells that are just wetting do not receive unphysically large velocities. Use 0 to turn it off.",
+   "text": "Used with A 226 1. In wet cells with water depth h below A 232 (m), the velocities of the predictor stages are computed from the discharge uh as u = √(2) h (uh)/√(h^4 + h_v^4) with h_v = A 232 (Kurganov and Petrova 2007), instead of (uh)/h. This is continuous at h_v and lets u go to zero with h, so that cells that are just wetting do not receive unphysically large velocities. Use 0 to turn it off. Default since December 2026: 0.005 m (0.05 m before).",
    "modules": "S"
   },
   "A 233": {
@@ -513,6 +517,69 @@
     "1"
    ],
    "text": "SFLOW semi-implicit, RK predictors (A 210 12/13), hydrostatic: 1 in fast flow (Froude number above 0.5, full from 1) the later stages advect with the state of the stage time (discharge, depth and velocity with the acceleration of gravity and bed friction at t^n), flow Courant number there at most 0.8 (A 210 13) or 0.5 (A 210 12); 2 also in slow flow where the step resolves the gravity waves (gravity wave Courant number of the cell up to 1, fading to 2); 0 off (q^n and H^n in all stages). Not in the user guide yet.",
+   "documented": false
+  },
+  "A 237": {
+   "title": "Subgrid bathymetry",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {
+    "0": "off",
+    "1": "on, from subgrid-topo.asc"
+   },
+   "default": [
+    "0"
+   ],
+   "text": "SFLOW semi-implicit (A 210 11, 12, 13), hydrostatic: the bed inside the cells and along the faces from subgrid-topo.asc, a raster finer than the grid. Not in the user guide yet.",
+   "modules": "S",
+   "documented": false
+  },
+  "A 238": {
+   "title": "Hydraulic structures",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {
+    "0": "off",
+    "1": "on, from structures.dat"
+   },
+   "default": [
+    "0"
+   ],
+   "text": "SFLOW semi-implicit (A 210 11, 12, 13), hydrostatic: weirs, dams that breach, gates, bridges, culverts and pumps from structures.dat. Not in the user guide yet.",
+   "modules": "S",
+   "documented": false
+  },
+  "A 239": {
+   "title": "Vegetation from a file",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {
+    "0": "off",
+    "1": "on, from vegetation.dat"
+   },
+   "default": [
+    "0"
+   ],
+   "text": "SFLOW, NHFLOW: the drag of rigid plants from vegetation.dat: patches with height, stem diameter, density and drag coefficient. Not in the user guide yet.",
+   "modules": "SN",
    "documented": false
   },
   "A 240": {
@@ -593,6 +660,27 @@
    ],
    "text": "Water depth (m) below which a cell is dry. It is also the minimum depth used in divisions throughout SFLOW.",
    "modules": "S"
+  },
+  "A 245": {
+   "title": "Transport of substances",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {
+    "0": "off",
+    "1": "on, from transport.dat"
+   },
+   "default": [
+    "0"
+   ],
+   "text": "SFLOW: tracers and nutrients, temperature, oxygen, bacteria and mud from transport.dat. Not in the user guide yet.",
+   "modules": "S",
+   "documented": false
   },
   "A 246": {
    "title": "Breaking wave algorithm",
@@ -5123,6 +5211,40 @@
    "text": "NHFLOW breaking A 577: plunging events, Iribarren number tan(beta)/sqrt(H_b/L_0) at the onset >= A 596; the others keep A 550 4. Not in the user guide yet.",
    "documented": false
   },
+  "A 597": {
+   "title": "NHFLOW breaking A 550: no breaking viscosity on the swash ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0.0"
+   ],
+   "text": "NHFLOW breaking A 550: no breaking viscosity on the swash (still-water depth WL - eta <= 0, the bed above the still water level), linear to the full value at the still-water depth A 597 [m]; the flags are kept; 0: off. Not in the user guide yet.",
+   "documented": false
+  },
+  "A 598": {
+   "title": "NHFLOW breaking A 597: height above the still water level [m] up to ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0.0"
+   ],
+   "text": "NHFLOW breaking A 597: height above the still water level [m] up to which the breaking viscosity stays on (the lower swash; the taper runs from bed level A 598 above the still water level to A 597 - A 598 below it), 0: as A 597. Not in the user guide yet.",
+   "documented": false
+  },
   "A 599": {
    "title": "Use the distributed Lagrange multiplier method instead of direct forcing",
    "repeat": false,
@@ -5433,6 +5555,33 @@
    "text": "NHFLOW tracers: vertical advection, 1 implicit upwind, 2 implicit upwind with the explicit TVD correction (Lax-Wendroff, A 609 limiter); 0: 2 with A 620, else 1. Not in the user guide yet.",
    "documented": false
   },
+  "A 614": {
+   "title": "NHFLOW tracers: A 614 m a l x0",
+   "repeat": false,
+   "params": [],
+   "values": 4,
+   "options": {},
+   "default": [],
+   "text": "NHFLOW tracers: A 614 m a l x0, the A 611/A 612 profiles displaced vertically by eta_i(x): 0 off, 1 a cos(pi (x - x0)/l). Not in the user guide yet.",
+   "documented": false
+  },
+  "A 615": {
+   "title": "NHFLOW tracers (A 600 2): heat exchange with the atmosphere from ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0.0"
+   ],
+   "text": "NHFLOW tracers (A 600 2): heat exchange with the atmosphere from weather.dat (weather_series.h), A 615 k_e: extinction of the sun light in the water (1/m); 0 off. Not in the user guide yet.",
+   "documented": false
+  },
   "A 620": {
    "title": "NHFLOW semi-implicit: density from the tracers and its pressure ...",
    "repeat": false,
@@ -5539,6 +5688,16 @@
    "options": {},
    "default": [],
    "text": "Not in the user guide yet.",
+   "documented": false
+  },
+  "A 630": {
+   "title": "NHFLOW semi-implicit",
+   "repeat": true,
+   "params": [],
+   "values": 5,
+   "options": {},
+   "default": [],
+   "text": "NHFLOW semi-implicit, A 520 > 0: number of A 630 x1 x2 y1 y2 l lines, the regions of the non-hydrostatic pressure. Not in the user guide yet.",
    "documented": false
   },
   "A 700": {
@@ -8804,6 +8963,23 @@
    "text": "z-coordinate in m of the hinge for B 99 5. Below the hinge the absorbing velocity is zero, above it increases linearly towards the free surface.",
    "modules": "FNC"
   },
+  "B 124": {
+   "title": "Wavemaker time series B 92 20 (eta at the inlet): inflow velocity 0 ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "Wavemaker time series B 92 20 (eta at the inlet): inflow velocity 0 linear long wave sqrt(g/d) eta, 1 permanent-form long wave c eta/(d+eta) with c = sqrt(g (d + eta_max)) of the series (the linear velocity carries 12 % too much flux at eta/d = 0.25: a solitary wave grows). Not in the user guide yet.",
+   "documented": false
+  },
   "B 125": {
    "title": "y-coordinate for the hydrodynamic coupling slice",
    "repeat": false,
@@ -8968,6 +9144,23 @@
    ],
    "text": "",
    "modules": "SFNC"
+  },
+  "B 137": {
+   "title": "Solitary waves (B 92 9",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0.0"
+   ],
+   "text": "Solitary waves (B 92 9, 10): a train of solitary waves, one every B 137 seconds of wave time; 0: a single wave. Not in the user guide yet.",
+   "documented": false
   },
   "B 138": {
    "title": "Seed numbers for the random phase generation of multi-directional irregular waves",
@@ -12495,6 +12688,40 @@
    "text": "Restitution in water: 0 off (dry value), 1 e = e_dry exp(-35/St) with the Stokes number of the impact (Legendre et al. 2005). Not in the user guide yet.",
    "documented": false
   },
+  "E 36": {
+   "title": "Unresolved (CFD",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "1"
+   ],
+   "text": "Unresolved (CFD, NHFLOW with E 26 0): the particle's own disturbance removed from the fluid velocity at the particle (Balachandar et al. 2019), 0 off 1 on. Not in the user guide yet.",
+   "documented": false
+  },
+  "E 37": {
+   "title": "Max displacement by the acceleration of a particle without contact ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0.01"
+   ],
+   "text": "Max displacement by the acceleration of a particle without contact per DEM step (a dt^2/2), fraction of its bounding radius; 0 off. Not in the user guide yet.",
+   "documented": false
+  },
   "F 30": {
    "title": "Time scheme level set",
    "repeat": false,
@@ -13127,6 +13354,23 @@
    "options": {},
    "default": [],
    "text": "Seaward free surface level. Not in the user guide yet.",
+   "documented": false
+  },
+  "F 69": {
+   "title": "The level set (F 30",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "The level set (F 30; uniform grids, and the mesh refinement G 1 with G 7 0 and G 40 0 over the leaf cells of all grids, cfd_amr_lvc.cpp): a local volume correction. 0 (default): none. 1: once per step, after the transport and the reinitialisation, the water volume is compared with that of a conservative transport of H(phi) of the start of the step (first-order upwind fluxes with the velocity of the transport: the in- and outflow at the boundaries included), and the difference is put back by phi += lambda w h in the cells of the interface band, w = |kappa| h (at most 1): where the surface is curved (the tips of tongues, jets and breakers, where the level set loses its water), not on a flat or calm surface (unlike the uniform shift of F 46). lambda by three Newton steps; a step that would need |lambda| > 0.5 (a flat surface, waves: no loss at a tip) is not corrected. With the single phase (F 41 1) and two phases. Validation CFD AMR speed/32, 33 (the mesh refinement). Default 0. Not in the user guide yet.",
    "documented": false
   },
   "F 70": {
@@ -14614,7 +14858,8 @@
     "0"
    ],
    "text": "CFD mesh refinement: the coarse value at the position of a fine cell at a patch edge (the pressure, its correction and the hydrostatic pressure, linear in the density-weighted distance across the coarse cell): 1 the density of the coarse column from its own level set, interpolated to the height of the fine cell, so that the weights are those of the coarse column; 0 the level set of the fine cell at its end (the weights grow without bound where the fine cell lies closer to the free surface than the coarse column: the faces of a patch edge in the air near the free surface then oscillate and grow). Not in the user guide yet.",
-   "documented": false
+   "documented": false,
+   "in_program": false
   },
   "G 9": {
    "title": "CFD mesh refinement with the level set: the interface width of the ...",
@@ -14631,7 +14876,8 @@
     "0"
    ],
    "text": "CFD mesh refinement with the level set: the interface width of the density of the faces between a fine and a coarse cell at a patch edge (the predictor, the matrix and the correction of these faces): 0 (default) that of the fine level, 1 the mean of the widths of the fine and the coarse level, 2 that of the coarse level. The pressure across such a face is that of the coarse cell, in the interface width of its level; with 0 a face in the air next to a coarse cell inside its band is accelerated by the pressure of a mixture. Not in the user guide yet.",
-   "documented": false
+   "documented": false,
+   "in_program": false
   },
   "G 10": {
    "title": "Mesh refinement box",
@@ -14805,7 +15051,8 @@
     "0"
    ],
    "text": "CFD mesh refinement with the level set: where the hydrostatic columns of the faces of a patch edge start (pr_hydro, and the pressure under the patches G 29). 0 (default): both the coarse and the fine column at the plane on top of the patch, each with half of its first cell; with the free surface near that plane the two half cells do not weigh the same, and under a surface that is not level the difference changes along the edge: a pressure gradient in the air below the top of the patch (a sloshing surface through the top of a static band: 2.7 m/s against 0.3 m/s on one grid). 1: the coarse column starts at the coarse cell above the plane, whose value is that of the fine cell below it less the weight between the two centres with the density of the face between them; no change where the plane lies in one phase. Still water in a refined box whose top lies inside the interface width of level 0 and whose sides run through the surface: with 0 and G 28 0 at 1e-7 m/s for 1 s, then growing (1 m/s after 3 s); with 1, or with one width (G 28 3), at rest. Best with one interface width on all levels (G 28 1, 2 or 3): with G 28 0 the mixture of the coarse level lies above the air of the fine one. Not in the user guide yet.",
-   "documented": false
+   "documented": false,
+   "in_program": false
   },
   "G 18": {
    "title": "CFD mesh refinement with the single phase (F 41 1): the coarse value ...",
@@ -14997,7 +15244,8 @@
     "0"
    ],
    "text": "CFD mesh refinement: the half width of the smoothed interface of the density and the viscosity (the Heaviside of F 45): 0 (default) F 45 times the cell size of every level, 1 one width on all levels, that of level 0 (F 45 times its spacing, as without refinement), 2 one width on all levels, that of the finest level G 1, 3 one width on all levels, F 45 times the arithmetic mean of the cell sizes of the levels 0 to G 1 (kept for the whole run). Not in the user guide yet.",
-   "documented": false
+   "documented": false,
+   "in_program": false
   },
   "G 29": {
    "title": "CFD mesh refinement with the level set",
@@ -15014,7 +15262,8 @@
     "0"
    ],
    "text": "CFD mesh refinement with the level set: 1 the pressure of the cells under a patch restricted relative to the discrete hydrostatic pressure of each grid (p = h_coarse + mean of p - h_fine over the children; h: the sum of g rho dz of the face densities of the grid down from the top of the patch, as pr_hydro), so that the coarse cells under a patch keep the hydrostatic pressure of the coarse grid across the free surface (every level smears the free surface over F 45 of its own cells); with G 7 0 (with G 7 1 the pressure is not restricted); 0 (default) the mean of the children. Not in the user guide yet.",
-   "documented": false
+   "documented": false,
+   "in_program": false
   },
   "G 30": {
    "title": "Mesh refinement: wetting and drying in the patches",
@@ -17234,6 +17483,40 @@
    "text": "Enables the PFMG-to-SMG preconditioner switch (N 20) for CFD.",
    "modules": "C"
   },
+  "N 27": {
+   "title": "FNPF Laplace",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "FNPF Laplace, REEFMG: 1 the products with the exact operator matrix-free in the regular columns (the 7-point operator, A 328 0), 2 as 1 and compared with the stored rows in every solve; 0 the stored rows. Not in the user guide yet.",
+   "documented": false
+  },
+  "N 28": {
+   "title": "FNPF Laplace",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "FNPF Laplace, REEFMG with a V-cycle device (N 16 1, 3, 5): 1 the outer BiCGStab on the device as well, in double-float with the exact operator; 0 on the CPU ranks. Not in the user guide yet.",
+   "documented": false
+  },
   "N 40": {
    "title": "Time scheme for the momentum equations",
    "repeat": false,
@@ -17550,6 +17833,23 @@
    "text": "CFD N 40 5, 6 with the level set: 1 the momentum per volume rho u carried with the mass flux (godunov), 2 as 1 with the face density of the mass flux from the level set at the half step of its transport, 3 as 2 with the face density above that of the upwind control volume carrying the velocity of the receiving control volume (air flowing into a face the level set makes heavier no longer gives the water its velocity), 0 the velocity. Not in the user guide yet.",
    "documented": false
   },
+  "N 60": {
+   "title": "The CPU or a device",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "The CPU or a device, for every model: 0 (default) the CPU; 1 the Metal GPU of an Apple Silicon Mac; 2 the reference device (the kernels of the device in loops on the CPU, single precision, for testing on any machine); 3 the reference device in double (the numbers of the CPU code to round-off). SFLOW: the step on the device (sflow_device.h); NHFLOW: the step on the device, a case it cannot run stays on the CPU step with the reason printed (nhflow_device.h); SEASTATE: the source terms of all cells on the device (with ST4 or vegetation the DIA quadruplets alone; without the DIA where there is wind input), from N 62 wet cells on also the sweeps (first order, one rank, no currents, obstacles, diffraction or A 737 1) (2 and 3: the reference device in single precision), else the CPU with the reason printed; FNPF: the time step of a wave basin on the device on one rank (A 310 3, A 311 4, A 343 0, relaxation zones, all columns wet, no breaking or A 350 1 without the filter A 352 1-3, no bodies, no mesh refinement; 2: single precision with the state in double-float; 3: the CPU step to round-off, the solve on the host), a case it cannot run stays on the CPU step with the reason printed (fnpf_device.h); CFD: the Godunov convection of the one-step schemes N 40 5, 6 with its loops as kernels on the reference device (2, 3; no Metal backend yet), not with N 59, N 65 or the mesh refinement. N 60 1 also takes the parts of a CPU step that have a device to the GPU whatever the size of the grid: the reinitialisation of the level set (F 49 3) and the REEFMG preconditioner (N 16 5). Replaces A 270, A 300, A 500, A 759 and N 68. Not in the user guide yet.",
+   "documented": false
+  },
   "N 61": {
    "title": "Critical velocity for emergency stop",
    "repeat": false,
@@ -17565,6 +17865,23 @@
    "text": "If the maximum velocity in any direction exceeds this value in m/s, the simulation stops and writes a final output file. In FNPF, velocities in the first five cells at x_min are additionally limited to 0.95 · N 61.",
    "default_text": "500.0 m/s",
    "modules": "SFNC"
+  },
+  "N 62": {
+   "title": "SEASTATE with N 60: the sweeps on the device from this number of wet ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "40000"
+   ],
+   "text": "SEASTATE with N 60: the sweeps on the device from this number of wet cells on (default 40000; 0 always; stage 3 of Dropbox Metal GPU/HANDOFF_11_SEASTATE_device.md: on the M3 Max the sweeps of 91 358 wet cells were 3.8 times faster on the GPU, those of 14 830 not faster). Below it, and where the device sweep does not cover the case, the sweeps stay on the CPU. Not in the user guide yet.",
+   "documented": false
   },
   "N 63": {
    "title": "CFD N 40 5",
@@ -17651,6 +17968,23 @@
    "text": "CFD N 40 5: the face density of the pressure gradient p(n) in the momentum step, 0 that of the current level set, 1 that of the level set of the last projection (before its last transport). Not in the user guide yet.",
    "documented": false
   },
+  "N 69": {
+   "title": "SEASTATE with the sweeps on the device (N 60",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "-1"
+   ],
+   "text": "SEASTATE with the sweeps on the device (N 60, N 62): -1 (not given) 1 with the conservative DIA (A 769 2), else 0; 1 all quadrants at the same time (one dispatch per diagonal step for all of them; the inflow at the theta ends of a quadrant from the spectrum of the cell before the sweep), 0 one quadrant after the other as the CPU. Not in the user guide yet.",
+   "documented": false
+  },
   "P 10": {
    "title": "Format of the 3D field output (ParaView binary)",
    "repeat": false,
@@ -17729,6 +18063,24 @@
    ],
    "text": "Writes the simulation time as TimeValue field data into the VTU/VTS/VTR and VTP files, so that ParaView shows the physical time instead of the file number, together with the run id of the run log (see the introduction of this section) as RunId field data. For the 3D files the sediment time is used when P 34 > 0.",
    "modules": "SFNC"
+  },
+  "P 17": {
+   "title": "NetCDF output",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0.0"
+   ],
+   "text": "SFLOW, NHFLOW: the fields every so many seconds into one file with CF names, REEF3D_SFLOW.nc or REEF3D_NHFLOW.nc; 0: off. Not in the user guide yet.",
+   "modules": "SN",
+   "documented": false
   },
   "P 18": {
    "title": "LAGOON store",
@@ -19790,6 +20142,26 @@
    "default_text": "na ; na ; na",
    "modules": "C"
   },
+  "P 170": {
+   "title": "",
+   "repeat": false,
+   "params": [],
+   "values": 3,
+   "options": {},
+   "default": [],
+   "text": "Not in the user guide yet.",
+   "documented": false
+  },
+  "P 171": {
+   "title": "",
+   "repeat": false,
+   "params": [],
+   "values": 4,
+   "options": {},
+   "default": [],
+   "text": "Not in the user guide yet.",
+   "documented": false
+  },
   "P 180": {
    "title": "Print free surface VTP files",
    "repeat": false,
@@ -21479,6 +21851,40 @@
    "text": "CPM with Q 67: the grains below the mobile surface layer sleep where the yield ratio of their column is at most Q 91 (0.5 as tested; at most 0.95, where the jam weight is 1), as without Q 67; 0: every grain is updated in every sub-step. Not in the user guide yet.",
    "documented": false
   },
+  "Q 92": {
+   "title": "CPM: brink level [m] at an outflow (C 1x 2): the grains of the end ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "1.0e20"
+   ],
+   "text": "CPM: brink level [m] at an outflow (C 1x 2): the grains of the end column below it are held, above it they leave over the brink (the sand slide Q 75 and the hops of the layer carry them out); 1e20: the whole end column is held, the bed there stays at its initial level. Not in the user guide yet.",
+   "documented": false
+  },
+  "Q 93": {
+   "title": "CPM: open bed at an outflow (C 1x 2)",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "CPM: open bed at an outflow (C 1x 2), 1: the end column is not held and the bed there follows the column upstream of it (the bed continues beyond the domain: the grains leave across the outflow at the rate the flow carries them, no sill and no brink; Q 92 is not used); 0: Q 92. Not in the user guide yet.",
+   "documented": false
+  },
   "Q 110": {
    "title": "Seeding box for parcels",
    "repeat": true,
@@ -21986,6 +22392,23 @@
     "0"
    ],
    "text": "HYDRO catchment model: reservoirs from hydro_reservoir.dat. Not in the user guide yet.",
+   "documented": false
+  },
+  "R 120": {
+   "title": "HYDRO sewer network coupled with SFLOW: hydro_sewer.inp",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "HYDRO sewer network coupled with SFLOW: hydro_sewer.inp, hydro_sewer_inlets.dat. Not in the user guide yet.",
    "documented": false
   },
   "S 10": {
@@ -23070,6 +23493,40 @@
     "0"
    ],
    "text": "Grading curve from the file grading.dat (d [mm], percent finer) in place of S 51: >=2 number of fractions (equal in log d), 1: the sieve intervals of the file; S 20 becomes the d50 of the curve. Not in the user guide yet.",
+   "documented": false
+  },
+  "S 69": {
+   "title": "Log-law bed shear",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "Log-law bed shear: 0 |u| of the velocity sample, 1 its bed-parallel part (without the component normal to the bed); NHFLOW S 16 1, 2, 3, 9; CFD S 16 1, 9: 1 also samples at most half the local water depth above the bed (not 1.6 DZN, in the air above thin swash films) and gives no shear on a dry bed. Not in the user guide yet.",
+   "documented": false
+  },
+  "S 70": {
+   "title": "S 16 1 (NHFLOW): fixed reference height of the log law above the bed ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0.0"
+   ],
+   "text": "S 16 1 (NHFLOW): fixed reference height of the log law above the bed in m, velocity linear in ln z between the cell centres, at most half the water depth (0: first cell centre). Not in the user guide yet.",
    "documented": false
   },
   "S 71": {
@@ -24337,6 +24794,210 @@
    "text": "NHFLOW S 137: width of the impact window in H_b (S 145 1: the columns S 138 H_b to (S 138 + S 146) H_b from the onset; S 145 0: the time S 146 H_b/c). Not in the user guide yet.",
    "documented": false
   },
+  "S 147": {
+   "title": "NHFLOW S 12 1: factor of the wave-related mixing of van Rijn (2007) ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0.0"
+   ],
+   "text": "NHFLOW S 12 1: factor of the wave-related mixing of van Rijn (2007) in the suspended-load diffusivity, sqrt(eps^2 + (S 147 eps_w)^2) with eps the k-omega (and breaking) diffusivity; 0: off. eps_w from the model's own waves at each column (running wave height and near-bed orbital velocity), 1: as van Rijn. Not in the user guide yet.",
+   "documented": false
+  },
+  "S 148": {
+   "title": "NHFLOW S 147: averaging time of the running wave height and near-bed ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "5.0"
+   ],
+   "text": "NHFLOW S 147: averaging time of the running wave height and near-bed orbital velocity in wave periods (B 93 period). Not in the user guide yet.",
+   "documented": false
+  },
+  "S 150": {
+   "title": "NHFLOW sediment: seepage (sediment_seepage.cpp)",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "NHFLOW sediment: seepage (sediment_seepage.cpp), beach groundwater table with infiltration under the swash and exfiltration at the seepage face; 0: off, 1: modified Shields parameter (Nielsen 1997) and the infiltration/exfiltration as a mass sink/source of the flow, 2: modified Shields parameter only. Not in the user guide yet.",
+   "documented": false
+  },
+  "S 151": {
+   "title": "NHFLOW S 150: hydraulic conductivity K of the bed [m/s]",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "-1.0"
+   ],
+   "text": "NHFLOW S 150: hydraulic conductivity K of the bed [m/s], <=0: 0.01 (d50[mm])^2 (Hazen). Not in the user guide yet.",
+   "documented": false
+  },
+  "S 152": {
+   "title": "NHFLOW S 150: alpha of the modified Shields parameter (boundary layer ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "16.0"
+   ],
+   "text": "NHFLOW S 150: alpha of the modified Shields parameter (boundary layer thinning/thickening), theta' = theta (1 - alpha w/u*) (s-1)/(s-1 - beta w/K). Not in the user guide yet.",
+   "documented": false
+  },
+  "S 153": {
+   "title": "NHFLOW S 150: beta of the modified Shields parameter (seepage force ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0.4"
+   ],
+   "text": "NHFLOW S 150: beta of the modified Shields parameter (seepage force on the grains). Not in the user guide yet.",
+   "documented": false
+  },
+  "S 154": {
+   "title": "NHFLOW S 150: elevation of the impermeable base of the aquifer [m]",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "-1.0e10"
+   ],
+   "text": "NHFLOW S 150: elevation of the impermeable base of the aquifer [m], -1e10: the lowest initial bed level. Not in the user guide yet.",
+   "documented": false
+  },
+  "S 155": {
+   "title": "NHFLOW S 150: largest vertical hydraulic gradient at the bed",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "1.0"
+   ],
+   "text": "NHFLOW S 150: largest vertical hydraulic gradient at the bed, |w| <= S 155 K. Not in the user guide yet.",
+   "documented": false
+  },
+  "S 156": {
+   "title": "NHFLOW sediment: transient pore pressure in the bed ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0.0"
+   ],
+   "text": "NHFLOW sediment: transient pore pressure in the bed (sediment_porepressure.cpp), consolidation coefficient c_v [m2/s] of the bed above the still water level (S 158 below); the upward pressure gradient of the rundown lifts part of the weight of the grains, theta' = theta/(1 - f); 0: off. Not in the user guide yet.",
+   "documented": false
+  },
+  "S 157": {
+   "title": "NHFLOW S 156: depth of the pore pressure column below the bed [m]",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0.2"
+   ],
+   "text": "NHFLOW S 156: depth of the pore pressure column below the bed [m]. Not in the user guide yet.",
+   "documented": false
+  },
+  "S 158": {
+   "title": "NHFLOW S 156: c_v [m2/s] of the bed below the still water level ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "1.0"
+   ],
+   "text": "NHFLOW S 156: c_v [m2/s] of the bed below the still water level (saturated, little air: fast), S 156 above it (the swash zone, air in the pores: slow). Not in the user guide yet.",
+   "documented": false
+  },
+  "S 159": {
+   "title": "NHFLOW S 156: c_v changes from S 156 at the still water level to S ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0.05"
+   ],
+   "text": "NHFLOW S 156: c_v changes from S 156 at the still water level to S 158 at S 159 [m] below it (log-linear in the depth below the still water level). Not in the user guide yet.",
+   "documented": false
+  },
   "S 200": {
    "title": "Soil stress model",
    "repeat": false,
@@ -24599,6 +25260,70 @@
    "options": {},
    "default": [],
    "text": "Prescribed bed pressure p0 cos(kx - wt) instead of the CFD pressure (verification). Not in the user guide yet.",
+   "documented": false
+  },
+  "S 218": {
+   "title": "Critical Shields number of the bed (S 10 1) from the seepage at the ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "Critical Shields number of the bed (S 10 1) from the seepage at the bed: 0 off, 1 upward seepage lowers it, 2 also downward seepage raises it. Not in the user guide yet.",
+   "documented": false
+  },
+  "S 219": {
+   "title": "Soil region limited to a box (S 219 xs xe ys ye zs ze)",
+   "repeat": false,
+   "params": [],
+   "values": 6,
+   "options": {},
+   "default": [],
+   "text": "Soil region limited to a box (S 219 xs xe ys ye zs ze). Not in the user guide yet.",
+   "documented": false
+  },
+  "S 220": {
+   "title": "Preconditioner on several ranks",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "Preconditioner on several ranks: 0 automatic (2), 1 per rank (block Jacobi), 2 the whole soil on rank 0. Not in the user guide yet.",
+   "documented": false
+  },
+  "S 221": {
+   "title": "Residual pore pressure of cyclic loading (S 221 T Dr)",
+   "repeat": false,
+   "params": [],
+   "values": 2,
+   "options": {},
+   "default": [],
+   "text": "Residual pore pressure of cyclic loading (S 221 T Dr). Not in the user guide yet.",
+   "documented": false
+  },
+  "S 225": {
+   "title": "NHFLOW: number of soil layers below the bed (S 225 H n)",
+   "repeat": false,
+   "params": [],
+   "values": 2,
+   "options": {},
+   "default": [],
+   "text": "NHFLOW: number of soil layers below the bed (S 225 H n). Not in the user guide yet.",
    "documented": false
   },
   "T 10": {
@@ -25419,6 +26144,23 @@
    "text": "Velocity in m/s in x-direction imposed in the air phase at the inflow boundary, e.g.\\ to model wind. Only active if the command is given.",
    "default_text": "0.0 m/s (not set)",
    "modules": "C"
+  },
+  "W 60": {
+   "title": "Underwater sound on/off (CFD): linear acoustics on a grid and with ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "Underwater sound on/off (CFD): linear acoustics on a grid and with time steps of its own, the sources (tones, pulses, pile driving, forces of structures), the grid, the sea bed and the hydrophones in sound_sources.dat (sound_field.h); the bodies with a brain (X 193) hear it. Not in the user guide yet.",
+   "documented": false
   },
   "W 90": {
    "title": "Non-Newtonian rheology",
@@ -26353,6 +27095,33 @@
     "0.0"
    ],
    "text": "Slide layer dilatancy: shear rate W 164 |u|/h (0 off; 3 parabolic, 2 linear profile), W 145, W 144 k. Not in the user guide yet.",
+   "documented": false
+  },
+  "W 170": {
+   "title": "Slide layer with prescribed kinematics: a rigid body (Tinti et al",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "Slide layer with prescribed kinematics: a rigid body (Tinti et al. 2001, App. B) moved by slide-motion.dat (t X) (1 on, 0 off). Not in the user guide yet.",
+   "documented": false
+  },
+  "W 171": {
+   "title": "",
+   "repeat": false,
+   "params": [],
+   "values": 3,
+   "options": {},
+   "default": [],
+   "text": "Not in the user guide yet.",
    "documented": false
   },
   "W 200": {
@@ -27752,6 +28521,23 @@
    "text": "Since the VTP print out is binary, it is significantly faster than the STL print out. This becomes runtime relevant for STL files with a large number of triangles.",
    "modules": "SFNC"
   },
+  "X 51": {
+   "title": "Friction coefficient of a floating body that slides on its foundation ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0.0"
+   ],
+   "text": "Friction coefficient of a floating body that slides on its foundation (CFD, heave fixed). Not in the user guide yet.",
+   "documented": false
+  },
   "X 60": {
    "title": "Type of hydrodynamic force calculation",
    "repeat": false,
@@ -28991,6 +29777,26 @@
    ],
    "text": "Applied to the degrees of freedom set to 2 in X 11 or X 111 when no motion file is read (X 240 0), ramped with X 206.",
    "modules": "SFNC"
+  },
+  "X 212": {
+   "title": "Deforming body (X 195): the nose of its brain (X 193) (X 212 id c_th)",
+   "repeat": true,
+   "params": [],
+   "values": 2,
+   "options": {},
+   "default": [],
+   "text": "Deforming body (X 195): the nose of its brain (X 193) (X 212 id c_th), number of entries: it follows the scent (the concentration C 10, sources in scent_sources.dat) upstream where it smells more than c_th, and casts across the current for it where it has lost it. Not in the user guide yet.",
+   "documented": false
+  },
+  "X 213": {
+   "title": "Deforming body (X 195): a learnt goal in its brain (X 193) (X 213 id ...",
+   "repeat": true,
+   "params": [],
+   "values": 2,
+   "options": {},
+   "default": [],
+   "text": "Deforming body (X 195): a learnt goal in its brain (X 193) (X 213 id l), number of entries: a small network with the weights of fish_brain_<id>.dat (evolved with tools/fish_learning) sets the wanted velocity in place of the target, the nose and the ear; l 1: it goes on learning while it swims, 0: not. Not in the user guide yet.",
+   "documented": false
   },
   "X 240": {
    "title": "Read motion file for 6DOF motions",
@@ -30243,7 +31049,7 @@
      "type": "int"
     }
    ],
-   "values": 2,
+   "values": 1,
    "options": {
     "0": "OFF",
     "1": "ON, CORAL model from coral.txt"
@@ -30253,6 +31059,33 @@
    ],
    "text": "Runs the CORAL model of the file coral.txt in the case directory together with the fluid solver (CFD, NHFLOW or FNPF), advanced in step with the fluid time; the program stops if the file is missing or invalid. CORAL holds rigid and flexible bodies, joints, mooring lines, power take-offs, controllers and engineering hydrodynamic and aerodynamic loads (Section ). With fluid_body in coral.txt, the 6DOF bodies of REEF3D (X 10 1) follow the dynamics of the CORAL model, which receives their fluid loads; their moorings (X 310) and PTO (X 500) are then not used. With one_way or fluid_member, the loads of a fixed or prescribed 6DOF body act on a CORAL body or are distributed along a flexible member, and with fluid_kinematics (FNPF, NHFLOW) CORAL samples the fluid velocity and free surface (with bathymetry fluid also the bed under the dynamic mooring lines). The time series are written to REEF3D_CORAL. The state of the model is included in the checkpoints (P 48, I 45).",
    "modules": "FNC"
+  },
+  "Z 50": {
+   "title": "People in the flood (NHFLOW)",
+   "repeat": false,
+   "params": [],
+   "values": 2,
+   "options": {},
+   "default": [],
+   "text": "People in the flood (NHFLOW): 1 articulated persons with motor control and brain, two-way coupled, input human.dat. Not in the user guide yet.",
+   "documented": false
+  },
+  "Z 60": {
+   "title": "Surfers on the waves of NHFLOW",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "Surfers on the waves of NHFLOW: 1 riders with a planing board that read the wave face and choose their line, rating of the break, input surfer.dat. Not in the user guide yet.",
+   "documented": false
   }
  }
 }

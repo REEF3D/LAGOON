@@ -115,6 +115,9 @@ COLORS = {
     "multiblock": "#ffd84a",  # the blocks' outlines, corners and points: yellow, as when dragged
     "issues": "#ff3b30",
     "coral": "#e07b39",
+    "hydraulic": "#ff5da2",  # weirs, gates, bridges, culverts, pumps (structures.dat)
+    "vegetation": "#4caf50",
+    "loads": "#b86bff",  # loads and the mud bed's areas (transport.dat)
 }
 #: the colours of the cells' quality classes (multiblock.CLASSES; good cells are not marked)
 QUALITY_COLORS = {"fair": "#ffb020", "poor": "#ff5a36", "folded": "#a0001b"}
@@ -1266,6 +1269,9 @@ def _marks(setup: CaseSetup) -> list[Mark]:
     # ---- REEF3D::CORAL's structure (coral.txt)
     marks.extend(_coral_marks(setup))
 
+    # ---- hydraulic structures, vegetation, loads (structures.dat ...)
+    marks.extend(_block_file_marks(setup, water_z))
+
     # ---- ctrl.txt commands
     span_z = (low_z, high_z) if low_z is not None else (water_z - 1.0, water_z + 0.5)
     span_x = (domain[0], domain[1]) if domain is not None else None
@@ -1585,6 +1591,114 @@ def _coral_marks(setup: CaseSetup) -> list[Mark]:
             file=CORAL,
         )
     ]
+
+
+def _block_file_marks(setup: CaseSetup, water_z: float) -> list[Mark]:
+    """What structures.dat, vegetation.dat and transport.dat lay in the plan
+    (``core.block_files``): lines across the flow at their crest, sill or deck, culverts
+    and pumps from end to end, plants, loads and the areas of the mud bed."""
+    from lagoonviz.core import block_files as bf
+
+    marks: list[Mark] = []
+    two_d = setup.two_d
+
+    def path(points, z) -> np.ndarray:
+        z = [float(v) for v in (z if isinstance(z, (list, tuple)) else [z] * len(points))]
+        p = [(x, y, h) for (x, y), h in zip(points, z, strict=False)]
+        return np.array(list(zip(p, p[1:], strict=False)), float).reshape(-1, 2, 3)
+
+    def add(file, block, index, legend, color, segments, label_at, group="structures"):
+        labels = [(block.name or block.word, tuple(float(v) for v in label_at))]
+        marks.append(
+            Mark(
+                group,
+                f"{legend} ({file})",
+                COLORS[color],
+                segments=segments,
+                labels=labels,
+                code=block.word,
+                occurrence=index,
+                file=file,
+            )
+        )
+
+    for file in bf.KINDS:
+        try:
+            found = bf.BlockFile.read(setup.path, file)
+        except OSError as error:
+            setup.notes.append(f"not drawn: {file} ({error})")
+            continue
+        for index, block in enumerate(found.blocks if found is not None else ()):
+            points = block.points()
+            shape = block.kind.shape
+            legend = block.title.lower()
+            if shape == "line" and len(points) >= 2:
+                word = {"weir": "crest", "gate": "sill", "bridge": "deck"}[block.word]
+                levels = bf.numbers(block.get(word) or ()) or [water_z]
+                if block.word == "weir" and len(levels) == len(points):
+                    top = levels
+                else:
+                    top = levels[0]
+                segments = path(points, top)
+                foot = top if isinstance(top, list) else [top] * len(points)
+                posts = [
+                    ((x, y, min(z, water_z)), (x, y, max(z, water_z)))
+                    for (x, y), z in zip(points, foot, strict=True)
+                    if z != water_z
+                ]
+                if posts:
+                    segments = np.concatenate([segments, np.array(posts, float)])
+                add(file, block, index, legend, "hydraulic", segments, (*points[0], foot[0]))
+            elif shape == "ends" and len(points) == 2:
+                z = [water_z, water_z]
+                for n, word in enumerate(("from", "to")):
+                    values = bf.numbers(block.get(word) or ())
+                    if len(values) > 2:
+                        z[n] = values[2]
+                segments = path(points, z)
+                if not two_d:
+                    size = max(0.05 * math.dist(*points), 1e-6)
+                    rings = [
+                        _circle((x, y, level), size, 2, 12)
+                        for (x, y), level in zip(points, z, strict=True)
+                    ]
+                    segments = np.concatenate([segments, *rings])
+                add(file, block, index, legend, "hydraulic", segments, (*points[0], z[0]))
+            elif shape == "area" and len(points) >= 3:
+                closed = [*points, points[0]]
+                middle = np.mean(points, axis=0)
+                add(
+                    file,
+                    block,
+                    index,
+                    legend,
+                    "vegetation",
+                    path(closed, water_z),
+                    (*middle, water_z),
+                )
+            elif file == bf.TRANSPORT:
+                segments = []
+                size = 1.0
+                if setup.domain is not None:
+                    x1, x2, y1, y2 = setup.domain[:4]
+                    size = 0.01 * max(x2 - x1, y2 - y1)
+                for words in block.all("load"):
+                    at = bf.numbers(words)[:2]
+                    if len(at) == 2:
+                        x, y = at
+                        segments += [
+                            ((x - size, y - size, water_z), (x + size, y + size, water_z)),
+                            ((x - size, y + size, water_z), (x + size, y - size, water_z)),
+                        ]
+                for words in block.all("area"):
+                    box = bf.numbers(words)[:4]
+                    if len(box) == 4:
+                        a, b, c, d = box
+                        segments += path([(a, c), (b, c), (b, d), (a, d), (a, c)], water_z).tolist()
+                if segments:
+                    segments = np.array(segments, float)
+                    add(file, block, index, legend, "loads", segments, segments[0, 0])
+    return marks
 
 
 def _multiblock_marks(setup: CaseSetup, water_z: float) -> list[Mark]:

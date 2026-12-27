@@ -174,6 +174,7 @@ def check_case(case_dir: str | Path) -> InputReport:
             _open_channel(report, setup)
             _refinement(report, setup)
             _coupling(report, ctrl, case_dir)
+            _block_files(report, setup)
         except (ValueError, ZeroDivisionError, OverflowError):  # numbers that make no sense
             pass
     _cost(report, setup, ranks)
@@ -283,6 +284,65 @@ def _output_and_end(report: InputReport, ctrl) -> None:
                 "faster to open)",
             )
         )
+
+
+def _block_files(report: InputReport, setup) -> None:
+    """structures.dat, vegetation.dat, transport.dat (A 238, A 239, A 245) and the
+    subgrid's raster (A 237): are they there and complete, and does the rest of the
+    case allow them; REEF3D stops otherwise."""
+    from lagoonviz.core import block_files as bf
+    from lagoonviz.core import subgrid
+
+    ctrl, solver = setup.ctrl, setup.solver
+
+    def add(where: str, message: str, level: str = "error") -> None:
+        report.problems.append(Finding(level, where, message))
+
+    for file, code in bf.SWITCHES.items():
+        there = (setup.path / file).is_file()
+        if ctrl.int(code, 0) <= 0:
+            if there:
+                add(file, f"not read: {code} is not on in ctrl.txt", "warning")
+            continue
+        if solver not in bf.SOLVERS[file]:
+            continue
+        if not there:
+            add(code, f"missing: {file}")
+            continue
+        content = bf.BlockFile.read(setup.path, file)
+        found = content.problems(setup.domain, setup.path)
+        for _block, level, message in found:
+            add(file, message, level)
+        if not [b for b in content.blocks if b.word not in (bf.GENERAL, "bed")]:
+            add(file, "there is nothing in it")
+
+    if solver != "SFLOW":
+        return
+    grids = ctrl.int("G 50", 0) > 0
+    refined = ctrl.int("G 1", 0) > 0
+    for code, name in (("A 237", "the subgrid"), ("A 238", "hydraulic structures")):
+        if ctrl.int(code, 0) <= 0:
+            continue
+        if ctrl.int("A 210", 3) not in (11, 12, 13):
+            add(code, f"{name} need the semi-implicit step: A 210 11")
+        if ctrl.int("A 220", 2) != 0:
+            add(code, f"{name} need the hydrostatic pressure: A 220 0")
+        if refined or grids:
+            add(code, f"not with mesh refinement (G 1), multi-block or curvilinear grids: {name}")
+        if ctrl.int("S 10", 0) > 0 or ctrl.int("N 60", 0) > 0:
+            add(code, f"not with sediment (S 10) or a device (N 60): {name}")
+    if ctrl.int("A 237", 0) > 0:
+        if not (setup.path / subgrid.FILE).is_file():
+            add("A 237", f"missing: {subgrid.FILE}")
+        if ctrl.int("B 90", 0) > 0 or ctrl.int("A 750", 0) > 0:
+            add("A 237", "the subgrid is for flow without waves (B 90, A 750)")
+        for name, text, bad in subgrid.facts(setup):
+            if bad and name == subgrid.FILE:
+                add(name, f"{text}: finer cells are needed", "warning")
+    if ctrl.int("A 245", 0) > 0 and (refined or ctrl.int("G 50", 0) == 1):
+        add("A 245", "not with mesh refinement (G 1) and multi-block grids")
+    if ctrl.int("A 245", 0) > 0 and ctrl.int("N 60", 0) > 0:
+        add("A 245", "not on a device (N 60)")
 
 
 def _refinement(report: InputReport, setup) -> None:

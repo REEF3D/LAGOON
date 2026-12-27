@@ -488,3 +488,9 @@ P 85 | Morison force on a pile | m,m,m,, | x centre,y centre,radius,drag coeffic
 P 121 | Bed level gauges | m,m | x,y | At every update of the bed.
 P 167 | Discharge through sections | m | x | Every time step.
 S 110 | Waves stir up the sediment | | | From SEASTATE, or the same everywhere.
+## files beside ctrl.txt
+A 237 | Bed inside the cells (subgrid) |  |  | Volumes and flow areas from subgrid-topo.asc, a raster finer than the grid: channels and dikes count on a coarse grid.
+A 238 | Weirs, gates, bridges, culverts, pumps |  |  | From structures.dat; the list above writes it. Needs the semi-implicit time scheme A 210 11.
+A 239 | Plants |  |  | From vegetation.dat; the list above writes it.
+A 245 | Substances in the water |  |  | From transport.dat; the list above writes it.
+P 17 | NetCDF file every … | s |  | All times in one file with CF names, for Python, QGIS and other models. 0: none.

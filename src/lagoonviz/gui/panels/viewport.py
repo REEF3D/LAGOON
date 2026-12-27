@@ -62,6 +62,8 @@ from lagoonviz.gui.theme import COLORS, SERIES_COLORS
 log = logging.getLogger("lagoon.viewport")
 #: what :meth:`Viewport3D.start_line_drawing` is asked for to place gauges: no line
 GAUGES = "gauges"
+#: plants of the set-up: an area traced (panels.blockfiles_setup)
+PLANTS = "plant patch"
 #: the river corridor being edited, drawn over everything
 HIGHLIGHT_SKETCH = "#ffd84a"
 #: how long playing waits for the Sea look's white water at a time [s]
@@ -1693,9 +1695,9 @@ class Viewport3D(QWidget):
             "purpose": purpose,
             "trace": LineTrace(
                 points,
-                sampling.KINDS.get(purpose, ("", 2))[1],
+                3 if purpose == PLANTS else sampling.KINDS.get(purpose, ("", 2))[1],
                 joined=purpose != GAUGES,
-                closed=purpose == "balance",
+                closed=purpose in ("balance", PLANTS),
             ),
             "called": {"discharge": "line", "balance": "area"}.get(purpose, purpose),
             "press": None,

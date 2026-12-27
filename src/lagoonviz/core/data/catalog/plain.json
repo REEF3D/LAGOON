@@ -3820,6 +3820,29 @@
   "S 110": {
    "label": "Waves stir up the sediment",
    "help": "From SEASTATE, or the same everywhere."
+  },
+  "A 237": {
+   "label": "Bed inside the cells (subgrid)",
+   "help": "Volumes and flow areas from subgrid-topo.asc, a raster finer than the grid: channels and dikes count on a coarse grid."
+  },
+  "A 238": {
+   "label": "Weirs, gates, bridges, culverts, pumps",
+   "help": "From structures.dat; the list above writes it. Needs the semi-implicit time scheme A 210 11."
+  },
+  "A 239": {
+   "label": "Plants",
+   "help": "From vegetation.dat; the list above writes it."
+  },
+  "A 245": {
+   "label": "Substances in the water",
+   "help": "From transport.dat; the list above writes it."
+  },
+  "P 17": {
+   "label": "NetCDF file every …",
+   "units": [
+    "s"
+   ],
+   "help": "All times in one file with CF names, for Python, QGIS and other models. 0: none."
   }
  }
 }

@@ -98,6 +98,12 @@
    "parent": "bed"
   },
   {
+   "id": "bed.subgrid",
+   "title": "Subgrid bathymetry",
+   "switch": "A 237",
+   "parent": "bed"
+  },
+  {
    "id": "structures",
    "title": "4 Structures",
    "switch": "",
@@ -119,6 +125,12 @@
    "id": "structures.porous",
    "title": "Porous structures",
    "switch": "",
+   "parent": "structures"
+  },
+  {
+   "id": "structures.hydraulic",
+   "title": "Weirs, gates, culverts and pumps",
+   "switch": "A 238",
    "parent": "structures"
   },
   {
@@ -509,6 +521,12 @@
    "id": "modules.heat",
    "title": "Heat transfer",
    "switch": "",
+   "parent": "modules"
+  },
+  {
+   "id": "modules.transport",
+   "title": "Water quality and mud",
+   "switch": "A 245",
    "parent": "modules"
   },
   {
@@ -915,6 +933,31 @@
     "A 210 12"
    ]
   },
+  "ctrl.txt:A 237": {
+   "node": "bed.subgrid",
+   "level": "Standard",
+   "solvers": [
+    "S"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:A 238": {
+   "node": "structures.hydraulic",
+   "level": "Standard",
+   "solvers": [
+    "S"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:A 239": {
+   "node": "structures.vegetation",
+   "level": "Standard",
+   "solvers": [
+    "S",
+    "N"
+   ],
+   "conditions": []
+  },
   "ctrl.txt:A 240": {
    "node": "numerics.sflow",
    "level": "Expert",
@@ -942,6 +985,14 @@
   "ctrl.txt:A 244": {
    "node": "physics.wetdry",
    "level": "Expert",
+   "solvers": [
+    "S"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:A 245": {
+   "node": "modules.transport",
+   "level": "Standard",
    "solvers": [
     "S"
    ],
@@ -2938,6 +2989,26 @@
    ],
    "conditions": []
   },
+  "ctrl.txt:A 597": {
+   "node": "waves.breaking",
+   "level": "Expert",
+   "solvers": [
+    "N"
+   ],
+   "conditions": [
+    "A 550"
+   ]
+  },
+  "ctrl.txt:A 598": {
+   "node": "waves.breaking",
+   "level": "Expert",
+   "solvers": [
+    "N"
+   ],
+   "conditions": [
+    "A 550"
+   ]
+  },
   "ctrl.txt:A 599": {
    "node": "structures.direct_forcing",
    "level": "Expert",
@@ -3077,6 +3148,24 @@
    ],
    "conditions": []
   },
+  "ctrl.txt:A 614": {
+   "node": "physics.tracers",
+   "level": "Expert",
+   "solvers": [
+    "N"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:A 615": {
+   "node": "physics.tracers",
+   "level": "Expert",
+   "solvers": [
+    "N"
+   ],
+   "conditions": [
+    "A 600"
+   ]
+  },
   "ctrl.txt:A 620": {
    "node": "physics.tracers",
    "level": "Standard",
@@ -3140,6 +3229,16 @@
     "N"
    ],
    "conditions": []
+  },
+  "ctrl.txt:A 630": {
+   "node": "numerics.nhflow",
+   "level": "Expert",
+   "solvers": [
+    "N"
+   ],
+   "conditions": [
+    "A 520"
+   ]
   },
   "ctrl.txt:A 700": {
    "node": "waves.seastate.model",
@@ -4757,6 +4856,19 @@
    ],
    "conditions": []
   },
+  "ctrl.txt:B 124": {
+   "node": "waves.wavemaker",
+   "level": "Expert",
+   "solvers": [
+    "S",
+    "F",
+    "N",
+    "C"
+   ],
+   "conditions": [
+    "B 92"
+   ]
+  },
   "ctrl.txt:B 125": {
    "node": "waves.wavemaker",
    "level": "Expert",
@@ -4861,6 +4973,19 @@
     "C"
    ],
    "conditions": []
+  },
+  "ctrl.txt:B 137": {
+   "node": "waves.irregular",
+   "level": "Expert",
+   "solvers": [
+    "S",
+    "F",
+    "N",
+    "C"
+   ],
+   "conditions": [
+    "B 92"
+   ]
   },
   "ctrl.txt:B 138": {
    "node": "waves.irregular",
@@ -6253,6 +6378,24 @@
    ],
    "conditions": []
   },
+  "ctrl.txt:E 36": {
+   "node": "modules.dem",
+   "level": "Expert",
+   "solvers": [
+    "N",
+    "C"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:E 37": {
+   "node": "modules.dem",
+   "level": "Expert",
+   "solvers": [
+    "N",
+    "C"
+   ],
+   "conditions": []
+  },
   "ctrl.txt:F 30": {
    "node": "numerics.free_surface",
    "level": "Expert",
@@ -6545,6 +6688,16 @@
     "N"
    ],
    "conditions": []
+  },
+  "ctrl.txt:F 69": {
+   "node": "initial.free_surface",
+   "level": "Expert",
+   "solvers": [
+    "C"
+   ],
+   "conditions": [
+    "F 30"
+   ]
   },
   "ctrl.txt:F 70": {
    "node": "initial.free_surface",
@@ -8429,6 +8582,22 @@
     "N 20"
    ]
   },
+  "ctrl.txt:N 27": {
+   "node": "numerics.linear_solvers",
+   "level": "Expert",
+   "solvers": [
+    "F"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:N 28": {
+   "node": "numerics.linear_solvers",
+   "level": "Expert",
+   "solvers": [
+    "F"
+   ],
+   "conditions": []
+  },
   "ctrl.txt:N 40": {
    "node": "numerics.time",
    "level": "Expert",
@@ -8609,6 +8778,18 @@
    ],
    "conditions": []
   },
+  "ctrl.txt:N 60": {
+   "node": "model.parallel",
+   "level": "Expert",
+   "solvers": [
+    "S",
+    "F",
+    "N",
+    "C",
+    "W"
+   ],
+   "conditions": []
+  },
   "ctrl.txt:N 61": {
    "node": "numerics.time",
    "level": "Expert",
@@ -8619,6 +8800,16 @@
     "C"
    ],
    "conditions": []
+  },
+  "ctrl.txt:N 62": {
+   "node": "model.parallel",
+   "level": "Expert",
+   "solvers": [
+    "W"
+   ],
+   "conditions": [
+    "N 60"
+   ]
   },
   "ctrl.txt:N 63": {
    "node": "numerics.time",
@@ -8661,6 +8852,16 @@
     "C"
    ],
    "conditions": []
+  },
+  "ctrl.txt:N 69": {
+   "node": "model.parallel",
+   "level": "Expert",
+   "solvers": [
+    "W"
+   ],
+   "conditions": [
+    "N 60"
+   ]
   },
   "ctrl.txt:P 10": {
    "node": "output.fields",
@@ -8706,6 +8907,15 @@
     "F",
     "N",
     "C"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:P 17": {
+   "node": "output.fields",
+   "level": "Standard",
+   "solvers": [
+    "S",
+    "N"
    ],
    "conditions": []
   },
@@ -9640,6 +9850,22 @@
    ],
    "conditions": []
   },
+  "ctrl.txt:P 170": {
+   "node": "output.fields",
+   "level": "Expert",
+   "solvers": [
+    "C"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:P 171": {
+   "node": "output.fields",
+   "level": "Expert",
+   "solvers": [
+    "C"
+   ],
+   "conditions": []
+  },
   "ctrl.txt:P 180": {
    "node": "output.surfaces",
    "level": "Basic",
@@ -10435,6 +10661,22 @@
    ],
    "conditions": []
   },
+  "ctrl.txt:Q 92": {
+   "node": "modules.cpm",
+   "level": "Expert",
+   "solvers": [
+    "C"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:Q 93": {
+   "node": "modules.cpm",
+   "level": "Expert",
+   "solvers": [
+    "C"
+   ],
+   "conditions": []
+  },
   "ctrl.txt:Q 110": {
    "node": "modules.cpm",
    "level": "Expert",
@@ -10653,6 +10895,14 @@
    "node": "modules.hydro",
    "level": "Expert",
    "solvers": [],
+   "conditions": []
+  },
+  "ctrl.txt:R 120": {
+   "node": "modules.hydro",
+   "level": "Expert",
+   "solvers": [
+    "S"
+   ],
    "conditions": []
   },
   "ctrl.txt:S 10": {
@@ -11232,6 +11482,28 @@
    "level": "Expert",
    "solvers": [],
    "conditions": []
+  },
+  "ctrl.txt:S 69": {
+   "node": "modules.sediment.transport",
+   "level": "Expert",
+   "solvers": [
+    "N",
+    "C"
+   ],
+   "conditions": [
+    "S 16"
+   ]
+  },
+  "ctrl.txt:S 70": {
+   "node": "modules.sediment.transport",
+   "level": "Expert",
+   "solvers": [
+    "N",
+    "C"
+   ],
+   "conditions": [
+    "S 16"
+   ]
   },
   "ctrl.txt:S 71": {
    "node": "modules.sediment.zones",
@@ -11881,6 +12153,102 @@
    ],
    "conditions": []
   },
+  "ctrl.txt:S 147": {
+   "node": "modules.sediment.waves",
+   "level": "Expert",
+   "solvers": [
+    "N"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:S 148": {
+   "node": "modules.sediment.waves",
+   "level": "Expert",
+   "solvers": [
+    "N"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:S 150": {
+   "node": "modules.sediment.waves",
+   "level": "Expert",
+   "solvers": [
+    "N"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:S 151": {
+   "node": "modules.sediment.waves",
+   "level": "Expert",
+   "solvers": [
+    "N"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:S 152": {
+   "node": "modules.sediment.waves",
+   "level": "Expert",
+   "solvers": [
+    "N"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:S 153": {
+   "node": "modules.sediment.waves",
+   "level": "Expert",
+   "solvers": [
+    "N"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:S 154": {
+   "node": "modules.sediment.waves",
+   "level": "Expert",
+   "solvers": [
+    "N"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:S 155": {
+   "node": "modules.sediment.waves",
+   "level": "Expert",
+   "solvers": [
+    "N"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:S 156": {
+   "node": "modules.sediment.waves",
+   "level": "Expert",
+   "solvers": [
+    "N"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:S 157": {
+   "node": "modules.sediment.waves",
+   "level": "Expert",
+   "solvers": [
+    "N"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:S 158": {
+   "node": "modules.sediment.waves",
+   "level": "Expert",
+   "solvers": [
+    "N"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:S 159": {
+   "node": "modules.sediment.waves",
+   "level": "Expert",
+   "solvers": [
+    "N"
+   ],
+   "conditions": []
+  },
   "ctrl.txt:S 200": {
    "node": "modules.soil",
    "level": "Standard",
@@ -11989,6 +12357,51 @@
    "node": "modules.soil",
    "level": "Standard",
    "solvers": [
+    "C"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:S 218": {
+   "node": "modules.soil",
+   "level": "Expert",
+   "solvers": [
+    "N",
+    "C"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:S 219": {
+   "node": "modules.soil",
+   "level": "Expert",
+   "solvers": [
+    "N",
+    "C"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:S 220": {
+   "node": "modules.soil",
+   "level": "Expert",
+   "solvers": [
+    "N",
+    "C"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:S 221": {
+   "node": "modules.soil",
+   "level": "Expert",
+   "solvers": [
+    "N",
+    "C"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:S 225": {
+   "node": "modules.soil",
+   "level": "Expert",
+   "solvers": [
+    "N",
     "C"
    ],
    "conditions": []
@@ -12377,6 +12790,14 @@
   },
   "ctrl.txt:W 50": {
    "node": "boundaries.inflow_outflow",
+   "level": "Expert",
+   "solvers": [
+    "C"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:W 60": {
+   "node": "modules.deforming",
    "level": "Expert",
    "solvers": [
     "C"
@@ -12839,6 +13260,24 @@
    "conditions": []
   },
   "ctrl.txt:W 164": {
+   "node": "modules.landslide",
+   "level": "Expert",
+   "solvers": [
+    "S",
+    "N"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:W 170": {
+   "node": "modules.landslide",
+   "level": "Expert",
+   "solvers": [
+    "S",
+    "N"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:W 171": {
    "node": "modules.landslide",
    "level": "Expert",
    "solvers": [
@@ -13516,6 +13955,16 @@
    ],
    "conditions": []
   },
+  "ctrl.txt:X 51": {
+   "node": "modules.floating.body",
+   "level": "Expert",
+   "solvers": [
+    "S",
+    "N",
+    "C"
+   ],
+   "conditions": []
+  },
   "ctrl.txt:X 60": {
    "node": "modules.floating.body",
    "level": "Expert",
@@ -14018,6 +14467,22 @@
     "X 240 0"
    ]
   },
+  "ctrl.txt:X 212": {
+   "node": "modules.deforming",
+   "level": "Expert",
+   "solvers": [
+    "C"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:X 213": {
+   "node": "modules.deforming",
+   "level": "Expert",
+   "solvers": [
+    "C"
+   ],
+   "conditions": []
+  },
   "ctrl.txt:X 240": {
    "node": "modules.floating.motion",
    "level": "Standard",
@@ -14519,6 +14984,22 @@
     "X 310",
     "X 500"
    ]
+  },
+  "ctrl.txt:Z 50": {
+   "node": "modules.fsi",
+   "level": "Expert",
+   "solvers": [
+    "N"
+   ],
+   "conditions": []
+  },
+  "ctrl.txt:Z 60": {
+   "node": "modules.fsi",
+   "level": "Expert",
+   "solvers": [
+    "N"
+   ],
+   "conditions": []
   },
   "control.txt:B 1": {
    "node": "grid.domain",

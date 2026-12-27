@@ -366,6 +366,58 @@ domain ends at the still water, up to half the water depth above it). DIVEMesh's
 solids are meshed by *Run DIVEMesh*; NHFLOW takes them as A 580 says (0: they raise
 the bed, 1: immersed). In a script: `session.add_structure("S 33", [12.0, 2.5, 0.4])`.
 
+## Weirs, gates, culverts and pumps
+
+*Structures › Weirs, gates, culverts and pumps* writes the hydraulic structures of
+REEF3D::SFLOW (`structures.dat`, read with A 238 1):
+
+| Structure | Laid as | Needs | May have |
+| --- | --- | --- | --- |
+| Weir, dam or embankment | a line across the flow | crest level, or one per point of the line | discharge coefficient, breach |
+| Gate | a line | sill level, opening (a number or a file `t a`) | clear width, top, control by a water level |
+| Bridge | a line | deck: low chord and top | piers, pier loss |
+| Culvert | inlet and outlet | pipe or box | barrels, length, Manning's n, entrance loss, flap gate |
+| Pump, turbine or intake | intake and outlet | capacity (a number or a file `t q`) | start and stop levels |
+
+- **Draw** traces it in the 2D top view of the 3D view: two points or more for a line,
+  two for a culvert or a pump; Enter or a double click ends it. **Add** puts one in the
+  middle of the domain.
+- Levels come from the case: a crest at the still water (F 60), a sill and a culvert's
+  ends at the bed of `geo.dat`, a deck 1 m above the water.
+- The form shows the lines of the one selected; **Add a line** has the others. A dam
+  that breaches: *Breach at*, when it starts (a time or a water level), *Lowest level of
+  the breach*, and how it grows (to a width in a time, or by erosion).
+- **Draw again** lays it anew; its values stay.
+
+Structures need SFLOW's semi-implicit step: A 210 11 and A 220 0 are set with the first
+one. They do not work with mesh refinement, multi-block or curvilinear grids, sediment
+or a device (N 60); *Check* says so before the run.
+
+*Vegetation* in the same way lists patches of plants (`vegetation.dat`, A 239, SFLOW and
+NHFLOW): the area drawn point by point or a box, height, stem diameter, density and drag
+coefficient. *Modules › Water quality and mud* lists what the water carries
+(`transport.dat`, A 245, SFLOW): substances with decay and settling, temperature, oxygen,
+bacteria, mud and the mud of the bed.
+
+These files are written at once, with their command in `ctrl.txt` as one undo step;
+comments and lines written by hand stay. In a script:
+
+```python
+from lagoonviz.core import block_files as bf
+
+file = session.block_file("structures.dat") or bf.BlockFile("structures.dat")
+file.add("weir", "dam", line=[400, 0, 400, 250], crest=[12.5])
+session.set_block_file("structures.dat", file)
+```
+
+## Subgrid bathymetry
+
+*Bed and terrain › Subgrid bathymetry* makes `subgrid-topo.asc` from `geo.dat` and
+switches it on (A 237): SFLOW's semi-implicit step then takes the volume of a cell and the
+flow area of a face from this raster, so narrow channels and dikes count on a coarse grid.
+`geo.dat` must be finer than the grid: choose *finest the data has* in the Map tool. In a
+script: `session.make_subgrid(2.0)`.
+
 ## Mesh refinement
 
 *Domain and grid › Mesh refinement* refines the grid where it is needed, for SFLOW,
@@ -1059,6 +1111,8 @@ Kartverket (NLOD 2.0), NOAA CO-OPS, the IOC Sea Level Station Monitoring Facilit
 - the number of processes (M 10) in both files, and DIVEMesh's grid file for each
   (`DIVEMesh_Grid/grid-000001.dat` ...): a grid made for fewer processes, none at
   all, or a `control.txt`, `geo.dat` or `solid.stl` changed after DIVEMesh made it;
+- hydraulic structures, vegetation, water quality and the subgrid: their files, what is
+  missing in them, and what they do not work with;
 - no 3D output (neither P 20 nor P 30), no end (neither N 41 nor N 45);
 - what the run will cost: the cells, per process (a note for very few or very many),
   and, when the last run in the folder had the same grid, the time per iteration and
