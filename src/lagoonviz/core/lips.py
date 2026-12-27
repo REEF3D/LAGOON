@@ -37,11 +37,20 @@ HOLLOW = 1.5
 #: a grid smears a front: the crest that throws stands up where the computed one has come down
 #: by so much of its height
 SMEARED = 0.30
+#: how smooth the water is taken to find the lines of its fronts, in the waves' heights
+RIDGE = 0.22
 #: places from where the water leaves to where it lands
 STEPS = 16
+#: and so many more for what has come down: white water stays there as long, and fades
+STAYS = 11
 #: noise in the sheets: its size along the crest (in the waves' heights), how long it lives (in
 #: periods), a seed. Where there is one; how far it is thrown; its thickness, fingers; its holes
 LUMPS = ((2.4, 3.0, 9.1), (0.75, 0.35, 2.3), (0.28, 0.16, 5.7), (0.55, 0.30, 13.9))
+#: a crest goes on throwing over pauses this long, and starts and ends over so long, in the
+#: longest time that water is in the air
+PAUSE, SOFT = 0.5, 0.22
+#: less than this share of it is nothing
+LEAST = 0.02
 #: no more corners along the crests in a picture
 MOST = 6000
 
@@ -58,6 +67,39 @@ def air_time(height):
 
 def _longest(waves: float) -> float:
     return float(air_time(1.3 * waves))
+
+
+def reach(waves: float) -> tuple[float, float]:
+    """How long before and after a time outputs count for its sheets [s]."""
+    long = _longest(waves)
+    return (1.0 + STAYS / (STEPS - 1) + PAUSE + SOFT) * long, (PAUSE + SOFT) * long
+
+
+@dataclass
+class Thrown:
+    """How far the water throws itself over at an output: ``field`` (rows, columns, 3) over the
+    part ``box`` (two slices) of a canvas, 0 to 1, and which way the crests go [m/s]."""
+
+    box: tuple[slice, slice]
+    field: np.ndarray
+
+    def over(self, box) -> np.ndarray:
+        """The field over another part of the canvas."""
+        out = np.zeros((*(s.stop - s.start for s in box), 3), np.float32)
+        both = [
+            slice(max(a.start, b.start), min(a.stop, b.stop))
+            for a, b in zip(self.box, box, strict=True)
+        ]
+        if all(s.stop > s.start for s in both):
+            into, of = (
+                tuple(
+                    slice(s.start - b.start, s.stop - b.start)
+                    for s, b in zip(both, part, strict=True)
+                )
+                for part in (box, self.box)
+            )
+            out[into] = self.field[of]
+        return out
 
 
 @dataclass
@@ -95,11 +137,11 @@ def _ways(field: np.ndarray, cell: float, waves: float) -> tuple[np.ndarray, np.
     return ways / np.maximum(speed, 1e-9)[..., None], speed
 
 
-def _slopes(z: np.ndarray, ways: np.ndarray, cell: float, finest: float) -> np.ndarray:
-    """How steeply the water falls ahead of the crests."""
+def _slopes(z: np.ndarray, ways: np.ndarray, cell: float, wide: float) -> np.ndarray:
+    """How steeply the water falls ahead of the crests, smoothed over ``wide`` [m]."""
     from scipy.ndimage import gaussian_filter
 
-    dy, dx = np.gradient(gaussian_filter(z, max(0.7 * finest / cell, 0.5)), cell)
+    dy, dx = np.gradient(gaussian_filter(z, max(wide / cell, 0.5)), cell)
     return -(ways[..., 0] * dx + ways[..., 1] * dy)
 
 
@@ -125,11 +167,10 @@ def filled(z: np.ndarray) -> np.ndarray:
     return z[tuple(at)]
 
 
-def overturns(z: np.ndarray, front: Front | None, waves: float, finest: float):
-    """(rows, columns, 3) how far the water throws itself over (0 to 1) at an output with the
-    heights ``z`` over the canvas (NaN: dry), and which way the crests go there [m/s]: where it
-    breaks, on a front that is steep and high enough; None: nowhere. ``finest``: the size of the
-    run's cells."""
+def overturns(z: np.ndarray, front: Front | None, waves: float, finest: float) -> Thrown | None:
+    """How far the water throws itself over at an output with the heights ``z`` over the canvas
+    (NaN: dry): where it breaks, on a front that is steep and high enough; None: nowhere.
+    ``finest``: the size of the run's cells."""
     from scipy.ndimage import gaussian_filter, maximum_filter, minimum_filter
 
     if front is None or not waves > 0:
@@ -145,7 +186,7 @@ def overturns(z: np.ndarray, front: Front | None, waves: float, finest: float):
     ways, speed = _ways(field, cell, waves)
     size = 2 * reach + 1
     high = maximum_filter(here, size) - minimum_filter(here, size)
-    steep = maximum_filter(_slopes(here, ways, cell, finest), 3)
+    steep = maximum_filter(_slopes(here, ways, cell, 0.7 * finest), 3)
     much = field[..., 0] * _smooth(*STEEP, steep) * _smooth(*HIGH, high / waves)
     much *= _smooth(*GOES, speed / np.sqrt(G * waves))
     much[maximum_filter(dry, 3)] = 0.0
@@ -153,9 +194,10 @@ def overturns(z: np.ndarray, front: Front | None, waves: float, finest: float):
     much[dry] = 0.0
     if much.max() < 0.02:
         return None
-    out = np.zeros((*z.shape, 3), np.float32)
-    out[box] = np.concatenate([much[..., None], speed[..., None] * ways], -1)
-    return out
+    inner = _box(much > 0.01, 2)
+    field = np.concatenate([much[..., None], speed[..., None] * ways], -1)[inner]
+    box = tuple(slice(a.start + b.start, a.start + b.stop) for a, b in zip(box, inner, strict=True))
+    return Thrown(box, field.astype(np.float16))
 
 
 # ======================================================================== the crests
@@ -167,8 +209,10 @@ def _at(field: np.ndarray, low, cell: float, xy: np.ndarray) -> np.ndarray:
     return map_coordinates(field, [at[..., 1], at[..., 0]], order=1, mode="nearest")
 
 
-def _lines(slope: np.ndarray, ways: np.ndarray, there: np.ndarray, low, cell: float, step: float):
-    """The lines along which fronts are steepest, as (n, 2) places ``step`` apart."""
+def _lines(slope, ways, there, low, cell: float, step: float, gap: float):
+    """The lines along which fronts are steepest, as (n, 2) places ``step`` apart; whole over
+    places shorter than ``gap`` where it cannot be told, or they would come apart there in one
+    picture and be whole again in the next."""
     import contourpy
 
     dy, dx = np.gradient(slope, cell)
@@ -183,8 +227,15 @@ def _lines(slope: np.ndarray, ways: np.ndarray, there: np.ndarray, low, cell: fl
     out = []
     for line in lines:
         ok = _at(bends, low, cell, line) < 0
+        way = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))])
         ends = np.flatnonzero(np.diff(np.concatenate([[False], ok, [False]]).astype(int)))
+        runs: list = []
         for a, b in ends.reshape(-1, 2):
+            if runs and way[a] - way[runs[-1][1] - 1] < gap:
+                runs[-1][1] = b
+            else:
+                runs.append([a, b])
+        for a, b in runs:
             one = line[a:b]
             if len(one) < 3:
                 continue
@@ -238,7 +289,7 @@ def _crests(z, low, ways, speed, thrown, time: float, waves: float, cell: float,
     """The fronts that throw water, from the heights ``z`` over a canvas and the way they go."""
     from scipy.ndimage import maximum_filter
 
-    slope = _slopes(z, ways, cell, finest)
+    slope = _slopes(z, ways, cell, max(0.7 * finest, RIDGE * waves))
     soon = np.max([field for _, field in thrown], axis=0)
     # (thrown a little behind: the crest has gone on)
     gone = min(float(speed[soon > 0.02].max(initial=0.0)) * _longest(waves), 3.0 * waves)
@@ -249,11 +300,11 @@ def _crests(z, low, ways, speed, thrown, time: float, waves: float, cell: float,
     there = maximum_filter(there, 3)
     step = float(np.clip(0.07 * waves, 0.15 * finest, 0.5 * finest))
     found = []
-    lines = _lines(slope, ways, there, low, cell, step)
+    lines = _lines(slope, ways, there, low, cell, step, 1.5 * waves)
     total = sum(map(len, lines))
     if total > MOST:
         step *= total / MOST
-        lines = _lines(slope, ways, there, low, cell, step)
+        lines = _lines(slope, ways, there, low, cell, step, 1.5 * waves)
     behind, before = int(np.ceil(1.1 * waves / cell * 2)), int(np.ceil(1.5 * waves / cell * 2))
     offsets = 0.5 * cell * np.arange(-behind, before + 1)
     for line in lines:
@@ -300,17 +351,35 @@ def _crests(z, low, ways, speed, thrown, time: float, waves: float, cell: float,
     return found
 
 
-def _thrown_at(crest: _Crest, times: np.ndarray, when: np.ndarray) -> np.ndarray:
+def _lasting(much: np.ndarray, times: np.ndarray, waves: float) -> np.ndarray:
+    """How much is thrown at the outputs (outputs, n) without short pauses, for which the results
+    call a crest unbroken that goes on breaking, and starting and ending softly."""
+    apart = times[None] - times[:, None]
+    pause, soft = PAUSE * _longest(waves), SOFT * _longest(waves)
+    near = np.abs(apart) <= pause
+    before = np.stack([much[near[j] & (apart[j] <= 0)].max(axis=0) for j in range(len(times))])
+    after = np.stack([much[near[j] & (apart[j] >= 0)].max(axis=0) for j in range(len(times))])
+    share = np.maximum(1.0 - np.abs(apart) / soft, 0.0)
+    return (share / share.sum(axis=1, keepdims=True)) @ np.minimum(before, after)
+
+
+def _thrown_at(much: np.ndarray, times: np.ndarray, when: np.ndarray) -> np.ndarray:
     """How much was thrown at the times ``when`` (steps, n): between the outputs' ``times``."""
     if len(times) == 1:
-        return np.broadcast_to(crest.much[0], when.shape)
+        return np.broadcast_to(much[0], when.shape)
     k = np.clip(np.searchsorted(times, when, side="right") - 1, 0, len(times) - 2)
     share = np.clip((when - times[k]) / np.maximum(times[k + 1] - times[k], 1e-9), 0.0, 1.0)
     n = np.arange(when.shape[1])[None]
-    return (1.0 - share) * crest.much[k, n] + share * crest.much[k + 1, n]
+    return (1.0 - share) * much[k, n] + share * much[k + 1, n]
 
 
 # ======================================================================== the sheets
+def _front_under(d, top, foot):
+    """The height of a front hollowed under its sheet, ``d`` ahead of where this leaves."""
+    share = np.clip(d / (HOLLOW * np.maximum(top - foot, 1e-9)), 0.0, 1.0)
+    return foot + (top - foot) * (1.0 - share) ** 3
+
+
 def _hollow(shape, low, cell: float, z, crests: list, bend: list, waves: float):
     """(rows, columns, 2): the front under the sheets hollowed, standing up at its top; and how
     bare of foam it is there."""
@@ -342,8 +411,7 @@ def _hollow(shape, low, cell: float, z, crests: list, bend: list, waves: float):
     d = ((xy[near] - at[k]) * ahead[k]).sum(1)
     aside = np.sqrt(np.maximum(away[near] ** 2 - d * d, 0.0))  # (past the end of a line)
     h, long = high[k], HOLLOW * high[k]
-    u = np.clip(d / long, 0.0, 1.0)
-    wanted = foot[k] + (top[k] - foot[k]) * (1.0 - u) ** 3.0
+    wanted = _front_under(d, top[k], foot[k])
     own = z[r0:r1, c0:c1].reshape(-1)[near]
     much = much[k] * _smooth(0.45, 0.05, aside / h)
     change = np.where(d < 0, np.maximum(top[k] - own, 0.0), wanted - own)
@@ -377,21 +445,25 @@ def lips(z, low, size, thrown: list, waves: float, time: float, finest: float):
     water drawn, over the canvas from ``low`` of ``size``; ``thrown``: [(time,
     :func:`overturns`)] of all outputs since the water in the air left; ``waves``: their height
     in the run [m]; ``finest``: the size of the run's cells [m]."""
-    if not waves > 0 or all(field is None for _, field in thrown):
+    if not waves > 0 or all(one is None for _, one in thrown):
         return None
-    nothing = np.zeros((*z.shape, 3), np.float32)
     thrown = sorted(thrown, key=lambda one: one[0])
-    thrown = [(own, nothing if field is None else field) for own, field in thrown]
     cell = size[0] / z.shape[1]
-    soon = np.max([field[..., 0] for _, field in thrown], axis=0)
-    box = _box(soon > 0.02, int(np.ceil(4.5 * waves / cell)) + 3)
-    if box is None:
-        return None
+    # the part of the canvas with all of them, and as far as the crests have gone since
+    room = int(np.ceil(4.5 * waves / cell)) + 3
+    boxes = [one.box for _, one in thrown if one is not None]
+    box = tuple(
+        slice(max(min(b[d].start for b in boxes) - room, 0),
+              min(max(b[d].stop for b in boxes) + room, z.shape[d]))
+        for d in (0, 1)
+    )  # fmt: skip
     whole, corner = z.shape, np.asarray(low, float)
     low = corner + cell * np.array([box[1].start, box[0].start])
     here = filled(z[box])
     # which way they go: as it was where the most was thrown
-    parts = [(own, field[box]) for own, field in thrown]
+    shape = here.shape
+    nothing = np.zeros((*shape, 3), np.float32)
+    parts = [(own, nothing if one is None else one.over(box)) for own, one in thrown]
     most = np.argmax([field[..., 0] for _, field in parts], axis=0)
     ways = np.take_along_axis(
         np.stack([field for _, field in parts]), most[None, ..., None], axis=0
@@ -400,7 +472,7 @@ def lips(z, low, size, thrown: list, waves: float, time: float, finest: float):
     parts = [(own, field[..., 0]) for own, field in parts]
     crests = _crests(here, low, ways, speed, parts, time, waves, cell, finest)
     times, again = np.array([own for own, _ in thrown]), period(waves)
-    tau = np.linspace(0.0, 1.0, STEPS)[:, None]
+    tau = np.arange(STEPS + STAYS)[:, None] / (STEPS - 1)
     if not crests:
         return None
     # (all at once: the noise takes the most time)
@@ -411,14 +483,18 @@ def lips(z, low, size, thrown: list, waves: float, time: float, finest: float):
     left = time - age
     launch = at[None] - corner - age[..., None] * crest[None]
     patches, lumps, fine, torn = (
-        slipping(launch, crest[None], left, size * waves, again, live * again, seed)
-        for size, live, seed in LUMPS
+        slipping(launch[:rows], crest[None], left[:rows], size * waves, again, live * again, seed)
+        for (size, live, seed), rows in zip(LUMPS, (None, STEPS, STEPS, STEPS), strict=True)
     )
-    on = np.concatenate([_thrown_at(c, times, left[:, i]) for c, i in _each(crests)], axis=1)
+    on = np.concatenate(
+        [_thrown_at(_lasting(c.much, times, waves), times, left[:, i]) for c, i in _each(crests)],
+        axis=1,
+    )
     on = _smooth(0.10, 0.60, 1.15 * on * _smooth(0.24, 0.52, patches))
-    on = on * np.concatenate([_ends(c.at, 0.9 * waves) for c in crests])
+    on = on * np.concatenate([_ends(c.at, 0.7 * waves) for c in crests])
     flights, bend = [], []
-    fields = (age, left, launch, on, 2.0 * lumps - 1.0, 2.0 * fine - 1.0, torn)
+    age, left, launch, on, late = age[:STEPS], left[:STEPS], launch[:STEPS], on[:STEPS], on
+    fields = (age, left, launch, on, late, 2.0 * lumps - 1.0, 2.0 * fine - 1.0, torn)
     for i, one in enumerate(zip(*(np.split(f, ends, axis=1) for f in fields), strict=True)):
         flights.append((np.split(high, ends)[i], *one))
         wide = 0.4 * waves / max(float(np.linalg.norm(crests[i].at[1] - crests[i].at[0])), 1e-9)
@@ -460,26 +536,49 @@ def lips(z, low, size, thrown: list, waves: float, time: float, finest: float):
     )
 
 
+def _mark(landing: np.ndarray, low, cell: float, at: np.ndarray, much: np.ndarray) -> None:
+    """Add ``much`` at places, shared among the four cells round each: what goes over them
+    does not jump from one to the next."""
+    q = (at - np.asarray(low)) / cell - 0.5
+    corner = np.floor(q).astype(int)
+    part = q - corner
+    for i, j in ((0, 0), (1, 0), (0, 1), (1, 1)):
+        x, y = (corner + (i, j)).T
+        ok = (x >= 0) & (y >= 0) & (x < landing.shape[1]) & (y < landing.shape[0])
+        share = abs(1 - i - part[:, 0]) * abs(1 - j - part[:, 1])
+        np.add.at(landing, (y[ok], x[ok]), (share * much)[ok].astype(np.float32))
+
+
 def _splashes(landing: np.ndarray, cell: float, waves: float) -> np.ndarray:
-    """White water round the places where the sheets come down."""
+    """White water round the places where the sheets come down: of a line of them, whole."""
     from scipy.ndimage import gaussian_filter
 
     if not landing.any():
         return landing
-    wide = max(0.16 * waves / cell, 0.7)
-    return np.clip(gaussian_filter(landing, wide) * 2.2 * wide, 0.0, 1.0)
+    wide = max(0.18 * waves / cell, 0.7)
+    return np.clip(gaussian_filter(landing, wide) * 1.3 * np.sqrt(2.0 * np.pi) * wide, 0.0, 1.0)
+
+
+def _crossing(values: np.ndarray, k: np.ndarray) -> np.ndarray:
+    """Where between the rows ``k`` - 1 and ``k`` the values of each column go through 0."""
+    n = np.arange(values.shape[1])
+    a, b = values[np.maximum(k - 1, 0), n], values[k, n]
+    share = np.clip(a / np.where(a == b, 1.0, a - b), 0.0, 1.0)
+    return np.maximum(k - 1, 0) + np.where(k > 0, share, 0.0)
 
 
 def _sheet(
-    c, high, age, left, launch, on, lumps, fine, torn, water, low, cell, waves, again, landing
+    c, high, age, left, launch, on, late, lumps, fine, torn, water, low, cell, waves, again, landing
 ):
     """(points, triangles, sheet, ride) of what one crest throws; where it lands is marked in
-    ``landing``."""
+    ``landing``, for as long as white water stays there (``late``: as ``on``, and what left
+    before)."""
     from scipy.ndimage import binary_opening
 
     # thrown ahead and up, and falling (as the crest sees it)
     quick = np.sqrt(G * np.minimum(high, 1.3 * waves))
-    out = AHEAD * quick * (1.0 + 0.30 * lumps + 0.18 * fine) * (0.20 + 0.80 * on) * age
+    far = AHEAD * quick * (1.0 + 0.30 * lumps + 0.18 * fine) * age
+    out = far * (0.20 + 0.80 * on)
     # (from the top, or where the water does stand up less, at a line's end)
     top = np.minimum(c.top - 0.03 * high, _at(water, low, cell, c.at) + 0.02 * high)
     up = top + UP * quick * (1.0 + 0.8 * fine) * age - 0.5 * G * age**2
@@ -487,38 +586,63 @@ def _sheet(
     tau = np.linspace(0.0, 1.0, STEPS)[:, None]
     thick = THICK * high * (1.0 - 0.72 * tau) * (1.0 + 0.45 * fine) * _smooth(0.0, 0.9, on)
     thick = np.maximum(thick, 0.004 * high)
-    under = up < _at(water, low, cell, at) - 0.04 * high
-    under[:3] = False  # (the front is as steep as a wall where it leaves)
-    landed = np.cumsum(under, axis=0)
-    first = under & (landed == 1)
-    there = (on > 0.02) & ((landed == 0) | first)
-    # (what is in the air falls on when no more is thrown: a sheet need not reach its crest)
-    there = binary_opening(there, np.ones((1, 5), bool))
-    if there.sum() < 20:
+    # a sheet begins where the last water left and ends with the first, or where it comes down:
+    # its places lie evenly between, or its edge would go in jumps from one to the next
+    over = up - _at(water, low, cell, at) + 0.04 * high
+    over[:3] = np.maximum(over[:3], 0.01 * high)  # (steep as a wall where it leaves)
+    under, some = over < 0, on > LEAST
+    lands = under.any(axis=0)
+    last = STEPS - 1 - np.argmax(some[::-1], axis=0)
+    end = np.where(last < STEPS - 1, _crossing(on - LEAST, np.minimum(last + 1, STEPS - 1)), last)
+    down = np.where(lands, _crossing(over, np.argmax(under, axis=0)), STEPS)
+    begin = _crossing(on - LEAST, np.argmax(some, axis=0))
+    # white water where all of it comes down in its hollow, also when no more is on its way
+    fell = up - _front_under(far, c.top, c.foot)
+    fell[:3] = np.maximum(fell[:3], 0.01 * high)
+    fell[-1] = np.minimum(fell[-1], -1e-6 * high)  # (at the latest then)
+    ends = _crossing(fell, np.argmax(fell < 0, axis=0))
+    since = np.arange(len(late))[:, None] - ends[None]
+    white = np.clip(since + 1.0, 0.0, 1.0) * np.clip(1.0 - since / STAYS, 0.0, 1.0)
+    white = (late * white).max(axis=0)
+    k = np.minimum(ends.astype(int), STEPS - 2)
+    part, n = ends - k, np.arange(len(k))
+    comes = c.at + ((1.0 - part) * far[k, n] + part * far[k + 1, n])[:, None] * c.ahead
+    _mark(landing, low, cell, comes, white * float(np.linalg.norm(c.at[1] - c.at[0])) / cell)
+    end = np.minimum(end, down + 0.2)
+    there = some.any(axis=0) & (end - begin > 0.1)
+    there = binary_opening(there, np.ones(5, bool))
+    if not there.any():
         return None
-    # where it comes down
-    first &= there
-    if first.any():
-        ij = np.floor((at[first] - np.asarray(low)) / cell).astype(int)
-        ok = ((ij >= 0) & (ij < np.array(landing.shape[::-1]))).all(axis=1)
-        np.maximum.at(landing, (ij[ok, 1], ij[ok, 0]), on[first][ok].astype(np.float32))
+    rows = np.clip(begin + (end - begin) * tau, 0.0, STEPS - 1.0)
+    k = np.minimum(rows.astype(int), STEPS - 2)
+    part, column = rows - k, np.arange(rows.shape[1])[None]
+
+    def evenly(field):
+        """A field at the sheet's own places."""
+        far = part[..., None] if field.ndim == 3 else part
+        return (1.0 - far) * field[k, column] + far * field[k + 1, column]
+
+    at, up, thick, on, torn, left, launch = (
+        evenly(np.broadcast_to(f, (STEPS, rows.shape[1], *f.shape[2:])))
+        for f in (at, up, thick, on, torn, left, launch)
+    )
     # one more place behind the crest: it grows out of the water
     back = c.at - 0.40 * high[:, None] * c.ahead
     root = np.minimum(_at(water, low, cell, back), c.top) - 0.015 * high
     at = np.concatenate([back[None], at])
     up = np.concatenate([root[None], up])
     thick = np.concatenate([0.02 * high[None], thick])
-    there = np.concatenate([there[:1], there])
     on = np.concatenate([on[:1], on])
     torn = np.concatenate([torn[:1], torn])
     left = np.concatenate([left[:1], left])
     launch = np.concatenate([launch[:1], launch])
-    m, n = there.shape
-    ends = np.maximum(m - 2 - np.argmax(there[::-1], axis=0), 3)  # (its last place)
-    rel = np.clip((np.arange(m)[:, None] - 1) / ends[None], 0.0, 1.0)
+    m, n = up.shape
+    # how far each place is on the way of the whole sheet (one just thrown is no more than a lip)
+    rel = np.concatenate([np.zeros((1, n)), np.clip(rows / np.maximum(end, 3.0), 0.0, 1.0)])
     # (one that no longer hangs on its crest is torn and white all over)
-    loose = np.argmax(there, axis=0) / m
-    rel = np.maximum(rel, _along(_smooth(0.0, 0.30, loose), 3.0)[None])
+    loose = _along(_smooth(0.0, 0.30, np.where(there, begin, 0.0) / STEPS), 3.0)
+    rel = np.maximum(rel, loose[None])
+    there = np.broadcast_to(there, (m, n))
     # across the sheet: from its shape in the plane of the throw
     run = np.gradient((at * c.ahead[None]).sum(-1), axis=0)
     fall = np.gradient(up, axis=0)

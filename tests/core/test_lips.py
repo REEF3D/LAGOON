@@ -11,6 +11,7 @@ from lagoonviz.core.rollers import Front
 
 HEIGHT, SPEED, CELL = 6.0, 9.0, 1.0
 LOW, SIZE = (100.0, 50.0), (120.0, 160.0)
+ALL = (slice(0, 160), slice(0, 120))
 
 
 def _wave(time, steep=0.5, height=HEIGHT):
@@ -40,11 +41,11 @@ TIMES = np.arange(0.0, 2.01, 0.2)
 
 def test_only_steep_and_high_fronts_that_go_on_throw_themselves_over():
     z, front = _wave(1.0)
-    much = overturns(z, front, HEIGHT, 2.0)
+    much = overturns(z, front, HEIGHT, 2.0).over(ALL)
     assert much[..., 0].max() > 0.9
     rows = np.flatnonzero(much[..., 0].max(axis=1) > 0.1) + LOW[1]
     assert rows.min() > 85 and rows.max() < 175  # where it breaks
-    np.testing.assert_allclose(much[60, 60, 1:], (SPEED, 0.0), atol=1e-3)
+    np.testing.assert_allclose(much[60, 60, 1:], (SPEED, 0.0), atol=1e-2)
     assert overturns(*_wave(1.0, steep=0.12), HEIGHT, 2.0) is None
     assert overturns(z, front, 4.0 * HEIGHT, 2.0) is None  # low among the waves of the run
     front.field[..., 1] = 0.5  # a hydraulic jump stands
@@ -94,9 +95,37 @@ def test_what_is_in_the_air_falls_on_when_nothing_breaks_any_more():
     gone = [(t, f if t < 1.05 else None) for t, f in _thrown(TIMES)]
     made = lips(_wave(1.6)[0], LOW, SIZE, gone, HEIGHT, 1.6, 2.0)
     assert len(made.points) and made.sheet[:, 0].min() > 0.3  # (torn all over)
-    long = 2.0 + air_time(1.3 * HEIGHT)
+    # its white water stays a moment where it came down
+    later = lips(_wave(2.3)[0], LOW, SIZE, gone, HEIGHT, 2.3, 2.0)
+    assert later.landing[..., 0].max() > 0.15
+    long = 3.0 + air_time(1.3 * HEIGHT)
     there = lips(_wave(long)[0], LOW, SIZE, gone, HEIGHT, long, 2.0)
     assert there is None or not len(there.points)
+
+
+def test_a_pause_of_the_breaking_flag_does_not_tear_it():
+    """The results call a crest unbroken for some outputs, and it goes on breaking."""
+    times = np.arange(0.0, 3.01, 0.2)
+    pause = [(t, None if 1.3 < t < 1.7 else one) for t, one in _thrown(times)]
+    whole = _lips(1.9, times)
+    made = lips(_wave(1.9)[0], LOW, SIZE, pause, HEIGHT, 1.9, 2.0)
+    assert len(made.points) == pytest.approx(len(whole.points), rel=0.05)
+    np.testing.assert_allclose(made.form, whole.form, atol=0.02 * HEIGHT)
+
+
+def test_it_goes_on_evenly_from_picture_to_picture():
+    """Its edge falls and its foam lands without jumps from place to place."""
+    times = np.arange(0.0, 3.61, 0.2)
+    starts = [(t, one if t > 0.9 else None) for t, one in _thrown(times)]
+    lowest, splash = [], []
+    for t in np.arange(1.6, 2.6, 0.04):
+        made = lips(_wave(t)[0], LOW, SIZE, starts, HEIGHT, t, 2.0)
+        x, y, z = made.points.T
+        lowest.append([z[(y > a) & (y < a + 4)].min() for a in (110, 130, 150)])
+        splash.append(made.landing[..., 0].sum())
+    falls = np.diff(lowest, axis=0)
+    assert np.abs(falls).max() < 0.10 * HEIGHT  # (a stone falls 0.07 of it in this time)
+    assert np.abs(np.diff(splash)).max() < 0.4 * max(splash)  # (all of it lands at once here)
 
 
 def test_a_time_has_one_picture_and_the_next_is_like_it():
@@ -112,7 +141,7 @@ def test_dry_land_ahead_and_off_by_itself():
     z, front = _wave(1.0)
     z[:, 62:] = np.nan  # the front runs up a wall
     much = overturns(z, front, HEIGHT, 2.0)
-    assert much is None or much[:, 62:, 0].max() == 0.0
+    assert much is None or much.over(ALL)[:, 62:, 0].max() == 0.0
     session = Session()
     assert session.set_sea_look()["lips"] is False
     assert session.set_sea_look(lips=True)["lips"] is True

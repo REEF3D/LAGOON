@@ -358,12 +358,13 @@ def test_crests_that_throw_themselves_over_are_kept_since_the_water_in_the_air_l
     foam = FoamLayer(session)
     foam.raw = raw
     time, thrown = foam.picture(3.0).thrown
-    assert time == 3.0 and [t for t, _ in thrown][-1] == 3.0 and len(thrown) >= 2
+    times = [t for t, _ in thrown]
+    assert time == 3.0 and 3.0 in times and times == sorted(times) and len(times) >= 2
     session.data.start_between(0.04)
     time, thrown = foam.picture(3.2).thrown
     times = [t for t, _ in thrown]
-    assert times[-1] == 3.5 and times[0] < 3.2 and times == sorted(times)
-    assert max(field[..., 0].max() for _, field in thrown if field is not None) > 0.1
+    assert 3.5 in times and times[0] < 3.2 and times == sorted(times)
+    assert max(one.field[..., 0].max() for _, one in thrown if one is not None) > 0.1
 
 
 def test_outputs_further_apart_than_foam_lives_do_not_blink(tmp_path):

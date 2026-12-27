@@ -129,6 +129,8 @@ domain; *Results on the water* shows the velocity on it. Bodies in their default
   water leaves its top a little faster than the wave goes, falls ahead of it as a stone would,
   tears and comes down in white water; the front under it is hollowed. Where, when, how high and which way follow from the results, how the sheet tears is
   noise. Drawn, not computed: read no heights, loads or air pockets from a picture that has them.
+  Short pauses of the flag do not tear the sheet, and its white water stays a moment where it came
+  down.
   Play and film with [smooth water](films.md). CFD's surface folds over by itself and has none,
   nor has water that shows a variable in its full colours.
 - **Light on bodies, structures, stones and land:** wet and darker up to where the waves

@@ -108,7 +108,9 @@ HIGHEST_WAVE = 1.5
 #: and by a velocity smoothed over so many cells of the flow's grid
 DRIFT_CELLS = 2.0
 #: outputs whose overturning crests are kept
-THROWN_KEPT = 64
+THROWN_KEPT = 256
+#: and so many of them read for a time
+THROWN_READS = 24
 #: outputs read to see where a run's waves are low: sheltered water
 SHELTER_READS = 24
 #: item kinds that stand or float in the water
@@ -152,7 +154,7 @@ class FoamPicture:
     #: [m] (rows, columns, 2); None: no such waves are wanted
     shelter: np.ndarray | None = None
     #: how far crests throw themselves over (lagoonviz.core.lips): the time, and (output's
-    #: time, field; None: nowhere) of those since the water in the air left; None: not wanted
+    #: time, Thrown; None: nowhere) of those that count then; None: not wanted
     thrown: tuple | None = None
 
     @property
@@ -1278,19 +1280,25 @@ class FoamLayer(WhiteWater):
 
     def _overturning(self, time: float) -> tuple | None:
         """(time, [(output's time, how far its crests throw themselves over)]) of the outputs
-        since the water that is in the air now left them; None: not wanted, or CFD, whose
-        surface does so itself."""
-        from lagoonviz.core.lips import air_time, overturns
+        since the water that is in the air now left them, and of the next ones (a crest that soon
+        breaks again has not stopped); None: not wanted, or CFD, whose surface does so itself."""
+        from lagoonviz.core.lips import overturns, reach
 
         cut = self.session.scene.get(self.item).kind in ("iso_surface", "iso_volume")
         if cut or not self._look()["lips"]:
             return None
         waves, out = self._waves(), []
-        last = int(np.searchsorted(self.outputs, time + 1e-9)) - 1
-        first = int(np.searchsorted(self.outputs, time - 1.2 * air_time(1.3 * waves))) - 1
-        between = self.session.data.smooth and time > self.outputs[last] + 1e-9
-        last = min(last + (1 if between else 0), len(self.outputs) - 1)
-        for k in range(max(first, 0), last + 1):
+        before, after = reach(waves)
+        last = int(np.searchsorted(self.outputs, time + after + 1e-9)) - 1
+        first = int(np.searchsorted(self.outputs, time - before)) - 1
+        now = int(np.searchsorted(self.outputs, time + 1e-9)) - 1
+        between = self.session.data.smooth and time > self.outputs[now] + 1e-9
+        last = min(max(last, now + (1 if between else 0)), len(self.outputs) - 1)
+        # (of many outputs every so many, the same ones at every time)
+        stride = max(int((before + after) / max(self._output_step(), 1e-9) / THROWN_READS), 1)
+        for k in range(max(first, 0) // stride * stride, last + stride, stride):
+            if k >= len(self.outputs):
+                break
             own = float(self.outputs[k])
             if own not in self._throws_over:
                 z, front = self._history()._heights(k), self._front(own)
