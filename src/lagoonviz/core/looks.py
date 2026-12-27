@@ -71,6 +71,14 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float | str]] = {
         "results mark it as breaking. Drawn, not computed: a grid's surface is smooth there",
         True,
     ),
+    "lips": (
+        "Overturning crests",
+        "Where a front of the results is steep and high enough as it breaks, water leaves its top, "
+        "falls ahead of it, tears and lands; the front under it is hollow. The results have one "
+        "height at a place: this is drawn, not computed. Not on CFD's surface, which folds over "
+        "itself",
+        False,
+    ),
     "wet": (
         "Wet shore",
         "Sand, rock and walls are wet, dark and shining where the results had water, up to the "
@@ -308,6 +316,7 @@ SEA_GROUPS: dict[str, tuple[str, ...]] = {
         "ocean",
         "spray",
         "rollers",
+        "lips",
         "wet",
         "rotor_wash",
         "rapids",

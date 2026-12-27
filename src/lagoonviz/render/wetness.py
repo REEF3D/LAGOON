@@ -29,6 +29,32 @@ WALL = 3
 NEVER = -1.0e9
 
 
+def weights(canvas, points: np.ndarray):
+    """(cells of a canvas near points, how they are made of these: a sparse matrix)."""
+    from scipy.sparse import csr_array
+    from scipy.spatial import cKDTree
+
+    xy = points[:, :2]
+    ny, nx = canvas.shape
+    x = canvas.low[0] + (np.arange(nx) + 0.5) * canvas.cell
+    y = canvas.low[1] + (np.arange(ny) + 0.5) * canvas.cell
+    at = np.stack(np.meshgrid(x, y), -1).reshape(-1, 2)
+    known = np.flatnonzero(np.isfinite(xy).all(axis=1))
+    k = min(4, len(known))
+    away, near = cKDTree(xy[known]).query(at, k=k, workers=-1)
+    away, near = away.reshape(len(at), k), near.reshape(len(at), k)
+    # (not past the surface's own points)
+    apart = float(np.median(away[:, 0])) + canvas.cell
+    cells = np.flatnonzero(away[:, 0] < 4.0 * apart)
+    share = 1.0 / np.maximum(away[cells], 1e-6 + 0.05 * canvas.cell) ** 2
+    share /= share.sum(axis=1, keepdims=True)
+    rows = np.arange(0, k * len(cells) + 1, k)
+    which = known[near[cells]].ravel()
+    return cells, csr_array(
+        (share.astype(np.float32).ravel(), which, rows), shape=(len(cells), len(points))
+    )
+
+
 class Wetness:
     """Where a run's water has been, on a :class:`~lagoonviz.render.foam_layer.Canvas`."""
 
@@ -76,38 +102,13 @@ class Wetness:
             return None
         wet = ok if wet is None else ok & wet
         if self._near is None or self._near[0] != len(points):
-            self._near = (len(points), *self._weights(points))
+            self._near = (len(points), *weights(self.canvas, points))
         _, cells, shares = self._near
         much = shares @ wet.astype(np.float32)
         z = shares @ np.where(wet, points[:, 2], 0.0)
         out = np.full(self.canvas.shape, np.nan, np.float32)
         out.flat[cells] = np.where(much > 0.5, z / np.maximum(much, 1e-9), np.nan)
         return out
-
-    def _weights(self, points):
-        """(cells near the points, how they are made of these: a sparse matrix)."""
-        from scipy.sparse import csr_array
-        from scipy.spatial import cKDTree
-
-        xy = points[:, :2]
-        ny, nx = self.canvas.shape
-        x = self.canvas.low[0] + (np.arange(nx) + 0.5) * self.canvas.cell
-        y = self.canvas.low[1] + (np.arange(ny) + 0.5) * self.canvas.cell
-        at = np.stack(np.meshgrid(x, y), -1).reshape(-1, 2)
-        known = np.flatnonzero(np.isfinite(xy).all(axis=1))
-        k = min(4, len(known))
-        away, near = cKDTree(xy[known]).query(at, k=k, workers=-1)
-        away, near = away.reshape(len(at), k), near.reshape(len(at), k)
-        # (not past the surface's own points)
-        apart = float(np.median(away[:, 0])) + self.canvas.cell
-        cells = np.flatnonzero(away[:, 0] < 4.0 * apart)
-        share = 1.0 / np.maximum(away[cells], 1e-6 + 0.05 * self.canvas.cell) ** 2
-        share /= share.sum(axis=1, keepdims=True)
-        rows = np.arange(0, k * len(cells) + 1, k)
-        which = known[near[cells]].ravel()
-        return cells, csr_array(
-            (share.astype(np.float32).ravel(), which, rows), shape=(len(cells), len(points))
-        )
 
     def _speed(self) -> float:
         """How fast a wall dries from its top: the waves' height until it is dry."""

@@ -70,7 +70,7 @@ FOAM_PATIENCE = 1.0
 FOAM_AHEAD = 4
 #: the settings of the Sea look that make other white water, not only draw it differently
 FOAM_OPTIONS = (
-    *("spray", "spray_strength", "rapids", "wet", "rollers", "foam_life"),
+    *("spray", "spray_strength", "rapids", "wet", "rollers", "lips", "foam_life"),
     *("mud", "debris", "people", "cars", "wind_waves"),
 )
 

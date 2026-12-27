@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pygfx as gfx
@@ -89,6 +90,7 @@ class WaterPart:
             self._water.set_foam(picture)
         self._front = picture.front if picture is not None else None
         self._things = picture
+        self._lip_of = None  # (the front, and what the water knows of it, are new)
         spray = picture.spray if picture is not None else None
         if self._spray is None and spray is not None and len(spray):
             from lagoonviz.render.spray import SprayView
@@ -157,7 +159,8 @@ class WaterPart:
         from lagoonviz.render.foam_layer import FOAM_AMOUNTS
 
         more = any(
-            self.sea_options[k] > 0 for k in ("mud", "debris", "people", "cars", "wind_waves")
+            self.sea_options[k] > 0
+            for k in ("mud", "debris", "people", "cars", "wind_waves", "lips")
         )
         for item_id, shown in self._seas():
             display = shown.display
@@ -217,6 +220,11 @@ class WaterPart:
     def _is_cut(shown: _Shown) -> bool:
         """CFD's free surface: an iso-surface of its volume."""
         return shown.kind == "iso_surface" and bool(getattr(shown.display, "water", False))
+
+    def _given(self, shown: _Shown) -> bool:
+        """The surface is shown as the results have it, with nothing drawn that changes its
+        shape: CFD's, and one that shows a variable's colours whole."""
+        return self._is_cut(shown) or self._tint(shown.display) >= 1
 
     def _faces(self, shown: _Shown) -> float:
         """1 where a water item's normals point out of the water, -1 where they point into
@@ -305,6 +313,7 @@ class WaterPart:
         seas = [(i, s) for i, s in self._seas() if s.mesh.visible]
         if not seas or not self.sea or self._water is None:
             return
+        from lagoonviz.core.rollers import period
         from lagoonviz.render import water
         from lagoonviz.render.sky import lamps as sky_lamps
 
@@ -323,7 +332,7 @@ class WaterPart:
         if caps:
             self._water.set_whitecaps(water.film_time(*self._water_time))
         blown = self._water.set_wind_waves(
-            0.0 if self._is_cut(lead) else float(self.sea_options["wind_waves"]),
+            0.0 if self._given(lead) else float(self.sea_options["wind_waves"]),
             *self._water_time,
             cell,
         )
@@ -476,6 +485,7 @@ class WaterPart:
             ),
             wind_waves=blown,
             shelter_box=self._water.shelter_box,
+            form=float(self._water.formed),
             foam_box=self._water.foam_box,
             foam_amount=max(self._foam_amount(lead), 0.05 if caps else 0.0),
             caps_amount=caps,
@@ -489,6 +499,7 @@ class WaterPart:
         self._draw_rain(renderer, weather, sky_light)
         wakes, places = self._wakes(cell)
         values.update(places)
+        winds = self._water.wind, self._water.shelter, self._water.form
         around = [mesh.material for _, mesh in self._around.values() if mesh is not None]
         if self._roller is not None:
             waves = max(float(self._water.waves), 1e-3)
@@ -496,13 +507,29 @@ class WaterPart:
             values_of_roller = values | {"roller": waves, "wake_gone": (0.0, 0.0)}
             values_of_roller["foam_amount"] = share
             self._roller.material.pictures(*self._water.pictures)
-            self._roller.material.winds(self._water.wind, self._water.shelter)
+            self._roller.material.winds(*winds)
             self._roller.material.wakes(self._water.front, wakes[1])
             open_sky.put(self._roller.material)
             self._roller.material.set(**values_of_roller)
+        if self._lip is not None:
+            waves = max(float(self._water.waves), 1e-3)
+            white = min(float(self.sea_options["foam"]), 1.0) * float(self._foam_of(lead) > 0)
+            self._lip.material.pictures(*self._water.pictures)
+            self._lip.material.winds(*winds)
+            open_sky.put(self._lip.material)
+            self._lip.material.set(
+                **values
+                | {
+                    "form": 0.0,
+                    "lip": (waves, period(waves), white, 0.0),
+                    "wake_gone": (0.0, 0.0),
+                    "has_below": 0.0,
+                    "weather": (0.0, 0.0, 0.0, 0.0),
+                }
+            )
         for material in (*(s.mesh.material for _, s in seas), *around):
             material.pictures(*self._water.pictures)
-            material.winds(self._water.wind, self._water.shelter)
+            material.winds(*winds)
             material.wakes(*wakes)
             open_sky.put(material)
             material.set(**values)
@@ -671,6 +698,96 @@ class WaterPart:
         for thing in hidden:
             thing.visible = False
         return hidden
+
+    def _draw_lips(self) -> None:
+        """The overturning crests of the waves (:mod:`lagoonviz.core.lips`)."""
+        from lagoonviz.core.lips import Lips, lips
+        from lagoonviz.core.rollers import Front
+
+        thrown = self._things.thrown if self._things is not None else None
+        seas = [s for _, s in self._seas() if s.mesh.visible]
+        wanted = self.sea and not self.plan and not self.two_d and self.sea_options["lips"]
+        lead = max(seas, key=lambda s: len(s.display.triangles)) if seas else None
+        if not wanted or lead is None or self._given(lead) or not thrown:
+            self._lip_of = None
+            if self._lip is not None or (self._water is not None and self._water.formed):
+                self._set_lip(None)
+                self._front = self._things.front if self._things is not None else None
+                if self._front is not None:  # (as the results have it)
+                    self._water.set_front(self._front.field)
+            return
+        key = self._things, lead.display.positions
+        if self._lip_of is not None and all(a is b for a, b in zip(self._lip_of, key, strict=True)):
+            return
+        self._lip_of = key
+        picture = self._things
+        made: Lips | None = lips(
+            self._heights_on(picture, lead.display),
+            picture.low,
+            picture.size,
+            thrown[1],
+            self._water.waves,
+            thrown[0],
+            self._cell_of(lead),
+        )
+        self._set_lip(made)
+        self._water.set_form(made.form if made is not None else None)
+        self._front = picture.front
+        if made is None:
+            if self._front is not None:
+                self._water.set_front(self._front.field)
+            return
+        # no white water tumbles down a front that is hollow; it does where the sheet comes down
+        field = made.landing if picture.front is None else picture.front.field.copy()
+        if picture.front is not None:
+            field[..., 0] *= 1.0 - made.form[..., 1]
+            more = made.landing[..., 0] > field[..., 0]
+            field[more] = made.landing[more]
+        self._front = Front(picture.low, picture.size, field)
+        self._water.set_front(field)
+
+    def _set_lip(self, made) -> None:
+        if self._lip is not None:
+            self.scene.remove(self._lip)
+        self._lip = None
+        if made is None:
+            self._water.set_form(None)
+        elif len(made.triangles):
+            geometry = gfx.Geometry(
+                positions=made.points,
+                normals=made.normals,
+                indices=made.triangles,
+                sheet=made.sheet,
+                ride=made.ride,
+            )
+            self._lip = gfx.Mesh(geometry, self._sea_material())
+            self._lip.cast_shadow = self._lip.receive_shadow = True
+            self.scene.add(self._lip)
+
+    def _heights_on(self, picture, display) -> np.ndarray:
+        """The heights of the water drawn, over the foam's canvas; NaN where it is dry."""
+        from lagoonviz.render.wetness import weights
+
+        points, wet = display.positions, display.wet
+        kept, shape = self._on_canvas, picture.density.shape
+        if (
+            kept is None
+            or kept[1] != (picture.low, picture.size, shape)
+            or not np.array_equal(kept[0], points[:, :2], equal_nan=True)
+        ):
+            canvas = SimpleNamespace(
+                low=np.asarray(picture.low), cell=picture.size[0] / shape[1], shape=shape
+            )
+            made = weights(canvas, points)
+            kept = self._on_canvas = points[:, :2].copy(), (picture.low, picture.size, shape), *made
+        cells, shares = kept[2:]
+        there = np.isfinite(points).all(axis=1)
+        there = there if wet is None else there & wet
+        much = shares @ there.astype(np.float32)
+        z = shares @ np.where(there, points[:, 2], 0.0)
+        out = np.full(shape, np.nan, np.float32)
+        out.flat[cells] = np.where(much > 0.5, z / np.maximum(much, 1e-9), np.nan)
+        return out
 
     def _draw_rollers(self) -> None:
         """The rollers on the crests that break (:mod:`lagoonviz.core.rollers`)."""

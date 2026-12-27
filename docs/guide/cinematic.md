@@ -122,6 +122,15 @@ domain; *Results on the water* shows the velocity on it. Bodies in their default
   results: measure waves without it (*Rollers on breaking crests* off, or any other look).
   Between outputs it goes along with the crest: play or film with
   [smooth water](films.md), or the waves step from output to output.
+- **Overturning crests:** none by themselves; *Overturning crests* in *View → Sea and Harbour
+  look...*, for NHFLOW, FNPF and SFLOW. These have one height of the water at a place, so a wave
+  that breaks is a steep front. Where the results flag it as breaking, it is steep (from a slope
+  of 0.2 on, whole from 0.32) and high (from a good quarter of the run's waves, whole from half),
+  water leaves its top a little faster than the wave goes, falls ahead of it as a stone would,
+  tears and comes down in white water; the front under it is hollowed. Where, when, how high and which way follow from the results, how the sheet tears is
+  noise. Drawn, not computed: read no heights, loads or air pockets from a picture that has them.
+  Play and film with [smooth water](films.md). CFD's surface folds over by itself and has none,
+  nor has water that shows a variable in its full colours.
 - **Light on bodies, structures, stones and land:** wet and darker up to where the waves
   reach (sand and stone more than paint; a height from the waves' own, not a run-up from the
   results), light from the water on what faces down, darker corners, the haze of the air. The
@@ -161,6 +170,7 @@ domain; *Results on the water* shows the velocity on it. Bodies in their default
   waves of the results, are lower where those are low, as behind a breakwater (a tenth of them
   stays), and die out in water too shallow for them. Drawn, not computed: the run
   does not know of them, so read no heights, loads or overtopping from a picture that has them.
+  Water that shows a variable in its full colours has none.
 - **Weathered paint:** bodies painted in several colours get plates with joints, dirt, some
   rust, a deck with wet places, and glass that mirrors. What a part is made of follows from
   the name of its solid in the STL file (`window`, `deck`, `tyre`, `line`, ...).
@@ -188,6 +198,7 @@ The settings are saved with the session and films use them too. In a script:
 session.set_sea_look(ocean=False, grass=True, ripples=0.5, whitecaps=1.0, lens=True)
 session.set_sea_look(rapids=False, rubble=True)   # no estimated white water; stones on banks
 session.set_sea_look(foam=0.5, foam_life=0.3)      # half the foam, soon gone
+session.set_sea_look(lips=True)                    # steep breaking crests overturn
 session.set_sea_look(wind_waves=1.2)               # short waves of the wind, 1.2 m high
 ```
 

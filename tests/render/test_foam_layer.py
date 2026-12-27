@@ -331,6 +331,41 @@ def test_foam_between_outputs(tmp_path):
     assert np.abs(played[5] - at_outputs[1]).mean() < np.abs(held - at_outputs[1]).mean()
 
 
+def test_crests_that_throw_themselves_over_are_kept_since_the_water_in_the_air_left(tmp_path):
+    from reef3d_fixtures import make_run
+
+    from lagoonviz.core import Session
+
+    session = Session()
+    session.open_case(make_run(tmp_path / "run", frames=9, print_interval=0.5, volume=False))
+    foam = FoamLayer(session)
+    if not foam.ok:
+        pytest.skip(foam.reason)
+    assert foam.picture(3.0).thrown is None  # not wanted
+    read = foam.raw
+
+    def raw(time):
+        mesh, points = read(time)
+        if mesh is not None:
+            at = 1.0 + 1.5 * time
+            points = points.copy()
+            points[:, 2] = 0.5 + 0.6 / (1.0 + np.exp(np.clip(8.0 * (points[:, 0] - at), -40, 40)))
+            mesh.point_data["breaking"] = (np.abs(points[:, 0] - at) < 0.6).astype(np.float32)
+            mesh.point_data["velocity"] = np.tile(np.float32([1.5, 0, 0]), (len(points), 1))
+        return mesh, points
+
+    session.set_sea_look(lips=True, rollers=False)
+    foam = FoamLayer(session)
+    foam.raw = raw
+    time, thrown = foam.picture(3.0).thrown
+    assert time == 3.0 and [t for t, _ in thrown][-1] == 3.0 and len(thrown) >= 2
+    session.data.start_between(0.04)
+    time, thrown = foam.picture(3.2).thrown
+    times = [t for t, _ in thrown]
+    assert times[-1] == 3.5 and times[0] < 3.2 and times == sorted(times)
+    assert max(field[..., 0].max() for _, field in thrown if field is not None) > 0.1
+
+
 def test_outputs_further_apart_than_foam_lives_do_not_blink(tmp_path):
     """White water that stands at one place, in a film of a flood with outputs 20 s apart."""
     from reef3d_fixtures import make_run

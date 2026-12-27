@@ -197,6 +197,8 @@ class SceneRenderer(
         self._deep: dict = {}  # item -> what its depths were made from
         self._things = None  # what the water has reached and carries: a FoamPicture
         self._front = self._roller = self._roller_of = None
+        #: the overturning crests: drawn, what they were made from, the water on their canvas
+        self._lip = self._lip_of = self._on_canvas = None
         self._ground = None
         self._forces = None
         self._under_way: list = []
@@ -674,6 +676,7 @@ class SceneRenderer(
         self._lay_shore()
         self._close_dents()
         self._colour_depths()
+        self._draw_lips()
         self._draw_rollers()
         if self._moving_sky is not None and self.sea:
             self._surroundings()  # as it is at this time

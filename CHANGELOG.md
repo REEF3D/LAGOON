@@ -14,6 +14,17 @@
   captions={"title": ...})`.
 - Fixed: a recorded script lost settings of the captions that were switched off.
 
+### Overturning crests
+
+- *View → Sea and Harbour look… → Overturning crests*: where a front of NHFLOW, FNPF or SFLOW breaks
+  and is steep and high enough, water leaves its top, falls ahead of it, tears and comes down in white
+  water, and the front under it is hollow. Place, time, height and direction are those of the results;
+  the sheet is drawn. Off by itself. Scripts: `session.set_sea_look(lips=True)`.
+- Fixed: rollers seen from lower than their crest had flat turquoise bands: the underside of the heap
+  was drawn as the deep seen from below.
+- Fixed: a pale band along the domain's side where a trough lay there: one looked under the flat sea
+  around it.
+
 ### Waves of the wind with real height
 
 - New slider *Wind waves* in *View → Sea and Harbour look…* (0 to 300 cm significant height): waves

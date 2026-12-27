@@ -369,6 +369,7 @@ class ViewPart:
         rapids: bool | None = None,
         wet: bool | None = None,
         rollers: bool | None = None,
+        lips: bool | None = None,
         mud: float | None = None,
         debris: float | None = None,
         people: float | None = None,
@@ -418,7 +419,8 @@ class ViewPart:
         water (0: none, 1: as by default, at most 2) and how long it lasts, its ``foam_life``
         (the same, at most 3; 0: only where the water breaks now); ``wind_waves``: the
         significant height [m] of short waves of the wind drawn on the water with real heights,
-        lower where the run's own waves are (:mod:`lagoonviz.core.wind_waves`; at most 3).
+        lower where the run's own waves are (:mod:`lagoonviz.core.wind_waves`; at most 3);
+        ``lips``: steep breaking crests overturn (:mod:`lagoonviz.core.lips`).
         None: as it is.
         Returns all as they are then in the ``look`` (None: the Sea look). View state: not
         an undo step."""
@@ -449,6 +451,7 @@ class ViewPart:
             "rapids": rapids,
             "wet": wet,
             "rollers": rollers,
+            "lips": lips,
             "mud": mud,
             "debris": debris,
             "people": people,

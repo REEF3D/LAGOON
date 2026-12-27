@@ -457,15 +457,15 @@ class SeaAround:
         return self._run_out(p, normals, level, wet)
 
     def _run_out(self, p: np.ndarray, normals, level: float, wet=None):
-        """The flat sea and, where a crest leaves the domain, its slope down to it: no gap
-        between them."""
+        """The flat sea and, where a crest or a trough leaves the domain, its slope down or up
+        to it: no gap between them (over a trough one would look under the flat sea)."""
         q, faces, up = self._flat[1]
         top = np.nan_to_num(p[self._rim], nan=level)
         if wet is not None:  # nothing runs out over dry land
             top[~wet[self._rim], 2] = level
         n = np.nan_to_num(np.asarray(normals, np.float64)[self._rim])
-        high = np.maximum(top[:, 2] - level, 0.0)
-        wide = np.minimum(5.0 * high, 6.0 * self._cell)
+        high = top[:, 2] - level
+        wide = np.minimum(5.0 * np.abs(high), 6.0 * self._cell)
         points, slopes = [q], [up]
         for s in _RUN_OUT:
             ring = top.copy()
@@ -670,6 +670,13 @@ fn wind_sea(p: vec2<f32>, level: f32) -> vec4<f32> {
     return vec4<f32>(0.707 * (a.x + b.x), 0.707 * s, 0.5 * (a.w + b.w));
 }
 
+// what an overturning crest does to the water: how much higher it stands, how bare it is
+fn formed(p: vec2<f32>) -> vec2<f32> {
+    let at = (p - u_material.foam_box.xy) / u_material.foam_box.zw;
+    if (any(at < vec2<f32>(0.0)) || any(at > vec2<f32>(1.0))) { return vec2<f32>(0.0); }
+    return textureSampleLevel(t_form, s_form, at, 0.0).rg;
+}
+
 @vertex
 fn vs_main(in: VertexInput) -> Varyings {
     let index = i32(in.vertex_index);
@@ -678,6 +685,7 @@ fn vs_main(in: VertexInput) -> Varyings {
     let vii = load_s_indices(face_index);
     let i0 = i32(vii[sub_index]);
     var world_pos = u_wobject.world_transform * vec4<f32>(load_s_positions(i0), 1.0);
+    if (u_material.form > 0.0) { world_pos.z += formed(world_pos.xy).x; }
     if (u_material.wind_waves.x > 0.0) {
         // (only those that the mesh can show; none at the domain's sides, where it ends)
         let box = u_material.foam_box;
@@ -696,6 +704,10 @@ fn vs_main(in: VertexInput) -> Varyings {
     varyings.normal = vec3<f32>((normal_matrix * vec4<f32>(load_s_normals(i0), 0.0)).xyz);
     $$ if use_map
     varyings.texcoord = f32(load_s_texcoords(i0));
+    $$ endif
+    $$ if lip is defined
+    varyings.sheet = vec4<f32>(load_s_sheet(i0));
+    varyings.ride = vec4<f32>(load_s_ride(i0));
     $$ endif
     varyings.pick_id = u32(u_wobject.global_id);
     varyings.pick_idx = u32(face_index);
@@ -901,6 +913,24 @@ fn tumbling(p: vec2<f32>, crest: vec2<f32>, waves: f32, time: f32, foot: f32) ->
     }
     return out;
 }
+// noise in the water a crest throws, at three sizes: it left at ``at`` and a ``time``, the crest
+// goes with ``crest``; two of it in turn, as above. Long along the way of the water
+fn thrown_noise(at: vec2<f32>, crest: vec2<f32>, time: f32, waves: f32, period: f32, foot: f32)
+    -> vec3<f32> {
+    var out = vec3<f32>(0.0);
+    for (var half = 0; half < 2; half++) {
+        let beat = time / period + 0.5 * f32(half);
+        let turn = floor(beat);
+        let share = beat - turn;
+        let much = smoothstep(0.25, 0.75, 1.0 - abs(2.0 * share - 1.0));
+        let q = (at - (share - 0.5) * period * 0.78 * crest) / waves
+            + 7.0 * vec2<f32>(turn % 61.0, turn % 53.0);
+        let fine = 1.0 - smoothstep(0.15, 0.6, foot * 14.0 / waves);
+        out += much * vec3<f32>(value_noise(q * 2.3), value_noise(q * 5.9 + 17.0),
+            mix(0.5, 0.6 * value_noise(q * 15.0 + 31.0) + 0.4 * value_noise(q * 37.0 + 5.0), fine));
+    }
+    return out;
+}
 // the look's surroundings in a world direction, blurred for rough water
 fn sky(d: vec3<f32>, blur: f32) -> vec3<f32> {
     return srgb2physical(textureSampleLevel(t_sky, s_sky, vec3<f32>(-d.x, d.y, d.z), blur).rgb);
@@ -919,6 +949,15 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     // the surface's normal faces up; a wave that folds over keeps its own side
     var n0 = normalize(varyings.normal) * m.faces;
     var wind_lost = 0.0;
+    var bare = 0.0;
+    if (m.form > 0.0) {
+        let e = m.foam_box.z / f32(textureDimensions(t_form).x);
+        let here = formed(p.xy);
+        let dx = formed(p.xy + vec2<f32>(e, 0.0)).x - formed(p.xy - vec2<f32>(e, 0.0)).x;
+        let dy = formed(p.xy + vec2<f32>(0.0, e)).x - formed(p.xy - vec2<f32>(0.0, e)).x;
+        n0 = normalize(n0 / max(abs(n0.z), 0.05) - vec3<f32>(dx, dy, 0.0) / (2.0 * e));
+        bare = here.y;
+    }
     if (m.wind_waves.x > 0.0) {
         let wide = f32(textureDimensions(t_wind).x);
         let flat_ = select(distance * m.pixel_angle, m.pixel_size, parallel)
@@ -934,6 +973,11 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     if (m.cut > 0.5 && !under_water && dot(n0, v) < 0.0 && !(n0.z > 0.0 && v.z > 0.0)) {
         n0 = -n0;
     }
+    $$ if lip is defined
+    n0 *= sign(dot(n0, v) + 1.0e-6);  // (a sheet: water from either side)
+    $$ endif
+    // (the heap of a roller leans over: its underside is foam too, not the deep from below)
+    if (m.roller > 0.0 && dot(n0, v) < 0.0) { n0 = -n0; }
     let above = dot(n0, v) >= select(0.0, 0.15, under_water) || (n0.z > 0.0 && v.z > 0.0);
 
     // ripples: two layers of the tile, the second finer and turned; as fine as a pixel
@@ -1066,7 +1110,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
             lies *= 1.0 - smoothstep(0.0, torn, off);
             inside = off < torn;
         }
-        thick = select(0.0, lies.r, inside && m.foam_amount > 0.0);
+        thick = select(0.0, lies.r, inside && m.foam_amount > 0.0) * (1.0 - 0.85 * bare);
         strong = select(0.0, lies.a, inside && m.roller <= 0.0);
         if (m.caps_amount > 0.0) {
             // whitecaps: the tile twice, turned a little and shifted, in turn by patches, so
@@ -1201,6 +1245,25 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         }
     }
 
+    $$ if lip is defined
+    let sheet = varyings.sheet;
+    let torn = thrown_noise(varyings.ride.xy, varyings.ride.zw, sheet.y, m.lip.x, m.lip.y, foot);
+    // it tears towards its edge and where little is thrown
+    let whole = 0.40 * sheet.w + 0.24 * torn.x + 0.20 * torn.y + 0.16 * torn.z;
+    if (whole < 0.60 * smoothstep(0.40, 1.02, sheet.x) + 0.62 * (1.0 - sheet.z)) { discard; }
+    // glass where it leaves the crest, white as it falls; at its root as the water it is of
+    let own = smoothstep(0.02, 0.22, sheet.x);
+    let old = smoothstep(0.10, 0.95, sheet.x);
+    let limit = 0.78 - 0.44 * old;
+    let sharp = 0.05 + 0.10 * smoothstep(0.05, 0.6, foot * 14.0 / m.lip.x);
+    let white = m.lip.z * smoothstep(limit - sharp, limit + sharp,
+        0.38 * torn.y + 0.30 * torn.x + 0.32 * torn.z);
+    let bright = (0.52 + 0.44 * lit * clamp(dot(n0, sun) / max(sun.z, 0.25), 0.0, 1.35))
+        * (0.58 + 0.60 * torn.z + 0.24 * torn.y);
+    foam_light = mix(foam_light, bright, max(own, step(foam, 0.02)));
+    foam = mix(foam, white, own);
+    $$ endif
+
     // what is mirrored: the sky, and over it bodies and land
     var r = reflect(-v, n);
     if (r.z < 0.02) { r.z = 0.02 + (0.02 - r.z) * 0.3; }
@@ -1274,6 +1337,17 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     let pale = m.scatter.rgb * (0.55 + 0.75 * lit) + air * m.daylight.rgb;
     let milky = select(0.6 * thick, 0.85 * smoothstep(0.0, 0.8, thick), m.cut > 0.5);
     body = mix(body, pale, milky);
+
+    $$ if lip is defined
+    // a thin sheet: more light comes through the farther it is
+    let thin = smoothstep(0.05, 0.80, sheet.x);
+    body = mix(body, m.scatter.rgb * m.daylight.rgb * mix(0.40, 1.15, thin)
+        * (0.45 + 0.35 * lit * max(dot(n0, sun), 0.0) + 1.1 * behind * light), own);
+    // from below it mirrors the front under it, not the sky
+    let below = reflect(-v, n).z;
+    mirrored = mix(mirrored, 0.5 * m.scatter.rgb * m.daylight.rgb,
+        own * (1.0 - smoothstep(-0.15, 0.05, below)));
+    $$ endif
 
     var line = 0.0;
     $$ if use_map
@@ -1500,6 +1574,8 @@ def water_classes():
             cut="f4",  # 1: a surface cut from a volume, which folds over
             bed_box="4xf4",  # a domain in the open sea: its corner and size (size 0: none)
             wind_waves="4xf4",  # their height [m], tile [m], the tile's level a mesh shows
+            form="f4",  # 1: overturning crests change the water's surface
+            lip="4xf4",  # a sheet of water they throw: the waves' height, a period, its foam
             shelter_box="4xf4",  # the map of where they get to (size 0: everywhere)
             wash="2xf4",  # white where it meets rock: down to this depth [m], its phase
             **open_sky.UNIFORMS,
@@ -1516,6 +1592,9 @@ def water_classes():
             self._store.wake0 = self._store.wake1 = foam
             self._store.caps = caps
             self._store.wind = self._store.shelter = foam if wind is None else wind
+            self._store.form = foam
+            self.uniform_buffer.data["form"] = 0.0
+            self.uniform_buffer.data["lip"] = 0.0
             self.uniform_buffer.data["wind_waves"] = 0.0
             self.uniform_buffer.data["shelter_box"] = 0.0
             open_sky.nothing(self)
@@ -1545,9 +1624,9 @@ def water_classes():
             if self._store.below_picture is not below:
                 self._store.below_picture = below
 
-        def winds(self, wind, shelter) -> None:
-            """The wind's waves, and where they get to."""
-            for name, texture in (("wind", wind), ("shelter", shelter)):
+        def winds(self, wind, shelter, form) -> None:
+            """The wind's waves, where they get to, and what overturning crests do."""
+            for name, texture in (("wind", wind), ("shelter", shelter), ("form", form)):
                 if getattr(self._store, name) is not texture:
                     setattr(self._store, name, texture)
 
@@ -1598,11 +1677,20 @@ def water_classes():
             bindings.append(Binding("t_caps", "texture/auto", caps, "FRAGMENT"))
             # (these move the surface itself, too)
             both = wgpu.ShaderStage.VERTEX | wgpu.ShaderStage.FRAGMENT
-            for name, wrap in (("wind", "repeat"), ("shelter", "clamp-to-edge")):
+            for name, wrap in (
+                ("wind", "repeat"),
+                ("shelter", "clamp-to-edge"),
+                ("form", "clamp-to-edge"),
+            ):
                 view = GfxTextureView(getattr(store, name), view_dim="2d")
                 sampler = GfxSampler("linear", wrap)
                 bindings.append(Binding(f"s_{name}", "sampler/filtering", sampler, both))
                 bindings.append(Binding(f"t_{name}", "texture/auto", view, both))
+            sheet = getattr(wobject.geometry, "sheet", None)
+            if sheet is not None:  # an overturning crest
+                self["lip"] = True
+                for name, buffer in (("s_sheet", sheet), ("s_ride", wobject.geometry.ride)):
+                    bindings.append(Binding(name, "buffer/read_only_storage", buffer, "VERTEX"))
             bindings = dict(enumerate(bindings))
             bindings.update(open_sky.bindings(wobject.material, len(bindings)))
             self.define_bindings(2, bindings)
@@ -1721,6 +1809,8 @@ class WaterView:
         self.waves = 0.0  # their height in the run [m]
         self.wind_waves = None  # lagoonviz.core.wind_waves.WindWaves, made when wanted
         self.wind = self.shelter = self.no_picture
+        self.form = self.no_picture  # what overturning crests do to the surface
+        self.formed = False
         self.shelter_box = (0.0, 0.0, 0.0, 0.0)
         self._wind_made: tuple | None = None
         self._sheltered = None
@@ -1764,11 +1854,13 @@ class WaterView:
 
     def _set_front(self, picture) -> None:
         """Where it breaks and the way the crests go, for the rollers' billows."""
+        if picture.front is not None:
+            self.set_front(picture.front.field)
+
+    def set_front(self, field: np.ndarray) -> None:
+        """(rows, columns, 3) how strongly it breaks, and the crests' speed in x and y."""
         import pygfx as gfx
 
-        if picture.front is None:
-            return
-        field = picture.front.field
         new = self.front is self.no_picture or self.front.data.shape[:2] != field.shape[:2]
         texels = np.zeros((*field.shape[:2], 4), np.float16) if new else self.front.data
         texels[..., :3] = field
@@ -1776,6 +1868,21 @@ class WaterView:
             self.front = gfx.Texture(texels, dim=2, colorspace="physical")
         else:
             self.front.update_full()
+
+    def set_form(self, form: np.ndarray | None) -> None:
+        """What overturning crests do to the surface (:class:`lagoonviz.core.lips.Lips`)."""
+        import pygfx as gfx
+
+        self.formed = form is not None
+        if form is None:
+            return
+        new = self.form is self.no_picture or self.form.data.shape[:2] != form.shape[:2]
+        texels = np.zeros((*form.shape[:2], 4), np.float16) if new else self.form.data
+        texels[..., :2] = form
+        if new:
+            self.form = gfx.Texture(texels, dim=2, colorspace="physical")
+        else:
+            self.form.update_full()
 
     def _set_wet(self, picture) -> None:
         import pygfx as gfx

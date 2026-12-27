@@ -235,6 +235,94 @@ def test_waves_of_the_wind_lift_the_water(sea_session):
 
 
 @gpu
+def test_steep_crests_overturn_when_wished(sea_session):
+    """A steep front drawn with its foam: the sheet it throws, the hollow under it; and
+    nothing of them left when they are switched off or in another look."""
+    from dataclasses import replace
+
+    from lagoonviz.core.lips import overturns
+    from lagoonviz.core.rollers import Front
+    from lagoonviz.render.foam_layer import FoamPicture
+
+    view = _view(sea_session)
+    view.render(1.0)
+    scene, shown = view.scene, view.scene._shown["free_surface-1"].display
+    low, size, high = (0.0, 0.0), (120.0, 90.0), 6.0
+    x, y = np.meshgrid(np.arange(121.0), np.arange(91.0))
+    z = high / (1.0 + np.exp(np.clip(0.4 * (x - 60.0), -50, 50)))
+    i = np.arange(x.size).reshape(x.shape)
+    a, b, c, d = (v.ravel() for v in (i[:-1, :-1], i[:-1, 1:], i[1:, 1:], i[1:, :-1]))
+    up = np.stack([-np.gradient(z, axis=1), 0 * z, np.ones_like(z)], -1).reshape(-1, 3)
+    up /= np.linalg.norm(up, axis=1, keepdims=True)
+    wave = replace(
+        shown,
+        positions=np.stack([x, y, z], -1).reshape(-1, 3).astype(np.float32),
+        triangles=np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)]).astype("u4"),
+        normals=up.astype(np.float32),
+        whole=None,
+        wet=None,
+        values=None,
+    )
+    at = np.arange(120) + 0.5
+    much = np.tile(np.clip(1.6 - np.abs(at - 60.0) / 5.0, 0, 1), (90, 1)).astype(np.float32)
+    front = Front(low, size, np.stack([much, 8.0 + 0 * much, 0 * much], -1))
+    thrown = overturns(z[:90, :120].astype(np.float32), front, high, 1.0)
+    picture = FoamPicture(low, size, 0.8 * much, waves=high, front=front)
+    picture.thrown = (3.0, [(t, thrown) for t in (1.0, 2.0, 3.0)])
+
+    def draw():
+        view.canvas.request_draw(lambda: scene.render(view.renderer))
+        return np.asarray(view.canvas.draw())[..., :3].astype(float)
+
+    scene.update("free_surface", wave)
+    scene.set_foam(picture)
+    scene.camera.local.position = (100.0, 45.0, 14.0)
+    scene.camera.show_pos((60.0, 45.0, 3.0))
+    plain = draw()
+    assert scene._lip is None and not scene._water.formed
+    scene.set_sea_look({"lips": True})
+    over = draw()
+    assert scene._lip is not None and scene._water.formed
+    assert scene._lip.geometry.positions.data[:, 2].max() < 1.15 * high
+    assert np.abs(over - plain).max() > 20
+    made = scene._lip
+    draw()
+    assert scene._lip is made  # the same water: made once
+    scene.set_sea_look({})
+    assert np.abs(draw() - plain).max() <= 2
+    assert scene._lip is None and not scene._water.formed
+    scene.set_sea_look({"lips": True})
+    draw()
+    assert scene._lip is not None
+    values = wave.positions[:, 2]  # in a variable's colours: the surface as the results have it
+    scene.update("free_surface", replace(wave, values=values, vmin=0.0, vmax=6.0))
+    draw()
+    assert scene._lip is None and not scene._water.formed
+    scene.update("free_surface", wave)
+    draw()
+    assert scene._lip is not None
+    scene.set_style("studio")
+    draw()
+    assert scene._lip is None
+
+
+def test_the_flat_sea_joins_troughs_at_the_domains_side_too():
+    """A trough at the edge lies under the still water: a slope goes up from it, or one would
+    look under the flat sea into nothing."""
+    points, triangles, normals = _surface(level=3.0)
+    dry = np.ones(len(triangles), bool)
+    dry[300:340] = False  # a hole at a side: no single clear edge
+    around = SeaAround()
+    q, faces, up = around(points, triangles[dry], normals, 3.0, whole=triangles)
+    rim = around._rim
+    rings = q[-len(rim) * 6 :].reshape(6, len(rim), 3)
+    np.testing.assert_allclose(rings[0], points[rim], atol=1e-5)
+    np.testing.assert_allclose(rings[-1][:, 2], 3.0, atol=1e-5)
+    low = points[rim, 2] < 2.9
+    assert low.any() and (np.diff(rings[:, low, 2], axis=0) > -1e-6).all()
+
+
+@gpu
 def test_the_sea_look_leaves_the_other_looks_as_they_were(sea_session):
     """From studio to sea and back: the same picture, nothing of the sea left."""
     view = _view(sea_session, "studio")

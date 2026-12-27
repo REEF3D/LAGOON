@@ -107,6 +107,8 @@ LIFE_WIDTH = 5000.0
 HIGHEST_WAVE = 1.5
 #: and by a velocity smoothed over so many cells of the flow's grid
 DRIFT_CELLS = 2.0
+#: outputs whose overturning crests are kept
+THROWN_KEPT = 64
 #: outputs read to see where a run's waves are low: sheltered water
 SHELTER_READS = 24
 #: item kinds that stand or float in the water
@@ -149,6 +151,9 @@ class FoamPicture:
     #: how much of the wind's waves gets to a place (0 to 1), and how deep the water is there
     #: [m] (rows, columns, 2); None: no such waves are wanted
     shelter: np.ndarray | None = None
+    #: how far crests throw themselves over (lagoonviz.core.lips): the time, and (output's
+    #: time, field; None: nowhere) of those since the water in the air left; None: not wanted
+    thrown: tuple | None = None
 
     @property
     def cell(self) -> float:
@@ -510,6 +515,7 @@ class FoamLayer(WhiteWater):
         self._wetness: Wetness | None = None  # where the water has been
         self._ever: np.ndarray | None = None  # how high the water comes in the run
         self._shelter: tuple | None = None  # (for waves how high, the picture's)
+        self._throws_over: OrderedDict = OrderedDict()  # output -> its overturning crests
         self._debris: tuple | None = None
         self._carried: OrderedDict = OrderedDict()
         self._crests: OrderedDict = OrderedDict()  # output -> the way its crests go
@@ -1162,6 +1168,7 @@ class FoamLayer(WhiteWater):
             (self.session.data.smooth or 0.0) > STROBES,
             look.get("wet"),
             look.get("rollers"),
+            look.get("lips"),
             look.get("foam_life"),
             look.get("wind_waves"),
             *(look.get(k) for k in ("mud", "debris", "people", "cars")),
@@ -1231,6 +1238,7 @@ class FoamLayer(WhiteWater):
             self._front(time),
             *self._flood(time, status),
             shelter=self._sheltered(status),
+            thrown=self._overturning(time),
         )
 
     def _pattern_time(self, time: float) -> float:
@@ -1267,6 +1275,32 @@ class FoamLayer(WhiteWater):
             if len(kept[1]):
                 drifting = (*kept[1].at(time, status), kept[1].kind)
         return silt, self._ever, drifting
+
+    def _overturning(self, time: float) -> tuple | None:
+        """(time, [(output's time, how far its crests throw themselves over)]) of the outputs
+        since the water that is in the air now left them; None: not wanted, or CFD, whose
+        surface does so itself."""
+        from lagoonviz.core.lips import air_time, overturns
+
+        cut = self.session.scene.get(self.item).kind in ("iso_surface", "iso_volume")
+        if cut or not self._look()["lips"]:
+            return None
+        waves, out = self._waves(), []
+        last = int(np.searchsorted(self.outputs, time + 1e-9)) - 1
+        first = int(np.searchsorted(self.outputs, time - 1.2 * air_time(1.3 * waves))) - 1
+        between = self.session.data.smooth and time > self.outputs[last] + 1e-9
+        last = min(last + (1 if between else 0), len(self.outputs) - 1)
+        for k in range(max(first, 0), last + 1):
+            own = float(self.outputs[k])
+            if own not in self._throws_over:
+                z, front = self._history()._heights(k), self._front(own)
+                self._throws_over[own] = (
+                    None if z is None else overturns(z, front, waves, self.finest)
+                )
+                while len(self._throws_over) > THROWN_KEPT:
+                    self._throws_over.popitem(last=False)
+            out.append((own, self._throws_over[own]))
+        return time, out
 
     def _sheltered(self, status) -> np.ndarray | None:
         """Where the wind's waves get to (:func:`lagoonviz.core.wind_waves.exposure`) and the
@@ -1410,7 +1444,8 @@ class FoamLayer(WhiteWater):
         """Where the water breaks at a time, on its way from output to output."""
         from scipy.ndimage import gaussian_filter
 
-        if not self._look()["rollers"]:
+        look = self._look()
+        if not (look["rollers"] or look["lips"]):
             return None
         cell, shape = self.canvas.cell, self.canvas.shape
         much, ways, total = (np.zeros((*shape, d), np.float32) for d in (1, 2, 1))
