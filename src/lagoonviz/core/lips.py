@@ -22,6 +22,9 @@ from lagoonviz.core.rollers import Front, noise, period
 G = 9.81
 #: a front throws none below the first slope, all it can from the second on
 STEEP = (0.20, 0.32)
+#: cells larger than this share of the waves' height widen a front by so many times what they
+#: are larger
+SHARP, WIDENED = 0.25, 1.5
 #: and none below the first height, all from the second on, in shares of the waves' height
 HIGH = (0.28, 0.48)
 #: and must go on: its speed over that of a long wave as high as the waves are
@@ -145,6 +148,14 @@ def _slopes(z: np.ndarray, ways: np.ndarray, cell: float, wide: float) -> np.nda
     return -(ways[..., 0] * dx + ways[..., 1] * dy)
 
 
+def _sharpened(steep: np.ndarray, high: np.ndarray, waves: float, finest: float) -> np.ndarray:
+    """The slopes of fronts ``high`` as a finer grid would have them: large cells draw a front
+    out over so many metres more."""
+    out = WIDENED * max(finest - SHARP * waves, 0.0)
+    long = high / np.maximum(steep, 1e-6)
+    return np.where(steep > 0, high / np.maximum(np.maximum(long - out, 0.5 * long), 1e-9), steep)
+
+
 def _box(much: np.ndarray, room: int):
     """The part of a canvas where something is, and ``room`` cells around it."""
     rows, columns = np.nonzero(much)
@@ -186,7 +197,8 @@ def overturns(z: np.ndarray, front: Front | None, waves: float, finest: float) -
     ways, speed = _ways(field, cell, waves)
     size = 2 * reach + 1
     high = maximum_filter(here, size) - minimum_filter(here, size)
-    steep = maximum_filter(_slopes(here, ways, cell, 0.7 * finest), 3)
+    steep = _sharpened(_slopes(here, ways, cell, 0.7 * finest), high, waves, finest)
+    steep = maximum_filter(steep, 3)
     much = field[..., 0] * _smooth(*STEEP, steep) * _smooth(*HIGH, high / waves)
     much *= _smooth(*GOES, speed / np.sqrt(G * waves))
     much[maximum_filter(dry, 3)] = 0.0

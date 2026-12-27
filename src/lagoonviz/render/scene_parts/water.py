@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import numpy as np
 import pygfx as gfx
 
-from lagoonviz.core import skerries
+from lagoonviz.core import curved, skerries
 from lagoonviz.core.data.manager import DisplaySurface
 from lagoonviz.core.looks import DEPTHS
 from lagoonviz.core.weather import WIND
@@ -331,10 +331,14 @@ class WaterPart:
         caps = self.sea_options["whitecaps"] if self._foam_of(lead) > 0 else 0.0
         if caps:
             self._water.set_whitecaps(water.film_time(*self._water_time))
+        waves = 0.0 if self._is_cut(lead) else float(self._water.waves or 0.0)
+        parts = curved.parts(cell, waves, len(lead.display.triangles))
+        for mesh in (*(s.mesh for _, s in seas), *(m for _, m in self._around.values() if m)):
+            mesh.material.parts = parts
         blown = self._water.set_wind_waves(
             0.0 if self._given(lead) else float(self.sea_options["wind_waves"]),
             *self._water_time,
-            cell,
+            cell / parts,
         )
         boxes = [box for _, s in seas if (box := _box_of(s, level)) is not None]
         if not boxes:
@@ -784,7 +788,15 @@ class WaterPart:
         there = np.isfinite(points).all(axis=1)
         there = there if wet is None else there & wet
         much = shares @ there.astype(np.float32)
-        z = shares @ np.where(there, points[:, 2], 0.0)
+        # from each point near on along the water's slope there: no steps between those of a
+        # coarse grid
+        xy = np.where(there[:, None], points[:, :2] - np.asarray(picture.low), 0.0)
+        rise = np.where(there[:, None], curved.slopes(display.normals), 0.0)
+        rows, columns = np.divmod(cells, shape[1])
+        cell = picture.size[0] / shape[1]
+        z = shares @ (np.where(there, points[:, 2], 0.0) - (rise * xy).sum(axis=1))
+        z += cell * (columns + 0.5) * (shares @ rise[:, 0])
+        z += cell * (rows + 0.5) * (shares @ rise[:, 1])
         out = np.full(shape, np.nan, np.float32)
         out.flat[cells] = np.where(much > 0.5, z / np.maximum(much, 1e-9), np.nan)
         return out

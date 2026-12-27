@@ -35,6 +35,7 @@ from functools import lru_cache
 
 import numpy as np
 
+from lagoonviz.core import curved
 from lagoonviz.render import open_sky
 
 #: the ripples' tile: texels across, grid cells across, and at most this many metres
@@ -677,14 +678,65 @@ fn formed(p: vec2<f32>) -> vec2<f32> {
     return textureSampleLevel(t_form, s_form, at, 0.0).rg;
 }
 
+fn slope_of(n: vec3<f32>) -> vec2<f32> {
+    let up = select(max(n.z, 0.05), min(n.z, -0.05), n.z < 0.0);
+    return -n.xy / up;
+}
+// the height a third of the way from a corner to another one
+fn third(a: vec3<f32>, b: vec3<f32>, slope: vec2<f32>) -> f32 {
+    let way = b.xy - a.xy;
+    let most = CURVED_MOST * length(way);
+    let line = (b.z - a.z) / 3.0;
+    return a.z + line + clamp(dot(slope, way) / 3.0 - line, -most, most);
+}
+fn curved(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, ga: vec2<f32>, gb: vec2<f32>,
+          gc: vec2<f32>, s: vec3<f32>) -> f32 {
+    let ab = third(a, b, ga);
+    let ba = third(b, a, gb);
+    let bc = third(b, c, gb);
+    let cb = third(c, b, gc);
+    let ca = third(c, a, gc);
+    let ac = third(a, c, ga);
+    let middle = 0.25 * (ab + ba + bc + cb + ca + ac) - (a.z + b.z + c.z) / 6.0;
+    let q = s * s;
+    return dot(vec3<f32>(a.z, b.z, c.z), q * s) + 6.0 * middle * s.x * s.y * s.z
+        + 3.0 * (ab * q.x * s.y + ba * q.y * s.x + bc * q.y * s.z + cb * q.z * s.y
+        + ca * q.z * s.x + ac * q.x * s.z);
+}
+
 @vertex
 fn vs_main(in: VertexInput) -> Varyings {
     let index = i32(in.vertex_index);
-    let face_index = index / 3;
+    let small = index / 3;
     let sub_index = index % 3;
-    let vii = load_s_indices(face_index);
-    let i0 = i32(vii[sub_index]);
-    var world_pos = u_wobject.world_transform * vec4<f32>(load_s_positions(i0), 1.0);
+    // each triangle in parts, curved as the slopes at its corners say (lagoonviz.core.curved)
+    let parts = max(i32(u_material.parts), 1);
+    let face_index = small / (parts * parts);
+    let own = small - face_index * parts * parts;
+    let row = i32(floor(sqrt(f32(own) + 0.25)));
+    let at_ = own - row * row;
+    var corner = vec2<i32>(row, at_ / 2);
+    if (at_ % 2 == 0) {
+        if (sub_index > 0) { corner += vec2<i32>(1, sub_index - 1); }
+    } else {
+        if (sub_index == 1) { corner += vec2<i32>(1, 1); }
+        if (sub_index == 2) { corner += vec2<i32>(0, 1); }
+    }
+    let part = vec3<f32>(f32(parts - corner.x), f32(corner.x - corner.y), f32(corner.y))
+        / f32(parts);
+    let vii = vec3<i32>(load_s_indices(face_index));
+    let pa = load_s_positions(vii.x);
+    let pb = load_s_positions(vii.y);
+    let pc = load_s_positions(vii.z);
+    let na = load_s_normals(vii.x);
+    let nb = load_s_normals(vii.y);
+    let nc = load_s_normals(vii.z);
+    var place = pa * part.x + pb * part.y + pc * part.z;
+    if (parts > 1) {
+        place.z = curved(pa, pb, pc, slope_of(na), slope_of(nb), slope_of(nc), part);
+    } else if (sub_index == 0) { place = pa; } else if (sub_index == 1) { place = pb; }
+    else { place = pc; }
+    var world_pos = u_wobject.world_transform * vec4<f32>(place, 1.0);
     if (u_material.form > 0.0) { world_pos.z += formed(world_pos.xy).x; }
     if (u_material.wind_waves.x > 0.0) {
         // (only those that the mesh can show; none at the domain's sides, where it ends)
@@ -701,19 +753,19 @@ fn vs_main(in: VertexInput) -> Varyings {
     let ndc = u_stdinfo.projection_transform * u_stdinfo.cam_transform * world_pos;
     varyings.position = vec4<f32>(ndc);
     let normal_matrix = transpose(u_wobject.world_transform_inv);
-    varyings.normal = vec3<f32>((normal_matrix * vec4<f32>(load_s_normals(i0), 0.0)).xyz);
+    let turned = na * part.x + nb * part.y + nc * part.z;
+    varyings.normal = vec3<f32>((normal_matrix * vec4<f32>(turned, 0.0)).xyz);
     $$ if use_map
-    varyings.texcoord = f32(load_s_texcoords(i0));
+    varyings.texcoord = f32(load_s_texcoords(vii.x)) * part.x
+        + f32(load_s_texcoords(vii.y)) * part.y + f32(load_s_texcoords(vii.z)) * part.z;
     $$ endif
     $$ if lip is defined
-    varyings.sheet = vec4<f32>(load_s_sheet(i0));
-    varyings.ride = vec4<f32>(load_s_ride(i0));
+    varyings.sheet = vec4<f32>(load_s_sheet(vii[sub_index]));
+    varyings.ride = vec4<f32>(load_s_ride(vii[sub_index]));
     $$ endif
     varyings.pick_id = u32(u_wobject.global_id);
     varyings.pick_idx = u32(face_index);
-    var corners = array<vec3<f32>, 3>(
-        vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
-    varyings.pick_coords = vec3<f32>(corners[sub_index]);
+    varyings.pick_coords = vec3<f32>(part);
     return varyings;
 }
 """
@@ -1574,6 +1626,7 @@ def water_classes():
             cut="f4",  # 1: a surface cut from a volume, which folds over
             bed_box="4xf4",  # a domain in the open sea: its corner and size (size 0: none)
             wind_waves="4xf4",  # their height [m], tile [m], the tile's level a mesh shows
+            parts="f4",  # each triangle in so many a side, curved
             form="f4",  # 1: overturning crests change the water's surface
             lip="4xf4",  # a sheet of water they throw: the waves' height, a period, its foam
             shelter_box="4xf4",  # the map of where they get to (size 0: everywhere)
@@ -1593,6 +1646,8 @@ def water_classes():
             self._store.caps = caps
             self._store.wind = self._store.shelter = foam if wind is None else wind
             self._store.form = foam
+            self._store.parts = 1
+            self.uniform_buffer.data["parts"] = 1.0
             self.uniform_buffer.data["form"] = 0.0
             self.uniform_buffer.data["lip"] = 0.0
             self.uniform_buffer.data["wind_waves"] = 0.0
@@ -1623,6 +1678,18 @@ def water_classes():
                 self._store.mirror_picture = mirror
             if self._store.below_picture is not below:
                 self._store.below_picture = below
+
+        @property
+        def parts(self) -> int:
+            """In how many parts a side each triangle is drawn (:mod:`lagoonviz.core.curved`)."""
+            return self._store.parts
+
+        @parts.setter
+        def parts(self, value: int) -> None:
+            if value != self._store.parts:
+                self._store.parts = int(value)
+                self.uniform_buffer.data["parts"] = float(value)
+                self.uniform_buffer.update_full()
 
         def winds(self, wind, shelter, form) -> None:
             """The wind's waves, where they get to, and what overturning crests do."""
@@ -1697,8 +1764,16 @@ def water_classes():
             result[2] = bindings
             return result
 
+        def get_render_info(self, wobject, shared):
+            info = super().get_render_info(wobject, shared)
+            size, instances, offset, first = info["indices"]
+            each = wobject.material.parts**2
+            return {**info, "indices": (each * size, instances, each * offset, first)}
+
         def get_code(self):
-            return _VERTEX + _FRAGMENT.replace("@fragment", open_sky.WGSL + "\n@fragment", 1)
+            return _VERTEX.replace("CURVED_MOST", f"{curved.MOST:.4f}") + _FRAGMENT.replace(
+                "@fragment", open_sky.WGSL + "\n@fragment", 1
+            )
 
     class CapturePass(EffectPass):
         """Puts a picture of the scene into a texture of the water's."""

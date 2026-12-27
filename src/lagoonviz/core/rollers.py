@@ -16,6 +16,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from lagoonviz.core import curved
+
 #: at most so many corners in a picture
 MOST = 160_000
 #: the heap's height, in shares of the waves' height, and how far it leans forward in its own
@@ -179,10 +181,9 @@ def roller(points, normals, triangles, front: Front, waves: float, time: float, 
     shares, small = _split(n)
     flat = np.einsum("mc,kcd->kmd", shares, corners)
     up = np.nan_to_num(normals[chosen].astype(np.float64))
-    # curved between the corners as their normals say, not flat facets
-    off = np.einsum("kmcd,kcd->kmc", flat[:, :, None] - corners[:, None], up)
-    curved = flat - 0.75 * np.einsum("mc,kmc,kcd->kmd", shares, off, up)
-    base = curved.reshape(-1, 3)
+    # curved between the corners as the water is drawn, not flat facets
+    flat[..., 2] = curved.over(corners, up, shares)
+    base = flat.reshape(-1, 3)
     n0 = np.einsum("mc,kcd->kmd", shares, up).reshape(-1, 3)
     n0 /= np.maximum(np.linalg.norm(n0, axis=1, keepdims=True), 1e-9)
 

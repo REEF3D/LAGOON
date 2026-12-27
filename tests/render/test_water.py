@@ -279,6 +279,11 @@ def test_steep_crests_overturn_when_wished(sea_session):
     scene.camera.local.position = (100.0, 45.0, 14.0)
     scene.camera.show_pos((60.0, 45.0, 3.0))
     plain = draw()
+    # each triangle in parts, curved, for waves so high on cells of 1 m: the sea around, too
+    materials = [scene._shown["free_surface-1"].mesh.material]
+    materials += [mesh.material for _, mesh in scene._around.values()]
+    assert [m.parts for m in materials] == [2] * len(materials)
+    assert all(m.uniform_buffer.data["parts"] == 2.0 for m in materials)
     assert scene._lip is None and not scene._water.formed
     scene.set_sea_look({"lips": True})
     over = draw()

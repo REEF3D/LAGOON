@@ -14,6 +14,16 @@
   captions={"title": ...})`.
 - Fixed: a recorded script lost settings of the captions that were switched off.
 
+### Waves go on evenly on coarse grids, too
+
+- Sea and Harbour looks: between the points of its grid the water is drawn curved, not as flat
+  triangles, where cells are large for the waves. Steep fronts ran over one cell and crept over the
+  next; now their speed changes from picture to picture by a quarter to a third of that (2 to 6 m
+  cells, waves of 8 m). At the grid's points nothing changes.
+- Fixed: runs without a run log were taken to have evenly spaced outputs, though REEF3D writes them at
+  the first time step past each interval: waves jerked between them. LAGOON now reads the time in each
+  file (`P 16 1`, on by default) of up to 5000 outputs.
+
 ### Overturning crests
 
 - *View → Sea and Harbour look… → Overturning crests*: where a front of NHFLOW, FNPF or SFLOW breaks

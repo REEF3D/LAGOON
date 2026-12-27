@@ -267,6 +267,10 @@ def _dataset_from_folder(folder: Path) -> list[Dataset]:
     return datasets
 
 
+#: outputs whose own time stamps are read where there is no run log: more would take long
+STAMPS_READ = 5000
+
+
 def _datasets_by_run(key, solver, role, frames, folder, owners) -> list[Dataset]:
     datasets = []
     for number, (run_frames, run, times) in enumerate(_split(frames, owners)):
@@ -285,6 +289,10 @@ def _datasets_by_run(key, solver, role, frames, folder, owners) -> list[Dataset]
             _times_from_files(dataset)
             if dataset.times is None and role == "membrane":
                 _times_from_pvd(dataset, folder)
+        elif len(run_frames) <= STAMPS_READ:
+            # (no run log: outputs are written at the first time step past each interval, not
+            # evenly, and waves would run on by fits and starts between them)
+            _times_from_files(dataset)
         datasets.append(dataset)
     return datasets
 
@@ -331,8 +339,8 @@ def _times_by_step(base: Dataset, other: Dataset) -> np.ndarray | None:
 
 def _times_from_files(dataset: Dataset) -> None:
     """Simulation times from the files' TimeValue field data, for outputs written at
-    their own interval (DEM: E 15), which output numbers cannot place on the timeline.
-    Left unset unless every frame has one."""
+    their own interval (DEM: E 15), which output numbers cannot place on the timeline, and
+    for those of runs without a log. Left unset unless every frame has one."""
     times = [
         read_time_value(frame.pieces[0] if frame.pieces else frame.path) for frame in dataset.frames
     ]

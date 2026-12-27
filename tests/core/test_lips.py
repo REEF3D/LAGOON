@@ -54,6 +54,12 @@ def test_only_steep_and_high_fronts_that_go_on_throw_themselves_over():
     assert lips(z, LOW, SIZE, [(0.8, None), (1.0, None)], HEIGHT, 1.0, 2.0) is None
 
 
+def test_large_cells_that_draw_a_front_out_do_not_keep_it_from_it():
+    z, front = _wave(1.0, steep=0.22)
+    fine, coarse = (overturns(z, front, HEIGHT, cell) for cell in (1.0, 5.0))
+    assert fine.field[..., 0].max() < 0.6 * coarse.field[..., 0].max()
+
+
 def test_the_sheet_leaves_the_crest_and_falls_ahead_of_it():
     made = _lips(2.0, TIMES)
     top = _wave(2.0)[0].max()

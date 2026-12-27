@@ -122,16 +122,20 @@ domain; *Results on the water* shows the velocity on it. Bodies in their default
   results: measure waves without it (*Rollers on breaking crests* off, or any other look).
   Between outputs it goes along with the crest: play or film with
   [smooth water](films.md), or the waves step from output to output.
+- **Curved between the grid's points:** where cells are large for the waves (more than a tenth of
+  their height), the water between the points is drawn curved as its slopes at them say, not as flat
+  triangles, so a steep front goes on evenly also on a coarse grid. At the points it is where the
+  results have it. In grids of very many triangles there is less of it. CFD's surface is drawn as it is.
 - **Overturning crests:** none by themselves; *Overturning crests* in *View → Sea and Harbour
   look...*, for NHFLOW, FNPF and SFLOW. These have one height of the water at a place, so a wave
   that breaks is a steep front. Where the results flag it as breaking, it is steep (from a slope
   of 0.2 on, whole from 0.32) and high (from a good quarter of the run's waves, whole from half),
   water leaves its top a little faster than the wave goes, falls ahead of it as a stone would,
-  tears and comes down in white water; the front under it is hollowed. Where, when, how high and which way follow from the results, how the sheet tears is
-  noise. Drawn, not computed: read no heights, loads or air pockets from a picture that has them.
-  Short pauses of the flag do not tear the sheet, and its white water stays a moment where it came
-  down.
-  Play and film with [smooth water](films.md). CFD's surface folds over by itself and has none,
+  tears and comes down in white water; the front under it is hollowed. Where, when, how high and
+  which way follow from the results, how the sheet tears is noise. Drawn, not computed: read no
+  heights, loads or air pockets from a picture that has them. Short pauses of the flag do not tear
+  the sheet, and its white water stays a moment where it came down. Cells larger than a quarter of
+  the waves' height draw a front out; its slope is taken as so much steeper. Play and film with [smooth water](films.md). CFD's surface folds over by itself and has none,
   nor has water that shows a variable in its full colours.
 - **Light on bodies, structures, stones and land:** wet and darker up to where the waves
   reach (sand and stone more than paint; a height from the waves' own, not a run-up from the

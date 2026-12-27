@@ -1115,3 +1115,26 @@ def test_the_still_water_level_is_told_where_there_is_water():
     mesh = SurfaceMesh(np.column_stack([x, 0 * x, np.nan * z]), none, point_data=data)
     assert _level_of(mesh) is None
     assert _level_of(SurfaceMesh(np.column_stack([x, 0 * x, z]), none)) is None
+
+
+def test_outputs_have_the_times_in_their_files_without_a_run_log(tmp_path):
+    """REEF3D writes an output at the first time step past each interval: not evenly."""
+    from reef3d_fixtures import make_run
+
+    case = make_run(tmp_path / "run", frames=4, print_interval=0.5, volume=False)
+    times = [0.0, 0.53, 1.01, 1.58]
+    folder = case / "REEF3D_NHFLOW_VTP_FSF"
+
+    def stamp(path, time):
+        head = b'<FieldData><DataArray type="Float64" Name="TimeValue" NumberOfTuples="1"> '
+        data = path.read_bytes()
+        k = data.index(b"<PolyData>") + len(b"<PolyData>")
+        own = head + f"{time}\n".encode() + b"</DataArray></FieldData>"
+        path.write_bytes(data[:k] + own + data[k:])
+
+    for k, time in enumerate(times):
+        for path in folder.glob(f"*-{k:08d}-*.vtp"):
+            stamp(path, time)
+    session = Session()
+    session.open_case(case)
+    assert session.data.dataset("free_surface-1").times == pytest.approx(times)

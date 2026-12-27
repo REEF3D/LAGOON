@@ -186,9 +186,11 @@ earlier DIVEMesh run is passed over in the same way.
 ## Time
 
 The timeline steps through REEF3D's outputs. Their times come from the run log
-when REEF3D wrote one (`REEF3D_<SOLVER>_run.jsonl`), else from the output interval
-in `ctrl.txt` (`P 30`); without either, the outputs are numbered. The case's
-*Output interval* property sets the interval by hand.
+when REEF3D wrote one (`REEF3D_<SOLVER>_run.jsonl`), else from the time in the files
+themselves (`P 16 1`, on by default; read of up to 5000 outputs), else from the output
+interval in `ctrl.txt` (`P 30`); without any, the outputs are numbered. The case's
+*Output interval* property sets the interval by hand where neither the log nor the files
+say it.
 
 ## Several runs
 
