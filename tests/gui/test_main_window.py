@@ -813,6 +813,10 @@ def test_the_sea_looks_settings(window):
     dialog.amounts["foam"].setValue(35)  # the white on the water, and how long it stays
     dialog.amounts["foam_life"].setValue(250)
     assert (scene.sea_look["foam"], scene.sea_look["foam_life"]) == (0.35, 2.5)
+    waves = dialog.amounts["wind_waves"]  # in centimetres
+    assert waves.value() == 0 and waves.maximum() == 300 and waves.suffix() == " cm"
+    waves.setValue(80)
+    assert scene.sea_look["wind_waves"] == 0.8
     window.session.set_sea_look(ocean=True)  # a script: the window follows
     assert boxes["ocean"].isChecked()
     dialog.own.click()

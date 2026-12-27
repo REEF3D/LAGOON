@@ -14,6 +14,13 @@
   captions={"title": ...})`.
 - Fixed: a recorded script lost settings of the captions that were switched off.
 
+### Waves of the wind with real height
+
+- New slider *Wind waves* in *View → Sea and Harbour look…* (0 to 300 cm significant height): waves
+  too short for the run's grid, drawn on its water with their heights, not only as a tilt of the
+  light. They are lower where the run's own waves are, as behind a breakwater, and in shallow water.
+  Off by itself; the results do not change. Scripts: `session.set_sea_look(wind_waves=1.2)`.
+
 ### Turbo as a colour map of its own
 
 - New colour map `turbo`: Google's Turbo whole, from near-black blue through green to dark red, as in

@@ -107,6 +107,8 @@ LIFE_WIDTH = 5000.0
 HIGHEST_WAVE = 1.5
 #: and by a velocity smoothed over so many cells of the flow's grid
 DRIFT_CELLS = 2.0
+#: outputs read to see where a run's waves are low: sheltered water
+SHELTER_READS = 24
 #: item kinds that stand or float in the water
 BODIES = ("body", "moving", "structure", "dem")
 
@@ -144,6 +146,9 @@ class FoamPicture:
     highest: np.ndarray | None = None
     #: flotsam: (places, turns, kinds)
     debris: tuple | None = None
+    #: how much of the wind's waves gets to a place (0 to 1), and how deep the water is there
+    #: [m] (rows, columns, 2); None: no such waves are wanted
+    shelter: np.ndarray | None = None
 
     @property
     def cell(self) -> float:
@@ -504,6 +509,7 @@ class FoamLayer(WhiteWater):
         self._coming: dict = {}  # output -> what is being made
         self._wetness: Wetness | None = None  # where the water has been
         self._ever: np.ndarray | None = None  # how high the water comes in the run
+        self._shelter: tuple | None = None  # (for waves how high, the picture's)
         self._debris: tuple | None = None
         self._carried: OrderedDict = OrderedDict()
         self._crests: OrderedDict = OrderedDict()  # output -> the way its crests go
@@ -1157,6 +1163,7 @@ class FoamLayer(WhiteWater):
             look.get("wet"),
             look.get("rollers"),
             look.get("foam_life"),
+            look.get("wind_waves"),
             *(look.get(k) for k in ("mud", "debris", "people", "cars")),
         )
 
@@ -1223,6 +1230,7 @@ class FoamLayer(WhiteWater):
             self._waves(),
             self._front(time),
             *self._flood(time, status),
+            shelter=self._sheltered(status),
         )
 
     def _pattern_time(self, time: float) -> float:
@@ -1259,6 +1267,48 @@ class FoamLayer(WhiteWater):
             if len(kept[1]):
                 drifting = (*kept[1].at(time, status), kept[1].kind)
         return silt, self._ever, drifting
+
+    def _sheltered(self, status) -> np.ndarray | None:
+        """Where the wind's waves get to (:func:`lagoonviz.core.wind_waves.exposure`) and the
+        water's depth, from some outputs over the run: the same at every time."""
+        from lagoonviz.core.wind_waves import exposure
+
+        height = self._look()["wind_waves"]
+        if height <= 0:
+            return None
+        if self._shelter is None or self._shelter[0] != height:
+            # (the last part of the run: waves need their time to come all the way)
+            n = len(self.outputs)
+            some = np.unique(np.linspace(n // 3, n - 1, SHELTER_READS).astype(int))
+            history, levels = self._history(), []
+            for i, k in enumerate(some):
+                if status is not None and i % 4 == 0:
+                    status(f"wind waves: {i + 1} of {len(some)} outputs")
+                z = history._heights(int(k))
+                if z is not None:
+                    levels.append(z)
+            made = np.ones((*self.canvas.shape, 2), np.float32)
+            if levels:
+                made[..., 0] = exposure(levels, self.canvas.cell, height)
+            made[..., 1] = self._depths(float(self.outputs[some[-1]]), levels)
+            self._shelter = height, made
+        return self._shelter[1]
+
+    def _depths(self, time: float, levels: list) -> np.ndarray:
+        """The water's depth over the canvas at an output [m]; 0 where it is dry."""
+        raw, points = self.raw(time)
+        data = {} if raw is None else raw.point_data
+        depth = next((data[n] for n in ("WL", "depth") if n in data), None)
+        if depth is None:  # (CFD: nothing is said about it)
+            return np.full(self.canvas.shape, 1.0e4, np.float32)
+        near = self._history()._near
+        if near is None or near[0] != len(points):
+            return np.full(self.canvas.shape, 1.0e4, np.float32)
+        out = np.zeros(self.canvas.shape, np.float32)
+        out.flat[near[1]] = near[2] @ np.nan_to_num(np.asarray(depth, np.float32)).ravel()
+        if levels:
+            out[~np.isfinite(levels[-1])] = 0.0
+        return out
 
     def _carries(self, time: float):
         """The water of an output: velocity and whether it is there, at places."""

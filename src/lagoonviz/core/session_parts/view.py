@@ -386,6 +386,7 @@ class ViewPart:
         streets: bool | None = None,
         foam: float | None = None,
         foam_life: float | None = None,
+        wind_waves: float | None = None,
     ) -> dict[str, bool | float]:
         """What the Sea and Harbour looks draw besides the results: the ``ocean`` round the domain
         out to the horizon, the ``spray``, ``land`` beyond the domain (with grass, trees
@@ -415,7 +416,10 @@ class ViewPart:
         (:mod:`lagoonviz.core.buildings`, :mod:`lagoonviz.core.solid_buildings`), and
         ``streets`` between them (:mod:`lagoonviz.core.streets`); how much ``foam`` lies on the
         water (0: none, 1: as by default, at most 2) and how long it lasts, its ``foam_life``
-        (the same, at most 3; 0: only where the water breaks now). None: as it is.
+        (the same, at most 3; 0: only where the water breaks now); ``wind_waves``: the
+        significant height [m] of short waves of the wind drawn on the water with real heights,
+        lower where the run's own waves are (:mod:`lagoonviz.core.wind_waves`; at most 3).
+        None: as it is.
         Returns all as they are then in the ``look`` (None: the Sea look). View state: not
         an undo step."""
         from lagoonviz.core.looks import LOOKS_OWN, sea_options
@@ -462,6 +466,7 @@ class ViewPart:
             "streets": streets,
             "foam": foam,
             "foam_life": foam_life,
+            "wind_waves": wind_waves,
         }
         given = {name: value for name, value in given.items() if value is not None}
         if given:

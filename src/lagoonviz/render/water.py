@@ -99,11 +99,12 @@ def ripple_slope(tile: float) -> float:
     return RIPPLE_SLOPE * float(np.clip((tile / 17.0) ** 0.25, 0.35, 1.0))
 
 
-def relief_gain(normals: np.ndarray) -> float:
-    """How strongly slopes turned to the sun are lit, from the slopes of the surface."""
+def relief_gain(normals: np.ndarray, more: float = 0.0) -> float:
+    """How strongly slopes turned to the sun are lit, from the slopes of the surface and
+    ``more`` that is drawn on it."""
     n = np.asarray(normals)[:: max(len(normals) // 20000, 1), :2]
     slope = float(np.sqrt(np.nanmean(np.sum(n * n, axis=1)))) if len(n) else 0.0
-    return float(np.clip(RELIEF / max(slope, 1e-6), *RELIEF_LIMITS))
+    return float(np.clip(RELIEF / max(math.hypot(slope, more), 1e-6), *RELIEF_LIMITS))
 
 
 def ripple_time(time: float, interval: float | None, tile: float) -> float:
@@ -648,6 +649,27 @@ $$ endif
 
 struct VertexInput { @builtin(vertex_index) vertex_index : u32, };
 
+// the wind's waves (lagoonviz.core.wind_waves): how much of them gets to a place
+fn wind_share(p: vec2<f32>) -> f32 {
+    let box = u_material.shelter_box;
+    if (box.z <= 0.0) { return 1.0; }
+    let at = clamp((p - box.xy) / box.zw, vec2<f32>(0.0), vec2<f32>(1.0));
+    let here = textureSampleLevel(t_shelter, s_shelter, at, 0.0);
+    return here.r * smoothstep(0.2, 2.0, here.g / max(u_material.wind_waves.x, 1.0e-6));
+}
+// their height, slopes and the squares of these: the tile twice, turned a little either way,
+// so that it is not seen to repeat
+fn wind_sea(p: vec2<f32>, level: f32) -> vec4<f32> {
+    let w = u_material.wind;
+    let q = vec2<f32>(dot(p, w), w.x * p.y - w.y * p.x) / u_material.wind_waves.y;
+    let turn = mat2x2<f32>(0.985, 0.174, -0.174, 0.985);
+    let a = textureSampleLevel(t_wind, s_wind, turn * q, level);
+    let b = textureSampleLevel(t_wind, s_wind, q * turn + vec2<f32>(0.37, 0.61), level);
+    let own = transpose(turn) * a.yz + turn * b.yz;
+    let s = vec2<f32>(w.x * own.x - w.y * own.y, w.y * own.x + w.x * own.y);
+    return vec4<f32>(0.707 * (a.x + b.x), 0.707 * s, 0.5 * (a.w + b.w));
+}
+
 @vertex
 fn vs_main(in: VertexInput) -> Varyings {
     let index = i32(in.vertex_index);
@@ -655,7 +677,17 @@ fn vs_main(in: VertexInput) -> Varyings {
     let sub_index = index % 3;
     let vii = load_s_indices(face_index);
     let i0 = i32(vii[sub_index]);
-    let world_pos = u_wobject.world_transform * vec4<f32>(load_s_positions(i0), 1.0);
+    var world_pos = u_wobject.world_transform * vec4<f32>(load_s_positions(i0), 1.0);
+    if (u_material.wind_waves.x > 0.0) {
+        // (only those that the mesh can show; none at the domain's sides, where it ends)
+        let box = u_material.foam_box;
+        let in_ = min(world_pos.xy - box.xy, box.xy + box.zw - world_pos.xy);
+        let edge = smoothstep(0.0, 0.12 * u_material.wind_waves.y, min(in_.x, in_.y));
+        if (edge > 0.0) {
+            world_pos.z += edge * wind_share(world_pos.xy)
+                * wind_sea(world_pos.xy, u_material.wind_waves.z).x;
+        }
+    }
     var varyings: Varyings;
     varyings.world_pos = vec3<f32>(world_pos.xyz / world_pos.w);
     let ndc = u_stdinfo.projection_transform * u_stdinfo.cam_transform * world_pos;
@@ -886,6 +918,17 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     let v = select(normalize(-away), normalize(u_stdinfo.cam_transform_inv[2].xyz), parallel);
     // the surface's normal faces up; a wave that folds over keeps its own side
     var n0 = normalize(varyings.normal) * m.faces;
+    var wind_lost = 0.0;
+    if (m.wind_waves.x > 0.0) {
+        let wide = f32(textureDimensions(t_wind).x);
+        let flat_ = select(distance * m.pixel_angle, m.pixel_size, parallel)
+            / max(abs(dot(n0, v)), 0.06) * 0.55;
+        let fine = clamp(log2(max(flat_ * wide / m.wind_waves.y, 1.0)), 0.0, log2(wide));
+        let share = wind_share(p.xy);
+        let sea = wind_sea(p.xy, fine);
+        n0 = normalize(n0 + vec3<f32>(-share * sea.yz, 0.0) * n0.z);
+        wind_lost = share * share * max(sea.w - dot(sea.yz, sea.yz), 0.0);
+    }
     let under_water = eye.z < m.level - 0.5 * m.wave_height && !parallel;
     // CFD's, over water: a jet or a drop is a thin sheet, glass from either side
     if (m.cut > 0.5 && !under_water && dot(n0, v) < 0.0 && !(n0.z > 0.0 && v.z > 0.0)) {
@@ -935,7 +978,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         wake += ship_waves(t_wake1, s_wake1, p.xy, m.wake_at1, m.wake_box1, m.wake_gone.y, foot);
     }
     slope += wake.xy;
-    lost += wake.z;
+    lost += wake.z + wind_lost;
     var splash = 0.0;
     if (m.weather.x > 0.0) {
         // near by one sees the rings, farther off the water is dull with them
@@ -1397,6 +1440,7 @@ _CAPTURE = """
 def water_classes():
     """(WaterMaterial, CapturePass), made and registered with pygfx on the first use."""
     import pygfx as gfx
+    import wgpu
     from pygfx.renderers.wgpu import (
         Binding,
         EffectPass,
@@ -1455,11 +1499,13 @@ def water_classes():
             faces="f4",  # 1: its normals point out of the water, -1: into it (CFD's)
             cut="f4",  # 1: a surface cut from a volume, which folds over
             bed_box="4xf4",  # a domain in the open sea: its corner and size (size 0: none)
+            wind_waves="4xf4",  # their height [m], tile [m], the tile's level a mesh shows
+            shelter_box="4xf4",  # the map of where they get to (size 0: everywhere)
             wash="2xf4",  # white where it meets rock: down to this depth [m], its phase
             **open_sky.UNIFORMS,
         )
 
-        def __init__(self, sky, ripples, mirror, below, foam, pattern, caps, **kwargs):
+        def __init__(self, sky, ripples, mirror, below, foam, pattern, caps, wind=None, **kwargs):
             super().__init__(side="both", **kwargs)
             self._store.sky = sky
             self._store.ripples = ripples
@@ -1469,6 +1515,9 @@ def water_classes():
             self._store.pattern = pattern
             self._store.wake0 = self._store.wake1 = foam
             self._store.caps = caps
+            self._store.wind = self._store.shelter = foam if wind is None else wind
+            self.uniform_buffer.data["wind_waves"] = 0.0
+            self.uniform_buffer.data["shelter_box"] = 0.0
             open_sky.nothing(self)
             self.uniform_buffer.data["wash"] = 0.0
             self.uniform_buffer.data["faces"] = 1.0
@@ -1495,6 +1544,12 @@ def water_classes():
                 self._store.mirror_picture = mirror
             if self._store.below_picture is not below:
                 self._store.below_picture = below
+
+        def winds(self, wind, shelter) -> None:
+            """The wind's waves, and where they get to."""
+            for name, texture in (("wind", wind), ("shelter", shelter)):
+                if getattr(self._store, name) is not texture:
+                    setattr(self._store, name, texture)
 
         def wakes(self, *textures) -> None:
             """The maps of the waves of two ships."""
@@ -1541,6 +1596,13 @@ def water_classes():
             # (sampled as the ripples are)
             caps = GfxTextureView(store.caps, view_dim="2d")
             bindings.append(Binding("t_caps", "texture/auto", caps, "FRAGMENT"))
+            # (these move the surface itself, too)
+            both = wgpu.ShaderStage.VERTEX | wgpu.ShaderStage.FRAGMENT
+            for name, wrap in (("wind", "repeat"), ("shelter", "clamp-to-edge")):
+                view = GfxTextureView(getattr(store, name), view_dim="2d")
+                sampler = GfxSampler("linear", wrap)
+                bindings.append(Binding(f"s_{name}", "sampler/filtering", sampler, both))
+                bindings.append(Binding(f"t_{name}", "texture/auto", view, both))
             bindings = dict(enumerate(bindings))
             bindings.update(open_sky.bindings(wobject.material, len(bindings)))
             self.define_bindings(2, bindings)
@@ -1657,6 +1719,11 @@ class WaterView:
         self.wet = self.no_picture  # what the water made wet
         self.wet_box = (0.0, 0.0, 0.0, 0.0)
         self.waves = 0.0  # their height in the run [m]
+        self.wind_waves = None  # lagoonviz.core.wind_waves.WindWaves, made when wanted
+        self.wind = self.shelter = self.no_picture
+        self.shelter_box = (0.0, 0.0, 0.0, 0.0)
+        self._wind_made: tuple | None = None
+        self._sheltered = None
         self.wet_level = 0.0  # the still water level its heights count from
         self.below: _Picture | None = None
         self.mirror: _Picture | None = None
@@ -1675,6 +1742,9 @@ class WaterView:
         import pygfx as gfx
 
         self._set_wet(picture)
+        self._set_shelter(picture)
+        if picture is not None:
+            self.foam_box = (*picture.low, *picture.size)
         self.has_foam = picture is not None and bool(picture.density.any())
         if not self.has_foam:
             return
@@ -1760,6 +1830,46 @@ class WaterView:
         self._made = key
         self.texture.data[...] = self.ripples.slopes(time, tile)
         self.texture.update_full()
+
+    def set_wind_waves(self, height: float, time: float, interval, cell: float) -> tuple:
+        """The wind's waves of a significant ``height`` at a ``time``, for a surface of cells
+        ``cell`` wide: the water's uniform for them (zeros: none)."""
+        from lagoonviz.core.wind_waves import WindWaves, own_time
+
+        if not height > 0:
+            return (0.0, 0.0, 0.0, 0.0)
+        import pygfx as gfx
+
+        waves = self.wind_waves
+        if waves is None or waves.height != height:
+            waves = self.wind_waves = WindWaves(height)
+            self._wind_made = None
+        made = height, own_time(time, interval, height)
+        if made != self._wind_made:
+            self._wind_made = made
+            texels = waves.at(made[1]).astype(np.float16)
+            if self.wind is self.no_picture:
+                self.wind = gfx.Texture(texels, dim=2, colorspace="physical", generate_mipmaps=True)
+            else:
+                self.wind.data[...] = texels
+                self.wind.update_full()
+        texel = waves.size / waves.texels
+        return (height, waves.size, max(math.log2(max(1.5 * cell / texel, 1.0)), 0.0), 0.0)
+
+    def _set_shelter(self, picture) -> None:
+        import pygfx as gfx
+
+        map_ = picture.shelter if picture is not None else None
+        if map_ is self._sheltered:
+            return
+        self._sheltered = map_
+        if map_ is None:
+            self.shelter, self.shelter_box = self.no_picture, (0.0, 0.0, 0.0, 0.0)
+            return
+        texels = np.zeros((*map_.shape[:2], 4), np.float16)
+        texels[..., :2] = np.minimum(map_, 1.0e4)
+        self.shelter = gfx.Texture(texels, dim=2, colorspace="physical")
+        self.shelter_box = (*picture.low, *picture.size)
 
     def set_whitecaps(self, time: float) -> None:
         """The whitecaps at ``time``."""

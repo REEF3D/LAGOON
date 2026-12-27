@@ -269,6 +269,13 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float | str]] = {
         "resolves. They only tilt the light: the surface keeps its heights. 0 %: none",
         1.0,
     ),
+    "wind_waves": (
+        "Wind waves",
+        "The significant height of waves of the wind that are too short for the grid, drawn on "
+        "the water with real heights (1 m: some 20 m long). Lower where the run's own waves are, "
+        "as behind a breakwater. The run does not know of them: no loads. 0 cm: none",
+        0.0,
+    ),
     "foam": (
         "Foam",
         "How much of the white on the water is drawn where the results have it: at breaking "
@@ -306,6 +313,7 @@ SEA_GROUPS: dict[str, tuple[str, ...]] = {
         "rapids",
         "wake",
         "ripples",
+        "wind_waves",
         "foam",
         "foam_life",
         "whitecaps",
@@ -337,6 +345,7 @@ SEA_MOST: dict[str, float] = {
     "mist": 1.0,
     "results": 1.0,
     "ripples": 2.0,
+    "wind_waves": 3.0,
     "whitecaps": 2.0,
     "foam": 2.0,
     "foam_life": 3.0,
@@ -348,7 +357,13 @@ DEPTHS, DEPTHS_COLOURS = "water depth", "ocean"
 #: options that are one of several
 SEA_CHOICES: dict[str, tuple[str, ...]] = {"season": ("summer", "autumn", "winter")}
 #: options that are not shares: their unit and the step they are set in
-SEA_UNITS: dict[str, tuple[str, float]] = {"mountains": ("m", 50.0), "depths": ("m", 1.0)}
+SEA_UNITS: dict[str, tuple[str, float]] = {
+    "mountains": ("m", 50.0),
+    "depths": ("m", 1.0),
+    "wind_waves": ("cm", 10.0),
+}
+#: how many of an option's unit there are in one of its value: shares in %, metres in cm
+SEA_SCALES: dict[str, int] = {"%": 100, "cm": 100, "m": 1}
 #: a look's own settings where they are others than the Sea look's
 OWN_OPTIONS: dict[str, dict[str, bool | float]] = {
     "harbour": {

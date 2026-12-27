@@ -156,7 +156,9 @@ class WaterPart:
             return None
         from lagoonviz.render.foam_layer import FOAM_AMOUNTS
 
-        more = any(self.sea_options[k] > 0 for k in ("mud", "debris", "people", "cars"))
+        more = any(
+            self.sea_options[k] > 0 for k in ("mud", "debris", "people", "cars", "wind_waves")
+        )
         for item_id, shown in self._seas():
             display = shown.display
             white = self._tint(display) < 1 and FOAM_AMOUNTS.get(display.foam)
@@ -320,6 +322,11 @@ class WaterPart:
         caps = self.sea_options["whitecaps"] if self._foam_of(lead) > 0 else 0.0
         if caps:
             self._water.set_whitecaps(water.film_time(*self._water_time))
+        blown = self._water.set_wind_waves(
+            0.0 if self._is_cut(lead) else float(self.sea_options["wind_waves"]),
+            *self._water_time,
+            cell,
+        )
         boxes = [box for _, s in seas if (box := _box_of(s, level)) is not None]
         if not boxes:
             return  # (points nowhere: nothing to draw)
@@ -464,7 +471,11 @@ class WaterPart:
             lamps=sky_lamps(self.preset.sky, self.sky_sun) if scenery is not None else 0.0,
             haze=haze,
             mirror_height=max([s.high[2] - level for s in others] + [top - level]),
-            relief=water.relief_gain(lead.display.normals),
+            relief=water.relief_gain(
+                lead.display.normals, self._water.wind_waves.slope if blown[0] > 0 else 0.0
+            ),
+            wind_waves=blown,
+            shelter_box=self._water.shelter_box,
             foam_box=self._water.foam_box,
             foam_amount=max(self._foam_amount(lead), 0.05 if caps else 0.0),
             caps_amount=caps,
@@ -485,11 +496,13 @@ class WaterPart:
             values_of_roller = values | {"roller": waves, "wake_gone": (0.0, 0.0)}
             values_of_roller["foam_amount"] = share
             self._roller.material.pictures(*self._water.pictures)
+            self._roller.material.winds(self._water.wind, self._water.shelter)
             self._roller.material.wakes(self._water.front, wakes[1])
             open_sky.put(self._roller.material)
             self._roller.material.set(**values_of_roller)
         for material in (*(s.mesh.material for _, s in seas), *around):
             material.pictures(*self._water.pictures)
+            material.winds(self._water.wind, self._water.shelter)
             material.wakes(*wakes)
             open_sky.put(material)
             material.set(**values)

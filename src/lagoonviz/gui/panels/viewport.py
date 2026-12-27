@@ -71,7 +71,7 @@ FOAM_AHEAD = 4
 #: the settings of the Sea look that make other white water, not only draw it differently
 FOAM_OPTIONS = (
     *("spray", "spray_strength", "rapids", "wet", "rollers", "foam_life"),
-    *("mud", "debris", "people", "cars"),
+    *("mud", "debris", "people", "cars", "wind_waves"),
 )
 
 TOP = QColor(COLORS["viewport_top"])

@@ -37,6 +37,7 @@ from lagoonviz.core.looks import (
     SEA_GROUPS,
     SEA_MOST,
     SEA_OPTIONS,
+    SEA_SCALES,
     SEA_UNITS,
     SKY_LOOKS,
     sea_options,
@@ -171,7 +172,7 @@ class SeaDialog(QDialog):
 
     def _amount(self, rows: QGridLayout, name: str, label: str, tip: str) -> None:
         unit, step = SEA_UNITS.get(name, ("%", 10.0))
-        share = 100 if unit == "%" else 1  # what the box shows of the value
+        share = SEA_SCALES[unit]  # what the box shows of the value
         most = round(share * SEA_MOST[name])
         slider = self.sliders[name] = QSlider(Qt.Horizontal)
         slider.setRange(0, most)
@@ -182,7 +183,7 @@ class SeaDialog(QDialog):
         spin.setSuffix(f" {unit}")
         for widget in (slider, spin):
             widget.setToolTip(tip)
-        if share == 1:  # takes a while: when the slider is let go, when the number is typed
+        if unit != "%":  # takes a while: when the slider is let go, when the number is typed
             slider.setSingleStep(round(step))
             slider.setPageStep(4 * round(step))
             slider.setTracking(False)
@@ -226,7 +227,7 @@ class SeaDialog(QDialog):
         for name, box in self.choices.items():
             box.setCurrentIndex(box.findData(options[name]))
         for name, spin in self.amounts.items():
-            spin.setValue(round(options[name] * (1 if name in SEA_UNITS else 100)))
+            spin.setValue(round(options[name] * SEA_SCALES[SEA_UNITS.get(name, ("%",))[0]]))
         for widget in (self.amounts["spray_strength"], self.sliders["spray_strength"]):
             widget.setEnabled(options["spray"])
         for widget in (self.amounts["mountains"], self.sliders["mountains"]):

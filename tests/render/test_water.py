@@ -222,6 +222,19 @@ def test_the_short_waves_go_by_the_slider_and_the_ocean_can_be_switched_off(sea_
 
 
 @gpu
+def test_waves_of_the_wind_lift_the_water(sea_session):
+    view = _view(sea_session)
+    calm = view.render(1.0)[..., :3].astype(float)
+    sea_session.set_sea_look(wind_waves=0.4)
+    rough = view.render(1.0)[..., :3].astype(float)
+    assert np.abs(rough - calm).mean() > 1.0
+    assert np.abs(view.render(1.0)[..., :3] - rough).max() <= 2  # a time has one picture
+    assert np.abs(view.render(2.0)[..., :3] - rough).mean() > 0.5
+    sea_session.set_sea_look(wind_waves=0.0)  # off: the water as it was
+    assert np.abs(view.render(1.0)[..., :3] - calm).max() <= 2
+
+
+@gpu
 def test_the_sea_look_leaves_the_other_looks_as_they_were(sea_session):
     """From studio to sea and back: the same picture, nothing of the sea left."""
     view = _view(sea_session, "studio")

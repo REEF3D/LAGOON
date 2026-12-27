@@ -155,6 +155,12 @@ domain; *Results on the water* shows the velocity on it. Bodies in their default
   to five domain sizes. They are the undisturbed first order sea the run generates.
 - **Whitecaps:** none by themselves. Short waves that break in the wind, drawn as the short
   waves are; 100 % covers 5 % of the sea, as in a wind of 16 m/s.
+- **Wind waves:** none by themselves. *Wind waves* in *View → Sea and Harbour look...* puts
+  waves of the wind on the water that are too short for the run's grid, with real heights: up to
+  300 cm significant height, each some 20 times as long as high (1 m: 22 m). They ride on the
+  waves of the results, are lower where those are low, as behind a breakwater (a tenth of them
+  stays), and die out in water too shallow for them. Drawn, not computed: the run
+  does not know of them, so read no heights, loads or overtopping from a picture that has them.
 - **Weathered paint:** bodies painted in several colours get plates with joints, dirt, some
   rust, a deck with wet places, and glass that mirrors. What a part is made of follows from
   the name of its solid in the STL file (`window`, `deck`, `tyre`, `line`, ...).
@@ -182,6 +188,7 @@ The settings are saved with the session and films use them too. In a script:
 session.set_sea_look(ocean=False, grass=True, ripples=0.5, whitecaps=1.0, lens=True)
 session.set_sea_look(rapids=False, rubble=True)   # no estimated white water; stones on banks
 session.set_sea_look(foam=0.5, foam_life=0.3)      # half the foam, soon gone
+session.set_sea_look(wind_waves=1.2)               # short waves of the wind, 1.2 m high
 ```
 
 What is REEF3D's and what is drawn: the surface's shape and its waves inside the domain
