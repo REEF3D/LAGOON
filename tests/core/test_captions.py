@@ -142,3 +142,69 @@ def test_films_and_images_have_them(berth, tmp_path, monkeypatch):
     monkeypatch.setattr(offscreen, "write_png", lambda _p, image: written.append(image))
     movie.write_movie(berth, tmp_path / "film", times=[0.0, 1.0], size=(320, 180))
     assert len(written) == 2 and all((image != 120).any() for image in written)
+
+
+def test_a_logo_in_a_corner(tmp_path):
+    """LAGOON's own logos by name, or a picture file; on a light plate, clear of the words."""
+    from PIL import Image
+
+    from lagoonviz.render.captions import caption_overlay, logo_room
+
+    session = Session()
+    session.set_captions(logo="REEF3D")  # a logo alone is enough
+    grey = np.full((540, 960, 4), 120, np.uint8)
+    grey[..., 3] = 255
+    drawn = (caption_overlay(session)(grey, 0.0)[..., :3] != 120).any(axis=2)
+    rows, columns = np.nonzero(drawn)
+    assert columns.min() > 750 and columns.max() == 960 - 20 - 1 and rows.max() < 80
+    corner, reach = logo_room(session.scene.captions, 960, 540)
+    assert corner == "upper right" and reach == pytest.approx(rows.max() + 1, abs=1)
+    # a file, without a plate, over the note in the same corner
+    Image.new("RGBA", (40, 20), (255, 0, 0, 255)).save(tmp_path / "ours.png")
+    said = session.set_captions(
+        logo=str(tmp_path / "ours.png"), logo_corner="lower right", logo_plate=False, note="slow"
+    )
+    assert said["logo"].endswith("ours.png")
+    red = caption_overlay(session)(grey, 0.0)
+    red = (red[..., 0] > 200) & (red[..., 1] < 30)
+    assert red[440:485, 780:].any() and not red[485:].any() and not red[:300].any()
+    for wrong, why in (
+        ({"logo": str(tmp_path / "none.png")}, "no picture"),
+        ({"logo_corner": "middle"}, "logo_corner"),
+    ):
+        with pytest.raises(ValueError, match=why):
+            session.set_captions(**wrong)
+    session.save(tmp_path / "s.lagoon-session")
+    for back in (
+        Session.open(tmp_path / "s.lagoon-session"),
+        Session.from_script(session.to_script()),
+    ):
+        assert back.scene.captions == session.scene.captions
+    # a file that is gone: a picture without it, not none
+    (tmp_path / "ours.png").unlink()
+    assert (caption_overlay(session)(grey, 0.0)[400:, 600:, :3] == 255).any()
+    assert logo_room(session.scene.captions, 960, 540) is None
+    session.set_captions(note="fast")  # (and the rest can still be changed)
+
+
+def test_the_bars_keep_clear_of_the_logo():
+    from lagoonviz.core.legend import place
+
+    own = layout()
+    upper = captions({"logo": "REEF3D"})
+    assert make_room(own, upper) == own  # nothing in its corner
+    assert make_room(own | {"time": "upper right"}, upper)["time"] == "lower right"
+    left = make_room(own, captions({"logo": "LAGOON", "logo_corner": "upper left"}))
+    assert left["time"] == "upper right" and left["bars"] == "lower left"
+    # every corner taken: the bars under the logo
+    all_ = captions({"logo": "REEF3D", "title": "a", "numbers": NUMBERS})
+    assert make_room(own, all_)["bars"] == "upper right"
+    free = place(1920, 1080, 1, own | {"bars": "upper right", "time": "upper right"})
+    under = place(
+        1920,
+        1080,
+        1,
+        own | {"bars": "upper right", "time": "upper right"},
+        logo=("upper right", 130.0),
+    )
+    assert under.time.y == free.time.y + 130 and under.bars[0].y == free.bars[0].y + 130

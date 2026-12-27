@@ -302,11 +302,14 @@ def place(
     settings: dict | None = None,
     time_shown: bool = True,
     time_width=None,
+    logo: tuple[str, float] | None = None,
 ) -> Placed:
     """Lay out ``count`` colour bars and the time on a ``width`` x ``height`` image
     as the legend layout says: the bars stacked in their corner (the first nearest
     the image's edge it starts from), the time in its own. ``time_width(font)``:
-    the time's text width [px] in a font of that height (default: a guess)."""
+    the time's text width [px] in a font of that height (default: a guess).
+    ``logo``: (its corner, how far it reaches into the image [px]): what stands in the
+    same corner stands clear of it."""
     s = layout(settings)
     unit = max(height / 1080.0, 0.4)
     font = 20.0 * unit * s["text"]
@@ -323,7 +326,9 @@ def place(
     upper = "upper" in s["bars"]
     x = margin + pad if left else width - margin - pad - length
     total = count * row - (gap if count else 0.0)
+    clear = {corner: 0.0 for corner in CORNERS} | ({logo[0]: logo[1]} if logo else {})
     y0 = margin + pad if upper else height - margin - pad - total
+    y0 += clear[s["bars"]] * (1 if upper else -1)
     time_box = time_frame = None
     if time_shown and s["time"] != "off":
         guess = 7.5 * time_font
@@ -331,6 +336,7 @@ def place(
         th = time_font * 1.3
         tx = margin + pad if "left" in s["time"] else width - margin - pad - tw
         ty = margin + pad if "upper" in s["time"] else height - margin - pad - th
+        ty += clear[s["time"]] * (1 if "upper" in s["time"] else -1)
         if s["time"] == s["bars"] and count:  # same corner: the time first, bars after
             if upper:
                 y0 += th + gap

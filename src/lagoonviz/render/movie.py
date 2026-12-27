@@ -369,7 +369,8 @@ def write_movie(
     ``legend``: the time and the colour bars on the frames, where the session's
     legend layout puts them (:meth:`Session.set_legend`); the session's captions
     (:meth:`Session.set_captions`) are always on them. ``shots``: the session's shots
-    (:meth:`Session.add_shot`), one after the other, in place of ``times``.
+    (:meth:`Session.add_shot`), one after the other, in place of ``times``, each with its
+    own captions and colours where it has some.
     ``smooth``: at times between outputs (:func:`smooth_times`) the water and what moves
     are drawn between them (:mod:`lagoonviz.core.data.between`), not as at the output
     before."""
@@ -455,7 +456,10 @@ def write_movie(
             spent["waiting for data"] += time_module.perf_counter() - clock
             clock = time_module.perf_counter()
             if pictures is not None:
-                view_.camera = pictures[number].camera
+                one = pictures[number]
+                view_.camera = one.camera
+                if session.shown_shot.put(session.scene.shots[one.shot], words=True) or not number:
+                    captions = caption_overlay(session)  # (its own words and colours)
             image = view_.render(time)
             spent["drawing"] += time_module.perf_counter() - clock
             if overlay is not None:
@@ -487,6 +491,8 @@ def write_movie(
             future.cancel()
         readers.shutdown(wait=True, cancel_futures=True)
         data.smooth, data.between = before
+        if pictures is not None:
+            session.shown_shot.take_off()
         writer.shutdown(wait=True)
         if sink is not None:
             clock = time_module.perf_counter()

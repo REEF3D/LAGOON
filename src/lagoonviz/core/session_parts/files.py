@@ -19,7 +19,12 @@ class FilesPart:
     # ------------------------------------------------------------- files
     def save(self, path: str | Path) -> None:
         path = Path(path)
-        self.scene.save(path)
+        shown = self.shown_shot.of
+        self.shown_shot.take_off()  # (a shot's colours are not the session's)
+        try:
+            self.scene.save(path)
+        finally:
+            self.shown_shot.put_on(shown)
         self.path = path
 
     @classmethod
@@ -113,8 +118,9 @@ class FilesPart:
         if self.scene.follow:
             one = self.scene.follow
             lines.append(f"session.follow_body({one['item']!r}, {one['mount']!r}, {one['view']!r})")
+        optional = ("name", "to", "fade", "follow", "captions", "shows")
         for one in self.scene.shots:
-            given = {k: v for k, v in one.items() if v or k not in ("name", "to", "fade", "follow")}
+            given = {k: v for k, v in one.items() if v or k not in optional}
             options = ", ".join(f"{k}={v!r}" for k, v in given.items())
             lines.append(f"session.add_shot({options})")
         if self.scene.sun is not None:
@@ -145,7 +151,10 @@ class FilesPart:
             settings = ", ".join(f"{k}={v!r}" for k, v in self.scene.legend.items())
             lines.append(f"session.set_legend({settings})")
         if self.scene.captions:
-            settings = ", ".join(f"{k}={v!r}" for k, v in self.scene.captions.items() if v)
+            from lagoonviz.core.captions import CAPTIONS
+
+            said = {k: v for k, v in self.scene.captions.items() if v != CAPTIONS[k]}
+            settings = ", ".join(f"{k}={v!r}" for k, v in said.items())
             lines.append(f"session.set_captions({settings})")
         return "\n".join(lines) + "\n"
 

@@ -982,6 +982,43 @@ def test_the_shots_window(window, reef3d_run):
     dialog.close()
 
 
+def test_a_shot_keeps_colours_and_words(window, reef3d_run):
+    """View > Shots, Colours as now and Captions...: for one shot; and the logo of the film."""
+    session = window.session
+    window.open_case(reef3d_run)
+    water = next(i.id for i in session.scene if i.kind == "free_surface")
+    session.set_property(water, "colormap", "turbo")
+    dialog = window.show_shots_dialog()
+    b = dialog.buttons
+    b["add"].click()
+    assert dialog.table.item(0, 6).text() == "as the 3D view" and not b["colours"].isChecked()
+    b["colours"].click()
+    assert b["colours"].isChecked() and dialog.table.item(0, 6).text() != "as the 3D view"
+    session.set_property(water, "colormap", "ocean")
+    b["play"].click()
+    assert session.scene.get(water).properties["colormap"] == "turbo"
+    b["play"].click()
+    assert session.scene.get(water).properties["colormap"] == "ocean"
+    b["captions"].click()
+    words = dialog.captions
+    words.fields["title"].setText("Speed")
+    words.fields["title"].editingFinished.emit()
+    assert session.scene.shots[0]["captions"]["title"] == "Speed" and session.scene.captions == {}
+    assert "own captions" in dialog.table.item(0, 6).text()
+    words.none.click()
+    assert session.scene.shots[0]["captions"] is None
+    b["colours"].click()
+    assert session.scene.shots[0]["shows"] is None
+    film = window.show_captions_dialog()
+    film.logo.setCurrentIndex(film.logo.findData("REEF3D"))
+    film.logo.activated.emit(film.logo.currentIndex())
+    assert session.scene.captions["logo"] == "REEF3D" and film.corner.isEnabled()
+    film.corner.setCurrentIndex(film.corner.findData("lower left"))
+    assert session.scene.captions["logo_corner"] == "lower left"
+    film.close()
+    dialog.close()
+
+
 def test_the_window_has_every_setting_of_the_looks(window):
     from lagoonviz.core.looks import SEA_GROUPS, SEA_OPTIONS
 

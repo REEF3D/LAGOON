@@ -18,6 +18,7 @@ from lagoonviz.core import Session
 from lagoonviz.core.captions import make_room
 from lagoonviz.core.legend import colour_bars, place, plain
 from lagoonviz.core.looks import SKY_LOOKS
+from lagoonviz.render.captions import logo_room
 
 INK = (30, 40, 51, 255)
 #: on the dark water of the Sea and Harbour looks: white letters with a dark edge
@@ -68,7 +69,8 @@ class LegendOverlay:
                 else 0.6 * size * len(label)
             )
 
-        spots = place(width, height, len(bars), settings, time_width=measure)
+        room = logo_room(session.scene.captions, width, height)
+        spots = place(width, height, len(bars), settings, time_width=measure, logo=room)
         picture = Image.fromarray(np.ascontiguousarray(image[..., :4], dtype=np.uint8), "RGBA")
         layer = Image.new("RGBA", picture.size, (0, 0, 0, 0))
         draw = ImageDraw.Draw(layer)

@@ -4,7 +4,8 @@
 
 *Add this view* makes a shot from the camera and the time shown; *Ends here* gives it the
 view and time shown as its end, so the camera travels there; *Goes with* puts it behind,
-beside or on board a floating body. Double-click a row, or *Look*,
+beside or on board a floating body. *Colours as now* keeps which items are seen now and
+their colours for the shot, *Captions...* gives it words of its own. Double-click a row, or *Look*,
 goes to its start; *Play* plays it in the 3D view with its camera. *Suggest shots* finds
 shots from the results (lagoonviz.core.auto_film). Kept with the session.
 """
@@ -41,7 +42,7 @@ MOUNT_TEXTS = {
     "on board": "On board",
 }
 
-HEADS = ("Name", "From t", "To t", "Speed", "Fade [s]", "Camera", "In the film")
+HEADS = ("Name", "From t", "To t", "Speed", "Fade [s]", "Camera", "Shows", "In the film")
 TIPS = (
     "",
     "The time of the run at its start",
@@ -49,6 +50,8 @@ TIPS = (
     "Times the real speed",
     "Seconds from black and to black; 0: a cut",
     "Stands still, travels to the view at its end, or goes with a body",
+    "The items and colours of the 3D view as they are when it is filmed, or its own; and "
+    "whether it has captions of its own",
     "How long it is in the film",
 )
 
@@ -78,7 +81,7 @@ class ShotsDialog(QDialog):
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setMinimumSize(700, 220)
+        self.table.setMinimumSize(820, 220)
         self.table.itemSelectionChanged.connect(self._enable)
         self.table.cellDoubleClicked.connect(lambda _r, _c: self.go(end=False))
         box.addWidget(self.table)
@@ -95,6 +98,10 @@ class ShotsDialog(QDialog):
                 ("follow", "Goes with", "The camera goes with a floating body of the results, or "
                  "one moved by a file"),
                 ("retake", "Starts here", "The shot starts with the view and the time shown now"),
+                ("colours", "Colours as now", "The shot shows the items ticked now in the "
+                 "colours they have now, and the Sea and Harbour looks as they are set now, "
+                 "whatever is changed later. Pressed: it does; press again to let it go"),
+                ("captions", "Captions...", "A title, a note and numbers for this shot alone"),
             ),
             (
                 ("look", "Look at start", "Go to the shot's first picture"),
@@ -115,6 +122,8 @@ class ShotsDialog(QDialog):
             line.addStretch(1)
             box.addLayout(line)
         self.buttons["play"].setCheckable(True)
+        self.buttons["colours"].setCheckable(True)
+        self.captions = None  # the window with a shot's captions
         self.follow_menu = QMenu(self)
         self.follow_menu.aboutToShow.connect(self._fill_follow_menu)
         self.buttons["follow"].setMenu(self.follow_menu)
@@ -148,8 +157,8 @@ class ShotsDialog(QDialog):
                 self.table.setCellWidget(k, 0, name)
                 for column, key in ((1, "start"), (2, "end"), (3, "speed"), (4, "fade")):
                     self.table.setCellWidget(k, column, self._number(k, key, one[key]))
-                camera = self._camera_text(one)
-                for column, text in ((5, camera), (6, f"{seconds(one):.1f} s")):
+                camera, shows = self._camera_text(one), self._shows_text(one)
+                for column, text in ((5, camera), (6, shows), (7, f"{seconds(one):.1f} s")):
                     item = QTableWidgetItem(text)
                     item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
                     self.table.setItem(k, column, item)
@@ -174,6 +183,23 @@ class ShotsDialog(QDialog):
             how = {"as set": "goes with", "chase": "behind", "side": "beside"}
             return f"{how.get(follow['mount'], 'on board')} {name}"
         return "travels" if one["to"] else "stands still"
+
+    def _shows_text(self, one: dict) -> str:
+        """What a shot shows, in short: by what its items are coloured."""
+        words = []
+        if one["shows"] is not None:
+            scene, by = self.session.scene, []
+            for item_id, values in one["shows"]["items"].items():
+                if not values.get("visible") or item_id not in scene:
+                    continue
+                variable = values.get("variable")
+                if variable not in (None, "", "none"):
+                    label = scene.get(item_id).name
+                    by.append(f"{label}: {variable}")
+            words.append(", ".join(by[:2]) + (", ..." if len(by) > 2 else "") or "own colours")
+        if one["captions"] is not None:
+            words.append("own captions")
+        return "; ".join(words) or "as the 3D view"
 
     def _fill_follow_menu(self) -> None:
         menu, row = self.follow_menu, self.row
@@ -203,6 +229,7 @@ class ShotsDialog(QDialog):
         for key, button in self.buttons.items():
             button.setEnabled(key in ("add", "suggest") or one is not None)
         self.buttons["still"].setEnabled(one is not None and one["to"] is not None)
+        self.buttons["colours"].setChecked(one is not None and one["shows"] is not None)
         self.buttons["up"].setEnabled(row > 0)
         self.buttons["down"].setEnabled(0 <= row < len(shots) - 1)
 
@@ -226,6 +253,8 @@ class ShotsDialog(QDialog):
             return  # (its menu does it)
         if key != "play":
             self.stop()
+        if key in ("up", "down", "remove", "suggest") and self.captions is not None:
+            self.captions.close()  # (its shot has another number then)
         if key == "suggest":
             self.suggest()
         elif key == "film":
@@ -248,6 +277,11 @@ class ShotsDialog(QDialog):
             self._change(row, to=self._view_state(), **end)
         elif key == "still":
             self._change(row, to=None)
+        elif key == "colours":
+            has = session.scene.shots[row]["shows"] is not None
+            self._change(row, shows=None if has else "now")
+        elif key == "captions":
+            self.show_captions(row)
         elif key == "retake":
             end = session.scene.shots[row]["end"]
             start = {"start": now} if now < end else {}
@@ -260,6 +294,18 @@ class ShotsDialog(QDialog):
             session.remove_shot(row)
         elif key == "play":
             self.play() if self.buttons["play"].isChecked() else self.stop()
+
+    def show_captions(self, row: int):
+        """The window with the captions of a shot."""
+        from lagoonviz.gui.captions_dialog import CaptionsDialog
+
+        if self.captions is not None:
+            self.captions.close()
+            self.captions.deleteLater()
+        self.captions = CaptionsDialog(self, self.session, shot=row)
+        self.captions.show()
+        self.captions.raise_()
+        return self.captions
 
     def suggest(self) -> int:
         """Shots found from the results (lagoonviz.core.auto_film), in place of those there
@@ -295,6 +341,7 @@ class ShotsDialog(QDialog):
         if self.session.previewed_shot is None:
             self._range_before = self.session.scene.play_range
         self.session.previewed_shot = self.row
+        self.session.shown_shot.put(one)
         self.session.set_play_range(one["start"], one["end"])
         self.session.set_time(one["start"])
         self._play(True)
@@ -306,6 +353,7 @@ class ShotsDialog(QDialog):
             return
         self._play(False)
         self.session.previewed_shot = None
+        self.session.shown_shot.take_off()
         before = self._range_before
         self.session.set_play_range(*(before if before is not None else (None, None)))
 

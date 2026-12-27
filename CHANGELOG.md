@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Films: a logo, and shots with their own captions and colours
+
+- *View → Captions* puts a **logo** in a corner of films and saved images: REEF3D's, LAGOON's or a
+  picture file, in any size, on a light plate or without. The time and the colour bars keep clear
+  of it. Scripts: `session.set_captions(logo="REEF3D")`.
+- *View → Shots*: a shot can have **captions of its own** (*Captions...*) and keep the **colours** the
+  3D view has now (*Colours as now*): which items are ticked, by what they are coloured, and the
+  settings of the Sea and Harbour looks. One film goes from the realistic water to the speed of the
+  water and on to how far the armour has moved. Scripts: `session.add_shot(..., shows="now",
+  captions={"title": ...})`.
+- Fixed: a recorded script lost settings of the captions that were switched off.
+
 ### Turbo as a colour map of its own
 
 - New colour map `turbo`: Google's Turbo whole, from near-black blue through green to dark red, as in

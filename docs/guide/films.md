@@ -65,7 +65,12 @@ under it (upper left), a note (lower right, such as *8 times real time*) and num
 the lower edge that go with the time. A number is a column of a time series of the run:
 wave gauges, forces, motions, or REEF3D::CORAL's output (`REEF3D_CORAL/*.dat`). Several columns,
 by commas or with `*`, give the highest of them. *Now* shows each at the time of the view. The
-time and the colour bars move to the upper right where a caption stands in their corner.
+time and the colour bars move to a free corner where a caption stands in theirs.
+
+**Logo** puts a logo in a corner: REEF3D's, LAGOON's, or a picture file (best a PNG with a
+transparent ground), as large as you like and on a light plate, so that it is seen on dark water.
+The session keeps the place of the file, not the picture.
+
 In a script:
 
 ```python
@@ -80,6 +85,8 @@ session.set_captions(
         {"label": "Highest load in its lines", "source": "coral_berth",
          "columns": "peg_*_tension", "factor": 0.001, "unit": "kN", "decimals": 0},
     ],
+    logo="REEF3D",                            # "LAGOON", or a picture file
+    logo_corner="upper right", logo_size=1.0, logo_plate=True,
 )
 ```
 
@@ -98,6 +105,20 @@ side the view was on), *On board*, or *As the view is now*, going along without 
 follows softly, as if held by hand: over half a second for a kayak, some seconds for a ship.
 *View → Go with a body* does the same in the 3D view, without shots; films, too, then follow
 unless they are made of shots.
+
+**What a shot shows.** A film can go from the realistic water to the results without a second
+film to cut in:
+
+- *Colours as now* keeps for the shot which items are ticked now, their colours (variable, colour
+  map, range, contour lines, arrows, ...) and the settings of the Sea and Harbour looks. The 3D
+  view can be changed for the next shot then. *Play* shows the shot in its own colours, and the
+  view gets its own back when it stops. Press the button again to let them go: the shot is filmed
+  as the 3D view is then.
+- *Captions...* gives the shot a title, a line under it, a note and numbers of its own, in place
+  of the film's. The film's logo stays.
+
+The column *Shows* says which of the two a shot has. With *Colours of the results* at 80 % in
+[the look](cinematic.md#results-on-the-realistic-water) the foam stays on the coloured water.
 
 *Suggest shots* finds shots that suit the open case, and *File → One-click film...* does that and
 goes on to the export. LAGOON looks through some outputs of the run for the open sea, what stands
@@ -118,6 +139,9 @@ session.suggest_shots()                    # found from the results; or your own
 session.add_shot(420, 520, speed=8, name="Bow", view=bow)      # without view: the camera now
 session.add_shot(520, 700, speed=16, view=above, to=quay, fade=0.5)
 session.add_shot(27, 40, view=low, follow={"item": "moving-1", "mount": "chase"})
+session.set_property("free_surface-1", "variable", "velocity")   # another variable, and
+session.set_sea_look(results=0.8)                                # the next shot keeps it
+session.add_shot(100, 120, view=above, shows="now", captions={"title": "Speed of the water"})
 write_movie(session, "film.mp4", style="harbour", smooth=True, shots=True)
 
 session.follow_body("body-1", "side")     # without shots; None: with none any more

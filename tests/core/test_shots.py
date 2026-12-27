@@ -91,3 +91,93 @@ def test_a_film_of_shots(reef3d_run, tmp_path, monkeypatch):
     movie.write_movie(session, tmp_path / "film", size=(32, 18), fps=4, shots=True)
     assert seen == [(1.0, 10), (1.25, 10), (1.5, 10), (1.75, 10), (0.0, 0), (0.5, 0)]
     assert written[0][0, 0, 0] < 40 and written[1][0, 0, 0] > 100 and written[4][0, 0, 0] == 200
+
+
+def test_a_shot_with_its_own_words_and_colours(reef3d_run, tmp_path):
+    """Captions in place of the film's, whose logo stays; items and colours as they were
+    when the shot was made. They are put on for the shot and taken off again."""
+    from lagoonviz.core.shots import captions_of
+
+    session = Session()
+    session.open_case(reef3d_run)
+    water = next(i.id for i in session.scene if i.kind == "free_surface")
+    bed = next(i.id for i in session.scene if i.kind == "bathymetry")
+    session.set_captions(title="Film", logo="REEF3D", size=1.2)
+    session.set_property(water, "variable", "velocity")
+    session.set_property(water, "colormap", "turbo")
+    session.set_visible(bed, False)
+    session.set_sea_look(results=0.8)
+    session.add_shot(0, 1, view=A, captions={"title": "Speed"}, shows="now")
+    session.set_property(water, "colormap", "ocean")
+    session.set_visible(bed, True)
+    session.set_sea_look(results=0.0)
+    session.add_shot(1, 2, view=A)
+    one, plain = session.scene.shots
+    said = captions_of(session.scene.captions, one)
+    assert (said["title"], said["logo"], said["size"]) == ("Speed", "REEF3D", 1.2)
+    assert captions_of(session.scene.captions, plain) == session.scene.captions
+    before = session.scene.to_dict()
+    shown, item = session.shown_shot, session.scene.get(water)
+    assert shown.put(one, words=True) and not shown.put(one, words=True)
+    assert item.properties["colormap"] == "turbo" and not session.scene.get(bed).visible
+    assert session.scene.sea_look["results"] == 0.8 and session.scene.captions["title"] == "Speed"
+    session.save(tmp_path / "s.lagoon-session")  # not what the shot has put on
+    assert item.properties["colormap"] == "turbo"
+    assert Session.open(tmp_path / "s.lagoon-session").scene.to_dict() == before
+    assert shown.put(plain, words=True)
+    assert session.scene.to_dict() == before
+    # what is changed while it plays stays
+    shown.put(one)
+    assert session.scene.captions["title"] == "Film"  # (the 3D view shows no captions)
+    session.set_property(water, "opacity", 0.5)
+    session.set_property(water, "colormap", "viridis")
+    shown.take_off()
+    assert (item.properties["opacity"], item.properties["colormap"]) == (0.5, "viridis")
+    assert session.scene.get(bed).visible
+    back = Session.from_script(session.to_script())
+    assert back.scene.shots == session.scene.shots
+    for wrong in ({"shows": {"items": {water: {"case": "x"}}}}, {"captions": {"name": "x"}}):
+        with pytest.raises(ValueError):
+            session.change_shot(0, **wrong)
+    session.change_shot(0, shows=None, captions=None)
+    assert session.scene.shots[0]["shows"] is None
+
+
+def test_a_film_has_the_words_and_colours_of_its_shots(reef3d_run, tmp_path, monkeypatch):
+    from lagoonviz.render import captions, movie, offscreen
+
+    seen = []
+
+    class View:
+        camera = None
+
+        def __init__(self, session, size, *_a, **_k):
+            self.session, self.size = session, size
+
+        def render(self, time=None):
+            seen.append(self.session.scene.get(water).properties["colormap"])
+            return np.full((self.size[1], self.size[0], 4), 200, np.uint8)
+
+    class Words:
+        def __init__(self, session):
+            self.title = session.scene.captions["title"]
+
+        def __call__(self, image, _time):
+            seen[-1] += " " + self.title
+            return image
+
+    monkeypatch.setattr(movie, "OffscreenView", View)
+    monkeypatch.setattr(captions, "CaptionOverlay", Words)
+    monkeypatch.setattr(offscreen, "write_png", lambda _p, _image: None)
+    session = Session()
+    session.open_case(reef3d_run)
+    water = next(i.id for i in session.scene if i.kind == "free_surface")
+    session.set_captions(title="Film")
+    session.set_property(water, "colormap", "turbo")
+    session.add_shot(0, 1, view=A, captions={"title": "Own"}, shows="now")
+    session.set_property(water, "colormap", "ocean")
+    session.add_shot(0, 1, view=A)
+    session.add_shot(0, 1, view=A, captions={"title": ""})
+    movie.write_movie(session, tmp_path / "film", size=(32, 18), fps=2, shots=True)
+    assert seen == ["turbo Own"] * 2 + ["ocean Film"] * 2 + ["ocean"] * 2
+    assert session.scene.captions["title"] == "Film"

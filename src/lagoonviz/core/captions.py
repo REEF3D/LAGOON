@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Architect: Hans Bihs
 """Captions of films and saved images: a title, a line under it, a note, and numbers of
-the run that go with the time, such as a ship's speed or the highest load in her lines.
+the run that go with the time, such as a ship's speed or the highest load in her lines;
+and a logo in a corner.
 
 The session keeps them (``Scene.captions``, set with :meth:`Session.set_captions`). A number
 is read from a time series of the run (a file of REEF3D or REEF3D::CORAL), interpolated to
@@ -16,6 +17,10 @@ the time of the picture:
 - ``signs``: ("forward", "aft"): the number without its sign, and the word after the unit
 - ``value``: a fixed number instead of a time series
 
+The logo is one of LAGOON's own (:data:`LOGOS`) or a picture file, in the corner
+``logo_corner``, ``logo_size`` times as wide as by default, on a light plate or without one
+(``logo_plate``).
+
 No Qt here.
 """
 
@@ -26,8 +31,22 @@ from fnmatch import fnmatchcase
 
 import numpy as np
 
+from lagoonviz.core.legend import CORNERS
+
 #: all captions, as by default: none
-CAPTIONS: dict = {"title": "", "subtitle": "", "note": "", "size": 1.0, "numbers": []}
+CAPTIONS: dict = {
+    "title": "",
+    "subtitle": "",
+    "note": "",
+    "size": 1.0,
+    "numbers": [],
+    "logo": "",
+    "logo_corner": "upper right",
+    "logo_size": 1.0,
+    "logo_plate": True,
+}
+#: the logos that come with LAGOON; any other name is a picture file
+LOGOS = ("REEF3D", "LAGOON")
 #: a number, as by default
 NUMBER: dict = {
     "label": "",
@@ -41,6 +60,7 @@ NUMBER: dict = {
     "signs": None,
 }
 SIZE_LIMITS = (0.4, 3.0)
+LOGO_LIMITS = (0.3, 4.0)
 
 
 def captions(values: dict | None = None) -> dict:
@@ -55,6 +75,13 @@ def captions(values: dict | None = None) -> dict:
     size = values.get("size", 1.0)
     out["size"] = min(max(float(size), SIZE_LIMITS[0]), SIZE_LIMITS[1])
     out["numbers"] = [_number(n) for n in values.get("numbers") or []]
+    out["logo"] = str(values.get("logo") or "").strip()
+    corner = str(values.get("logo_corner") or CAPTIONS["logo_corner"])
+    if corner not in CORNERS:
+        raise ValueError(f"logo_corner: one of {', '.join(CORNERS)}, got {corner!r}")
+    out["logo_corner"] = corner
+    out["logo_size"] = min(max(float(values.get("logo_size", 1.0)), LOGO_LIMITS[0]), LOGO_LIMITS[1])
+    out["logo_plate"] = bool(values.get("logo_plate", True))
     return out
 
 
@@ -86,12 +113,15 @@ def _number(given: dict) -> dict:
 
 def any_captions(values: dict | None) -> bool:
     """Whether there is something to write."""
-    return bool(values) and any(values.get(k) for k in ("title", "subtitle", "note", "numbers"))
+    return bool(values) and any(
+        values.get(k) for k in ("title", "subtitle", "note", "numbers", "logo")
+    )
 
 
 def make_room(layout: dict, said: dict | None) -> dict:
     """A legend layout (lagoonviz.core.legend) whose time and colour bars stand clear of the
-    captions: upper right then."""
+    captions: upper right then, or in another corner that is free. Under the logo
+    (:func:`~lagoonviz.core.legend.place`) where all are taken."""
     if not any_captions(said):
         return layout
     taken = []
@@ -101,7 +131,12 @@ def make_room(layout: dict, said: dict | None) -> dict:
         taken += ["lower left", "lower right"]
     elif said.get("note"):
         taken.append("lower right")
-    return layout | {k: "upper right" for k in ("bars", "time") if layout[k] in taken}
+    logo = said.get("logo_corner", CAPTIONS["logo_corner"]) if said.get("logo") else None
+    free = [c for c in ("upper right", "lower right", "upper left", "lower left")
+            if c not in taken and c != logo]  # fmt: skip
+    # (the bars on their own side where they can)
+    to = free[0] if free else logo if logo not in taken else "upper right"
+    return layout | {k: to for k in ("bars", "time") if layout[k] in (*taken, logo)}
 
 
 # ======================================================================== the numbers
@@ -174,10 +209,10 @@ def series_named(session, source: str):
     return None
 
 
-def numbers_at(session, time: float) -> list[tuple[str, str, str]]:
-    """(label, number, unit) of the session's captions at a time."""
+def numbers_at(session, time: float, said: dict | None = None) -> list[tuple[str, str, str]]:
+    """(label, number, unit) of the session's captions, or of ``said``, at a time."""
     out = []
-    for number in session.scene.captions.get("numbers", []):
+    for number in (session.scene.captions if said is None else said).get("numbers", []):
         series = None if number["value"] is not None else series_named(session, number["source"])
         out.append((number["label"], *written(number, value_of(number, series, time))))
     return out

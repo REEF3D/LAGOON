@@ -2,17 +2,21 @@
 # Architect: Hans Bihs
 """View → Captions: a title, a line under it, a note and numbers of the run on films and
 saved images (lagoonviz.core.captions). Each row of the table is a number: what stands over
-it, the time series and the column it is read from, and how it is written. Kept with the
-session.
+it, the time series and the column it is read from, and how it is written. A logo stands in a
+corner. Kept with the session. The same window, without the logo, has the captions of a shot
+(View → Shots).
 """
 
 from __future__ import annotations
+
+from pathlib import Path
 
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QFormLayout,
     QHBoxLayout,
     QHeaderView,
@@ -27,6 +31,8 @@ from PySide6.QtWidgets import (
 
 from lagoonviz.core import Session
 from lagoonviz.core.captions import (
+    LOGO_LIMITS,
+    LOGOS,
     NUMBER,
     SIZE_LIMITS,
     captions,
@@ -34,8 +40,12 @@ from lagoonviz.core.captions import (
     series_named,
     sources,
 )
+from lagoonviz.core.legend import CORNERS
+from lagoonviz.core.shots import captions_of
 
 FIXED = "a fixed number"
+#: the entry of the logos that asks for a file
+FILE = "Picture file..."
 HEADS = (
     ("Label", "What stands over the number"),
     ("Read from", "The time series of the run, or a fixed number"),
@@ -54,10 +64,11 @@ HEADS = (
 
 
 class CaptionsDialog(QDialog):
-    def __init__(self, parent: QWidget, session: Session) -> None:
+    def __init__(self, parent: QWidget, session: Session, shot: int | None = None) -> None:
+        """``shot``: the number of a shot whose own captions these are; None: the session's."""
         super().__init__(parent)
-        self.setWindowTitle("Captions")
-        self.session = session
+        self.setWindowTitle("Captions" if shot is None else f"Captions of shot {shot + 1}")
+        self.session, self.shot = session, shot
         self._quiet = False
         box = QVBoxLayout(self)
         form = QFormLayout()
@@ -77,6 +88,7 @@ class CaptionsDialog(QDialog):
         self.size_.setSuffix(" %")
         self.size_.valueChanged.connect(self._changed)
         form.addRow("Size", self.size_)
+        self._logo_row(form)
         box.addLayout(form)
         self.table = QTableWidget(0, len(HEADS))
         self.table.setHorizontalHeaderLabels([h for h, _ in HEADS])
@@ -96,30 +108,109 @@ class CaptionsDialog(QDialog):
         row.addWidget(self.remove)
         row.addStretch(1)
         box.addLayout(row)
-        note = QLabel("Films, saved images and lagoon-render show them; the 3D view does not.")
+        note = QLabel(
+            "Films, saved images and lagoon-render show them; the 3D view does not."
+            if shot is None
+            else "In place of the film's captions while this shot lasts; the logo stays."
+        )
         note.setEnabled(False)
         box.addWidget(note)
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
-        self.none = QPushButton("No captions")
+        self.none = QPushButton("No captions" if shot is None else "The film's captions")
         buttons.addButton(self.none, QDialogButtonBox.ResetRole)
-        self.none.clicked.connect(lambda _on=False: self.session.set_captions(reset=True))
+        self.none.clicked.connect(lambda _on=False: self._take_away())
         buttons.rejected.connect(self.close)
         box.addWidget(buttons)
         self.show_captions()
 
+    def _logo_row(self, form: QFormLayout) -> None:
+        self.logo = QComboBox()
+        self.logo.setToolTip("A logo in a corner of films and saved images")
+        self.corner = QComboBox()
+        for corner in CORNERS:
+            self.corner.addItem(corner.capitalize(), corner)
+        self.logo_size = QSpinBox()
+        self.logo_size.setRange(*(round(100 * v) for v in LOGO_LIMITS))
+        self.logo_size.setSingleStep(10)
+        self.logo_size.setSuffix(" %")
+        self.logo_size.setToolTip("100 %: a sixth of a wide picture")
+        self.plate = QCheckBox("Light plate")
+        self.plate.setToolTip("A light ground behind the logo, so that it is seen on dark water")
+        line = QWidget()
+        row = QHBoxLayout(line)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.logo, 1)
+        for widget in (self.corner, self.logo_size, self.plate):
+            row.addWidget(widget)
+        form.addRow("Logo", line)
+        self.logo.activated.connect(self._logo_chosen)
+        self.corner.currentIndexChanged.connect(self._changed)
+        self.logo_size.valueChanged.connect(self._changed)
+        self.plate.toggled.connect(self._changed)
+        if self.shot is not None:  # (a film has one logo)
+            form.setRowVisible(line, False)
+
+    def _show_logo(self, name: str) -> None:
+        self.logo.clear()
+        self.logo.addItem("None", "")
+        for own in LOGOS:
+            self.logo.addItem(own, own)
+        own = {k.lower(): k for k in LOGOS}.get(name.lower(), name)
+        if own and self.logo.findData(own) < 0:
+            self.logo.addItem(Path(own).name, own)
+        self.logo.addItem(FILE, FILE)
+        self.logo.setCurrentIndex(max(self.logo.findData(own), 0))
+
+    def _logo_chosen(self, _index: int = 0) -> None:
+        if self.logo.currentData() == FILE:
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Logo", "", "Pictures (*.png *.jpg *.jpeg *.tif *.tiff *.webp)"
+            )
+            self._quiet = True
+            try:
+                self._show_logo(path or self._said()["logo"])
+            finally:
+                self._quiet = False
+        self._changed()
+
+    # ------------------------------------------------------------- whose they are
+    def _said(self) -> dict:
+        """The captions shown here, whole."""
+        scene = self.session.scene
+        if self.shot is None or not self.shot < len(scene.shots):
+            return captions(scene.captions)
+        return captions(captions_of(scene.captions, scene.shots[self.shot]))
+
+    def _say(self, **settings) -> None:
+        if self.shot is None:
+            self.session.set_captions(**settings)
+        elif self.shot < len(self.session.scene.shots):
+            words = {k: v for k, v in settings.items() if not k.startswith("logo")}
+            self.session.change_shot(self.shot, captions=words)
+
+    def _take_away(self) -> None:
+        if self.shot is None:
+            self.session.set_captions(reset=True)
+        elif self.shot < len(self.session.scene.shots):
+            self.session.change_shot(self.shot, captions=None)
+
     # ------------------------------------------------------------- showing
     def on_scene(self, event: str, _item: str = "") -> None:
-        if event in ("captions", "reset") and not self._quiet:
+        if event in ("captions", "shots", "reset") and not self._quiet:
             self.show_captions()
 
     def show_captions(self) -> None:
         """The fields as the session has them."""
-        said = captions(self.session.scene.captions)
+        said = self._said()
         self._quiet = True
         try:
             for key, field in self.fields.items():
                 field.setText(said[key])
             self.size_.setValue(round(100 * said["size"]))
+            self._show_logo(said["logo"])
+            self.corner.setCurrentIndex(self.corner.findData(said["logo_corner"]))
+            self.logo_size.setValue(round(100 * said["logo_size"]))
+            self.plate.setChecked(said["logo_plate"])
             self.table.setRowCount(0)
             for number in said["numbers"]:
                 self._row(number)
@@ -183,11 +274,19 @@ class CaptionsDialog(QDialog):
 
     def _show_now(self) -> None:
         for row, (_, value, unit) in enumerate(
-            numbers_at(self.session, self.session.scene.time)[: self.table.rowCount()]
+            numbers_at(self.session, self.session.scene.time, self._said())
         ):
+            if row >= self.table.rowCount():
+                break
             self.table.cellWidget(row, 8).setText(f"{value} {unit}".strip())
         self.remove.setEnabled(self.table.rowCount() > 0)
-        self.none.setEnabled(bool(self.session.scene.captions))
+        for widget in (self.corner, self.logo_size, self.plate):
+            widget.setEnabled(bool(self.logo.currentData()))
+        shots = self.session.scene.shots
+        if self.shot is None:
+            self.none.setEnabled(bool(self.session.scene.captions))
+        elif self.shot < len(shots):
+            self.none.setEnabled(shots[self.shot]["captions"] is not None)
 
     # ------------------------------------------------------------- changing
     def _other_source(self, column: QComboBox) -> None:
@@ -235,10 +334,14 @@ class CaptionsDialog(QDialog):
             )
         self._quiet = True  # (the fields are what the session gets)
         try:
-            self.session.set_captions(
+            self._say(
                 **{k: f.text() for k, f in self.fields.items()},
                 size=self.size_.value() / 100,
                 numbers=numbers,
+                logo=self.logo.currentData() or "",
+                logo_corner=self.corner.currentData(),
+                logo_size=self.logo_size.value() / 100,
+                logo_plate=self.plate.isChecked(),
             )
         finally:
             self._quiet = False

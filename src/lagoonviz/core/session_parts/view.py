@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Any
 
 from lagoonviz.core.session_parts.common import direction_of, sun_vector
@@ -191,20 +192,35 @@ class ViewPart:
         to: dict[str, Any] | None = None,
         fade: float = 0.0,
         follow: dict[str, Any] | str | None = None,
+        captions: dict[str, Any] | None = None,
+        shows: dict[str, Any] | str | None = None,
     ) -> int:
         """A shot of a film (lagoonviz.core.shots): the part of the run from ``start`` to
         ``end`` (times), at ``speed`` times the real speed, seen from the camera state
         ``view`` (default: the saved view), on its way to the state ``to`` (None: standing
         still); ``fade``: seconds from and to black; ``follow``: the item of a body that the
         camera goes with, or {"item": it, "mount": "as set", "chase", "side" or "on board"}
-        (:meth:`follow_body`). ``write_movie(session, path,
+        (:meth:`follow_body`). ``captions``: its own words and numbers, as for
+        :meth:`set_captions`, in place of the film's (its logo stays). ``shows``: "now", the
+        items ticked now and their colours, whatever they are when it is filmed, or a dict
+        (lagoonviz.core.shots.shown_now); None: as they are then. ``write_movie(session, path,
         shots=True)`` films them one after the other. Returns its number. View state: not an
         undo step."""
         view = view if view is not None else self.scene.camera
         new = {"name": name, "start": start, "end": end, "speed": speed, "view": view, "to": to}
         follow = {"item": follow} if isinstance(follow, str) else follow
-        self.scene.set_shots([*self.scene.shots, new | {"fade": fade, "follow": follow}])
+        new |= {"fade": fade, "follow": follow, "captions": captions, "shows": self._shows(shows)}
+        self.scene.set_shots([*self.scene.shots, new])
         return len(self.scene.shots) - 1
+
+    def _shows(self, shows):
+        from lagoonviz.core.shots import shown_now
+
+        if shows == "now":
+            return shown_now(self)
+        if isinstance(shows, str):
+            raise ValueError(f'shows: "now", a dict or None, got {shows!r}')
+        return shows
 
     def suggest_shots(self, add: bool = False) -> int:
         """Shots that suit the open case, found from its results
@@ -221,7 +237,9 @@ class ViewPart:
         return len(found)
 
     def change_shot(self, number: int, **values) -> dict:
-        """Change some values of a shot; returns it."""
+        """Change some values of a shot (as for :meth:`add_shot`); returns it."""
+        if "shows" in values:
+            values["shows"] = self._shows(values["shows"])
         shots = [dict(s) for s in self.scene.shots]
         shots[number] |= values
         self.scene.set_shots(shots)
@@ -529,10 +547,22 @@ class ViewPart:
                 ],
             )
 
+        And a ``logo``: "REEF3D", "LAGOON" or a picture file (PNG with a transparent ground, or
+        JPEG), in the corner ``logo_corner`` ("upper right" by default), ``logo_size`` (1: as by
+        default), on a light plate or not (``logo_plate``).
+
         What is not given stays; ``reset=True`` first takes all away. Returns them. View
         state: not an undo step."""
-        from lagoonviz.core.captions import captions
+        from lagoonviz.core.captions import LOGOS, captions
 
+        logo = str(settings.get("logo") or "").strip()
+        if logo in (self.scene.captions.get("logo"), ""):  # (as it is, or none)
+            pass
+        elif logo.lower() not in [k.lower() for k in LOGOS]:
+            file = Path(logo).expanduser()
+            if not file.is_file():
+                raise ValueError(f"no picture {file}; LAGOON has {' and '.join(LOGOS)}")
+            settings["logo"] = str(file.resolve())
         reset = bool(settings.pop("reset", False))
         self.scene.set_captions(({} if reset else dict(self.scene.captions)) | settings)
         return captions(self.scene.captions)

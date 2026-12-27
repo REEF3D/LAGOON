@@ -54,6 +54,7 @@ from lagoonviz.core.session_parts.results import ResultsPart
 from lagoonviz.core.session_parts.rivers import RiversPart
 from lagoonviz.core.session_parts.sea import SeaPart
 from lagoonviz.core.session_parts.view import ViewPart
+from lagoonviz.core.shots import Shown
 
 #: Suggested file extension for saved sessions.
 SESSION_EXTENSION = ".lagoon-session"
@@ -80,6 +81,8 @@ class Session(
         self.scene = Scene()
         #: a shot of a film looked at in the window (its number): the camera follows it
         self.previewed_shot: int | None = None
+        #: what a shot that is played or filmed shows in place of the session's own colours
+        self.shown_shot = Shown(self)
         self._followers: dict = {}  # (item, part) -> the body a camera goes with
         self.stack = CommandStack(self.scene)
         #: opens the cases of the scene and loads frames (runtime state, not saved)
