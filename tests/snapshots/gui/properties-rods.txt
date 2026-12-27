@@ -9,7 +9,7 @@ QWidget
   Shadow: checkbox '' on
   Colour by: choice 'Solid colour' of ['Solid colour']
   Colour: button 'automatic (#9c7a4f)' tip="The solid colour (Colour by: Solid colour); automatic: the material's or the kind's own (a bed sand, the water blue)"
-  Colour map: choice 'viridis' of ['reef3d', 'ocean', 'tension', 'lagoon_blue', 'balance', 'viridis', 'rainbow', 'sand', 'seabed', 'greys', 'white'] (disabled)
+  Colour map: choice 'viridis' of ['reef3d', 'ocean', 'tension', 'lagoon_blue', 'balance', 'viridis', 'rainbow', 'turbo', 'sand', 'seabed', 'greys', 'white'] (disabled)
   Automatic range: checkbox '' on (disabled)
   Range from: choice '1st - 99th percentile' of ['1st - 99th percentile', 'lowest to highest'] (disabled)
   Range min: number 0 in [-1e+30, 1e+30] decimals 30 (disabled)

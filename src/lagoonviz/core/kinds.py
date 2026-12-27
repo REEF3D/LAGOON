@@ -17,7 +17,7 @@ from typing import Any
 
 MATERIALS = ("steel", "offshore structure", "concrete", "rock", "ice", "wood")
 #: colour maps that were renamed or replaced; old sessions and scripts keep working
-COLORMAP_ALIASES = {"cividis": "rainbow", "turbo": "rainbow", "jet": "rainbow"}
+COLORMAP_ALIASES = {"cividis": "rainbow", "jet": "rainbow"}
 
 COLORMAPS = (
     "reef3d",
@@ -27,6 +27,7 @@ COLORMAPS = (
     "balance",
     "viridis",
     "rainbow",
+    "turbo",
     "sand",
     "seabed",
     "greys",

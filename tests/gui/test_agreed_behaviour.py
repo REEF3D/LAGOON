@@ -97,12 +97,12 @@ def test_light_theme_and_studio_look_by_default(window):
 
 
 def test_colour_maps_offered(window, reef3d_run):
-    """Rainbow (Turbo) and white are offered; cividis was replaced by rainbow."""
+    """Rainbow, the whole Turbo and white are offered; cividis was replaced by rainbow."""
     window.open_case(reef3d_run)
     window.scene_tree.select("free_surface-1")
     combo = window.properties.editors["colormap"]
     names = [combo.itemText(i) for i in range(combo.count())]
-    assert {"reef3d", "rainbow", "white", "greys", "sand"} <= set(names)
+    assert {"reef3d", "rainbow", "turbo", "white", "greys", "sand"} <= set(names)
     assert "cividis" not in names
 
 

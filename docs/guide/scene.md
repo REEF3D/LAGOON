@@ -87,7 +87,9 @@ Surfaces, slices and objects share these properties:
   bed in a solid colour is not dressed as land). In a script:
   `session.set_solid_color(item_id, "#6e6250", same_kind=True)`.
 - **Colour map**: `reef3d`, `ocean`, `tension`, `lagoon_blue`, `balance`,
-  `viridis`, `rainbow` (Google's Turbo), `sand`, `seabed`, `greys`, `white`. The free
+  `viridis`, `rainbow` (Google's Turbo without its darkest ends, yellow and orange
+  wider), `turbo` (Turbo whole, from near-black blue to dark red), `sand`, `seabed`,
+  `greys`, `white`. The free
   surface, volume, slices, iso-surfaces, iso-volumes and streamlines start with
   `reef3d`; the bed (coloured by its depth) and geo.dat's points with `seabed`, a chart's colours: blues
   below the still water level (the deep water darkest), sand above it (the shore

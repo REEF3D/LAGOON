@@ -19,7 +19,7 @@ def test_rainbow_is_turbo():
     top = int(np.argmax(light))
     assert 90 < top < 150
     assert np.all(np.diff(light[: top - 5]) > -2e-3) and np.all(np.diff(light[top + 5 :]) < 2e-3)
-    assert np.allclose(lut("turbo"), lut("rainbow"))  # the old names lead here
+    assert np.allclose(lut("jet"), lut("rainbow"))  # the old name leads here
     try:
         from matplotlib import colormaps
     except ImportError:
@@ -28,6 +28,35 @@ def test_rainbow_is_turbo():
     along = np.interp(np.linspace(0, 1, 256), knots[:, 0], knots[:, 1])
     reference = colormaps["turbo"](along)[:, :3]
     assert np.abs(table - reference).max() < 6 / 255
+
+
+def test_turbo_is_the_whole_map():
+    """ "turbo", beside "rainbow": Google's map as it is, near-black blue to dark red."""
+    table = lut("turbo", 256)[:, :3]
+    assert np.allclose(table[0], np.array([0x30, 0x12, 0x3B]) / 255, atol=1e-6)
+    assert np.allclose(table[-1], np.array([0x7A, 0x04, 0x03]) / 255, atol=1e-6)
+    assert not np.allclose(table, lut("rainbow", 256)[:, :3], atol=0.1)
+    colormaps = pytest.importorskip("matplotlib").colormaps
+    reference = colormaps["turbo"](np.linspace(0, 1, 256))[:, :3]
+    assert np.abs(table - reference).max() < 1.5 / 255
+
+
+def test_turbo_stays_turbo_in_a_session(tmp_path):
+    """Chosen for the free surface it is kept as "turbo", not turned into "rainbow"."""
+    from reef3d_fixtures import make_run
+
+    from lagoonviz.core import Session
+
+    s = Session()
+    s.open_case(make_run(tmp_path / "run", frames=2, volume=False))
+    water = next(i for i in s.scene if i.kind == "free_surface")
+    s.set_property(water.id, "colormap", "turbo")
+    assert s.scene.get(water.id).properties["colormap"] == "turbo"
+    path = tmp_path / "s.lagoon"
+    s.save(path)
+    again = Session()
+    again.load(path)
+    assert again.scene.get(water.id).properties["colormap"] == "turbo"
 
 
 def test_seabed_meets_at_the_still_water_level():

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Turbo as a colour map of its own
+
+- New colour map `turbo`: Google's Turbo whole, from near-black blue through green to dark red, as in
+  matplotlib. `rainbow` stays as it is (Turbo without its darkest ends, yellow and orange wider).
+  Scripts that name `turbo` now get this one, not `rainbow`; saved sessions keep the `rainbow` they
+  hold.
+
 ### CFD's foam looks like foam, and settings of the Sea look answer at once
 
 - White water on CFD's surface is drawn anew: heaps of bubbles where it is thick, webs of three sizes
