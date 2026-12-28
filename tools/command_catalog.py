@@ -356,6 +356,8 @@ def read_source(path: Path) -> dict[str, dict]:
     # the code each "case N:" belongs to: the letter of the "case 'X':" before it
     # (``case 'S': case 'O':`` read the same commands: the first letter counts)
     marks = []
+    # (a pass ends where the file is closed: what follows is not its last command's)
+    ends = [m.start() for m in re.finditer(r"control\s*\.\s*close\s*\(", text)] + [len(text)]
     for match in re.finditer(r"case\s+'([A-Z])'\s*:|case\s+(\d+)\s*:", text):
         marks.append((match.start(), match.end(), match.group(1), match.group(2)))
     found: dict[str, dict] = {}
@@ -371,6 +373,7 @@ def read_source(path: Path) -> dict[str, dict]:
         if not letter:
             continue
         stop = marks[index + 1][0] if index + 1 < len(marks) else len(text)
+        stop = min(stop, next(e for e in ends if e >= end))
         body = text[end:stop]
         reads = 0
         for statement in re.finditer(r"((?:for\s*\([^)]*\)\s*)?)control\s*>>([^;]*);", body):
@@ -460,6 +463,9 @@ CHOICES = {
         "11": "semi-implicit, one-step (BCG) predictor",
         "12": "semi-implicit, SSP-RK2 predictor",
         "13": "semi-implicit, SSP-RK3 predictor",
+    },
+    "N 48": {
+        "2": "ON, time step from the stability limit of the grid with N 47 (FNPF, else as 1)",
     },
 }
 
@@ -611,14 +617,15 @@ def describe_from_defaults(commands: dict, defaults: dict[str, tuple[str, str]])
     """Commands the guides do not describe, with no text of their own: the title and
     text from the comment of their default (``read_defaults``)."""
     for code, entry in commands.items():
-        if entry.get("documented", True) or entry.get("title") or code not in defaults:
+        if entry.get("documented", True) or code not in defaults:
             continue
         kind, comment, value = defaults[code]
-        text = comment[:1].upper() + comment[1:]
-        if not text.endswith("."):
-            text += "."
-        entry["title"] = _title(comment)
-        entry["text"] = text + " Not in the user guide yet."
+        if not entry.get("title"):
+            text = comment[:1].upper() + comment[1:]
+            if not text.endswith("."):
+                text += "."
+            entry["title"] = _title(comment)
+            entry["text"] = text + " Not in the user guide yet."
         if kind and entry.get("values") == 1 and not entry.get("params"):
             entry["params"] = [{"name": "", "type": kind}]
         if (

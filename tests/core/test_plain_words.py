@@ -73,6 +73,7 @@ def test_what_counts():
     # defaults that are on, control.txt, the solver, given at all
     assert counts("ctrl.txt", "A 341", files(), "FNPF")  # A 343 is 1
     assert not counts("ctrl.txt", "N 47", files("N 48 0\n"))
+    assert counts("ctrl.txt", "N 47", files("N 48 2\n"))  # FNPF: a share of the grid's limit
     assert not counts("control.txt", "B 116", files("", "B 103 1\n"))
     assert counts("control.txt", "B 116", files("", "B 103 5\n"))
     assert counts("ctrl.txt", "P 182", files(), "SFLOW")

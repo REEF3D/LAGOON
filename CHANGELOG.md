@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### The input check: fewer false alarms
+
+- *Check* no longer flags `N 48 2` (FNPF: the time step from the stability limit of the grid), and the
+  Guided tab keeps the Courant number `N 47` with it.
+- Fixed: the last command in REEF3D's reader was taken to need one value too many: `Z 40 1` (every
+  case with REEF3D::CORAL) in earlier versions, `Z 50 1` since; in DIVEMesh `W 40`.
+
 ### Films: a logo, and shots with their own captions and colours
 
 - *View → Captions* puts a **logo** in a corner of films and saved images: REEF3D's, LAGOON's or a

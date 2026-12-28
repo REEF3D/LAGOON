@@ -85,3 +85,16 @@ def test_check_finds_what_the_programs_stumble_over(tmp_path):
     assert (5, "error") in found  # not a number
     assert (6, "error") in found  # text with a capital letter
     assert not [p for p in problems if p.line == 7]
+
+
+def test_check_passes_a_coral_case_with_the_time_step_of_the_grid(tmp_path):
+    """Z 40 1, a checkpoint by time only and N 48 2 (FNPF) are what REEF3D reads."""
+    lines = "A 10 3\nN 47 0.5\nN 48 2\nP 48 {}\nZ 40 1\n"
+    for checkpoint in ("200", "0 5.0"):
+        ctrl = ControlFile(tmp_path / "ctrl.txt", lines.format(checkpoint))
+        assert catalog_for("ctrl.txt").check(ctrl, "FNPF") == []
+    ctrl = ControlFile(tmp_path / "ctrl.txt", lines.format("0 5.0 1") + "N 48 3\n")
+    found = [p.message for p in catalog_for("ctrl.txt").check(ctrl, "FNPF")]
+    assert any(m.startswith("P 48 takes") for m in found)
+    assert "N 48 3: not one of its choices" in found
+    assert catalog_for("ctrl.txt").get("Z 50").count == 1

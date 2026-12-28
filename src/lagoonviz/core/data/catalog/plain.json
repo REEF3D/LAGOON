@@ -3155,7 +3155,7 @@
   "N 47": {
    "label": "Courant number",
    "help": "The time step as a share of the largest stable one: FNPF 1, NHFLOW 0.5, CFD 0.25 - 0.3.",
-   "when": "N 48 1"
+   "when": "N 48 >0"
   },
   "P 10": {
    "label": "3D output",

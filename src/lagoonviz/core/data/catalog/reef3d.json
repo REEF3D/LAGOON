@@ -17653,7 +17653,8 @@
    "values": 1,
    "options": {
     "0": "OFF, fixed time step N 49",
-    "1": "ON, time step from the CFL criterion with N 47"
+    "1": "ON, time step from the CFL criterion with N 47",
+    "2": "ON, time step from the stability limit of the grid with N 47 (FNPF, else as 1)"
    },
    "default": [
     "1"
@@ -31063,10 +31064,17 @@
   "Z 50": {
    "title": "People in the flood (NHFLOW)",
    "repeat": false,
-   "params": [],
-   "values": 2,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
    "options": {},
-   "default": [],
+   "default": [
+    "0"
+   ],
    "text": "People in the flood (NHFLOW): 1 articulated persons with motor control and brain, two-way coupled, input human.dat. Not in the user guide yet.",
    "documented": false
   },

@@ -433,7 +433,7 @@ A 560 | Turbulence (NHFLOW) |  |  | k-ε or k-ω for channels and currents.
 I 10 | Start from a settled flow |  |  | Sets the velocities, the pressure and the turbulence before the first step (I 11 - I 13), so the run does not start from rest.
 I 12 | Start with the hydrostatic pressure |  |  | 1: the pressure from the depth below the still water level: no jolt at the start.
 N 41 | Simulated time | s |  | How long the run simulates: for waves, until they have crossed the domain plus some periods; for a channel, a few times the time the water takes to pass through.
-N 47 | Courant number |  |  | The time step as a share of the largest stable one: FNPF 1, NHFLOW 0.5, CFD 0.25 - 0.3. | N 48 1
+N 47 | Courant number |  |  | The time step as a share of the largest stable one: FNPF 1, NHFLOW 0.5, CFD 0.25 - 0.3. | N 48 >0
 P 10 | 3D output |  |  | 1: VTU files of the whole volume, which LAGOON and ParaView open.
 P 30 | 3D output every | s |  | How often the 3D files are written: a quarter period for waves is fine for films.
 P 180 | Free surface output |  |  | Writes the free surface on its own (small files, for films).

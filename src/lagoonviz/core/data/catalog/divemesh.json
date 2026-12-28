@@ -5081,10 +5081,17 @@
   "W 40": {
    "title": "Fine raster output DIVEMesh_Hydro/catchment_fine.vtk",
    "repeat": false,
-   "params": [],
-   "values": 2,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
    "options": {},
-   "default": [],
+   "default": [
+    "0"
+   ],
    "text": "Fine raster output DIVEMesh_Hydro/catchment_fine.vtk. Not in the user guide yet.",
    "documented": false
   }

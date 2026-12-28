@@ -112,3 +112,26 @@ def test_titles_and_value_names_from_the_heads():
     assert got("G 1") == ("Mesh refinement: number of refined levels", [""])
     assert got("N 41") == ("Maximum simulated time", [""])
     assert got("D 11") == ("Δx, Δy, Δz", ["Δx", "Δy", "Δz"])
+
+
+def test_the_last_command_of_a_pass_reads_only_its_own_values(tmp_path):
+    """What the reader does after its first pass (it reads on with ``control>>c``) is
+    not a value of the last command there: Z 40, later Z 50 were taken to need two."""
+    reader = tmp_path / "read_control.cpp"
+    reader.write_text(
+        "while(!control.eof()) { control>>c; switch(c) {\n"
+        "case 'P': control>>numint; switch(numint) {\n"
+        "case 51: ++P51; clear(c,numint); break; } break;\n"
+        "case 'Z': control>>numint; switch(numint) {\n"
+        "case 40: control>>Z40; clear(c,numint); break; } break; } }\n"
+        "control.close(); control.clear();\n"
+        "while(!control.eof()) { control>>c; switch(c) {\n"
+        "case 'P': control>>numint; switch(numint) {\n"
+        "case 51: control>>P51_x[n]>>P51_y[n]; clear(c,numint); break; } break; } }\n"
+        "control.close();\n"
+        "void other() { control>>a>>b>>d; }\n"
+    )
+    assert _tool().read_source(reader) == {
+        "P 51": {"values": 2, "repeat": True},
+        "Z 40": {"values": 1, "repeat": False},
+    }
