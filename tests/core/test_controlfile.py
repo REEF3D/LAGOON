@@ -98,3 +98,25 @@ def test_check_passes_a_coral_case_with_the_time_step_of_the_grid(tmp_path):
     assert any(m.startswith("P 48 takes") for m in found)
     assert "N 48 3: not one of its choices" in found
     assert catalog_for("ctrl.txt").get("Z 50").count == 1
+
+
+def test_check_knows_the_newer_choices_of_reef3d(tmp_path):
+    """Values REEF3D takes that its older user guide did not list; those it does not
+    take (N 40 1 stops the run, C 15 has no limiter 21) stay flagged."""
+    catalog = catalog_for("ctrl.txt")
+
+    def flagged(line):
+        ctrl = ControlFile(tmp_path / "ctrl.txt", line + "\n")
+        return any("not one of its choices" in p.message for p in catalog.check(ctrl))
+
+    taken = {
+        "A 213": (3,), "A 221": (2,), "A 310": (5,), "A 350": (5,), "A 352": (5,),
+        "A 367": (2,), "A 510": (11, 12, 13), "A 527": (3,), "A 550": (5,), "A 567": (4, 5),
+        "A 718": (3,), "B 77": (3, 4), "B 85": (12,), "B 92": (0,), "B 98": (9,), "B 99": (9,),
+        "D 30": (2, 3), "G 40": (2,), "N 40": (5, 6, 22, 23, 24), "X 14": (2, 11),
+        "X 15": (10, 11), "X 50": (0,),
+    }  # fmt: skip
+    for code, values in taken.items():
+        assert not [v for v in values if flagged(f"{code} {v}")], code
+    assert flagged("N 40 1") and flagged("C 15 21") and flagged("X 15 9")
+    assert list(catalog.get("N 40").options)[:5] == ["0", "2", "3", "4", "5"]

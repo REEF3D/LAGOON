@@ -455,18 +455,77 @@ CHANGED = {
         "hydrostatic pressure (A 220 0), off with the non-hydrostatic one.",
     ),
     "A 232": ("0.005", "Default since December 2026: 0.005 m (0.05 m before)."),
+    "A 221": (
+        "1",
+        "In newer versions option 1 excludes only the cells directly next to a dry cell; option 2 "
+        "is option 1, but dry land above the water of a cell deeper than its cell size (a quay, a "
+        "breakwater) is a wall there (one Cartesian grid without mesh refinement).",
+    ),
 }
 
-#: choices the user guide does not have yet
+#: choices newer than the guide the catalogue was made from, as REEF3D's sources have
+#: them (a choice given here replaces the guide's words, where its meaning changed)
 CHOICES = {
     "A 210": {
         "11": "semi-implicit, one-step (BCG) predictor",
         "12": "semi-implicit, SSP-RK2 predictor",
         "13": "semi-implicit, SSP-RK3 predictor",
     },
+    "A 213": {"3": "TENO5, limited (van Leer) at fronts"},
+    "A 221": {
+        "0": "exclude cells within two cells of a dry cell and very shallow cells",
+        "1": "exclude cells next to a dry cell",
+        "2": "as 1, dry land next to deep water acts as a wall",
+    },
+    "A 310": {"5": "theta-Robin (semi-implicit)"},
+    "A 350": {"5": "crest tracking as 4, with deep-water breakers (Derakhti et al. 2018)"},
+    "A 352": {"5": "no filter, a minimum viscosity in the depth-induced breaking zone"},
+    "A 367": {
+        "1": "ON, b(Γ) with A 350 4, b(S) with A 350 5 and A 550 5",
+        "2": "ON, b(Γ) with A 350 5 and A 550 5",
+    },
+    "A 510": {
+        "11": "semi-implicit, one-step (BCG) predictor",
+        "12": "semi-implicit, SSP-RK2 predictor",
+        "13": "semi-implicit, SSP-RK3 predictor",
+    },
+    "A 527": {"3": "TENO5, limited (van Leer) at fronts"},
+    "A 550": {"5": "as 4, with the deep-water breakers of A 350 5"},
+    "A 567": {
+        "4": "ON, in all layers, T 37 plus the depth below the surface",
+        "5": "ON, Naot and Rodi (1982), with the distance to the side walls",
+    },
+    "A 718": {"3": "from an FNPF transfer function (seastate-transfer.r3k)"},
+    "B 77": {
+        "3": "CFD, as 1 with the density of the smoothed interface integrated",
+        "4": "CFD, as 3 in the water, zero gradient in the interface band and the air",
+    },
+    "B 85": {"12": "SWAN 2D spectrum file (*.spc)"},
+    "B 92": {"0": "no waves"},
+    "B 98": {"9": "paddle absorption (NHFLOW with A 510 2 or 3)"},
+    "B 99": {"9": "paddle absorption (NHFLOW with A 510 2 or 3)"},
+    "D 30": {"2": "as 1", "3": "as 1"},
+    "G 40": {"2": "as 1, patches moved to other ranks at every regrid (only for tests)"},
+    "N 40": {
+        "5": "one-step scheme, Godunov convection, one projection",
+        "6": "one-step scheme, Godunov convection, two projections (half and full step)",
+        "22": "as 2",
+        "23": "as 3",
+        "24": "as 4",
+    },
     "N 48": {
         "2": "ON, time step from the stability limit of the grid with N 47 (FNPF, else as 1)",
     },
+    "X 14": {
+        "2": "ON, with the normal at the face, for symmetric bodies",
+        "11": "ON, with the added mass of the hull on the grid (one body, N 40 5, no refinement)",
+    },
+    "X 15": {
+        "10": "the body as a solid with cut faces",
+        "11": "cell and face fractions of the body, with its added mass on the grid "
+        "(floating bodies)",
+    },
+    "X 50": {"0": "OFF, no VTP or STL files"},
 }
 
 #: commands newer than the reader the catalogue was made from, per program: their
@@ -646,7 +705,10 @@ def describe_from_reader(commands: dict, program: str = "reef3d") -> dict:
     if program == "reef3d":
         for code, options in CHOICES.items():
             if commands.get(code, {}).get("options"):
-                commands[code]["options"].update(options)
+                merged = commands[code]["options"] | options
+                if all(key.isdigit() for key in merged):  # (in the order of the numbers)
+                    merged = dict(sorted(merged.items(), key=lambda kv: int(kv[0])))
+                commands[code]["options"] = merged
         for code, (default, text) in CHANGED.items():
             entry = commands.get(code)
             if entry is not None and text not in entry["text"]:

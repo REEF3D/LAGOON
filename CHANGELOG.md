@@ -8,6 +8,10 @@
   Guided tab keeps the Courant number `N 47` with it.
 - Fixed: the last command in REEF3D's reader was taken to need one value too many: `Z 40 1` (every
   case with REEF3D::CORAL) in earlier versions, `Z 50 1` since; in DIVEMesh `W 40`.
+- The set-up knows the newer choices of 22 more commands, by name, and *Check* no longer flags them:
+  the semi-implicit NHFLOW (`A 510 11` to `13`), theta-Robin in FNPF (`A 310 5`), the one-step
+  schemes of CFD (`N 40 5`, `6`), `A 221 2`, `A 350 5`, `A 550 5`, `B 77 3` and `4`, `X 14 11`,
+  `X 15 10` and `11` and others. `A 221 0` and `1` are described as REEF3D has them now.
 
 ### Films: a logo, and shots with their own captions and colours
 
