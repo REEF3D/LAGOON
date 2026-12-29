@@ -1373,11 +1373,10 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         + m.scatter.rgb * relief
         * ((0.04 + 0.50 * crest * crest) * (0.45 + 0.55 * behind) * light + 0.03);
 
-    // under a high sun one looks deep into it: bluer and darker than where light grazes it
+    // under a high sun one looks into a harbour's water: green, not black. (The sea keeps its
+    // colour whatever the sun's height: darker and bluer at noon it had lost its feel.)
     let noon = smoothstep(0.45, 0.95, sun.z) * m.sun_color.g;
-    // (green, not black, in a harbour)
-    let into = mix(vec3<f32>(0.40, 0.68, 0.98), vec3<f32>(0.95, 1.50, 1.45), m.still);
-    body *= mix(vec3<f32>(1.0), into, noon * abs(v.z));
+    body *= mix(vec3<f32>(1.0), vec3<f32>(0.95, 1.50, 1.45), noon * abs(v.z) * m.still);
     body *= m.daylight.rgb;
 
     // a crest about to break is thin: the light behind it shines through, green
@@ -1455,8 +1454,12 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
             clear *= mix(1.0, 0.16 * smoothstep(0.0, reach, min(far.x, far.y)), deep);
             clear *= 1.0 - 0.8 * milky;
         }
-        // the ripples' net of light on a shallow bed
-        let net = noon * lit * smoothstep(0.05, 0.4, down) * (1.0 - smoothstep(3.0, 7.0, down));
+        // (the bed in the light the water is in: the view stops down for a high sun)
+        let same = mix(1.0, m.sun_color.a, smoothstep(0.0, 1.5, down));
+        under = vec4<f32>(under.rgb * same, under.a);
+        // the ripples' net of light on a harbour's shallow bed
+        let net = m.still * noon * lit * smoothstep(0.05, 0.4, down)
+            * (1.0 - smoothstep(3.0, 7.0, down));
         if (net > 0.01) {
             let where_ = p.xy + inside.xy * path;
             let focus = ripple_focus(where_, m.ripple_tile, m.ripple_slope, clamp(down, 0.3, 2.5),
@@ -1587,7 +1590,7 @@ def water_classes():
             scatter="4xf4",
             absorb="4xf4",
             sun_direction="4xf4",
-            sun_color="4xf4",
+            sun_color="4xf4",  # and how much brighter its light is than the view's on the bed
             daylight="4xf4",  # the light in the water and on the foam (1: the look's own)
             level="f4",
             wave_height="f4",

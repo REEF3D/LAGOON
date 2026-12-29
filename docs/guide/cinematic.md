@@ -143,8 +143,8 @@ domain; *Results on the water* shows the velocity on it. Bodies in their default
   shadows are aimed at what you see from near, so a boat throws its shadow in a harbour a
   kilometre long. Mountains shade the land and the water behind them as far as the sun is low.
 - **High sun:** the view stops down for it as a camera does, so white decks, sand and grass
-  keep their shape at noon; the sea is deeper blue where one looks down into it, and the ripples
-  draw a net of light on a shallow bed. The same holds for the other natural looks. A body with a
+  keep their shape at noon. The sea keeps its colour; in the Harbour look the ripples draw a net
+  of light on a shallow bed. The same holds for the other natural looks. A body with a
   colour of its own is painted in it (white boats are white, not mirrors of the sky). Light from
   straight above is flat all the same, there are no shadows to show the shapes: 20 - 45° suits
   most scenes. At 54° north (Kiel) the sun is never higher than 59°, at 63° north (Trondheim) 50°;

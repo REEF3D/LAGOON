@@ -199,6 +199,31 @@ def test_the_sea_look_fills_the_view_and_repeats(sea_session):
 
 
 @gpu
+def test_the_sea_keeps_its_colour_under_a_high_sun(sea_session):
+    """It went darker and bluer there (25 to 29 December 2026), and lost its feel."""
+
+    def seen(elevation):
+        sea_session.set_sun(elevation=elevation)
+        view = _view(sea_session)
+        view.render(1.0)
+        camera = view.scene.camera
+        item = view.scene._shown["free_surface-1"].display.positions
+        low, high = np.nanmin(item, axis=0), np.nanmax(item, axis=0)
+        middle, far = (low + high) / 2, float(np.linalg.norm(high - low))
+        camera.local.position = middle + np.array([0.0, -0.5 * far, 1.0 * far])
+        camera.look_at(middle)
+        view._camera_set = True
+        return view.render(1.0)[..., :3].astype(float).mean(axis=(0, 1))
+
+    try:
+        own, noon = seen(32.0), seen(80.0)
+    finally:
+        sea_session.set_sun(None)
+    assert noon.mean() > 0.94 * own.mean()  # (0.97; it was 0.90)
+    assert noon[1] / noon[2] > 0.99 * own[1] / own[2]  # (1.00; it was 0.98)
+
+
+@gpu
 def test_the_short_waves_go_by_the_slider_and_the_ocean_can_be_switched_off(sea_session):
     rough = _view(sea_session).render(1.0)[..., :3].astype(float)
     view = _view(sea_session)

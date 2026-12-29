@@ -377,7 +377,8 @@ class WaterPart:
             absorb = absorb + (np.array((1.0, 1.0, 1.0)) - absorb) * much
             clear = clear * (water.MUD_CLEAR / max(clear, water.MUD_CLEAR)) ** much
         colour, strength, tint, around = scene_light(self.preset)
-        stop = self.preset.exposure
+        # (the view stops down for a high sun, a harbour's water with it; the sea does not)
+        stop = 1.0 if river is None else self.preset.exposure
         sun = np.asarray(colour) ** 2.2 * strength / self.preset.sun * stop
         # the light in the water: the sun's and the sky's, 1 in the look's own light
         sky_light = np.asarray(tint) ** 2.2 * around / self.preset.ambient * stop
@@ -471,7 +472,7 @@ class WaterPart:
             scatter=(*light, 1.0),
             absorb=(*(absorb / clear), 1.0 / clear),
             sun_direction=(*self.sun_direction, 0.0),
-            sun_color=(*sun, 1.0),
+            sun_color=(*sun, stop / self.preset.exposure),
             daylight=(*daylight, 1.0),
             level=level,
             wave_height=wave_height,

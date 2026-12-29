@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### The Sea look's water under a high sun, as it was
+
+- The sea has its lighter turquoise and blue back under a high sun. Since the change for a high sun
+  (below) it was darker and bluer there. Sand, decks and boats still keep their shape in that light,
+  and the *Harbour* look's water stays as it is.
+
 ### The input check: fewer false alarms
 
 - *Check* no longer flags `N 48 2` (FNPF: the time step from the stability limit of the grid), and the
@@ -350,9 +356,8 @@
 - With the sun high up everything level got twice the light and ran into one flat bright tone. The
   3D view now stops down for it as a camera does, with darker darks: all looks from *Sea* to
   *Diorama*. The looks' own suns, low suns and dusk are as they were.
-- The Sea look at noon: deep water is darker and bluer from above, shallow water keeps its
-  turquoise, ripples draw a net of light on a shallow bed, and the sun's glitter seen from high up
-  no longer lies on the water as white scratches.
+- The Harbour look at noon: ripples draw a net of light on a shallow bed. In both looks the sun's
+  glitter seen from high up no longer lies on the water as white scratches.
 - Bodies with a colour chosen for them are painted in it. They were bare steel that mirrored the
   sky: white boats came out lilac.
 - Fixed: bright blue flakes on the sea where the sun is mirrored: wet sand shines, and so did
