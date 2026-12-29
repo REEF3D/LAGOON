@@ -610,7 +610,7 @@ form for the item chosen, which lights up in the 3D view. The form has the name
 (renaming a body, member, section, ... changes every reference to it, a member's
 nodes `<member>:<k>` and a rotor's bodies too), the variant (`waves regular` or
 `jonswap`, `section tube` or by its stiffnesses, ...), the words at fixed places
-(a joint's kind and bodies), every option of the catalog of CORAL's 52 keywords
+(a joint's kind and bodies), every option of the catalog of 66 of CORAL's keywords
 (references as lists of the model's names; an empty field removes the option;
 `*` marks the required ones), *More* (the words the catalog does not know, kept in
 the line), the whole line *As text*, and REEF3D's description of the keyword
@@ -619,7 +619,9 @@ of its category; *Duplicate*, *Remove*, *Up* and *Down* do the rest. Only the
 items that change are written anew: comments, blank lines, continuations and the
 order of the rest stay as they were. The tree marks the items with problems
 (a body, section or line type that is not defined, a required option missing, a
-word that should be a number, a name CORAL would take for a key of the line).
+word that should be a number, a name CORAL would take for a key of the line, a word
+that is none of the keyword's: most likely a typo). The page also says how the parts
+fit the case around them (see [Checking the input](#checking-the-input)).
 CORAL itself reads the model after each change while that is quick (*CORAL reads
 it*: `CORAL coral.txt check`, REEF3D patch 0175, which builds the model without
 running it or the panel solver): the part it does not take is marked with its
@@ -629,7 +631,11 @@ PTO's losses, control, hydraulics and generator; a rotor's drivetrain, start,
 aerodynamics and pitch bearings. The meshes coral.txt names are drawn: a body's
 STL (`shape`), the panel meshes of a database, of `resistance` and `seakeeping`
 (their files, .stl, .gdf or .dat, or CORAL's sphere, cylinder, box and Wigley
-hull), the meshes of `fk` and `hull_slam`. *Check with CORAL* runs it standalone
+hull), the meshes of `fk` and `hull_slam`, and shells as their outline. Everything is
+drawn where the run starts: at `fluid_coupling origin` (without it CORAL's frame is
+REEF3D's), what hangs on a body with its `offset`. The hulls REEF3D reads for its
+floating bodies (X 180 1: `floating.stl`, `floating-1.stl` ..., placed by X 181 - X 183)
+are drawn too, so it shows whether a body of coral.txt sits in its hull. *Check with CORAL* runs it standalone
 (without the coupling, the waves and the wind) for its static equilibrium and
 modes. *New ›
 Any structure, part by part* starts from an example (a floating cylinder on three
@@ -1113,14 +1119,24 @@ Kartverket (NLOD 2.0), NOAA CO-OPS, the IOC Sea Level Station Monitoring Facilit
   all, or a `control.txt`, `geo.dat` or `solid.stl` changed after DIVEMesh made it;
 - hydraulic structures, vegetation, water quality and the subgrid: their files, what is
   missing in them, and what they do not work with;
-- no 3D output (neither P 20 nor P 30), no end (neither N 41 nor N 45);
+- floating bodies from STL (X 180 1): a hull that is missing (REEF3D then hangs at its
+  start) or binary;
+- REEF3D::CORAL (Z 40 1): `coral.txt` itself, as CORAL reads it when the program is there
+  (`bin/CORAL`), else as the parts editor checks it, with the files it names; and how it
+  fits the case: which floating bodies `fluid_body` takes (in FNPF all or none, not with
+  A 310 5), a body that does not start in its hull, X 11 without a joint that holds the
+  body, X 310 and X 500 that CORAL replaces, the still water level, density and gravity on
+  both sides, lines and members that would not see REEF3D's waves, a structure outside of
+  the domain, what `fluid_sheet` does not go together with;
+- no output (neither P 20 nor P 30, nor the free surface of FNPF and NHFLOW, P 180 1 with
+  P 181 or P 182), no end (neither N 41 nor N 45);
 - what the run will cost: the cells, per process (a note for very few or very many),
   and, when the last run in the folder had the same grid, the time per iteration and
   for N 41.
 
 Errors (REEF3D or DIVEMesh would stop) come first, then warnings and notes. A
 finding in a line of `ctrl.txt` or `control.txt` is a link: it opens the file's
-tab with that line selected. `session.check_input()` gives the same in a script.
+tab with that line selected; one in `coral.txt` opens its part in the CORAL page. `session.check_input()` gives the same in a script.
 
 ## Running DIVEMesh
 

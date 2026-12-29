@@ -23,6 +23,8 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
+from pathlib import Path
 from typing import ClassVar
 
 from lagoonviz.core.coral.base import Finding, Model, is_absolute, register, where
@@ -41,6 +43,8 @@ _ROTOR_BODY = re.compile(r"^(.+)_(hub|gen|pitch\d+)$")
 _ROTOR_JOINT = re.compile(r"^(.+)_(shaft|pitch\d+)$")
 #: a member's node used as a body: "<member>:<k>"
 _NODE = re.compile(r"^(.+):(\d+)$")
+#: the point where two sections of a mooring line meet: "<line>.p<k>"
+_JUNCTION = re.compile(r"^(.+)\.p(\d+)$")
 #: keywords of the coupling to REEF3D's fluid
 FLUID = ("fluid_coupling", "fluid_kinematics", "fluid_body", "fluid_member")
 
@@ -144,15 +148,23 @@ class Parts(Model):
             if spec is None or spec.defines is None or len(item.words) < 2:
                 continue
             found.setdefault(spec.defines, {})[item.name] = i
+            if item.keyword == "shell":  # its nodes: bodies that lines hold on to
+                for start, end in item.spans(item.opt("node")):
+                    if start + 1 < end:
+                        found.setdefault("body", {})[item.words[start + 1]] = i
         return found
 
     def names(self, kind: str) -> list[str]:
         """The names an option of this kind can take (bodies: and the ground)."""
         objects = self.objects()
-        if kind in ("body", "bodies", "end"):
+        if kind in ("body", "bodies", "end", "place"):
             return ["ground", *objects.get("body", {})]
         if kind in ("member", "members"):
             return list(objects.get("member", {}))
+        if kind == "shells":
+            return list(objects.get("shell", {}))
+        if kind == "line":
+            return [item.name for item in self.items() if item.keyword == "mooring"]
         return list(objects.get(kind, {}))
 
     def known(self, kind: str, name: str, objects=None) -> bool:
@@ -170,6 +182,16 @@ class Parts(Model):
                 return True
             m = _ROTOR_JOINT.match(name)
             return bool(m and m.group(1) in objects.get("rotor", {}))
+        if kind == "line":  # a mooring line's name, one of its sections, or a pattern
+            lines = self.names("line")
+            base = re.sub(r"\.\d+$", "", name)
+            return any(fnmatchcase(line, name) or line == base for line in lines) or (
+                "." in name and "*" in name
+            )
+        if kind == "point":
+            m = _JUNCTION.match(name)
+            if m and m.group(1) in objects.get("load", {}):
+                return True
         return name in objects.get(kind, {})
 
     # ------------------------------------------------------------ the run
@@ -381,6 +403,7 @@ class Parts(Model):
             "soil": next(iter(objects.get("soil", {})), "soil1"),
             "rotor": next(iter(objects.get("rotor", {})), "rotor1"),
             "line_type": next(iter(objects.get("line_type", {})), "line1"),
+            "shell": next(iter(objects.get("shell", {})), "shell1"),
         }
         item = Item(spec.template.format(**fill).split())
         items = self.items()
@@ -446,6 +469,12 @@ class Parts(Model):
             raise ValueError(f"{name!r}: a name is one word without '#'")
         if name in self.names(kind) or name == "ground":
             raise ValueError(f"there is a {OBJECTS.get(kind, kind)} {name!r} already")
+        for it in items:
+            if it.spec is None and old in it.words[1:]:
+                raise ValueError(
+                    f"line {it.line} ({it.keyword}) names {old!r} too, and the editor does not "
+                    "know that keyword: rename it in coral.txt itself"
+                )
         clash = _key_clash(items, kind, old, name)
         if clash:
             raise ValueError(f"{name!r} is a key of {clash}: CORAL would take the name for the key")
@@ -471,6 +500,7 @@ class Parts(Model):
         objects = self.objects()
         seen_single: set[str] = set()
         defined: dict[tuple[str, str], int] = {}
+        others = {w for item in items if item.words and item.spec is None for w in item.words[1:]}
         for i, item in enumerate(items):
             if not item.words:
                 continue
@@ -536,7 +566,7 @@ class Parts(Model):
             for o in item.options():
                 values = item.option(o.key)
                 if values is None:
-                    if o.required:
+                    if o.required and not any(item.find(key) >= 0 for key in o.instead):
                         found.append(
                             Finding(
                                 "error", where_, f"{item.keyword} {item.name}: '{o.key}' missing"
@@ -561,9 +591,21 @@ class Parts(Model):
                         )
                         break
             keys = all_keys(item.keyword)
+            for word in item.strange():
+                found.append(
+                    Finding(
+                        "warning",
+                        where_,
+                        f"{item.keyword} {item.name}: {word!r} is not a word of it (a typo?)",
+                    )
+                )
             for ref in references(item):
                 # a name that is a key of the line where CORAL meets it before the key
-                if ref.name in keys and item.find(ref.name) == ref.index:
+                if (
+                    ref.name in keys
+                    and item.find(ref.name) == ref.index
+                    and not _in_a_list(item, ref.index)
+                ):
                     found.append(
                         Finding(
                             "error",
@@ -572,7 +614,7 @@ class Parts(Model):
                             "(CORAL takes it for the key)",
                         )
                     )
-                if not self.known(ref.kind, ref.name, objects):
+                if not self.known(ref.kind, ref.name, objects) and not _maybe(ref.name, others):
                     found.append(
                         Finding(
                             "error",
@@ -601,6 +643,23 @@ class Parts(Model):
 
 
 # ---------------------------------------------------------------- helpers
+def _in_a_list(item: Item, index: int) -> bool:
+    """Whether a word is one of several names (``bodies box hull``): CORAL reads names
+    there as long as it finds bodies, whatever else the word may mean."""
+    return any(
+        start < index < end
+        for o in item.options()
+        if o.kind in ("bodies", "members", "shells")
+        for start, end in item.spans(o)
+    )
+
+
+def _maybe(name: str, others: set[str]) -> bool:
+    """Whether a name may be of an object that a line of a keyword the catalog does
+    not know makes (``rail`` or ``rail_3`` of ``collar rail ...``)."""
+    return any(name == w or re.match(re.escape(w) + r"[_.:]", name) for w in others)
+
+
 def _g(value: float) -> str:
     return f"{value:.10g}"
 
@@ -654,7 +713,13 @@ def _file_words(item: Item) -> list[int]:
 def _files_at(item: Item, folder: str) -> Item:
     words = list(item.words)
     change = False
-    for i in _file_words(item):
+    known = item.covered() if item.spec is not None else {0}
+    others = [  # words the catalog does not explain that are files there
+        i
+        for i in range(1, len(words))
+        if i not in known and not number(words[i]) and Path(folder, words[i]).is_file()
+    ]
+    for i in {*_file_words(item), *others}:
         if not is_absolute(words[i]):
             words[i] = where(folder, words[i])
             change = True
@@ -688,6 +753,13 @@ def _renamed_ref(ref_kind: str, name: str, kind: str, old: str, new: str) -> str
         m = _NODE.match(name)
         if m and m.group(1) == old:
             return f"{new}:{m.group(2)}"
+    if ref_kind == "line" and kind == "load":  # the line, or a section of it (line.2)
+        m = re.match(re.escape(old) + r"(\.\d+)?$", name)
+        return f"{new}{m.group(1) or ''}" if m else None
+    if ref_kind == "point" and kind == "load":
+        m = _JUNCTION.match(name)
+        if m and m.group(1) == old:
+            return f"{new}.p{m.group(2)}"
     if ref_kind in ("body", "joint") and kind == "rotor":
         pattern = _ROTOR_BODY if ref_kind == "body" else _ROTOR_JOINT
         m = pattern.match(name)

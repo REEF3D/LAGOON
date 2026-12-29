@@ -27,6 +27,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from lagoonviz.core.coral.base import reachable
+
 NAMES = ("CORAL",)
 #: where a source build of REEF3D puts it, relative to the home folder
 BUILDS = ("Codelite/REEF3D/bin", "REEF3D/bin", "bin")
@@ -118,13 +120,14 @@ def check_model(
     check = model.copy()
     check.end = 5 * check.dt
     check.output_dt = check.dt
-    text = check.text(standalone=True, extra=["static", f"modes {modes}"], files=files)
     scratch = None
     if folder is None:
         scratch = tempfile.TemporaryDirectory(prefix="lagoon-coral-")
         folder = scratch.name
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
+    files = reachable(files, folder)
+    text = check.text(standalone=True, extra=["static", f"modes {modes}"], files=files)
     (folder / "coral.txt").write_text(text, encoding="utf-8")
     try:
         done = subprocess.run(
@@ -191,26 +194,29 @@ def read_parts(
     if program is None:
         return CoralRead(message="CORAL was not found ('make coral' in REEF3D's source)")
     from lagoonviz.core.coral.parts import _files_at
+    from lagoonviz.core.coral.statements import number
 
-    lines: list[str] = []
-    at: list[int] = []
-    for index, item in enumerate(parts.items()):
-        if not item.words:
-            continue
-        words = list(item.words)
-        if item.keyword in ("static", "modes", "statistics") or (
-            item.keyword == "output" and item.variant == "vtp"
-        ):
-            words = []
-        elif files:
-            words = _files_at(item, files).words
-        if item.keyword == "time":
-            for key, value in (("end", "0"), ("start", "0")):
-                if key in words:
-                    words[words.index(key) + 1] = value
-        lines.append(" ".join(words) if words else "#")
-        at.append(index)
     with tempfile.TemporaryDirectory(prefix="lagoon-coral-read-") as folder:
+        files = reachable(files, folder)
+        lines: list[str] = []
+        at: list[int] = []
+        for index, item in enumerate(parts.items()):
+            if not item.words:
+                continue
+            words = list(item.words)
+            if item.keyword in ("static", "modes", "statistics") or (
+                item.keyword == "output" and item.variant == "vtp"
+            ):
+                words = []
+            elif files:
+                words = _files_at(item, files).words
+            if item.keyword == "time":
+                for key, value in (("end", "0"), ("start", "0")):
+                    k = words.index(key) + 1 if key in words[:-1] else 0
+                    if k and number(words[k]):  # (else CORAL says what is wrong with it)
+                        words[k] = value
+            lines.append(" ".join(words) if words else "#")
+            at.append(index)
         (Path(folder) / "coral.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
         start = time.monotonic()
         try:

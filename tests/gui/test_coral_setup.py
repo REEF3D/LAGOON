@@ -346,3 +346,50 @@ def test_the_long_term_fatigue_of_a_turbine(tab, tmp_path):
     text = box.results.text()
     assert "2 sea states counted, 100 % of the time; DFF 3" in text
     assert "monopile at the mudline point" in text and "years" in text
+
+
+FLOAT = """\
+time dt 0.01 end 1000
+fluid_coupling origin 200 0.5 40
+body box mass 500 cog 0 0 0
+winch w a ground 0 0 9 b box 0 0 0 EA 200 hoist 0.1 from 1 until 5 compensate 0.8 tau 2
+fluid_body box
+"""
+
+
+def test_a_finding_in_coral_txt_leads_to_its_part(window, tab, tmp_path):
+    """The input check on a coupled case: its finding in coral.txt is a link to the
+    part, and the CORAL page says how the parts fit ctrl.txt."""
+    panel, folder = window.setup_panel, tmp_path / "flume"
+    (folder / "coral.txt").write_text(FLOAT)
+    ctrl = tab.session.input_file("ctrl.txt", tab.case_id)
+    ctrl.set("Z 40", [1])
+    panel.save()
+    tab.refresh()
+    assert "X 10 is off" in tab.findings.text()
+    report = tab.session.check_input(tab.case_id)
+    (finding,) = [f for f in report.problems if f.where.startswith("coral.txt:")]
+    from lagoonviz.gui.panels.setup_editor import report_html
+
+    assert finding.where == "coral.txt:5" and "line:coral.txt:5" in report_html(report, [])
+    panel.tabs.setCurrentWidget(panel.editors["ctrl.txt"])
+    panel.show_line("coral.txt", 5)
+    editor = tab.parts_editor
+    assert panel.guided.current_node() == "modules.coral"
+    assert editor.parts.items()[editor.current].keyword == "fluid_body"
+
+
+def test_words_at_several_places_are_not_moved(tab, tmp_path):
+    folder = tmp_path / "flume"
+    (folder / "coral.txt").write_text(FLOAT)
+    tab.refresh()
+    assert tab.select_line(4)
+    editor, told = tab.parts_editor, []
+    editor.refused.connect(told.append)
+    more = editor._editors["more"]
+    assert more.text() == "from 1 until 5 tau 2"
+    _type(more, "from 1 until 6 tau 2")
+    assert "hoist 0.1 from 1 until 6 compensate 0.8 tau 2" in (folder / "coral.txt").read_text()
+    _type(editor._editors["more"], "from 1")
+    assert told and "As text" in told[0]
+    assert "until 6" in (folder / "coral.txt").read_text()

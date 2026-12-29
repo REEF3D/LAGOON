@@ -16,15 +16,20 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
+import re
 import types
 import typing
 from dataclasses import dataclass
+from pathlib import Path
 
 #: the header line that keeps the description (its JSON follows)
 MARK = "# lagoon-coral-builder:"
 VERSION = 1
 #: the case's folder of a model's files found elsewhere (databases, polars, blades)
 FILES_FOLDER = "coral_files"
+#: what ends a word of coral.txt
+_PARTED = re.compile(r"[\s#]")
 #: kind -> class (``register``)
 KINDS: dict[str, type] = {}
 #: kind -> what it is, for the user
@@ -164,6 +169,29 @@ class Model:
 
 def is_absolute(path: str) -> bool:
     return path.startswith("/") or ":" in path[:3]
+
+
+def reachable(files: str, folder) -> str:
+    """The folder ``files`` as a CORAL run in ``folder`` can name it: coral.txt parts its
+    words at spaces and ends at a ``#``, so a path that has them ("Dropbox (Personal)")
+    becomes a relative one without, or a link ``case`` in ``folder``."""
+    if not files or not _PARTED.search(files):
+        return files
+    near = os.path.relpath(files, folder)
+    if not _PARTED.search(near):
+        return near
+    link = Path(folder) / "case"
+    try:
+        if not link.is_symlink():
+            link.symlink_to(Path(files).absolute(), target_is_directory=True)
+    except OSError:
+        return files
+    return link.name
+
+
+def one_word(name: str) -> str:
+    """A file name as one word of coral.txt."""
+    return _PARTED.sub("_", name)
 
 
 def where(files: str, name: str) -> str:

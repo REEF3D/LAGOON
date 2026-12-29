@@ -43,6 +43,7 @@ from pathlib import Path
 
 import numpy as np
 
+from lagoonviz.core.coral.base import reachable
 from lagoonviz.core.coral.fatigue import (
     YEAR,
     HotSpot,
@@ -324,7 +325,7 @@ def write_cases(model, scatter: Scatter, folder, files: str = "") -> list[Path]:
         for seed in seeds_of(scatter.settings):
             case = folder / case_name(i, seed)
             case.mkdir(exist_ok=True)
-            text = case_text(model, state, scatter.settings, seed, files)
+            text = case_text(model, state, scatter.settings, seed, reachable(files, case))
             path = case / "coral.txt"
             if not path.is_file() or path.read_text(encoding="utf-8") != text:
                 path.write_text(text, encoding="utf-8")

@@ -169,6 +169,7 @@ def check_case(case_dir: str | Path) -> InputReport:
     if has_ctrl:
         _stl(report, ctrl, case_dir)
         _output_and_end(report, ctrl)
+        _coral(report, setup)
         try:
             _waves(report, setup)
             _open_channel(report, setup)
@@ -206,6 +207,18 @@ def _coupling(report: InputReport, ctrl, case_dir: Path) -> None:
                 "stand beside this one (File › New coupled case makes both)",
             )
         )
+
+
+def _coral(report: InputReport, setup) -> None:
+    """The floating bodies' STL files (X 180), and REEF3D::CORAL's model: coral.txt and
+    how it fits the case (:mod:`lagoonviz.core.coral.in_case`)."""
+    from lagoonviz.core.coral.in_case import check_coral_case
+    from lagoonviz.core.data.hulls import hull_problems
+
+    for file, message in hull_problems(setup.path, setup.ctrl):
+        report.problems.append(Finding("error", file, message))
+    for f in check_coral_case(setup):
+        report.problems.append(Finding(f.level, f.where, f.message))
 
 
 def _divemesh_stl(control) -> bool:
@@ -252,9 +265,16 @@ def _output_and_end(report: InputReport, ctrl) -> None:
     every = ctrl.value("P 20")
     interval = ctrl.value("P 30")
     store = ctrl.int("P 18", 0)
+    surface = (
+        report.solver in ("FNPF", "NHFLOW")
+        and ctrl.int("P 180", 0) == 1
+        and any((ctrl.value(code) or 0) > 0 for code in ("P 181", "P 182"))
+    )
     if report.solver == "SFLOW":  # its output is the free surface's
         if not any((ctrl.value(code) or 0) > 0 for code in ("P 20", "P 181", "P 182")):
             add(Finding("warning", CTRL, "no output: P 182 writes one every t seconds"))
+    elif surface:  # (the free surface alone: small files, what most wave cases need)
+        pass
     elif not (every and every > 0) and not (interval and interval > 0):
         add(
             Finding(
@@ -263,7 +283,7 @@ def _output_and_end(report: InputReport, ctrl) -> None:
                 "no 3D output: neither P 20 (every n iterations) nor P 30 (every t seconds)",
             )
         )
-    if store == 0 and ctrl.int("P 10", 1) == 0:
+    if store == 0 and ctrl.int("P 10", 1) == 0 and not surface:
         add(Finding("warning", CTRL, "P 10 0 and no P 18: the run writes no 3D files"))
     end_time = ctrl.value("N 41")
     max_steps = ctrl.value("N 45")

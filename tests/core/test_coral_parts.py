@@ -155,8 +155,9 @@ def test_the_placement_and_the_run():
 
 
 def test_drawn_part_by_part():
-    by_item, label = draw_parts(HAND, water_level=40.0)
-    items = parse(HAND)
+    text = HAND + "fluid_coupling origin 0 0 40\n"
+    by_item, label = draw_parts(text, water_level=40.0)
+    items = parse(text)
     kinds = {items[i].keyword for i in by_item}
     assert {"body", "member", "joint", "point", "mooring", "spring"} <= kinds
     moor = next(i for i, it in enumerate(items) if it.keyword == "mooring" and it.name == "d")

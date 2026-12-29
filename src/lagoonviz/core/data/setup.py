@@ -407,7 +407,9 @@ class CaseSetup:
     @property
     def files(self) -> list[str]:
         """The input files found in the case folder."""
-        names = [CONTROL, CTRL, GEO, "solid.stl", "floating.stl", CORAL]
+        from lagoonviz.core.data.hulls import HULL, hull_names
+
+        names = [CONTROL, CTRL, GEO, "solid.stl", *(hull_names(self.ctrl) or [HULL]), CORAL]
         found = [name for name in names if (self.path / name).is_file()]
         if CTRL not in found and self.ctrl.path is not None and self.ctrl.path.is_file():
             found.insert(1, f"{self.ctrl.path.parent.name}/{self.ctrl.path.name}")
@@ -1266,7 +1268,8 @@ def _marks(setup: CaseSetup) -> list[Mark]:
     # ---- the river corridor and the curvilinear grid
     marks.extend(_corridor_marks(setup, water_z))
 
-    # ---- REEF3D::CORAL's structure (coral.txt)
+    # ---- the floating bodies' hulls, REEF3D::CORAL's structure (coral.txt)
+    marks.extend(_hull_marks(setup))
     marks.extend(_coral_marks(setup))
 
     # ---- hydraulic structures, vegetation, loads (structures.dat ...)
@@ -1550,6 +1553,32 @@ def _corridor_marks(setup: CaseSetup, water_z: float) -> list[Mark]:
     return marks
 
 
+def _hull_marks(setup: CaseSetup) -> list[Mark]:
+    """The hulls of the floating bodies (X 180 1: floating.stl, floating-1.stl ...) where
+    REEF3D starts them: their creases and borders."""
+    from lagoonviz.core.data.hulls import hull_names, read_hulls
+
+    names = hull_names(setup.ctrl)
+    hulls = read_hulls(setup.path, setup.ctrl) if names else []
+    read = {hull.file for hull in hulls}
+    missing = [name for name in names if name not in read]
+    if missing:
+        setup.notes.append(f"not drawn: {', '.join(missing[:3])}" + " ..." * (len(missing) > 3))
+    return [
+        Mark(
+            "bodies",
+            "floating body (X 180)",
+            COLORS["bodies"],
+            segments=_feature_edges(hull.corners),
+            labels=[(f"body {hull.n}", tuple(hull.corners.reshape(-1, 3).max(axis=0)))]
+            if len(hulls) > 1
+            else [],
+            code="X 180",
+        )
+        for hull in hulls
+    ]
+
+
 def _coral_marks(setup: CaseSetup) -> list[Mark]:
     """The structure of coral.txt (lagoonviz.core.coral.drawing), placed in the case."""
     path = setup.path / CORAL
@@ -1558,10 +1587,14 @@ def _coral_marks(setup: CaseSetup) -> list[Mark]:
     from lagoonviz.core.coral import load
     from lagoonviz.core.coral.drawing import draw, draw_parts
 
+    size = 0.0
+    if setup.domain is not None:
+        xs, xe, ys, ye = setup.domain[:4]
+        size = max(xe - xs, ye - ys)
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
         if load(text) is None:  # any coral.txt: a mark per part (the parts editor's selection)
-            by_item, label_at = draw_parts(text, setup.water_level, setup.path)
+            by_item, label_at = draw_parts(text, setup.water_level, setup.path, size)
             return [
                 Mark(
                     "structures",
@@ -1575,7 +1608,7 @@ def _coral_marks(setup: CaseSetup) -> list[Mark]:
                 )
                 for k, (index, segments) in enumerate(by_item.items())
             ]
-        segments, label_at = draw(text, setup.water_level, setup.path)
+        segments, label_at = draw(text, setup.water_level, setup.path, size)
     except (OSError, ValueError, KeyError, TypeError) as error:
         setup.notes.append(f"not drawn: coral.txt ({error})")
         return []

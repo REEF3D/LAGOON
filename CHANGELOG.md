@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Coupled runs with REEF3D::CORAL: checked before they start
+
+- *Check* and *Ready to run?* now read `coral.txt` too (Z 40 1): what CORAL would stop at, files that
+  are missing, and how the model fits `ctrl.txt` and the hulls: bodies CORAL does not take, a body that
+  starts beside its hull, X 11, X 310 and X 500 beside CORAL, water level, density and gravity that
+  differ, a structure outside of the domain. A finding leads to its part in the CORAL page.
+- The hulls of the floating bodies (X 180 1) are drawn in the set-up. *Check* names a `floating.stl`
+  that is missing or binary; REEF3D hangs without it.
+- Fixed: a `coral.txt` without `fluid_coupling` was drawn too high, by the still water level. Bodies
+  with an `offset` (decay tests) are drawn where they start; crosses fit small flumes.
+- The parts editor knows 13 more keywords: `shell`, `fluid_sheet`, `hawser`, `fender`, `contact`,
+  `winch`, `lifted`, `transfer`, `skirt_loss`, `line_contact`, `modal_damping`, `cable_fatigue` and its
+  output. It names words that are most likely typos.
+- Fixed: valid models were marked with errors (springs on a shell's nodes or with an `EA_curve`, a body
+  named like a key); renaming a body lost it in lines the editor does not know; *More* moved words to the
+  end of the line; `end` without its value stopped the editor.
+- *Check* no longer warns of missing 3D output when FNPF or NHFLOW writes the free surface (P 180 1).
+- Fixed: in a folder with spaces in its path, as "Dropbox (Personal)", CORAL did not find the files of
+  a model: *CORAL reads it*, *Check with CORAL* and the long-term runs.
+- A run that CORAL stopped says why in the Run mode, not only that REEF3D stopped; a run that REEF3D
+  stops at its start with exit code 0 is no longer shown as done.
+
 ### The Sea look's water under a high sun, as it was
 
 - The sea has its lighter turquoise and blue back under a high sun. Since the change for a high sun

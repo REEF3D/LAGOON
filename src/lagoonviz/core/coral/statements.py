@@ -31,6 +31,7 @@ WIDTH = 100
 
 
 _KEYS: dict[str, set[str]] = {}
+_SAID: dict[str, set[str]] = {}
 _KEY = re.compile(r"[\[(|]\s*([A-Za-z_][A-Za-z0-9_+-]*)\s*(?:<|\]|\[)")
 
 
@@ -51,6 +52,18 @@ def all_keys(keyword: str) -> set[str]:
         found.discard(keyword)
         _KEYS[keyword] = found
     return _KEYS[keyword]
+
+
+def said_of(keyword: str) -> set[str]:
+    """All the words of REEF3D's description of a keyword."""
+    if keyword not in _SAID:
+        from lagoonviz.core.coral.keyword_help import HELP
+
+        text = HELP.get(keyword, "")
+        if keyword == "line_type":  # (a line takes its type's keys, and the other way round)
+            text += HELP.get("mooring", "")
+        _SAID[keyword] = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", text))
+    return _SAID[keyword]
 
 
 def number(word: str) -> bool:
@@ -115,8 +128,22 @@ class Item:
     def span(self, opt: Opt) -> tuple[int, int] | None:
         """Where an option's key and values are: [start, end) of the words."""
         i = self.find(opt.key)
-        if i < 0:
-            return None
+        return None if i < 0 else self._span(opt, i)
+
+    def spans(self, opt: Opt) -> list[tuple[int, int]]:
+        """All the places of an option that may be given again (``repeat``)."""
+        first = self.span(opt)
+        if first is None:
+            return []
+        found = [first]
+        while opt.repeat:
+            after = found[-1][1]
+            if opt.key not in self.words[after:]:
+                break
+            found.append(self._span(opt, self.words.index(opt.key, after)))
+        return found
+
+    def _span(self, opt: Opt, i: int) -> tuple[int, int]:
         w = self.words
         n = len(w)
         if opt.arity >= 0:
@@ -141,9 +168,15 @@ class Item:
             if j < n:
                 j = j + 4 if j + 3 < n and all(number(x) for x in w[j + 1 : j + 4]) else j + 1
             j = min(j, n)
+        elif opt.kind in ("place", "named"):  # a name, and the numbers (or *) after it
+            j = min(n, j + 1)
+            while j < n and (w[j] == "*" or number(w[j])):
+                j += 1
         else:  # words, bodies, members: up to the next key
             keys = self.keys()
             limit = opt.count if opt.kind == "words" and opt.count > 0 else n
+            if opt.kind in ("bodies", "members", "shells") and j < n:
+                j += 1  # (the first is a name, also one that reads like a key: a body "box")
             while j < n and w[j] not in keys and j - i - 1 < limit:
                 j += 1
         return i, j
@@ -183,8 +216,7 @@ class Item:
             if p.index < len(self.words):
                 found.add(p.index)
         for o in self.options():
-            s = self.span(o)
-            if s is not None:
+            for s in self.spans(o):
                 found.update(range(*s))
         return found
 
@@ -192,6 +224,25 @@ class Item:
         """The words the catalog does not explain (kept as they are)."""
         cover = self.covered()
         return [w for i, w in enumerate(self.words) if i not in cover]
+
+    def strange(self) -> list[str]:
+        """The words that are neither explained by the catalog nor a key of REEF3D's
+        description, its value, or a number: most likely typos."""
+        cover, keys, found = self.covered(), self.keys(), []
+        after_key = False
+        for i, word in enumerate(self.words):
+            if i in cover:
+                after_key = False
+            elif word in keys:
+                after_key = True
+            else:
+                said = said_of(self.keyword)  # (bend_stiffener_p2: bend_stiffener_p<i>)
+                known = word == "*" or number(word) or word in said
+                known = known or word.rstrip("0123456789") in said
+                if not after_key and not known:
+                    found.append(word)
+                after_key = after_key and number(word)
+        return found
 
     # ------------------------------------------------------------ changing
     def _new(self, words: list[str]) -> Item:
@@ -220,9 +271,22 @@ class Item:
         return self._new(words)
 
     def with_more(self, more: list[str]) -> Item:
-        """The item with other words for those the catalog does not explain."""
+        """The item with other words for those the catalog does not explain, where
+        those stand: CORAL reads many of them with the key before them."""
         cover = self.covered()
-        words = [w for i, w in enumerate(self.words) if i in cover] + list(more)
+        at = [i for i in range(len(self.words)) if i not in cover]
+        words = list(self.words)
+        if len(more) == len(at):
+            for i, word in zip(at, more, strict=True):
+                words[i] = word
+        elif not at:
+            words += more
+        elif at[-1] - at[0] + 1 == len(at):  # one run of them
+            words[at[0] : at[-1] + 1] = more
+        else:
+            raise ValueError(
+                "these words stand at several places of the line: change them in 'As text'"
+            )
         return self._new(words)
 
     def with_words(self, words: list[str]) -> Item:
@@ -311,24 +375,23 @@ def references(item: Item) -> list[Reference]:
     for o in item.options():
         if o.kind not in _REFS:
             continue
-        s = item.span(o)
-        if s is None:
-            continue
-        start, end = s
-        if o.kind in ("bodies", "members"):
-            kind = "body" if o.kind == "bodies" else "member"
-            found += [Reference(i, kind, w[i]) for i in range(start + 1, end)]
-        elif o.kind == "end":
-            if start + 1 < end:
-                kind = "body" if end - start == 5 else "point"
+        for start, end in item.spans(o):
+            if o.kind in _SEVERAL:
+                found += [Reference(i, _SEVERAL[o.kind], w[i]) for i in range(start + 1, end)]
+            elif o.kind == "end":
+                if start + 1 < end:
+                    kind = "body" if end - start == 5 else "point"
+                    found.append(Reference(start + 1, kind, w[start + 1]))
+            elif start + 1 < end:
+                kind = "body" if o.kind == "place" else o.kind
                 found.append(Reference(start + 1, kind, w[start + 1]))
-        elif start + 1 < end:
-            found.append(Reference(start + 1, o.kind, w[start + 1]))
     return found
 
 
 _REFS = {"body", "joint", "section", "member", "line_type", "soil", "rotor", "modal", "point",
-         "bodies", "members", "end"}  # fmt: skip
+         "bodies", "members", "end", "shell", "shells", "line", "place"}  # fmt: skip
+#: the kinds of several names -> what each of them is
+_SEVERAL = {"bodies": "body", "members": "member", "shells": "shell"}
 
 
 @dataclass

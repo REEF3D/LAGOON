@@ -5,9 +5,12 @@
 A file of a template is drawn from its description (the pile and the tower as
 tubes, the RNA as a box); any other coral.txt part by part (:func:`draw_parts`):
 members and strip members as their axes with rings of their diameters at the
-ends, bodies, points and joints as crosses, springs, mooring lines and PTOs as
-lines between their ends, rotors as their hub ring and shaft; placed in the case
-by ``fluid_coupling origin`` (or the still water above x = y = 0)::
+ends, bodies, points and joints as crosses, springs, mooring lines, winches and PTOs
+as lines between their ends, shells as their outline, rotors as their hub ring and
+shaft. It is placed in the case by ``fluid_coupling origin``; without it the frames of
+CORAL and REEF3D are the same (a model that does not take REEF3D's fluid: the still
+water above x = y = 0). What hangs on a body with an ``offset`` (a decay test) is drawn
+where the run starts::
 
     segments, label_at = draw(text, water_level=40.0)
     by_item, label_at = draw_parts(text, water_level=40.0)   # item index -> segments
@@ -23,11 +26,11 @@ RING = 12
 
 
 def draw(
-    text: str, water_level: float | None = None, folder=None
+    text: str, water_level: float | None = None, folder=None, size: float = 0.0
 ) -> tuple[np.ndarray, tuple[float, float, float]]:
     """Line segments (n, 2, 3) of the structure in the case's coordinates, and
     where its label goes (above the top); ``folder``: where the files of coral.txt
-    are (its meshes drawn)."""
+    are (its meshes drawn); ``size``: the case's length (small crosses in a flume)."""
     model = load(text)
     if model is not None:
         if model.swl is None and water_level is not None:
@@ -37,7 +40,7 @@ def draw(
             return np.zeros((0, 2, 3)), (model.x, model.y, model.still_water)
         flat = segs.reshape(-1, 3)
         return segs, (float(model.x), float(model.y), float(flat[:, 2].max()) + 5.0)
-    by_item, label_at = draw_parts(text, water_level, folder)
+    by_item, label_at = draw_parts(text, water_level, folder, size)
     if not by_item:
         return np.zeros((0, 2, 3)), label_at
     return np.concatenate(list(by_item.values())), label_at
@@ -86,12 +89,50 @@ def _placed_mesh(words: list[str], i: int, folder, origin: np.ndarray) -> np.nda
     return edges + origin if len(edges) else edges
 
 
+def _shell(item, folder) -> list:
+    """The outline of a shell in CORAL's frame, a plate with some of its cells' lines."""
+    from lagoonviz.core.coral.meshes import mesh_edges
+    from lagoonviz.core.coral.statements import number
+
+    def nums(values, count: int) -> list[float] | None:
+        good = values is not None and len(values) >= count and all(map(number, values[:count]))
+        return [float(v) for v in values[:count]] if good else None
+
+    if item.variant == "plate":
+        corner, size = nums(item.words[3:6], 3), nums(item.option("size"), 2)
+        if corner is None or size is None:
+            return []
+        x0, y0, z = corner
+        cells = [int(n) for n in nums(item.option("cells"), 2) or (1, 1)]
+        nx, ny = (min(max(n, 1), 20) for n in cells)
+        xs, ys = np.linspace(x0, x0 + size[0], nx + 1), np.linspace(y0, y0 + size[1], ny + 1)
+        lines = [((x, ys[0], z), (x, ys[-1], z)) for x in xs]
+        lines += [((xs[0], y, z), (xs[-1], y, z)) for y in ys]
+        return [(np.asarray(a), np.asarray(b)) for a, b in lines]
+    if item.variant == "cylinder":
+        axis, radius = nums(item.words[3:5], 2), nums(item.option("radius"), 1)
+        ends = nums(item.option("z"), 2)
+        if axis is None or radius is None or ends is None:
+            return []
+        a, b = (np.asarray([*axis, z]) for z in ends)
+        rings = [_ring(a, b, 2 * radius[0], at) for at in (a, b)]
+        return rings[0] + rings[1] + [(p[0], q[0]) for p, q in zip(*rings, strict=True)][::3]
+    if item.variant == "mesh" and len(item.words) > 3:
+        scale, turn = (nums(item.option(key), 1) for key in ("scale", "rotz"))
+        at = nums(item.option("at"), 3) or [0.0, 0.0, 0.0]
+        edges = mesh_edges(
+            item.words[3], folder, [], scale[0] if scale else 1.0, turn[0] if turn else 0.0, at
+        )
+        return list(edges)
+    return []
+
+
 def _cross(c: np.ndarray, size: float) -> list:
     return [(c - size * axis, c + size * axis) for axis in np.eye(3)]
 
 
 def draw_parts(
-    text: str, water_level: float | None = None, folder=None
+    text: str, water_level: float | None = None, folder=None, size: float = 0.0
 ) -> tuple[dict[int, np.ndarray], tuple[float, float, float]]:
     """The segments of each item of a coral.txt (index of :meth:`Parts.items`), in
     the case's coordinates, and where the label goes; the meshes of its files
@@ -102,7 +143,7 @@ def draw_parts(
     parts = Parts.from_text(text)
     items = parts.items()
     origin = np.array([0.0, 0.0, water_level or 0.0])
-    if parts.swl is not None:
+    if parts.swl is not None or parts.uses_reef3d():
         origin = np.asarray(parts._origin(), float)
 
     def vec(item, key):
@@ -125,22 +166,42 @@ def draw_parts(
             if all(number(x) for x in w):
                 points[item.name] = np.asarray([float(x) for x in w])
 
+    # where each body starts beside its place in the set-up
+    offsets: dict[str, np.ndarray] = {}
+    joints: dict[str, np.ndarray] = {}
+    for item in items:
+        if item.keyword == "body" and vec(item, "offset") is not None:
+            offsets[item.name] = vec(item, "offset")
+        elif item.keyword == "joint" and vec(item, "point") is not None:
+            joints[item.name] = vec(item, "point")
+    still = np.zeros(3)
+
+    def moved(item) -> np.ndarray:
+        """The offset of the body an item is on."""
+        name = item.name if item.keyword in ("body", "shape", "point_mass") else ""
+        name = name or (item.option("body") or item.option("bodies") or [""])[0]
+        return offsets.get(name, still)
+
     def end(item, key):
         values = item.option(key)
         if not values:
             return None
         if len(values) >= 4 and all(number(v) for v in values[1:4]):
-            return np.asarray([float(v) for v in values[1:4]])
+            at = np.asarray([float(v) for v in values[1:4]])
+            return at + offsets.get(values[0], still)
         return points.get(values[0])
+
+    cross = min(1.0, 0.01 * size) if size > 0 else 1.0
 
     found: dict[int, np.ndarray] = {}
     for i, item in enumerate(items):
         k = item.keyword
         segs: list = []
+        at_start = origin + moved(item)
         if k in ("member", "morison", "strip_member"):
             p1, p2 = vec(item, "p1"), vec(item, "p2")
             if p1 is not None and p2 is not None:
-                a, b = origin + p1, origin + p2
+                a, b = at_start + p1, at_start + p2
                 segs.append((a, b))
                 D = num(item, "D")
                 if not D and k == "member":
@@ -150,35 +211,50 @@ def draw_parts(
                     segs += _ring(a, b, D, at)
         elif k == "body":
             cog = vec(item, "cog")
-            segs += _cross(origin + (cog if cog is not None else np.zeros(3)), 1.0)
+            segs += _cross(at_start + (cog if cog is not None else still), cross)
         elif k in ("point", "wind_probe") and len(item.words) > 4:
             w = item.words[2:5]
             if all(number(x) for x in w):
-                segs += _cross(origin + np.asarray([float(x) for x in w]), 0.5)
+                segs += _cross(origin + np.asarray([float(x) for x in w]), 0.5 * cross)
         elif k == "joint":
             p = vec(item, "point")
             if p is not None:
-                segs += _cross(origin + p, 0.5)
+                segs += _cross(origin + p, 0.5 * cross)
         elif k in ("point_mass",):
             p = vec(item, "at")
             if p is not None:
-                segs += _cross(origin + p, 0.3)
+                segs += _cross(at_start + p, 0.3 * cross)
         elif k in ("linear6", "force", "drag"):
             p = vec(item, "point")
             if p is not None:
-                segs += _cross(origin + p, 0.3)
-        elif k in ("spring", "mooring", "pto"):
+                segs += _cross(at_start + p, 0.3 * cross)
+        elif k in ("spring", "mooring", "winch", "hawser", "pto"):
             a, b = end(item, "a"), end(item, "b")
+            joint = item.option("joint")
             if a is not None and b is not None:
                 segs.append((origin + a, origin + b))
+            elif joint and joint[0] in joints:  # (a PTO in a joint)
+                segs += _cross(origin + joints[joint[0]], 0.7 * cross)
+        elif k == "contact":
+            a, plane = end(item, "a"), vec(item, "plane")
+            plane = vec(item, "cone") if plane is None else plane
+            if a is not None and plane is not None:
+                on = offsets.get((item.option("b") or [""])[0], still)
+                segs.append((origin + a, origin + plane + on))
+        elif k in ("fender", "lifted"):
+            p = vec(item, "at")
+            if p is not None:
+                segs += _cross(at_start + p, 0.5 * cross)
+        elif k == "shell":
+            segs += [(origin + a, origin + b) for a, b in _shell(item, folder)]
         elif k == "shape" and item.option("stl"):
-            segs += list(_placed_mesh(item.words, item.find("stl") + 1, folder, origin))
+            segs += list(_placed_mesh(item.words, item.find("stl") + 1, folder, at_start))
         elif k in ("hydro", "resistance", "seakeeping"):
             for j in range(item.first_key, len(item.words)):
                 if item.words[j] == "panel":
-                    segs += list(_placed_mesh(item.words, j + 1, folder, origin))
+                    segs += list(_placed_mesh(item.words, j + 1, folder, at_start))
         elif k in ("fk", "hull_slam") and item.option("mesh"):
-            segs += list(_placed_mesh(item.words, item.find("mesh") + 1, folder, origin))
+            segs += list(_placed_mesh(item.words, item.find("mesh") + 1, folder, at_start))
         elif k == "rotor":
             hub, axis = vec(item, "hub"), vec(item, "axis")
             if hub is not None:

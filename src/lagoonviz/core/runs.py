@@ -1292,6 +1292,8 @@ class RunQueue:
         elif code == 0 and status is not None and status.state == "stopped":
             job.state = "failed"  # its run log says so
             job.message = f"REEF3D ended: {status.ended or 'not finished'}"
+        elif code == 0 and (why := _never_ran(job, status)):
+            job.state, job.message = "failed", why
         elif code == 0:
             job.state, job.message, job.progress = "done", "", 1.0
         elif code is None:
@@ -1748,6 +1750,15 @@ REASONS = (
     ("nan values", "the run diverged: NaN in the solution"),
     ("linear solver broke down", "the run diverged: the pressure solver broke down"),
     ("wave height is nan", "the run diverged: NaN in the wave height"),
+    (
+        "bodies are driven externally (fluid_body), all or none must be",
+        "coral.txt has to take all floating bodies (fluid_body) or none",
+    ),
+    (
+        "externally driven bodies (fluid_body) not with theta-robin",
+        "bodies that CORAL drives (fluid_body) not with A 310 5: A 310 3 or 4",
+    ),
+    ("please convert stl file to ascii format", "an STL file is binary: REEF3D reads ASCII STL"),
     ("not enough slots", "mpirun has fewer cores than processes (M 10)"),
     ("no space left on device", "the disk is full"),
     ("library not loaded", "a library REEF3D needs is missing (see its output)"),
@@ -1760,18 +1771,43 @@ REASONS = (
 )
 
 
+#: "!!! REEF3D::CORAL: CORAL input, line 12 (body b): ... !!!" (coral_reef3d::fail)
+_CORAL_SAID = re.compile(r"!!! REEF3D::CORAL: (.+?) !!!")
+
+
+def _never_ran(job: Job, status) -> str:
+    """Why a run that ended well (code 0) did not run ("" when it did): REEF3D stops at
+    some inputs with a message and code 0. Its run log then has no end, and its output
+    a known message or no time step."""
+    if status is None or not status.run_id or status.state == "finished":
+        return ""  # (a REEF3D without a run log says nothing about its end)
+    said = _why(job, 0)
+    if said:
+        return said
+    if _from_output(_tail(job.log, 64000)) is None and not status.time:
+        return "REEF3D ended before its first time step: see its output"
+    return ""
+
+
 def _why(job: Job, code: int) -> str:
-    """A failed run's reason in words, from its exit file and the end of its output."""
+    """A failed run's reason in words, from its exit file and the end of its output
+    ("" for code 0 without a known one)."""
     try:
         which = (job.run_folder / "exit").read_text().split()[1]
     except (OSError, IndexError):
         which = "reef3d"
     if which == "divemesh":
         return f"DIVEMesh stopped (code {code}): see its output"
-    tail = _tail(job.log, 64000).lower()
+    tail = _tail(job.log, 64000)
+    said = _CORAL_SAID.search(tail)
+    if said is not None:  # (it aborts the run: what mpirun says after it tells nothing)
+        return f"REEF3D::CORAL stopped: {said.group(1).strip()}"
+    tail = tail.lower()
     for sign, words in REASONS:
         if sign in tail:
             return words
+    if code == 0:
+        return ""
     if code == 127:
         return "REEF3D or mpirun was not found when it started: see Programs…"
     if code == 126:

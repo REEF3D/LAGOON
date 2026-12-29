@@ -124,13 +124,13 @@ class CoralPart:
         """The model's files found elsewhere (an import: polars, blades, hydrodynamic
         databases) copied into the case's coral_files folder: the model with them
         there, and the commands that write them (one undo step with coral.txt)."""
-        from lagoonviz.core.coral.base import FILES_FOLDER
+        from lagoonviz.core.coral.base import FILES_FOLDER, one_word
 
         moved: dict[str, str] = {}
         taken: set[str] = set()
         commands = []
         for source in model.outside():
-            base = Path(source).name
+            base = one_word(Path(source).name)
             while base in taken:
                 base = "_" + base
             taken.add(base)

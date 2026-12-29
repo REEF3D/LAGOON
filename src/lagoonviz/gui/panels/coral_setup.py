@@ -626,8 +626,8 @@ class CoralTab(QWidget):
         colours = {"error": ERROR, "warning": WARNING, "note": "palette(mid)"}
         shown = problems
         if isinstance(model, Parts):  # the parts' own problems are in the tree too
-            shown = [f for f in problems if f.level != "note"]
-            notes = len(problems) - len(shown)
+            shown = [*self._fit(model), *(f for f in problems if f.level != "note")]
+            notes = sum(f.level == "note" for f in problems)
             shown = shown[:8] + (
                 [type(problems[0])("note", "", f"{notes} lines the catalog does not know")]
                 if notes
@@ -921,6 +921,28 @@ class CoralTab(QWidget):
             self.message.emit(
                 "CORAL reads it" if read.ok else f"CORAL: {read.message}", not read.ok
             )
+
+    def select_line(self, number: int) -> bool:
+        """The part that starts at (or goes over) a line of coral.txt chosen; False: the
+        model is a template's, or there is no part."""
+        self.refresh()
+        if not isinstance(self.model, Parts):
+            return False
+        at = [i for i, it in enumerate(self.model.items()) if it.words and it.line <= number]
+        if not at:
+            return False
+        self.parts_editor.choose(at[-1])
+        return True
+
+    def _fit(self, model) -> list:
+        """How the parts fit the case's ctrl.txt and hulls (a coupled run, Z 40 1)."""
+        from lagoonviz.core.coral.in_case import check_fit
+
+        setup = self.session.data.case_setup(self.case_id) if self.case_id else None
+        if setup is None or not setup.ctrl or setup.ctrl.int("Z 40", 0) <= 0:
+            return []
+        setup.refresh()
+        return [f for f in check_fit(model, setup) if f.level != "note"]
 
     def _highlight_part(self, index: int) -> None:
         """The part chosen lights up in the 3D view."""

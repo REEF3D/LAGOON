@@ -212,6 +212,12 @@ class PartsEditor(QWidget):
         self._filling = False
         self._fill_form()
 
+    def choose(self, index: int) -> None:
+        """Choose a part (as a click on it in the list)."""
+        if self.parts is not None:
+            self.fill(self.parts, index)
+            self.chosen.emit(self.current)
+
     def set_coral(self, read) -> None:
         """What CORAL said reading these parts (None: not read)."""
         self.coral = read
@@ -438,7 +444,13 @@ class PartsEditor(QWidget):
     def _more(self, text: str) -> None:
         if self._filling or self.current < 0:
             return
-        self._emit(self.parts.with_more(self.current, text.split()), "coral.txt")
+        try:
+            parts = self.parts.with_more(self.current, text.split())
+        except ValueError as error:
+            self.refused.emit(str(error))
+            self._fill_form()
+            return
+        self._emit(parts, "coral.txt")
 
     def _line(self, text: str) -> None:
         if self._filling or self.current < 0:

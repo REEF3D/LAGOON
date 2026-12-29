@@ -848,7 +848,12 @@ class SetupPanel(QWidget):
 
     def show_line(self, file: str, number: int) -> None:
         """The editor of ``file`` with its line ``number`` selected (an input check's
-        finding clicked)."""
+        finding clicked); a line of coral.txt: its part in the CORAL page."""
+        if file == "coral.txt":
+            self.show_tool(self.coral_tab)
+            if not self.coral_tab.select_line(number):
+                self.status(f"{file}, line {number}")
+            return
         editor = self.editors.get(file)
         if editor is None:
             return
@@ -1153,7 +1158,7 @@ def report_html(report, unsaved: list[str]) -> str:
         colour = FINDING_COLOURS.get(finding.level, COLORS["dim"])
         where = f"<code>{html.escape(finding.where)}</code>"
         file, _, line = finding.where.partition(":")
-        if file in FILES and line.isdigit():
+        if file in (*FILES, "coral.txt") and line.isdigit():
             where = f'<a href="line:{file}:{line}">{where}</a>'
         rows.append(
             f'<tr><td style="color:{colour}"><b>{finding.level}</b></td>'
