@@ -169,7 +169,10 @@ def test_the_server_is_killed(program, run):
     for time_ in (0.5, 1.0):
         os.kill(link_of(session).connection.server["pid"], signal.SIGKILL)
         same_mesh(at(session, time_), at(local, time_))
-    assert told == ["Connected to idun again"] * 2
+    assert [t.split(";")[0] for t in told] == [
+        "The connection to idun was lost",
+        "Connected to idun again",
+    ] * 2
 
 
 def cut(connection) -> None:
@@ -464,6 +467,12 @@ def test_too_large_for_the_memory_there(cluster, run, monkeypatch):
     ("body", "said"),
     [
         ("kill -9 $$", "too much memory"),
+        (
+            'echo "/x/resource_tracker.py:254: UserWarning: resource_tracker: There appear to be '
+            '5 leaked semaphore objects to clean up at shutdown" >&2; '
+            "echo \"  warnings.warn('resource_tracker: There appear to be %d '\" >&2; exit 255",
+            "too much memory",
+        ),
         ('echo "Connection to idun closed by remote host." >&2; exit 255', "closed by remote"),
     ],
 )

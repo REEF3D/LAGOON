@@ -30,6 +30,7 @@ import atexit
 import collections
 import logging
 import os
+import re
 import shlex
 import subprocess
 import threading
@@ -326,6 +327,7 @@ class Connection:
             self._stop()
 
     def _end(self, why: str, sure: bool = False) -> None:
+        lost = False
         with self._lock:
             if self._ended is not None:
                 said = self._ended
@@ -337,9 +339,15 @@ class Connection:
             if self._ended is None:
                 self._ended, self.lost = said, True
                 log.warning("%s", said)
+                lost = True
             waiting = list(self._waiting.values())
             self._waiting.clear()
             self._later.clear()
+        if lost:
+            say(
+                f"The connection to {self.name} was lost; "
+                "LAGOON connects again when it needs something new from there"
+            )
         self._over.set()
         for future in waiting:
             if not future.done():
@@ -430,6 +438,12 @@ def ssh_command(address: Address, alone: bool = False) -> list[str]:
     return [*program, *options, address.target, f"exec sh -c {shlex.quote(script)}"]
 
 
+#: what a server says on the way that is not why it ended: its log, and what Python's
+#: helper process says about the memory shared with the cutting processes of a killed one,
+#: and a shell's bare "Killed"
+_NOT_WHY = re.compile(r"^lagoonviz\.|resource_tracker|^\s*warnings\.warn\(|\bKilled\b")
+
+
 class _Ssh:
     """The ssh a connection runs through: started, watched and ended."""
 
@@ -489,7 +503,7 @@ class _Ssh:
         except subprocess.TimeoutExpired:
             return self._stopped
         self._listener.join(1.0)
-        said = [line for line in self._last if not line.startswith("lagoonviz.")]
+        said = [line for line in self._last if not _NOT_WHY.search(line)]
         text = "\n".join(said[-3:])
         if self._stopped:
             return self._stopped + (f" ({text})" if text else "")

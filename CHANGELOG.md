@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- A case on another computer: the status bar says when the connection is lost, not only when
+  it is there again; and the reason noted is no longer a warning of Python's that has
+  nothing to do with it (macOS).
+
 ## 1.0.0rc5 (fifth release candidate)
 
 The first release on PyPI. Its main points on a page: `docs/whats-new.md`.
