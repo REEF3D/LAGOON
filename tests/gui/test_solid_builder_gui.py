@@ -151,3 +151,51 @@ def test_an_stl_from_elsewhere(window, case, tmp_path):
     assert tab.selected().values["file"] == "cap.stl" and tab.fields["file"].isReadOnly()
     source.write_text("solid nothing\nendsolid\n")
     assert not tab.import_stl(source) and tab._chosen == 1
+
+
+def test_a_whole_structure(window, case):
+    window.open_case(case)
+    tab = window.setup_panel.builder_tab
+    window.setup_panel.show_tool(tab)
+    tab.kind_box.setCurrentIndex(tab.kind_box.findData("ogee"))
+    assert tab.draw_button.isEnabled()
+    tab.add_button.click()
+    part = tab.selected()
+    assert part.shape == "ogee" and part.values["piers"] == 2
+    assert "2 piers" in tab.tree.topLevelItem(0).text(1)
+
+    said = []
+    tab.message.connect(lambda text, error: said.append((text, error)))
+    _type(tab.fields["piers"], "3")
+    assert tab.selected().values["piers"] == 3
+    _type(tab.fields["piers"], "2.5")
+    assert said[-1][1] and "whole number" in said[-1][0] and tab.fields["piers"].text() == "3"
+    _type(tab.fields["thick"], "4")
+    assert said[-1][1] and "no opening" in said[-1][0]
+    _choose(tab.fields["nose"], "pointed")
+    assert tab.selected().values["nose"] == "pointed"
+    window.session.undo()
+    assert tab.fields["nose"].currentData() == "round"
+
+    before = tab.result.text()
+    assert not tab.apart_button.isHidden()
+    tab.apart_button.click()
+    assert [p.name for p in tab.recipe().parts] == ["weir", "pier"]
+    assert tab.apart_button.isHidden() and tab.result.text() == before
+    window.session.undo()
+
+    # another one drawn over an area, its form in place of the first one's
+    tab.kind_box.setCurrentIndex(tab.kind_box.findData("monopile"))
+    tab._drawing = ("monopile", None)
+    tab.area_drawn("solid part", (1, 3, 1, 3))
+    assert tab.selected().shape == "monopile" and "nose" not in tab.fields
+    assert tab.tree.topLevelItemCount() == 2
+
+
+def test_a_hull_is_one_piece(window, case):
+    window.open_case(case)
+    tab = window.setup_panel.builder_tab
+    window.setup_panel.show_tool(tab)
+    _choose(tab.file_box, "floating.stl")
+    assert tab.add("hull")
+    assert tab.apart_button.isHidden() and (case / "floating.stl").is_file()

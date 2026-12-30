@@ -383,6 +383,21 @@ part is **added** to what is there, **subtracted** from it (a hole, a culvert) o
 | Profile along a line | a cross-section (across the line, height) along a line in plan: a dike, a weir |
 | STL file | a closed surface from another program (*Import STL…*, ASCII or binary) |
 
+Whole structures are in the same list below the shapes, each one part with its own numbers:
+
+| Structure | What it is |
+| --- | --- |
+| Ogee weir with piers | the standard crest (WES, vertical face, deep approach: an ellipse of 0.28 and 0.164 design heads, then x^1.85 = 2 H^0.85 y), a slope, a rounded toe; piers with a round, pointed or square nose in equal openings |
+| Lock chamber | walls, floor, an upper and a lower head with their sills, gates closed if wanted |
+| Embankment with culvert | round or box barrels with a level at each end, headwalls or cut to the slope |
+| Caisson | on a mound; solid, or with cells open at the top, slots in the front wall, a parapet |
+| Monopile with scour protection | a pile, with a cone if the top is narrower, and a round layer of rock |
+| Simple hull | a ship from length, beam, draught, freeboard, CB and CM, bow and stern alike (CB 0.4444 and CM 0.6667: Wigley's hull); choose *floating.stl* for a body that moves |
+
+They begin with sizes that go with the domain and the still water (F 60). The water runs
+along x, waves come from the x start side; *turn* them for another direction. **Take
+apart** makes ordinary parts of one, to change each by itself (not a hull).
+
 - **Add** puts a part in the middle of the domain, **Draw** lays it in the 2D top view:
   drag its area, or click the corners of an outline or the points of a line.
 - Every part can be **turned** about its middle, **moved**, and **copied** in a row.
@@ -413,6 +428,9 @@ session.add_solid_part("cylinder", {"x": 5, "y": 4, "z1": 0.5, "z2": 3, "r": 0.5
 session.add_solid_part("pipe", {"x1": 3, "y1": 4, "z1": 0.4, "x2": 7, "y2": 4, "z2": 0.4,
                                 "r1": 0.2, "r2": 0.2}, "subtract")
 session.change_solid_part(1, values={"r": 0.6}, turn=(0, 0, 10))
+
+session.add_solid_part("hull", file="floating.stl")     # of usual size
+session.change_solid_part(0, file="floating.stl", values={"long": 60, "cb": 0.85})
 ```
 
 *Check* and *Ready to run?* look at every STL a run reads, wherever it was made: edges that

@@ -138,7 +138,8 @@ class SolidsPart:
     def solid_part_default(self, shape: str, case: str | None = None, area=None):
         """A part of usual size in a case (:func:`~lagoonviz.core.solid_builder.
         default_part`): from the bed to the domain's top (for NHFLOW's σ-grid, half the
-        water depth above the still water), over a plan ``area`` when one is given."""
+        water depth above the still water), over a plan ``area`` when one is given. A
+        template takes its levels from the still water (F 60)."""
         from lagoonviz.core import solid_builder as sb
 
         setup = self.data.case_setup(self._case_id(case), create=True)
@@ -146,7 +147,9 @@ class SolidsPart:
         box = self.structure_default("S 10", case)
         domain = setup.domain if setup is not None and setup.domain is not None else box
         two_d = bool(setup is not None and setup.two_d)
-        return sb.default_part(shape, [*domain[:4], *box[4:6]], two_d, area)
+        ctrl = self.input_file("ctrl.txt", self._case_id(case))
+        water = ctrl.value("F 60") if ctrl is not None else None
+        return sb.default_part(shape, [*domain[:4], *box[4:6]], two_d, area, water)
 
     def add_solid_part(
         self,
@@ -158,7 +161,8 @@ class SolidsPart:
         **options,
     ) -> int:
         """One more part of a built solid, one undo step: ``shape`` "box", "cylinder",
-        "cone", "pipe", "sphere", "wedge_x", "wedge_y", "outline", "profile" or "stl"
+        "cone", "pipe", "sphere", "wedge_x", "wedge_y", "outline", "profile" or "stl",
+        or a whole structure, "ogee", "lock", "culvert", "caisson", "monopile" or "hull",
         with its ``values`` (default: :meth:`solid_part_default`), ``operation`` "add",
         "subtract" or "intersect", ``file`` the STL it is a part of (solid.stl,
         floating.stl, floating-1.stl ...); ``options``: ``name``, ``turn``, ``move``,
@@ -214,6 +218,39 @@ class SolidsPart:
         recipe.parts.insert(to, recipe.parts.pop(index))
         words = f"{int(index)}, {int(to)}" + (f", file={file!r}" if file != "solid.stl" else "")
         self._put_solids(case, solids, f"session.move_solid_part({words}", f"Move {part.title}")
+
+    def take_solid_part_apart(
+        self, index: int, file: str = "solid.stl", case: str | None = None
+    ) -> int:
+        """A template (an ogee weir, a lock, ...) as the ordinary parts it is put together
+        from, in its place of the list, to change each by itself. The solid stays as it
+        is; where it would not, ValueError. Returns how many parts it became."""
+        from lagoonviz.core import solid_builder as sb
+
+        solids, recipe = self._recipe(case, file)
+        part = self._part_at(recipe, index, file)
+        pieces = part.pieces()
+        if part.operation != "add" or any(part.turn) or part.copies > 1:
+            raise ValueError(
+                f"{part.title}: only one that is added, not turned and not copied can be "
+                "taken apart"
+            )
+        folder = self.data.case_folder(self._case_id(case))
+        before = sb.built(recipe, folder).volume
+        recipe.parts[index : index + 1] = pieces
+        if abs(sb.built(recipe, folder).volume - before) > 1e-9 * before:
+            raise ValueError(
+                f"{part.title}: what it cuts out would go through the parts before it too; "
+                "move it to the top of the list first"
+            )
+        words = f"{int(index)}" + (f", file={file!r}" if file != "solid.stl" else "")
+        self._put_solids(
+            case,
+            solids,
+            f"session.take_solid_part_apart({words}",
+            f"Take {part.title} apart",
+        )
+        return len(pieces)
 
     def set_solid_reader(self, reader: str, case: str | None = None) -> list[str]:
         """What reads solid.stl: "S 1" (DIVEMesh, every module), "A 590" (NHFLOW, direct

@@ -158,7 +158,8 @@ def test_the_input_check_on_the_stl(tmp_path):
     _case(tmp_path, CTRL + "B 230 1\nA 590 1\nA 593 0 0 0 0 0 30\n", _ell(), binary=True)
     found = {(p.where, p.level): p.message for p in check_case(tmp_path).problems}
     assert "binary" in found[("solid.stl", "error")]
-    assert ("A 593", "warning") in found
+    # (REEF3D turned the second of the two wrongly up to December 2026)
+    assert not any(where == "A 593" for where, _level in found)
     (tmp_path / "solid.stl").unlink()
     found = {(p.where, p.level): p.message for p in check_case(tmp_path).problems}
     assert "missing" in found[("solid.stl", "error")]

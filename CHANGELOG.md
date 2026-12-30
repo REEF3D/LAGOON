@@ -36,6 +36,15 @@ The first release on PyPI. Its main points on a page: `docs/whats-new.md`.
 - Fixed: after `solid.stl` was changed, DIVEMesh's solids were drawn as they were in its last run.
 - Fixed: undoing the writing of a case file failed when the file before was not text.
 
+### Whole structures in the solid builder
+
+- An ogee weir with piers, a lock chamber, an embankment with culverts, a caisson, a monopile with
+  scour protection and a simple ship's hull, each one part with the numbers an engineer has for it
+  (crest level and design head, sills, inverts, CB). They begin with sizes that go with the case;
+  *Take apart* makes ordinary parts of them (`session.take_solid_part_apart`).
+- *Check* no longer warns of `A 593` with `A 590` and `B 230` together: REEF3D turns both rightly now.
+- *Check* no longer takes a surface that runs out flat, as a weir's toe, for a thin wall.
+
 ### Ready for the first release
 
 - The notes of a release are a page, `docs/whats-new.md`; the changelog's section is longer than

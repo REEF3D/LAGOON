@@ -249,16 +249,6 @@ def _stl(report: InputReport, ctrl, case_dir: Path) -> None:
                 "ParaView (Save Data, File type STL, ASCII)",
             )
         )
-    turn = ctrl.values("A 593") or []
-    if len(readers) == 2 and len(turn) >= 6 and any(turn[3:6]):
-        add(
-            Finding(
-                "warning",
-                "A 593",
-                "A 590 and B 230 both read solid.stl, and REEF3D turns the angles of "
-                "A 593 into radians each time it reads it: the second is turned wrongly",
-            )
-        )
 
 
 #: what was found in STL files before, by file, time, size, scale and cell size

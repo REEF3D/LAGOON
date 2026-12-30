@@ -4,7 +4,8 @@
 (``core.solid_builder``), for the shapes the *Solids* tool does not have.
 
 Boxes, cylinders, cones, pipes, spheres, wedges, an outline pulled up, a profile along a
-line, STL files: each is added to what is there, cut out of it, or cut with it, in the
+line, STL files, and whole structures with their own numbers (an ogee weir with piers, a
+lock chamber, ...): each is added to what is there, cut out of it, or cut with it, in the
 order of the list. The result is one closed surface without overlaps, written at once as
 the STL file DIVEMesh or REEF3D reads, with the command that reads it. *Add* puts a part
 in the middle of the domain, *Draw* lays its plan in the 2D top view of the 3D view. The
@@ -36,6 +37,7 @@ from PySide6.QtWidgets import (
 )
 
 from lagoonviz.core import solid_builder as sb
+from lagoonviz.core import solid_templates
 
 INDEX_ROLE = Qt.UserRole
 AREA, OUTLINE, LINE = "solid part", "solid's outline", "solid's line"
@@ -77,7 +79,7 @@ class SolidBuilderTab(QWidget):
         #: (shape, part to lay anew or None) of what is being drawn
         self._drawing: tuple[str, int | None] | None = None
         self._shown: str | None = None
-        self.fields: dict[str, QLineEdit] = {}
+        self.fields: dict[str, QLineEdit | QComboBox] = {}
 
         self.note = QLabel(NOTE)
         self.note.setWordWrap(True)
@@ -110,6 +112,12 @@ class SolidBuilderTab(QWidget):
             if shape.word != "stl":
                 self.kind_box.addItem(shape.title, shape.word)
                 self.kind_box.setItemData(self.kind_box.count() - 1, shape.tip, Qt.ToolTipRole)
+        self.kind_box.insertSeparator(self.kind_box.count())
+        for shape in sb.TEMPLATES:
+            self.kind_box.addItem(shape.title, shape.word)
+            self.kind_box.setItemData(self.kind_box.count() - 1, shape.tip, Qt.ToolTipRole)
+        self.kind_box.setMaxVisibleItems(self.kind_box.count())
+        self.kind_box.setToolTip("A shape, or a whole structure with its own numbers")
         self.kind_box.currentIndexChanged.connect(lambda _i: self._buttons())
         self.add_button = QPushButton("Add")
         self.add_button.setToolTip("Add one in the middle of the domain; change it below")
@@ -150,6 +158,11 @@ class SolidBuilderTab(QWidget):
         self.redraw_button = QPushButton("Draw again")
         self.redraw_button.setToolTip("Lay its outline or line anew in the 2D top view")
         self.redraw_button.clicked.connect(self.draw_again)
+        self.apart_button = QPushButton("Take apart")
+        self.apart_button.setToolTip(
+            "Its pieces as ordinary parts, to change each by itself; the solid stays as it is"
+        )
+        self.apart_button.clicked.connect(self.take_apart)
         self.remove_button = QPushButton("Remove")
         self.remove_button.clicked.connect(self.remove_selected)
         tools = QHBoxLayout()
@@ -159,6 +172,7 @@ class SolidBuilderTab(QWidget):
             self.down_button,
             self.double_button,
             self.redraw_button,
+            self.apart_button,
             self.remove_button,
         ):
             tools.addWidget(button)
@@ -354,6 +368,9 @@ class SolidBuilderTab(QWidget):
         self.redraw_button.setVisible(
             part is not None and sb.BY_WORD[part.shape].drawn in ("outline", "line")
         )
+        self.apart_button.setVisible(
+            part is not None and solid_templates.can_be_taken_apart(part.shape)
+        )
         self.up_button.setEnabled(part is not None and self._chosen > 0)
         self.down_button.setEnabled(
             part is not None and self._chosen < self.tree.topLevelItemCount() - 1
@@ -378,6 +395,10 @@ class SolidBuilderTab(QWidget):
         self.operation_box.setCurrentIndex(self.operation_box.findData(part.operation))
         for value in sb.BY_WORD[part.shape].values:
             given = part.values[value.key]
+            if value.kind == "choice":
+                box = self.fields[value.key]
+                box.setCurrentIndex(box.findData(given))
+                continue
             if value.kind == "points":
                 text = sb.points_text(given)
             else:
@@ -413,6 +434,16 @@ class SolidBuilderTab(QWidget):
             self.form.addRow(name, kept)
             kept.show()
         for value in sb.BY_WORD[word].values:
+            if value.kind == "choice":
+                box = self.fields[value.key] = _narrow(QComboBox())
+                box.setToolTip(value.tip or value.name)
+                for choice, name in value.choices:
+                    box.addItem(name, choice)
+                box.activated.connect(
+                    lambda _i, k=value.key, b=box: self._change(values={k: b.currentData()})
+                )
+                self.form.addRow(value.name, box)
+                continue
             field = QLineEdit()
             field.setToolTip(value.tip or value.name)
             field.setReadOnly(value.kind == "file")
@@ -451,11 +482,11 @@ class SolidBuilderTab(QWidget):
         number = float(text)
         if not math.isfinite(number):
             raise ValueError(text)
-        return number
+        return int(number) if value.kind == "count" and number.is_integer() else number
 
     def _commit(self, key: str) -> None:
         part, field = self.selected(), self.fields.get(key)
-        if part is None or field is None or field.isReadOnly():
+        if part is None or not isinstance(field, QLineEdit) or field.isReadOnly():
             return
         value = next(v for v in sb.BY_WORD[part.shape].values if v.key == key)
         old = part.values[key]
@@ -547,6 +578,15 @@ class SolidBuilderTab(QWidget):
         part = self.selected()
         if part is not None:
             self._put(part.changed(name=f"{part.name} copy" if part.name else ""))
+
+    def take_apart(self) -> None:
+        """The template chosen as the parts it is put together from; the first is chosen."""
+        if self.selected() is not None:
+            self._try(
+                lambda: self.session.take_solid_part_apart(
+                    self._chosen, file=self.file, case=self.panel.case_id
+                )
+            )
 
     def shift(self, by: int) -> None:
         """The part chosen earlier or later in the list."""

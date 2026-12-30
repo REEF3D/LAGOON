@@ -16,7 +16,9 @@ later; it belongs to the case and is read again with it. A case can have several
 
 A part has a shape with its values, an operation (*add*, *subtract*, *intersect*, done
 in the order of the list), a turn about its middle (degrees about x, then y, then z), a
-move, and copies in a row. Lengths are metres, coordinates those of the case::
+move, and copies in a row. Some shapes are whole structures with their own numbers
+(``core.solid_templates``): an ogee weir, a lock chamber, a hull. Lengths are metres,
+coordinates those of the case::
 
     pier = Part("outline", {"points": [[2, 0], [5, 0], [5, 1], [2, 1]], "z1": 0, "z2": 4})
     hole = Part("pipe", {"x1": 0, "y1": 0.5, "z1": 1, "x2": 8, "y2": 0.5, "z2": 1,
@@ -36,6 +38,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
+
+from lagoonviz.core import solid_templates
 
 #: the parts of a case's solids, in the case folder
 FILE = "solids.json"
@@ -82,8 +86,10 @@ class Value:
     key: str
     name: str
     tip: str = ""
-    #: "number", "points" (a list of pairs) or "file"
+    #: "number", "count" (a whole number), "choice", "points" (a list of pairs) or "file"
     kind: str = "number"
+    #: of a choice: (word, its name in the form)
+    choices: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -94,6 +100,8 @@ class Shape:
     values: tuple[Value, ...]
     #: how it is drawn in the 2D top view: "area", "outline", "line" ("": not)
     drawn: str = ""
+    #: a whole structure (``core.solid_templates``)
+    template: bool = False
 
     @property
     def keys(self) -> tuple[str, ...]:
@@ -201,7 +209,172 @@ SHAPES = (
         (Value("file", "file", "In the case folder", "file"), Value("scale", "scale")),
     ),
 )
-BY_WORD = {s.word: s for s in SHAPES}
+
+
+def _count(key: str, name: str, tip: str = "") -> Value:
+    return Value(key, name, tip, "count")
+
+
+def _choice(key: str, name: str, *choices, tip: str = "") -> Value:
+    return Value(key, name, tip, "choice", choices)
+
+
+_ACROSS = _numbers(("y1", "y start [m]"), ("y2", "y end [m]"))
+
+TEMPLATES = (
+    Shape(
+        "ogee",
+        "Ogee weir with piers",
+        "A spillway across the flow (along x) with the standard crest shape (WES, vertical "
+        "face, deep approach), a slope, a rounded toe, and piers in equal openings",
+        (
+            Value("x", "x of the crest [m]"),
+            *_ACROSS,
+            Value("z1", "level of the foot [m]"),
+            Value("crest", "level of the crest [m]"),
+            Value("head", "design head [m]", "Water over the crest that its shape is made for"),
+            Value("slope", "slope behind it, 1 down to [m]", "0.75: 1 down on 0.75 across"),
+            Value("toe", "radius at the toe [m]", "0: a sharp corner"),
+            _count("piers", "piers", "0: none; else in equal openings between y start and end"),
+            Value("thick", "thickness of a pier [m]"),
+            _choice(
+                "nose", "nose", ("round", "Round"), ("pointed", "Pointed"), ("square", "Square")
+            ),
+            Value("before", "from before the crest [m]", "Where the piers begin, upstream of it"),
+            Value("behind", "to behind the crest [m]", "Where the piers end, downstream of it"),
+            Value("top", "level of the piers' top [m]"),
+        ),
+        "area",
+        True,
+    ),
+    Shape(
+        "lock",
+        "Lock chamber",
+        "A ship lock along x: walls, floor, an upper and a lower head with their sills, "
+        "gates if wanted",
+        (
+            Value("x1", "x start, upper end [m]"),
+            Value("x2", "x end, lower end [m]"),
+            Value("y", "y of its axis [m]"),
+            Value("wide", "width between the walls [m]"),
+            Value("wall", "thickness of a wall [m]"),
+            Value("z1", "level of the foot [m]"),
+            Value("floor", "level of the floor [m]", "As the foot: no floor of its own"),
+            Value("top", "level of the walls' top [m]"),
+            Value("head", "length of a head [m]", "Where the sills and the gates are"),
+            Value("sill1", "level of the upper sill [m]"),
+            Value("sill2", "level of the lower sill [m]"),
+            _choice(
+                "gates",
+                "gates closed",
+                ("open", "None"),
+                ("upper", "Upper"),
+                ("lower", "Lower"),
+                ("both", "Both"),
+                tip="A closed gate is a solid wall; NHFLOW's lock.txt moves gates of its own",
+            ),
+            Value("gate", "thickness of a gate [m]"),
+        ),
+        "area",
+        True,
+    ),
+    Shape(
+        "culvert",
+        "Embankment with culvert",
+        "A road or a dam across the flow (along x) with round or box barrels through it",
+        (
+            Value("x", "x of its axis [m]"),
+            *_ACROSS,
+            Value("z1", "level of the foot [m]"),
+            Value("crest", "level of the crest [m]"),
+            Value("top", "width of the crest [m]"),
+            Value("slope", "slope, 1 up on [m]", "2: 1 up on 2 across; 0: upright walls"),
+            _choice("barrel", "barrels", ("round", "Round"), ("box", "Box")),
+            _count("count", "how many barrels"),
+            Value("high", "diameter or height [m]"),
+            Value("wide", "width of a box [m]", "Of a box barrel; a round one has its diameter"),
+            Value("apart", "from one to the next [m]", "Between the middles of two barrels"),
+            Value("in", "invert at the inlet [m]", "Level of the barrel's lowest line upstream"),
+            Value("out", "invert at the outlet [m]", "Level of its lowest line downstream"),
+            _choice(
+                "ends",
+                "ends",
+                ("headwall", "Headwall"),
+                ("slope", "Cut to the slope"),
+                tip="Headwall: the bank is cut back to an upright face around the barrels",
+            ),
+        ),
+        "area",
+        True,
+    ),
+    Shape(
+        "caisson",
+        "Caisson",
+        "A vertical breakwater along y, waves from the x start side: solid or with cells "
+        "open at the top, slots in the front wall, a parapet, on a mound",
+        (
+            *_BOX,
+            Value("base", "level of the base [m]"),
+            Value("top", "level of the top [m]"),
+            Value("parapet", "height of the parapet [m]", "On the front edge; 0: none"),
+            Value("parapet_wide", "thickness of the parapet [m]"),
+            Value("mound", "height of the mound [m]", "Under the base; 0: none"),
+            Value("berm", "berm of the mound [m]", "Before and behind the caisson"),
+            Value("slope", "slope of the mound, 1 up on [m]"),
+            _count("rows", "cells along x", "0: solid"),
+            _count("cells", "cells along y", "0: solid"),
+            Value("wall", "thickness of the walls [m]"),
+            Value("slab", "thickness of the slab [m]", "Under the cells"),
+            _count("slots", "slots per cell", "Upright, through the front wall; 0: closed"),
+            Value("slot", "width of a slot [m]"),
+            Value("slot1", "slots from level [m]"),
+            Value("slot2", "slots to level [m]"),
+        ),
+        "area",
+        True,
+    ),
+    Shape(
+        "monopile",
+        "Monopile with scour protection",
+        "An upright pile, with a cone to a smaller diameter if the two differ, and a round "
+        "layer of rock on the bed",
+        (
+            *_CENTRE,
+            Value("z1", "level of its lower end [m]"),
+            Value("z2", "level of its top [m]"),
+            Value("d1", "diameter at the bed [m]"),
+            Value("d2", "diameter at the top [m]", "As at the bed: no cone"),
+            Value("cone1", "cone from level [m]"),
+            Value("cone2", "cone to level [m]"),
+            Value("bed", "level of the bed [m]"),
+            Value("wide", "scour protection: diameter [m]", "Of its top"),
+            Value("scour", "scour protection: thickness [m]", "0: none"),
+            Value("slope", "scour protection: slope, 1 up on [m]"),
+        ),
+        "area",
+        True,
+    ),
+    Shape(
+        "hull",
+        "Simple hull",
+        "A ship from its main dimensions, bow and stern alike, the bow to +x; build it as "
+        "floating.stl for a body that moves. CB 0.4444 and CM 0.6667: Wigley's hull",
+        (
+            Value("x", "x amidships [m]"),
+            Value("y", "y of its axis [m]"),
+            Value("water", "level of the waterline [m]"),
+            Value("long", "length [m]"),
+            Value("beam", "beam [m]"),
+            Value("draught", "draught [m]"),
+            Value("freeboard", "freeboard [m]", "From the waterline to the deck"),
+            Value("cb", "block coefficient CB", "Displacement / (length · beam · draught)"),
+            Value("cm", "midship coefficient CM", "Midship section / (beam · draught)"),
+        ),
+        "area",
+        True,
+    ),
+)
+BY_WORD = {s.word: s for s in (*SHAPES, *TEMPLATES)}
 
 
 def _point_list(value) -> list[tuple[float, float]]:
@@ -262,6 +435,14 @@ class Part:
                 values[value.key] = _point_list(given)
             elif value.kind == "file":
                 values[value.key] = str(given)
+            elif value.kind == "count":
+                if int(given) != given or not 0 <= given <= MOST_COPIES:
+                    raise ValueError(f"{value.name}: a whole number from 0 to {MOST_COPIES}")
+                values[value.key] = int(given)
+            elif value.kind == "choice":
+                words = [word for word, _name in value.choices]
+                if given not in words:
+                    raise ValueError(f"{value.name}: {given!r} is not one of {', '.join(words)}")
             else:
                 values[value.key] = float(given)
         put = object.__setattr__
@@ -314,6 +495,8 @@ class Part:
             text = f"{len(v['points'])} corners, z {g(v['z1'])} – {g(v['z2'])} m"
         elif self.shape == "profile":
             text = f"{len(v['profile'])} corners along {len(v['line'])} points"
+        elif BY_WORD[self.shape].template:
+            text = solid_templates.describe(self.shape, v)
         else:
             text = v["file"]
         if self.copies > 1:
@@ -343,6 +526,16 @@ class Part:
             raise ValueError(f"a part has no {', '.join(unknown)}")
         return cls(**data)
 
+    def pieces(self) -> list[Part]:
+        """The parts a template is put together from, moved as it is (not turned, not
+        copied); a shape that is none: ValueError."""
+        if not solid_templates.can_be_taken_apart(self.shape):
+            raise ValueError(f"{BY_WORD[self.shape].title}: it is one piece")
+        return [
+            Part(p.shape, p.values, p.operation, p.name, move=self.move, **p.options)
+            for p in solid_templates.pieces(self.shape, self.values)
+        ]
+
     def changed(self, **changes) -> Part:
         """The part with other values: ``values`` only those that change."""
         if "values" in changes:
@@ -350,11 +543,17 @@ class Part:
         return replace(self, **changes)
 
 
-def default_part(word: str, domain, two_d: bool = False, area=None) -> Part:
+def default_part(word: str, domain, two_d: bool = False, area=None, water=None) -> Part:
     """A part of usual size over ``area`` (x0, x1, y0, y1; default: the middle of the
     domain, across all of a 2D one), from the domain's floor to its top (a sphere and a
-    lying pipe in the middle of that)."""
+    lying pipe in the middle of that). A template takes its levels from the still
+    ``water`` (default: halfway up)."""
     from lagoonviz.core.structures import default_area
+
+    if word in BY_WORD and BY_WORD[word].template:
+        whole = [*domain[:4], *(domain[4:6] if len(domain) > 5 else (0.0, 1.0))]
+        level = -math.inf if water is None else float(water)
+        return Part(word, solid_templates.defaults(word, whole, level, two_d, area))
 
     x0, x1, y0, y1 = (float(v) for v in (area if area is not None else default_area(domain, two_d)))
     zb, zt = (float(domain[4]), float(domain[5])) if len(domain) > 5 else (0.0, 1.0)
@@ -603,11 +802,27 @@ def _shape(part: Part, folder: Path | None, segments: int):
         return _prism(ring, np.c_[ring, v["z1"] * flat], np.c_[ring, v["z2"] * flat])
     if part.shape == "profile":
         return _swept(v["profile"], v["line"])
+    if part.shape == "hull":
+        return _made(*solid_templates.hull_surface(v))
+    if BY_WORD[part.shape].template:
+        return _together(replace(part, move=(0.0, 0.0, 0.0)).pieces(), segments)
     if v["scale"] <= 0:
         raise ValueError(f"{title}: the scale must be larger than 0")
     if folder is None:
         raise ValueError(f"{v['file']}: the case folder is needed to read it")
     return _imported(Path(folder) / v["file"], v["scale"])
+
+
+def _together(pieces: list[Part], segments: int):
+    """The pieces of a template joined."""
+    whole = None
+    for piece in pieces:
+        solid = part_solid(piece, None, segments)
+        if whole is None:
+            whole = solid
+        else:
+            whole = whole + solid if piece.operation == "add" else whole - solid
+    return whole
 
 
 #: STL parts read before, by path, time and size (the same file for every change)
@@ -1021,7 +1236,7 @@ def _overlaps(shells: list, report: StlReport) -> None:
 def _thin(m3, shells, corners, thin: float, two_d: bool, report: StlReport) -> None:
     """Rays inwards from the middle of the largest triangles and of others drawn by their
     area; a plate is where the ray leaves through a face back to back with the first (a
-    slope of 1:20 is none)."""
+    slope of 1:50 is none)."""
     solid = shells[0]
     if len(shells) > 1:
         try:
@@ -1046,7 +1261,7 @@ def _thin(m3, shells, corners, thin: float, two_d: bool, report: StlReport) -> N
             continue
         hits = solid.ray_cast(p - skin * n, p - 2.0 * thin * n)
         for hit in hits:
-            if float(np.dot(np.asarray(hit.normal, float), n)) > -0.999:
+            if float(np.dot(np.asarray(hit.normal, float), n)) > -0.9998:
                 break  # (a corner or a slope, no plate)
             depth = float(np.dot(p - np.asarray(hit.position, float), n))
             if depth < thin:
