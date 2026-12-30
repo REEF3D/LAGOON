@@ -1,5 +1,7 @@
 """Cases with a REEF3D run log: runs and times come from the log, not from guessing."""
 
+import json
+
 import numpy as np
 import pytest
 from reef3d_fixtures import make_run, write_run_log
@@ -132,3 +134,35 @@ def test_the_output_interval_of_the_control_file_the_run_started_with(tmp_path):
     s = Session()
     s.open_case(root)
     assert s.data.case("case-1").print_interval == pytest.approx(0.025)
+
+
+def test_a_run_that_went_on_from_a_checkpoint_is_one(tmp_path):
+    """I 45: its frames after those of the run before it, up to where it took over."""
+    root = make_run(tmp_path / "gone_on", frames=12, volume=False)
+    runs = [
+        {
+            "id": "20261001T080000Z-old0",
+            "started": "2026-10-01T08:00:00Z",
+            "outputs": {"fsf": [(n, 0.5 * n) for n in range(8)], "bed": [(0, 0.0)]},
+        },
+        {
+            "id": "20261003T154312Z-new1",
+            "started": "2026-10-03T15:43:12Z",
+            "outputs": {"fsf": [(n, 0.5 * n) for n in range(7, 12)]},
+        },
+    ]
+    write_run_log(root, "NHFLOW", runs)
+    folder = root / "REEF3D_Case"
+    log = next(folder.glob("*_run.jsonl"))
+    records = [json.loads(line) for line in log.read_text().splitlines()]
+    for record in records:
+        if record["type"] == "run":
+            copy = f"REEF3D_Case/ctrl-{record['run']}.txt"
+            record["ctrl"] = {"copy": copy}
+            (root / copy).write_text("I 45 1\n" if record["run"].endswith("new1") else "N 41 4\n")
+    log.write_text("".join(json.dumps(r) + "\n" for r in records))
+    case = open_case(root)
+    whole = case.datasets["nhflow_free_surface"]
+    assert whole.run_id.endswith("new1") and whole.steps == list(range(12))
+    np.testing.assert_allclose(whole.times, 0.5 * np.arange(12))
+    assert "nhflow_free_surface_earlier1" not in case.datasets

@@ -33,7 +33,8 @@ REEF3D writes `./REEF3D_<SOLVER>.lagoon` next to its other output:
   leaves out the `.vtr` and `.vtm` files of `REEF3D_<SOLVER>_AMR`).
 
 A run never adds to the store of an earlier run: that store is renamed to
-`REEF3D_<SOLVER>-<run>.lagoon-earlier` when the new run starts. Moving or tilted
+`REEF3D_<SOLVER>-<run>.lagoon-earlier` when the new run starts, also when the new run goes on
+from a checkpoint (`I 45`); LAGOON shows these as one run. Moving or tilted
 grids (`B 180`, `B 191`, `B 192`) and the AMR surface of a curvilinear grid are
 not written to the store. CFD's free
 surface (an iso-surface of the level set, not a grid), CPM particles, mooring

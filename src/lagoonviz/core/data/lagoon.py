@@ -965,7 +965,8 @@ class StoreBodyDataset(Dataset):
         self.store = store
         self.bodies = bodies
         key = bodies.info.get("dataset") or f"{store.solver.lower()}_body"
-        self._dress: tuple | None = None
+        #: how they are drawn, per triangles of each body
+        self._dress: dict[tuple[int, ...], tuple | None] = {}
         super().__init__(key, store.solver, "body", self._frames(), bodies.group.path)
         self.times = np.asarray(bodies.times, np.float64)
         self.run_id = store.run_id
@@ -1017,26 +1018,31 @@ class StoreBodyDataset(Dataset):
         names = self._arrays(variables) if variables is not None else list(self.components)
         data = {}
         for name in names or []:
-            parts = [
-                body.field(name, index)
-                for _, body in sorted(self.bodies.bodies.items())
-                if name in body.fields
-            ]
-            if len(parts) == len(self.bodies.bodies):
+            bodies = self._bodies_at(index)
+            parts = [body.field(name, index) for body in bodies if name in body.fields]
+            if len(parts) == len(bodies):
                 data[name] = np.concatenate(parts)
         mesh = SurfaceMesh(
             points=np.ascontiguousarray(points, np.float32),
             triangles=np.ascontiguousarray(triangles, np.uint32),
             point_data=data,
         )
-        return self._dressed(mesh).with_normals()
+        return self._dressed(mesh, index).with_normals()
 
-    def _dressed(self, mesh: SurfaceMesh) -> SurfaceMesh:
+    def _bodies_at(self, index: int) -> list:
+        """The bodies of an output, in the order of the mesh (they may be others after a run
+        went on: :class:`~lagoonviz.core.data.continued.JoinedBodies`)."""
+        if hasattr(self.bodies, "at"):
+            return self.bodies.at(index)
+        return [body for _, body in sorted(self.bodies.bodies.items())]
+
+    def _dressed(self, mesh: SurfaceMesh, index: int) -> SurfaceMesh:
         """The bodies as they are drawn: those of CORAL with a surface of their own in its
         colours, and not the solver's hull inside it (:mod:`lagoonviz.core.coral.shapes`)."""
-        if self._dress is None:
-            self._dress = (self._make_dress(mesh),)
-        made = self._dress[0]
+        counts = tuple(len(body.triangles) for body in self._bodies_at(index))
+        if counts not in self._dress:
+            self._dress[counts] = self._make_dress(mesh, list(counts))
+        made = self._dress[counts]
         if made is None:
             return mesh
         corners, paint, joined, rest = made
@@ -1049,13 +1055,11 @@ class StoreBodyDataset(Dataset):
             rest=rest,
         )
 
-    def _make_dress(self, mesh: SurfaceMesh):
+    def _make_dress(self, mesh: SurfaceMesh, counts: list[int]):
         """The corners drawn (indices of points), their colours and shared normals; None:
         the bodies as they are."""
         from lagoonviz.core.coral.shapes import dress, round_groups
 
-        bodies = [body for _, body in sorted(self.bodies.bodies.items())]
-        counts = [len(body.triangles) for body in bodies]
         made = dress(self.store.path.parent, counts)
         if made is None or made.plain:
             return None
@@ -1513,8 +1517,11 @@ def volume_tops(datasets: list[Dataset]) -> list[Dataset]:
 
 
 def store_datasets(path: str | Path) -> list[Dataset]:
-    """The datasets of a LAGOON store, keyed like REEF3D's (``fnpf_volume``)."""
-    store = origin.store(path)
+    """The datasets of a LAGOON store, keyed like REEF3D's (``fnpf_volume``); of a run that
+    went on from a checkpoint with the outputs before it (:mod:`~lagoonviz.core.data.continued`)."""
+    from lagoonviz.core.data.continued import join
+
+    store = join(origin.store(path), origin.store)
     datasets: list[Dataset] = [
         StoreDataset(
             store, output, output.info.get("dataset") or f"{store.solver.lower()}_{output.role}"
@@ -1532,8 +1539,9 @@ def store_blocks(path: str | Path) -> list[tuple[str, object]]:
     """The refined blocks of a store's volume (CFD's AMR sets of 3D grids): (solver,
     :class:`~lagoonviz.core.data.amr3d.StoreBlocks`)."""
     from lagoonviz.core.data.amr3d import StoreBlocks
+    from lagoonviz.core.data.continued import join
 
-    store = Store(path)
+    store = join(Store(path))
     return [(store.solver, StoreBlocks(a)) for a in store.amr.values() if len(a) and a.dims == 3]
 
 

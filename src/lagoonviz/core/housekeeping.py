@@ -135,7 +135,15 @@ def inventory(case_dir: str | Path, case=None) -> list[Group]:
         for d in main
         if getattr(d, "store", None) is not None
     }
+    # a run that went on from a checkpoint reads the stores of the runs before it
+    shown = {
+        Path(part).resolve()
+        for d in case.datasets.values()
+        for part in getattr(getattr(d, "store", None), "parts", ())
+    }
     for store in sorted(case_dir.glob("*.lagoon-earlier")):
+        if store.resolve() in shown:
+            continue
         groups.append(
             Group(f"{store.name}", "earlier store", [store], suggested=True, run=store.name)
         )

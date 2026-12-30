@@ -257,7 +257,8 @@ was built, in yellow when a newer build is there or the source has changed since
   time against the fifth before, once the water has passed through. It counts as finished.
   Irregular waves, a single wave and a decay test do not settle and run to their end.
 - **Further than planned.** *Go on…* takes a run that has ended, or was stopped, from where it
-  is to a later time; the gauges and outputs are continued. For this LAGOON adds a line to
+  is to a later time; the gauges and outputs are continued, and the view shows the run from its
+  start (the stores `*.lagoon-earlier` hold the parts before). For this LAGOON adds a line to
   the `ctrl.txt` of single runs (`P 48 0 1e9`) with which REEF3D saves its whole state at the
   end, in `REEF3D_Checkpoint`. *Schedule…* switches that off; runs of campaigns do not keep
   it, and a coupled run cannot go on. *Run again* starts from the beginning.
@@ -524,8 +525,8 @@ the one before to `*.lagoon-earlier`. *File → Clean up case folder* lists what
 not the run shown, by run, with its size: output left over from earlier runs and
 earlier stores come ticked, another solver's run is listed but not ticked. *Move to
 LAGOON_archive* moves the ticked groups into `LAGOON_archive/<date>/` of the folder,
-their paths kept (to be put back by hand); *Delete* deletes them. The run shown and
-DIVEMesh's grid and input files are never offered.
+their paths kept (to be put back by hand); *Delete* deletes them. The run shown, with the
+earlier stores it went on from, and DIVEMesh's grid and input files are never offered.
 
 ## A case on another computer
 

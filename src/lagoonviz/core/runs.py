@@ -1770,6 +1770,22 @@ REASONS = (
 _CORAL_SAID = re.compile(r"!!! REEF3D::CORAL: (.+?) !!!")
 
 
+#: what comes after a program's own output: mpirun's words, and those of LAGOON's script
+_AFTER = re.compile(r"^((mpirun|prterun|mpiexec)\b|Primary job|MPI_ABORT|Abort\(|LAGOON: ended)")
+#: the messages with which REEF3D stops: "!!! ... !!!", "X 340: ... not found", "6DOF FNPF: ..."
+_STOPS = re.compile(r"^(?:!!! *(?P<loud>.+?) *(?:!!!)?|(?P<plain>(?:[A-Z] \d+|6DOF [A-Z]+): .+))$")
+
+
+def _last_words(tail: str) -> str:
+    """The message a program stopped with: the last line of REEF3D's own output, when it is
+    one of its messages ("" else)."""
+    lines = [line.strip() for line in tail.splitlines()]
+    end = next((n for n, line in enumerate(lines) if _AFTER.match(line)), len(lines))
+    last = next((line for line in reversed(lines[:end]) if line.strip("-=")), "")
+    said = _STOPS.match(last)
+    return (said["loud"] or said["plain"]) if said else ""
+
+
 def _never_ran(job: Job, status) -> str:
     """Why a run that ended well (code 0) did not run ("" when it did): REEF3D stops at
     some inputs with a message and code 0. Its run log then has no end, and its output
@@ -1779,8 +1795,10 @@ def _never_ran(job: Job, status) -> str:
     said = _why(job, 0)
     if said:
         return said
-    if _from_output(_tail(job.log, 64000)) is None and not status.time:
-        return "REEF3D ended before its first time step: see its output"
+    tail = _tail(job.log, 64000)
+    if _from_output(tail) is None and not status.time:
+        words = _last_words(tail)
+        return "REEF3D ended before its first time step: " + (words or "see its output")
     return ""
 
 
@@ -1797,9 +1815,9 @@ def _why(job: Job, code: int) -> str:
     said = _CORAL_SAID.search(tail)
     if said is not None:  # (it aborts the run: what mpirun says after it tells nothing)
         return f"REEF3D::CORAL stopped: {said.group(1).strip()}"
-    tail = tail.lower()
+    known = tail.lower()
     for sign, words in REASONS:
-        if sign in tail:
+        if sign in known:
             return words
     if code == 0:
         return ""
@@ -1807,7 +1825,8 @@ def _why(job: Job, code: int) -> str:
         return "REEF3D or mpirun was not found when it started: see Programs…"
     if code == 126:
         return "REEF3D or mpirun may not be started (its permissions): see Programs…"
-    return f"REEF3D stopped (code {code}): see its output"
+    said = _last_words(tail) if code == 1 else ""  # (its own stops: 1)
+    return f"REEF3D stopped (code {code}): {said or 'see its output'}"
 
 
 # ======================================================================== processes

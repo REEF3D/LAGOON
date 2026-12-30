@@ -4,6 +4,16 @@
 
 The first release on PyPI. Its main points on a page: `docs/whats-new.md`.
 
+### Runs that went on from a checkpoint are one run
+
+- After *Go on…* (or `I 45` in ctrl.txt) every item shows the run from its start: free surface, volume,
+  bodies, mooring lines, particles and refined blocks. The view had only the part since then, as REEF3D
+  begins a new LAGOON store and keeps the one before as `*.lagoon-earlier`. It works for VTU and VTP
+  files too, on another number of processes, and from a checkpoint before the last output.
+- *Clean up case folder* no longer offers the stores the run shown needs.
+- The Run mode gives REEF3D's own message when it stops with one ("X 180 1 reads the hull from
+  floating.stl, ..."), not only the exit code.
+
 ### Ready for the first release
 
 - The notes of a release are a page, `docs/whats-new.md`; the changelog's section is longer than

@@ -300,6 +300,14 @@ def test_the_end_is_when_it_ended(tmp_path, programs):
         ("There are not enough slots available in the system", "fewer cores"),
         ("write: No space left on device", "disk is full"),
         ("mpirun noticed that process 0 exited on signal 11 (Segmentation fault)", "crashed"),
+        # REEF3D's own messages, as it stops with them
+        (
+            "!!! 6DOF: X 180 1 reads the hull from floating.stl, the file cannot be opened !!!\n\n"
+            "-----------------------\nPrimary job  terminated normally, but 1 process returned",
+            "stopped (code 1): 6DOF: X 180 1 reads the hull from floating.stl",
+        ),
+        ("X 340: fish_forces.dat not found", "X 340: fish_forces.dat not found"),
+        ("!!! a warning at the start !!!\nsimtime: 1.5", "see its output"),
     ],
 )
 def test_why_in_words(tmp_path, programs, said, words):

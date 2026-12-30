@@ -202,9 +202,12 @@ def run_log(case_dir: Path) -> RunLog | None:
     return log
 
 
-def _split(frames: list[Frame], owners: dict) -> list[tuple[list[Frame], Run | None, list]]:
+def _split(
+    frames: list[Frame], owners: dict, case_dir: Path | None = None
+) -> list[tuple[list[Frame], Run | None, list]]:
     """Frames grouped by the run that wrote them, the latest run first, each with the
-    simulation times of its frames. Uses the run log; frames it does not know are
+    simulation times of its frames (a run that went on from a checkpoint with those of the
+    runs before it). Uses the run log; frames it does not know are
     split by modification times, as before."""
     if owners:
         by_run: dict[str, tuple[Run, list[Frame], list[float]]] = {}
@@ -224,11 +227,37 @@ def _split(frames: list[Frame], owners: dict) -> list[tuple[list[Frame], Run | N
             entry[1].append(frame)
             entry[2].append(output.time)
         if by_run:
+            if case_dir is not None:
+                _went_on(by_run, case_dir)
             groups = sorted(by_run.values(), key=lambda e: e[0].started, reverse=True)
             result = [(f, run, times) for run, f, times in groups]
             result += [(run, None, []) for run in split_runs(unknown)] if unknown else []
             return result
     return [(run, None, []) for run in split_runs(frames)]
+
+
+def _went_on(by_run: dict[str, tuple[Run, list, list]], case_dir: Path) -> None:
+    """Put the frames of the runs that the latest one goes on from (``I 45``) before its
+    own: one run to the reader."""
+    from lagoonviz.core.data.continued import before, kept
+
+    latest = max((run for run, _, _ in by_run.values()), key=lambda r: r.started)
+    runs = before(case_dir, run_log(case_dir), latest.id)
+    if not any(run.id in by_run for run in runs):
+        return
+    parts, starts = [], []
+    for run in [*runs, latest]:
+        _, frames, times = by_run.get(run.id, (run, [], []))
+        order = np.argsort(times, kind="stable")
+        parts.append(([frames[i] for i in order], np.asarray(times, np.float64)[order]))
+        starts.append(min((o.time for o in run.outputs), default=None))
+        by_run.pop(run.id, None)
+    count = kept([times for _, times in parts], starts)
+    by_run[latest.id] = (
+        latest,
+        [f for (frames, _), n in zip(parts, count, strict=True) for f in frames[:n]],
+        [float(t) for (_, times), n in zip(parts, count, strict=True) for t in times[:n]],
+    )
 
 
 def _dataset_from_folder(folder: Path) -> list[Dataset]:
@@ -273,7 +302,7 @@ STAMPS_READ = 5000
 
 def _datasets_by_run(key, solver, role, frames, folder, owners) -> list[Dataset]:
     datasets = []
-    for number, (run_frames, run, times) in enumerate(_split(frames, owners)):
+    for number, (run_frames, run, times) in enumerate(_split(frames, owners, folder.parent)):
         dataset = Dataset(
             key if number == 0 else f"{key}_earlier{number}", solver, role, run_frames, folder
         )
