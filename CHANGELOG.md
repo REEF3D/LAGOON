@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A password asked for when a case on another computer is opened can be typed: "Connecting…"
+  came over the question and blocked it.
 - A case on another computer: the status bar says when the connection is lost, not only when
   it is there again; and the reason noted is no longer a warning of Python's that has
   nothing to do with it (macOS).

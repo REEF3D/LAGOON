@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from contextlib import contextmanager
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QProgressDialog, QWidget
@@ -49,6 +50,33 @@ def hold(thread: threading.Thread, *held) -> None:
 _HELD: dict = {}
 
 
+#: milliseconds until the dialog of a job is shown: a short one shows none
+SHOWN_AFTER = 300
+#: the progress dialogs that are due, and the questions to the user that are open
+_DUE: list[QProgressDialog] = []
+_QUESTIONS: list = []
+
+
+@contextmanager
+def make_way():
+    """While a job asks the user something (a password, when it connects to another
+    computer), the progress dialogs are hidden: they came over the question, and as they
+    are modal it could not be answered."""
+    question = object()
+    _QUESTIONS.append(question)
+    for dialog in _DUE:
+        if isValid(dialog):
+            dialog.hide()
+    try:
+        yield
+    finally:
+        _QUESTIONS.remove(question)
+        if not _QUESTIONS:
+            for dialog in _DUE:
+                if isValid(dialog):
+                    dialog.show()
+
+
 def run_job(parent: QWidget, title: str, work, finish, failed=None, quiet: bool = False) -> None:
     """``work(progress)`` in a thread (``progress(fraction, text)``; it raises
     :class:`Cancelled` once cancelled), then ``finish(result)`` in the window's
@@ -57,7 +85,7 @@ def run_job(parent: QWidget, title: str, work, finish, failed=None, quiet: bool 
     dialog = QProgressDialog(title + "…", "Cancel", 0, 1000, parent)
     dialog.setWindowTitle(title)
     dialog.setWindowModality(Qt.WindowModal)
-    dialog.setMinimumDuration(1 << 30 if quiet else 300)
+    dialog.setMinimumDuration(1 << 30)  # (shown from here: see make_way)
     dialog.setAutoClose(False)
     dialog.setAutoReset(False)
     dialog.setValue(0)
@@ -76,6 +104,12 @@ def run_job(parent: QWidget, title: str, work, finish, failed=None, quiet: bool 
     dialog.canceled.connect(lambda: stop.set())
     box: dict = {}
 
+    def due() -> None:
+        if runner in _RUNNING and not stop.is_set() and isValid(dialog):
+            _DUE.append(dialog)
+            if not _QUESTIONS:
+                dialog.show()
+
     def let_go() -> None:
         # once the thread is gone: the last to hold a Qt object is this thread, not it
         if thread.is_alive():
@@ -85,6 +119,9 @@ def run_job(parent: QWidget, title: str, work, finish, failed=None, quiet: bool 
 
     def ended(error) -> None:
         let_go()
+        stop.set()  # (not shown any more)
+        if dialog in _DUE:
+            _DUE.remove(dialog)
         if not isValid(dialog):
             return  # the window it was for is gone
         dialog.close()
@@ -120,5 +157,7 @@ def run_job(parent: QWidget, title: str, work, finish, failed=None, quiet: bool 
         runner.done.emit(None)
 
     _RUNNING.add(runner)
+    if not quiet:
+        QTimer.singleShot(SHOWN_AFTER, due)
     thread = threading.Thread(target=run, name="lagoon-job", daemon=True)
     thread.start()

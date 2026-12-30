@@ -8,7 +8,13 @@ import time
 
 import pytest
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLineEdit, QMessageBox
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialogButtonBox,
+    QLineEdit,
+    QMessageBox,
+    QProgressDialog,
+)
 from reef3d_fixtures import make_run
 from remote_fixtures import files_of, over_pipes
 
@@ -256,6 +262,43 @@ def test_ssh_asks_in_a_dialog(qtbot, window):
 
     question = "The authenticity of host 'idun' ... (yes/no/[fingerprint])? "
     assert ask(trusts, "idun", question, "confirm") == "yes"
+
+
+def test_connecting_makes_way_for_the_question(qtbot, window, tmp_path, monkeypatch):
+    """The progress dialog came over the password, and as it is modal nothing could be
+    typed: neither one shown before the question nor one due while it is open."""
+    folder = make_run(tmp_path / "flume", frames=2, print_interval=0.5)
+    window.show()
+    seen = []
+
+    def progress():
+        return [d for d in window.findChildren(QProgressDialog) if d.isVisible()]
+
+    for wait in (0.0, 0.8):  # asked at once; asked after "Connecting…" is shown
+
+        def asks(address, alone=False, wait=wait):
+            time.sleep(wait)
+            seen.append(askpass.ask("idun", "Password: ", ""))
+            time.sleep(0.6)
+            return over_pipes(address)
+
+        def look():
+            dialog = QApplication.activeModalWidget()
+            seen.append((type(dialog).__name__, len(progress())))
+            if isinstance(dialog, SignInDialog):
+                dialog.answer.setText("sesam")
+                dialog.accept()
+                QTimer.singleShot(200, lambda: seen.append(len(progress())))
+
+        monkeypatch.setattr(client, "start", asks)
+        client.close_all()
+        opened = []
+        window.open_remote(f"idun:{folder}", opened.append)
+        QTimer.singleShot(int(1000 * wait) + 600, look)
+        qtbot.waitUntil(lambda opened=opened: bool(opened), timeout=10000)
+        assert seen == [("SignInDialog", 0), "sesam", 1], wait
+        assert not progress()
+        seen.clear()
 
 
 def test_how_to_install_can_be_copied(qtbot, window, monkeypatch):

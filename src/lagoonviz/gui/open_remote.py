@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from lagoonviz.core.remote import Address, askpass, client, is_remote, parse
-from lagoonviz.gui.jobs import run_job
+from lagoonviz.gui.jobs import make_way, run_job
 
 #: addresses offered again
 KEPT = 12
@@ -251,10 +251,11 @@ class RemoteNews(QObject):
                 self.window.statusBar().showMessage(asked.question, 30000)
                 asked.answer = ""
                 return
-            parent = QApplication.activeModalWidget() or self.window
-            dialog = SignInDialog(asked.computer, asked.question, asked.kind, parent)
-            if dialog.exec() == QDialog.Accepted:
-                asked.answer = dialog.said()
+            with make_way():  # ("Connecting…" is hidden)
+                parent = QApplication.activeModalWidget() or self.window
+                dialog = SignInDialog(asked.computer, asked.question, asked.kind, parent)
+                if dialog.exec() == QDialog.Accepted:
+                    asked.answer = dialog.said()
             dialog.answer.clear()
             dialog.deleteLater()
         finally:

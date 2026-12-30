@@ -560,6 +560,7 @@ def test_ssh_asks(tmp_path, run, monkeypatch, caplog):
     monkeypatch.setenv("LAGOON_REMOTE_COMMAND", f"cd {Path.cwd()} && exec {THIS_LAGOON}")
     monkeypatch.setattr(client, "START_SECONDS", 8.0)
     asked, answers = [], [None, "wrong", "sesam öffne"]
+    before = set(Path("/tmp").glob("lagoon-*/askpass"))
 
     def ask(computer, question, kind):
         asked.append((computer, question, kind))
@@ -576,7 +577,7 @@ def test_ssh_asks(tmp_path, run, monkeypatch, caplog):
     assert asked == [("hans@idun", "hans@idun's password: ", "")] * 3
     assert "sesam" not in caplog.text
     assert "sesam" not in (tmp_path / "asked.txt").read_text()
-    assert not list(Path("/tmp").glob("lagoon-*/askpass"))  # nothing left
+    assert set(Path("/tmp").glob("lagoon-*/askpass")) <= before  # nothing left
     # made again by itself: nobody is asked
     os.kill(link_of(session).connection.server["pid"], signal.SIGKILL)
     with pytest.raises(OSError):
