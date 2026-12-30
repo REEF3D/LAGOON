@@ -139,3 +139,46 @@ def test_the_last_command_of_a_pass_reads_only_its_own_values(tmp_path):
         "P 51": {"values": 2, "repeat": True},
         "Z 40": {"values": 1, "repeat": False},
     }
+
+
+def test_old_commands_are_told_not_offered(tmp_path):
+    """From REEF3D's reader: what it leaves out, what it stops at, what is there instead."""
+    from lagoonviz.core.data.controlfile import ControlFile, catalog_for
+
+    source = tmp_path / "read_control.cpp"
+    source.write_text(
+        "case 'A': control>>numint;\n switch(numint)\n"
+        " case 315: retired_key(control,p,c,numint);\n"
+        ' case 500: cout<<endl<<"!!! A 500 is no longer a key: N 60 switches it !!!"<<endl;\n'
+        " case 534: control>>A534;\n case 510: control>>A510;\n"
+    )
+    found = _tool().read_retired(source)
+    assert found["A 315"] == {} and found["A 500"] == {"stops": True, "text": "N 60 switches it"}
+    assert found["A 534"]["stops_at"] == 1 and "A 510" not in found
+    catalog = catalog_for("ctrl.txt")
+    assert not set(catalog.retired) & set(catalog.commands)
+    path = tmp_path / "ctrl.txt"
+    problems = catalog.check(ControlFile(path, "A 10 5\nA 500 1\nA 534 1\nA 534 0\nA 315 1\n"))
+    assert [(p.code, p.level) for p in problems] == [
+        ("A 500", "error"), ("A 534", "error"), ("A 534", "warning"), ("A 315", "warning"),
+    ]  # fmt: skip
+    assert "N 60" in problems[0].message and "A 510 11" in problems[1].message
+
+
+def test_the_programs_own_defaults_count(tmp_path):
+    tool = _tool()
+    ini = tmp_path / "ini.cpp"
+    ini.write_text(
+        "    A518=1;  // int bed\n    N40=-1;  // int scheme, chosen by the case\n"
+        "    X21=1;   // int density given\n    X21_d=900.0;  // double density\n"
+    )
+    entry = {"values": 1, "options": {}, "text": "", "title": "t"}
+    commands = {
+        "A 518": entry | {"default": ["2"]},
+        "N 40": entry | {"default": ["3"]},
+        "X 21": entry | {"default": ["900.0"]},
+    }
+    assert tool.program_defaults(commands, tool.read_defaults(ini)) == ["A 518: 2 -> 1"]
+    assert commands["A 518"]["default"] == ["1"]
+    assert commands["N 40"]["default"] == ["3"] and "chosen" in commands["N 40"]["default_text"]
+    assert commands["X 21"]["default"] == ["900.0"]

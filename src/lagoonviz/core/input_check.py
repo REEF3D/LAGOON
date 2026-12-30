@@ -264,7 +264,7 @@ def _output_and_end(report: InputReport, ctrl) -> None:
     add = report.problems.append
     every = ctrl.value("P 20")
     interval = ctrl.value("P 30")
-    store = ctrl.int("P 18", 0)
+    store = ctrl.int("P 18", 1)  # (REEF3D's own default since 2026: the store alone)
     surface = (
         report.solver in ("FNPF", "NHFLOW")
         and ctrl.int("P 180", 0) == 1
@@ -284,7 +284,7 @@ def _output_and_end(report: InputReport, ctrl) -> None:
             )
         )
     if store == 0 and ctrl.int("P 10", 1) == 0 and not surface:
-        add(Finding("warning", CTRL, "P 10 0 and no P 18: the run writes no 3D files"))
+        add(Finding("warning", CTRL, "P 10 0 and P 18 0: the run writes no 3D files"))
     end_time = ctrl.value("N 41")
     max_steps = ctrl.value("N 45")
     if not (end_time and 0 < end_time < 1e8) and not (max_steps and 0 < max_steps < 1e8):

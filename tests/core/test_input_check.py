@@ -33,7 +33,12 @@ def levels(report):
 def test_a_good_case_and_its_cost(tmp_path):
     report = check_case(write_inputs(tmp_path / "case"))
     assert report.ok and report.solver == "CFD"
-    assert [p.level for p in report.problems] == ["note"]  # the LAGOON store is off
+    assert not report.problems  # (REEF3D writes the LAGOON store without being asked)
+    (tmp_path / "case" / "ctrl.txt").write_text(
+        (tmp_path / "case" / "ctrl.txt").read_text() + "P 18 0\n"
+    )
+    report = check_case(tmp_path / "case")
+    assert levels(report) == [("note", "P 18")]
     facts = dict(report.facts)
     assert facts["Grid"] == "80 x 20 x 40 = 64,000 cells"
     assert facts["Per process"] == "32,000 cells on each of 2"

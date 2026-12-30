@@ -398,6 +398,14 @@ _VRANS = (
     "resistance coefficients α and β follow the coordinates in m."
 )
 FROM_READER = {
+    "A 418": (
+        "FNPF, linear runs: the shore reflects by its slope",
+        ["H_s", "T_p"],
+        "F",
+        "Linear FNPF runs (A 314 1) with a coast band (A 341, A 342): significant wave height [m] "
+        "and peak period [s] of the sea for which the shore sends a part of the waves back, by "
+        "the slope of the bed (Battjes). 0: the shore absorbs them.",
+    ),
     "B 270": (
         "VRANS porous box",
         ["x_start", "x_end", "y_start", "y_end", "z_start", "z_end", *_MATERIAL],
@@ -466,6 +474,10 @@ CHANGED = {
 #: choices newer than the guide the catalogue was made from, as REEF3D's sources have
 #: them (a choice given here replaces the guide's words, where its meaning changed)
 CHOICES = {
+    "A 518": {
+        "1": "wall function: the bed shear from A 519",
+        "2": "no slip: the flow at the bed resolved",
+    },
     "A 210": {
         "11": "semi-implicit, one-step (BCG) predictor",
         "12": "semi-implicit, SSP-RK2 predictor",
@@ -658,7 +670,8 @@ def read_defaults(path: Path) -> dict[str, tuple[str, str, str]]:
     ):
         letter, number, value, kind, comment = match.groups()
         comment = comment.strip()
-        if comment:
+        # (X21 says whether X 21 was given, X21_d is its value)
+        if comment and not re.search(rf"^\s*{letter}{number}_\w+\s*=", text, re.M):
             found.setdefault(f"{letter} {int(number)}", (kind or "", comment, value))
     return found
 
@@ -670,6 +683,67 @@ def _title(comment: str) -> str:
     if len(head) > 70:
         head = head[:70].rsplit(" ", 1)[0] + " ..."
     return head[:1].upper() + head[1:]
+
+
+#: commands REEF3D still reads and takes with one value only: the value it stops at, and why
+MOVED = {
+    "A 226": (1, "the semi-implicit SFLOW is A 210 11, 12 or 13"),
+    "A 229": (0, "the wetting and drying of the semi-implicit SFLOW follows A 243"),
+    "A 534": (1, "the semi-implicit NHFLOW is A 510 11, 12 or 13"),
+}
+
+
+def read_retired(path: Path) -> dict[str, dict]:
+    """The commands ``read_control.cpp`` knows from old files only: those it leaves out with a
+    message (``retired_key``), and those it stops at ("is no longer a key: ...")."""
+    found: dict[str, dict] = {}
+    letter = ""
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if match := re.search(r"case\s*'([A-Z])'", line):
+            letter = match[1]
+        match = re.search(r"case\s+(\d+)\s*:(.*)", line)
+        if not match or not letter:
+            continue
+        code = f"{letter} {int(match[1])}"
+        if "retired_key(" in match[2]:
+            found[code] = {}
+        elif why := re.search(r"is no longer a key: (.*?)\s*!!!", match[2]):
+            found[code] = {"stops": True, "text": why[1]}
+        elif code in MOVED:
+            value, text = MOVED[code]
+            found[code] = {"stops_at": value, "text": text}
+    return found
+
+
+def _number(text: str) -> float | None:
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def program_defaults(commands: dict, defaults: dict[str, tuple[str, str, str]]) -> list[str]:
+    """The default of a command with one value is the program's own, whatever the guide says
+    (LAGOON writes it when a command is added). A program that starts with -1 chooses by the
+    case: the guide's value stays as the usual one, and the text says so. Returns what changed."""
+    changed = []
+    written = {code for table in NEWER.values() for code in table} | set(FROM_READER)
+    for code, entry in commands.items():
+        if code not in defaults or entry.get("values") != 1 or len(entry.get("default", [])) != 1:
+            continue
+        _kind, comment, value = defaults[code]
+        ours, theirs = _number(entry["default"][0]), _number(value)
+        if theirs is None or ours is None or ours == theirs:
+            continue
+        if theirs < 0:
+            entry["default_text"] = "chosen by REEF3D for the case"
+            continue
+        changed.append(f"{code}: {entry['default'][0]} -> {value}")
+        entry["default"] = [value]
+        entry.pop("default_text", None)
+        if not entry.get("documented", True) and code not in written:
+            entry["title"] = entry["text"] = ""  # (what the comment says now)
+    return changed
 
 
 def describe_from_defaults(commands: dict, defaults: dict[str, tuple[str, str]]) -> dict:
@@ -730,8 +804,11 @@ def describe_from_reader(commands: dict, program: str = "reef3d") -> dict:
 
 def merge(catalog: dict, source: dict[str, dict], program: str = "reef3d") -> dict:
     """The guide's commands with the reader's counts; commands only the reader knows
-    are added, undocumented; commands the reader no longer has are marked."""
+    are added, undocumented; commands of the guide the reader no longer has are marked."""
     commands = catalog["commands"]
+    for code in [c for c, e in commands.items() if not e.get("documented", True)]:
+        if code not in source:  # (neither in the guide nor in the program any more)
+            del commands[code]
     for code, entry in commands.items():
         known = source.get(code)
         if known is None:
@@ -790,9 +867,16 @@ def main(argv: list[str] | None = None) -> int:
             catalog = {"program": program, "file": file, "source": path} | catalog
         if reader.is_file():
             catalog = merge(catalog, read_source(reader), name)
+            if retired := read_retired(reader):
+                catalog["retired"] = retired
+                for code in retired:  # (not offered any more; a file that has one is told)
+                    catalog["commands"].pop(code, None)
             defaults = trees[name] / "src" / "ini.cpp"
             if defaults.is_file():
-                describe_from_defaults(catalog["commands"], read_defaults(defaults))
+                values = read_defaults(defaults)
+                for line in program_defaults(catalog["commands"], values):
+                    print(f"  default of {line}")
+                describe_from_defaults(catalog["commands"], values)
         else:
             print(f"{reader} not found: counts from the guide only")
         target.write_text(

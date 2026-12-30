@@ -399,7 +399,6 @@ F 42 | First sharpening over | m |  | From the free surface.
 A 210 | Time scheme (SFLOW)
 A 211 | Accuracy in space (SFLOW) |  |  | WENO (4) keeps waves, first order damps them.
 A 220 | Wave pressure (SFLOW) |  |  | Hydrostatic for rivers and tides, non-hydrostatic for waves.
-A 223 | Weight of the new water level |  |  | Not used at present.
 A 240 | Free surface (SFLOW)
 A 310 | Time scheme (FNPF)
 A 311 | Accuracy in space (FNPF) |  |  | 4, 5: WENO5, stable; 6: more accurate for waves that do not break.

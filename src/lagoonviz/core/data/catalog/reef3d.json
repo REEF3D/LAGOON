@@ -292,23 +292,6 @@
    "default_text": "1.0·10^-5",
    "modules": "S"
   },
-  "A 223": {
-   "title": "Blending of current and previous free surface for the hydrostatic pressure gradient at patch boundaries",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "double"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [
-    "0.5"
-   ],
-   "text": "Weight θ of the current free surface: θ η^n+1 + (1-θ) η^n. Range 0–1. Currently not used: the hydrostatic pressure gradient at the SFLOW patches it was meant for was never active and has been removed with the patchBC revision (October 2026).",
-   "modules": "S"
-  },
   "A 224": {
    "title": "Dispersion parameter α for A 220 3",
    "repeat": false,
@@ -346,26 +329,6 @@
    "text": "With option 2 (HLLC), the fluxes of the tangential momentum components (v on the x-faces, u on the y-faces, and the vertical velocity of the non-hydrostatic schemes on both) are the HLL mass flux of the face times the reconstructed tangential velocity upwind of it. This resolves shear layers and contact waves with less numerical diffusion. The mass and normal momentum fluxes stay HLL. On curvilinear grids (G 50), option 2 is ignored and HLL is used. Not used with the semi-implicit free surface (A 226 1).",
    "modules": "S"
   },
-  "A 226": {
-   "title": "Free surface time integration for SFLOW",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "int"
-    }
-   ],
-   "values": 1,
-   "options": {
-    "0": "explicit",
-    "1": "semi-implicit θ method"
-   },
-   "default": [
-    "0"
-   ],
-   "text": "Option 0 is the explicit HLL scheme with the Runge-Kutta scheme A 210. Option 1 is a semi-implicit θ method (A 227): the water level follows from a linear system with the face discharges (solver N 10), and the advection and diffusion terms are integrated explicitly with an SSP Runge-Kutta predictor (A 210). The gravity wave speed then does not limit the time step (A 228), which suits long simulations such as rivers and tides. The bed friction (A 218) is treated implicitly. Option 1 requires the hydrostatic pressure (A 220 0; note that the default is A 220 2). It is not available with patch boundary conditions (B 411 – B 422), with 6DOF and direct forcing (X 10 >0), with the subcycling of the mesh refinement (G 7 1) or with the SEASTATE surfbeat mode (A 750 1 with A 770 1): the run stops with a message. Option 1 is available on curvilinear and multi-block grids (G 50) and with the mesh refinement (G 1): every block and refinement patch has its own semi-implicit step, one water level system is solved over the cells of all grids, and the time step (A 228) is the smallest over the cells of all grids. With the SEASTATE coupling (A 750 1), the wave force acts in the predictor, and the St",
-   "modules": "S"
-  },
   "A 227": {
    "title": "Implicitness θ of the semi-implicit free surface",
    "repeat": false,
@@ -397,26 +360,6 @@
    "default": [],
    "text": "Used with A 226 1 and the adaptive time step (N 48 1). The time step follows from the Courant number N 47 of the flow velocity alone (without the gravity wave speed) and, with A 212 1, the explicit diffusion limit, and is capped at A 228 (s). The first time step is A 228. With 0, the cap is the explicit gravity wave limit, so the semi-implicit scheme runs with about the explicit time step; a message is printed.",
    "default_text": "0.0 (cap at the explicit gravity wave limit)",
-   "modules": "S"
-  },
-  "A 229": {
-   "title": "Wetting-drying iteration for the semi-implicit free surface",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "int"
-    }
-   ],
-   "values": 1,
-   "options": {
-    "0": "OFF",
-    "1": "ON"
-   },
-   "default": [
-    "1"
-   ],
-   "text": "Used with A 226 1. With option 1, the water level system is solved with the nonlinear wet volume (η + d, 0) of each cell (Casulli 2009): starting from all cells wet, the wet pattern is updated and the system solved again, at most 20 times, until the pattern no longer changes. This keeps the volume exact at the wet-dry front. With option 0, the linear system is solved once with all cells wet.",
    "modules": "S"
   },
   "A 231": {
@@ -883,23 +826,6 @@
    "text": "Coefficient of the bottom-shear production term in the ε-equation of the depth-averaged k-ε model (A 260 1). The bed source of the ω-equation of the k-ω model (A 260 2) is derived from the same equilibrium and also uses A 264. The default 3.6 follows Rastogi and Rodi (1978).",
    "modules": "S"
   },
-  "A 270": {
-   "title": "SFLOW on a device (sflow_device.h)",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "int"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [
-    "0"
-   ],
-   "text": "SFLOW on a device (sflow_device.h), the explicit hydrostatic step (A 210 2/3, A 220 0) with wetting and drying in a closed basin on one rank, in single precision: 0 CPU, 1 Metal GPU (macOS), 2 reference device (the kernels on the CPU, single precision), 3 reference device in double (as the CPU path to round-off). Not in the user guide yet.",
-   "documented": false
-  },
   "A 301": {
    "title": "",
    "repeat": false,
@@ -1152,28 +1078,6 @@
    "text": "",
    "modules": "F"
   },
-  "A 315": {
-   "title": "Free-surface gradient treatment",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "int"
-    }
-   ],
-   "values": 1,
-   "options": {
-    "0": "legacy",
-    "1": "upwinded kinematic FSBC",
-    "2": "as 1, plus symmetric geometry gradients",
-    "3": "as 1, with the Godunov gradient in the kinematic FSBC"
-   },
-   "default": [
-    "1"
-   ],
-   "text": "Option 0 is the legacy scheme: ∂η/∂ x is upwinded by the sign of the potential gradient and used everywhere. Option 1 upwinds the gradient in the kinematic boundary condition by ∂ H/∂η_x, using a symmetric stencil at zero speed. Option 2 is option 1 plus symmetric gradients for the geometry terms (sigma metrics, breaking, wind, dynamic boundary condition). Option 3 is option 1 with a Godunov gradient in the kinematic boundary condition: from the left- and right-biased gradients, the one that minimises or maximises the Hamiltonian is chosen, including the sonic point. This avoids the steepening of grid-scale dips and spikes of the free surface, e.g.\\ next to moored bodies. Away from sonic points and for small slopes, it is identical to option 1.",
-   "modules": "F"
-  },
   "A 316": {
    "title": "WENO5 near the shoreline",
    "repeat": false,
@@ -1192,27 +1096,8 @@
     "1"
    ],
    "text": "Only used with wetting-and-drying (A 343 ≥ 1) and WENO5 (A 311 4, 5). Where the stencil is not fully wet, option 1 falls back to a first-order gradient from wet neighbours. Option 0 is the legacy zero gradient.",
-   "modules": "F"
-  },
-  "A 317": {
-   "title": "Bed metrics",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "int"
-    }
-   ],
-   "values": 1,
-   "options": {
-    "0": "legacy",
-    "1": "symmetric bed gradient and bed curvature"
-   },
-   "default": [
-    "1"
-   ],
-   "text": "Option 1 computes a symmetric bed gradient and includes the bed curvature terms. Option 0 is the legacy treatment: a left-biased bed gradient without wetting-drying, and zero bed curvature.",
-   "modules": "F"
+   "modules": "F",
+   "default_text": "chosen by REEF3D for the case"
   },
   "A 318": {
    "title": "Nonlinear weights of the WENO5 free-surface gradients",
@@ -1337,26 +1222,6 @@
    "default_text": "0.0 (relax to zero)",
    "modules": "F"
   },
-  "A 327": {
-   "title": "Vertical derivative of the potential at the free surface",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "int"
-    }
-   ],
-   "values": 1,
-   "options": {
-    "0": "legacy",
-    "1": "Fornberg weights on the sigma nodes"
-   },
-   "default": [
-    "1"
-   ],
-   "text": "Discretization of the one-sided derivative ∂/∂σ at the free-surface node, used for the vertical velocity in the free-surface boundary conditions. Option 1 computes the stencil weights on the actual positions of the sigma nodes (Fornberg 1988), which is exact for polynomials in σ for any vertical grid stretching. Option 0 is the legacy stencil in grid-index space, which loses accuracy on strongly stretched vertical grids (e.g.\\ few layers in deep water with B 103 5). The stencil has 3 nodes for A 311 1, 5 for A 311 2, 4, 5 and 7 for A 311 6, and is reduced next to inactive nodes. Not used with A 311 3 (WENO3), which has its own stencil.",
-   "modules": "F"
-  },
   "A 328": {
    "title": "Implicit cross-derivative terms of the Laplace equation",
    "repeat": false,
@@ -1375,7 +1240,8 @@
     "0"
    ],
    "text": "With option 1, the mixed derivatives of the sigma-transformed Laplace equation (see A 324) are assembled into the matrix, giving a 15-point operator (9-point in 2D) instead of the 7-point matrix with the cross terms on the right-hand side. The system is solved with the BiCGStab of REEFMG, preconditioned by a V-cycle on the 7-point part. Only couplings to nodes that are not unknowns (free surface, walls, dry cells) stay on the right-hand side. Requires REEFMG (N 10 1); with other solvers the cross terms stay explicit. With the mesh refinement (G 1), the cross terms are also implicit on the refined patches.",
-   "modules": "F"
+   "modules": "F",
+   "default_text": "chosen by REEF3D for the case"
   },
   "A 329": {
    "title": "Order of velocity potential extrapolation for Dirichlet wave generation and active wave absorption",
@@ -2916,6 +2782,26 @@
    "text": "Ice: form drag coefficient C_e of the submerged floe edges (0: off). On by default: it resists the mean drift, without it floes keep accelerating in waves. Not in the user guide yet.",
    "documented": false
   },
+  "A 418": {
+   "title": "FNPF, linear runs: the shore reflects by its slope",
+   "repeat": false,
+   "params": [
+    {
+     "name": "H_s",
+     "type": "double"
+    },
+    {
+     "name": "T_p",
+     "type": "double"
+    }
+   ],
+   "values": 2,
+   "options": {},
+   "default": [],
+   "text": "Linear FNPF runs (A 314 1) with a coast band (A 341, A 342): significant wave height [m] and peak period [s] of the sea for which the shore sends a part of the waves back, by the slope of the bed (Battjes). 0: the shore absorbs them. Not in the user guide yet.",
+   "documented": false,
+   "modules": "F"
+  },
   "A 430": {
    "title": "FNPF Laplace",
    "repeat": false,
@@ -3625,11 +3511,11 @@
    ],
    "values": 1,
    "options": {
-    "1": "slip",
-    "2": "no-slip"
+    "1": "wall function: the bed shear from A 519",
+    "2": "no slip: the flow at the bed resolved"
    },
    "default": [
-    "2"
+    "1"
    ],
    "text": "",
    "modules": "N"
@@ -3693,23 +3579,6 @@
     "0"
    ],
    "text": "With option 0, velocities and fluxes are set to zero on cell faces between fluid cells and direct-forcing solids or floating bodies. At fixed direct-forcing solids (A 580 1, A 581–A 590), the continuity fluxes of the free surface equation through the faces of the solid cells are also set to zero, so that no water passes into or through the solid. Any other value turns this off.",
-   "modules": "N"
-  },
-  "A 522": {
-   "title": "Bed slope factor in the non-hydrostatic pressure",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "double"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [
-    "5.0"
-   ],
-   "text": "In the bottom layer, the vertical interpolation weight of the horizontal velocities in the pressure solution (A 520 1, 2) is reduced by (1 - A 522 |∂ d/∂ x|, 0). This improves robustness over steep bed slopes.",
    "modules": "N"
   },
   "A 524": {
@@ -3840,7 +3709,7 @@
    "values": 1,
    "options": {},
    "default": [
-    "3.0"
+    "10.0"
    ],
    "text": "Limits the discharge in each wet cell to |uh| ≤ A 531· h√(gh). Next to dry cells, a factor 0.1 is applied when B 60 is used (NHFLOW: B 60 1, also in the shallow cells of A 545). In NHFLOW, the area is set by A 532. Also used by SFLOW.",
    "modules": "SN"
@@ -3886,26 +3755,6 @@
    "text": "Adds the vertical Courant number Δ z/|w| and a source-term criterion to the time step control.",
    "modules": "N"
   },
-  "A 534": {
-   "title": "Hydrostatic semi-implicit free surface",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "int"
-    }
-   ],
-   "values": 1,
-   "options": {
-    "0": "OFF (explicit)",
-    "1": "ON"
-   },
-   "default": [
-    "0"
-   ],
-   "text": "Solves the hydrostatic NHFLOW equations with a semi-implicit free surface (θ method, Casulli and Cattani 1994), intended for long simulations such as tides, rivers and coastal flows. In each time step, the explicit terms are integrated with the SSP-RK2 or SSP-RK3 predictor of A 510, and the free surface elevation follows from one 2D linear system. The vertical diffusion, the vertical advection, the bed friction (A 519 1) and the pressure gradient are implicit in each water column. The time step is then limited only by the advective Courant number (N 47) and the explicit horizontal diffusion, not by the gravity wave speed; it is capped by A 536. The volume and the open boundary discharges are written to REEF3D_NHFLOW_Log/REEF3D_NHFLOW_SI.dat. Requires the hydrostatic pressure (A 520 0). Works on Cartesian, curvilinear and multi-block grids (G 50); on multi-block grids, G 57 adds a coarse space across the blocks to the preconditioner of the free surface solve. With mesh refinement (G 1), one free surface system is solved over the leaf cells of all grids, with one time step for all levels. The run stops with a message for subcycling (G 7 1) and vertical refinement (G 6 1) of the mesh ",
-   "modules": "N"
-  },
   "A 535": {
    "title": "Implicitness θ of the semi-implicit free surface",
    "repeat": false,
@@ -3918,7 +3767,7 @@
    "values": 1,
    "options": {},
    "default": [
-    "0.55"
+    "0.5"
    ],
    "text": "Used with A 534 1. The free surface gradient and the divergence of the discharges are weighted with θ at the new and 1-θ at the old time level. θ=1 is fully implicit. Values below 0.5 are unstable for large time steps; a message is printed.",
    "modules": "N"
@@ -6886,23 +6735,6 @@
    ],
    "text": "Full approximation scheme (FAS): every n iterations (nonstationary: iterations of the time step), the residuals of the fine cells are restricted to a coarse grid, which is iterated m times, and the coarse change is passed back to the fine cells (multiplicative, between 1/4 and 4). This carries the information across the domain faster and reduces the number of iterations. With mesh refinement (G 1), level 0 is the coarse grid of the patches of all levels. Without mesh refinement, a V-cycle runs over up to six coarse grids of 2 × 2 cells each: m/2 iterations before and m/2 after the next coarser grid, 4m on the coarsest. Nonstationary runs correct within the step but not after its last iteration, so they need at least 2 iterations per step (A 707). Without mesh refinement, not available with diffraction (A 718), vegetation (A 754) or the coupling (A 750 1). Not available with the surfbeat model. n = 0 switches it off."
   },
-  "A 759": {
-   "title": "The DIA quadruplets (A 733 1) of all cells on a device",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "int"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [
-    "0"
-   ],
-   "text": "The DIA quadruplets (A 733 1) of all cells on a device, single precision: 0 off (the CPU), 1 the GPU of an Apple Silicon Mac (Metal), 2 the reference device (the same kernels on the threads of the CPU); with A 767 1, one rank, a uniform grid. Not in the user guide yet.",
-   "documented": false
-  },
   "A 760": {
    "title": "Handover point for the phase-resolved wave generation",
    "repeat": true,
@@ -7041,7 +6873,8 @@
    "default": [
     "0"
    ],
-   "text": "With option 1, the source terms of a cell are evaluated once per iteration, in the sweep of the first directional quadrant, for all directions. Their production and damping parts of the other three quadrants are kept (single precision, per wet cell) and used by the sweeps of these quadrants instead of evaluating the terms again. This saves time with the wind sea (wind input A 730 or DIA quadruplets A 733 1), the expensive terms, and has no effect without them. The terms of the other quadrants then lag by one sweep through the integral parameters, the whitecapping and the DIA; the converged solution is the same. Not used for the residuals of the FAS correction (A 758), with the surfbeat model or in the composite sweep of the mesh refinement (A 797 1). A cell whose energy is limited by A 737 is evaluated again."
+   "text": "With option 1, the source terms of a cell are evaluated once per iteration, in the sweep of the first directional quadrant, for all directions. Their production and damping parts of the other three quadrants are kept (single precision, per wet cell) and used by the sweeps of these quadrants instead of evaluating the terms again. This saves time with the wind sea (wind input A 730 or DIA quadruplets A 733 1), the expensive terms, and has no effect without them. The terms of the other quadrants then lag by one sweep through the integral parameters, the whitecapping and the DIA; the converged solution is the same. Not used for the residuals of the FAS correction (A 758), with the surfbeat model or in the composite sweep of the mesh refinement (A 797 1). A cell whose energy is limited by A 737 is evaluated again.",
+   "default_text": "chosen by REEF3D for the case"
   },
   "A 768": {
    "title": "ST4: friction velocity of the wind input",
@@ -8602,7 +8435,8 @@
     "0"
    ],
    "text": "Ramps the generated wave up smoothly from zero, f = t/t_r - (1)/(π)(π t/t_r) for t < t_r, with the ramp duration t_r from B 102.",
-   "modules": "SFNC"
+   "modules": "SFNC",
+   "default_text": "chosen by REEF3D for the case"
   },
   "B 102": {
    "title": "Ramp function duration",
@@ -11759,7 +11593,7 @@
     "42": "High Resolution TVD scheme with Weller limiter"
    },
    "default": [
-    "0"
+    "5"
    ],
    "text": "Use together with C 10. When suspended sediment transport is active (S 12 ≥ 1), the concentration convection is replaced by an implicit WENO HJ scheme. With the CFD mesh refinement (G 1), only the options 0, 1 and 4 are supported (see C 10).",
    "modules": "C"
@@ -12185,7 +12019,8 @@
     "1"
    ],
    "text": "Treatment of solid neighbour cells in the implicit momentum diffusion (D 20 = 2, not used with VOF-PLIC F 80 = 4). If X 10 > 0 (6DOF), D 22 is set to 2 automatically. With D 22 = 1 and S 10 = 1, the direct-forcing flags are also updated after each bed change.",
-   "modules": "C"
+   "modules": "C",
+   "default_text": "chosen by REEF3D for the case"
   },
   "D 23": {
    "title": "Time accuracy of the implicit momentum diffusion",
@@ -12421,7 +12256,8 @@
     "1.5"
    ],
    "text": "Half width of the smoothed Heaviside function of the particle indicator for resolved particles, in cells (at least 0.1).",
-   "modules": "NC"
+   "modules": "NC",
+   "default_text": "chosen by REEF3D for the case"
   },
   "E 19": {
    "title": "Penetration correction factor",
@@ -12994,7 +12830,8 @@
     "0.0"
    ],
    "text": "CFD level set (F 30 with the reinitialisation F 40 3): the narrow band, the reinitialisation and the transport of the level set (F 35 5) only in the cells within F48 cells of the free surface and two layers around them; the level set further away keeps its value (its sign) until the band reaches it; at least F 45 + 3, G 24 F 45 + 1 and N 57 + 2 cells; 0 off (all cells). Not in the user guide yet.",
-   "documented": false
+   "documented": false,
+   "default_text": "chosen by REEF3D for the case"
   },
   "F 49": {
    "title": "CFD level set: the reinitialisation (F 40 3) on a device",
@@ -13349,7 +13186,8 @@
     "0.0"
    ],
    "text": "F 41 1 (the single-phase level set): a cell counts as water in the ghost fluid method from phi >= F 66 h (h the mean spacing), as PIC (F 81 1, 0.01). A cell with the surface just above its centre then counts as air, and the cell below places the surface beyond it (theta 1 to 1 + F 66). With 0 such a cell is water with theta below 0.05, clipped to 0.05: the surface is moved up to 0.05 cells away from the water, each time it passes a cell centre and always the same way (the water volume drifts, waves are damped, the more the finer the grid). 0.05 recommended. Default 0. Not in the user guide yet.",
-   "documented": false
+   "documented": false,
+   "default_text": "chosen by REEF3D for the case"
   },
   "F 67": {
    "title": "F 41 1 (the single-phase level set): after the extension of the ...",
@@ -13366,7 +13204,8 @@
     "0"
    ],
    "text": "F 41 1 (the single-phase level set): after the extension of the velocities into the air, the cells of the first F 67 layers in the air next to the water (1 or 2) are made free of divergence: a potential q there with div(u - grad q) = 0, q = 0 beyond the layers, the faces next to the water (from the projection), to a solid and to the outside unchanged. The extension alone (the mean of the neighbours) is not free of divergence: the level set moved with it loses water (8 mm of 0.5 m in 60 s in a wave flume) and the waves lag (120 degrees after 20 wavelengths). On the patches of the mesh refinement each patch alone, closed at its edges. Where the solver does not converge or the correction would be larger than the velocities of the band, the extension of that grid is kept as it is for the step. With F 66 0.05; 2 recommended. Default 0. Not in the user guide yet.",
-   "documented": false
+   "documented": false,
+   "default_text": "chosen by REEF3D for the case"
   },
   "F 68": {
    "title": "Seaward free surface level",
@@ -13393,7 +13232,8 @@
     "0"
    ],
    "text": "The level set (F 30; uniform grids, and the mesh refinement G 1 with G 7 0 and G 40 0 over the leaf cells of all grids, cfd_amr_lvc.cpp): a local volume correction. 0 (default): none. 1: once per step, after the transport and the reinitialisation, the water volume is compared with that of a conservative transport of H(phi) of the start of the step (first-order upwind fluxes with the velocity of the transport: the in- and outflow at the boundaries included), and the difference is put back by phi += lambda w h in the cells of the interface band, w = |kappa| h (at most 1): where the surface is curved (the tips of tongues, jets and breakers, where the level set loses its water), not on a flat or calm surface (unlike the uniform shift of F 46). lambda by three Newton steps; a step that would need |lambda| > 0.5 (a flat surface, waves: no loss at a tip) is not corrected. With the single phase (F 41 1) and two phases. Validation CFD AMR speed/32, 33 (the mesh refinement). Default 0. Not in the user guide yet.",
-   "documented": false
+   "documented": false,
+   "default_text": "chosen by REEF3D for the case"
   },
   "F 70": {
    "title": "Phase 1 box",
@@ -14865,42 +14705,6 @@
    "text": "With option 0, all levels advance with one global time step. With option 1, level l takes 2^l steps per level-0 step: every level takes two steps of half the step of the next coarser level, with the cells around its patches filled from the coarser level linearly in time. The level-0 time step is limited by the cells of every level as if they were 2^l times larger. In SFLOW and NHFLOW, the fluxes at the coarse-fine faces are corrected after the fine steps (refluxing), so that mass and momentum are conserved across the interface; the non-hydrostatic pressure (SFLOW A 220 1–3, NHFLOW) is solved per level and followed by a synchronisation projection. In CFD, the pressure of every level is projected on that level with the pressure of the coarser level at the patch edges, followed by one composite synchronisation projection over all levels at the end of the level-0 step; floating bodies (X 10 1) are advanced by the finest level. In FNPF and NHFLOW, subcycling with a moving body requires the body zone (G 12): the finest level advances the body, and the zone margin is at least 12 level-0 cells; without G 12, a message is printed and option 0 is used (NHFLOW with the sharp hull X 15 8: the ",
    "modules": "SFNC"
   },
-  "G 8": {
-   "title": "CFD mesh refinement: the coarse value at the position of a fine cell ...",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "int"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [
-    "0"
-   ],
-   "text": "CFD mesh refinement: the coarse value at the position of a fine cell at a patch edge (the pressure, its correction and the hydrostatic pressure, linear in the density-weighted distance across the coarse cell): 1 the density of the coarse column from its own level set, interpolated to the height of the fine cell, so that the weights are those of the coarse column; 0 the level set of the fine cell at its end (the weights grow without bound where the fine cell lies closer to the free surface than the coarse column: the faces of a patch edge in the air near the free surface then oscillate and grow). Not in the user guide yet.",
-   "documented": false,
-   "in_program": false
-  },
-  "G 9": {
-   "title": "CFD mesh refinement with the level set: the interface width of the ...",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "int"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [
-    "0"
-   ],
-   "text": "CFD mesh refinement with the level set: the interface width of the density of the faces between a fine and a coarse cell at a patch edge (the predictor, the matrix and the correction of these faces): 0 (default) that of the fine level, 1 the mean of the widths of the fine and the coarse level, 2 that of the coarse level. The pressure across such a face is that of the coarse cell, in the interface width of its level; with 0 a face in the air next to a coarse cell inside its band is accelerated by the pressure of a mixture. Not in the user guide yet.",
-   "documented": false,
-   "in_program": false
-  },
   "G 10": {
    "title": "Mesh refinement box",
    "repeat": true,
@@ -15058,24 +14862,6 @@
    "text": "CFD mesh refinement: number of static refinement boxes refined up to level l: l xs xe ys ye zs ze (G 15: up to the finest level G 1). Not in the user guide yet.",
    "documented": false
   },
-  "G 17": {
-   "title": "CFD mesh refinement with the level set: where the hydrostatic columns ...",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "int"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [
-    "0"
-   ],
-   "text": "CFD mesh refinement with the level set: where the hydrostatic columns of the faces of a patch edge start (pr_hydro, and the pressure under the patches G 29). 0 (default): both the coarse and the fine column at the plane on top of the patch, each with half of its first cell; with the free surface near that plane the two half cells do not weigh the same, and under a surface that is not level the difference changes along the edge: a pressure gradient in the air below the top of the patch (a sloshing surface through the top of a static band: 2.7 m/s against 0.3 m/s on one grid). 1: the coarse column starts at the coarse cell above the plane, whose value is that of the fine cell below it less the weight between the two centres with the density of the face between them; no change where the plane lies in one phase. Still water in a refined box whose top lies inside the interface width of level 0 and whose sides run through the surface: with 0 and G 28 0 at 1e-7 m/s for 1 s, then growing (1 m/s after 3 s); with 1, or with one width (G 28 3), at rest. Best with one interface width on all levels (G 28 1, 2 or 3): with G 28 0 the mixture of the coarse level lies above the air of the fine one. Not in the user guide yet.",
-   "documented": false,
-   "in_program": false
-  },
   "G 18": {
    "title": "CFD mesh refinement with the single phase (F 41 1): the coarse value ...",
    "repeat": false,
@@ -15091,7 +14877,8 @@
     "0"
    ],
    "text": "CFD mesh refinement with the single phase (F 41 1): the coarse value at the position of a fine cell of a patch edge (pr_weights: the coarse cell and its neighbours across the edge, linear) from the water only. 0 (default): a neighbour in the air enters with its p = 0, the value of the row of the ghost fluid method. Under a surface that crosses the edge the coarse value of the fine cells next to the surface is then not hydrostatic: still water moves in and out of the patch there (0.06 m/s after 0.5 s, validation CFD AMR speed/27). 1: a neighbour in the air takes the ghost value of the ghost fluid method, p of its water neighbour extrapolated to p = 0 at the surface (theta as pic_gfm_matrix); a coarse cell in the air with the fine cell in the water: the value on the line from its water neighbour to the surface. Linear pressures (hydrostatic) are then exact. The hydrostatic columns (pr_hydro) keep the linear weights. Recommended 1 with F 41 1. Not in the user guide yet.",
-   "documented": false
+   "documented": false,
+   "default_text": "chosen by REEF3D for the case"
   },
   "G 19": {
    "title": "CFD mesh refinement with the single phase (F 41 1",
@@ -15108,7 +14895,8 @@
     "0"
    ],
    "text": "CFD mesh refinement with the single phase (F 41 1, 2): the velocities around a patch for the extension into the air (cfd_amr::single_extend). The faces around a patch between two fluid cells count as known there. 0 (default): they hold the velocity of the projection (fill_vel_after, before any extension), which in the air is that of the predictor: free fall, g dt per step. The extension of the patch took it into the first air layers of the columns at the patch edge, and still water there moved (5e-4 m/s, in the water next to the edge; validation CFD AMR speed/29). 1: the faces around the patch in the air (neither cell in the water) take the velocity of the coarser level after its extension (and of the siblings), the air beyond its layers at rest. Recommended 1 with F 41 1. Not in the user guide yet.",
-   "documented": false
+   "documented": false,
+   "default_text": "chosen by REEF3D for the case"
   },
   "G 20": {
    "title": "Mesh refinement: free surface jump criterion",
@@ -15250,42 +15038,6 @@
    ],
    "text": "CFD mesh refinement with CPM: flag the cells near the bed where it is mobile, the bed shear stress above this many times the critical one or the bed moved by a cell of the grid of CPM; 0 off. Not in the user guide yet.",
    "documented": false
-  },
-  "G 28": {
-   "title": "CFD mesh refinement: the half width of the smoothed interface of the ...",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "int"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [
-    "0"
-   ],
-   "text": "CFD mesh refinement: the half width of the smoothed interface of the density and the viscosity (the Heaviside of F 45): 0 (default) F 45 times the cell size of every level, 1 one width on all levels, that of level 0 (F 45 times its spacing, as without refinement), 2 one width on all levels, that of the finest level G 1, 3 one width on all levels, F 45 times the arithmetic mean of the cell sizes of the levels 0 to G 1 (kept for the whole run). Not in the user guide yet.",
-   "documented": false,
-   "in_program": false
-  },
-  "G 29": {
-   "title": "CFD mesh refinement with the level set",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "int"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [
-    "0"
-   ],
-   "text": "CFD mesh refinement with the level set: 1 the pressure of the cells under a patch restricted relative to the discrete hydrostatic pressure of each grid (p = h_coarse + mean of p - h_fine over the children; h: the sum of g rho dz of the face densities of the grid down from the top of the patch, as pr_hydro), so that the coarse cells under a patch keep the hydrostatic pressure of the coarse grid across the free surface (every level smears the free surface over F 45 of its own cells); with G 7 0 (with G 7 1 the pressure is not restricted); 0 (default) the mean of the children. Not in the user guide yet.",
-   "documented": false,
-   "in_program": false
   },
   "G 30": {
    "title": "Mesh refinement: wetting and drying in the patches",
@@ -17318,7 +17070,8 @@
     "0"
    ],
    "text": "If ON, the coarsest REEFMG level (N 10 1) is gathered onto every rank and solved there, which replaces many halo exchanges by one all-gather per V-cycle and may pay off at high numbers of processes. It is refused if the gathered problem is too large, and it is not used with periodic boundaries or with the V-cycle on a device (N 16).",
-   "modules": "SFNC"
+   "modules": "SFNC",
+   "default_text": "chosen by REEF3D for the case"
   },
   "N 16": {
    "title": "REEFMG V-cycle on a device",
@@ -17336,7 +17089,7 @@
     "2": "reference device (the device kernels on the CPU, for tests)"
    },
    "default": [
-    "0"
+    "1"
    ],
    "text": "Runs the V-cycle of REEFMG (N 10 1, also of its 2D version) and the level-0 V-cycle of the composite solves of the mesh refinement of FNPF, NHFLOW and CFD (G 1) on a device. The device holds one single-precision hierarchy of the whole domain, which rank 0 builds and cycles for all ranks through an MPI shared-memory window, so all ranks must run on one node. The V-cycle uses red-black line smoothing (N 12 is not used) with the strength N 17, N 19 and the coefficient precision N 21; BiCGStab, the exact operator and the convergence test stay on the CPU ranks in double precision, so the converged result does not depend on the device. The device and its hierarchy are printed at the start, and REEFMG prints the time of the transfers and of the device every P 12 time steps. If the device cannot be set up (no Metal support in the build, ranks on several nodes, inconsistent block sizes of the decomposition), a message is printed and the V-cycle runs on the CPU. FNPF and NHFLOW with mesh refinement on a grid with one cell in y-direction (NHFLOW: without blocks) solve level 0 exactly and do not use the device.",
    "modules": "SFNC"
@@ -17569,7 +17322,8 @@
     "3"
    ],
    "text": "In the coupled schemes the free surface (level set or VOF) is advanced within the Runge-Kutta stages of the momentum equations; in the separate schemes the level set is advanced with its own time scheme (F 30 = 2 or 3). Options 22, 23 and 24 are identical to 2, 3 and 4. With PLIC (F 80 = 4), options 3, 23, 13 and 33 use their PLIC variants. Override: with 6DOF (X 10 > 0), N 40 = 3 or 23 is changed to 4 (not with mesh refinement, G 1 > 0) and N 40 = 13 to 44. The CFD mesh refinement (G 1) requires N 40 = 2 or 3 (otherwise it is switched off with a message), and the air compressibility W 32 stops with N 40 = 4, 24 or 44. The former option 5 (3rd-order Runge-Kutta with Crank-Nicolson diffusion) has been removed; selecting it stops the simulation with a message. The former option 14 (low-storage Runge-Kutta with its own time loop and momentum classes) has been removed as well; N 40 = 14 is changed to 44 automatically.",
-   "modules": "C"
+   "modules": "C",
+   "default_text": "chosen by REEF3D for the case"
   },
   "N 41": {
    "title": "Maximum simulated time",
@@ -17667,7 +17421,8 @@
     "0.3"
    ],
    "text": "Safety factor (Courant number) that multiplies the maximum stable time step from the CFL criterion for adaptive time stepping (N 48 1). In SFLOW with the Boussinesq option A 220 = 4 values above 0.25 are reduced to 0.25. In NHFLOW with explicit momentum diffusion (A 512 1) the diffusive limit of the time step is not reduced by N 47.",
-   "modules": "SFNC"
+   "modules": "SFNC",
+   "default_text": "chosen by REEF3D for the case"
   },
   "N 48": {
    "title": "Adaptive time stepping",
@@ -17789,7 +17544,7 @@
    "values": 1,
    "options": {},
    "default": [
-    "1.5"
+    "0.5"
    ],
    "text": "FNPF time step of theta-Robin (A 310 5, N 48 1): phase-speed error [%] of the reference wave (N 52, or the period of the wave input). Not in the user guide yet.",
    "documented": false
@@ -17907,9 +17662,9 @@
    "values": 1,
    "options": {},
    "default": [
-    "40000"
+    "900"
    ],
-   "text": "SEASTATE with N 60: the sweeps on the device from this number of wet cells on (default 40000; 0 always; stage 3 of Dropbox Metal GPU/HANDOFF_11_SEASTATE_device.md: on the M3 Max the sweeps of 91 358 wet cells were 3.8 times faster on the GPU, those of 14 830 not faster). Below it, and where the device sweep does not cover the case, the sweeps stay on the CPU. Not in the user guide yet.",
+   "text": "SEASTATE with N 60: the sweeps on the device from this number of wet cells on (default 900; 0 always; cells of all levels with mesh refinement; Dropbox SEASTATE/Metal/stage39: M3 Max against its 12 performance cores, stationary, 4.1 times faster with 14 690 wet cells, 2.8 times with 3659, 1.85 times with 913; smaller grids not measured). Below it, and where the device sweep does not cover the case, the sweeps stay on the CPU. Not in the user guide yet.",
    "documented": false
   },
   "N 63": {
@@ -17995,23 +17750,6 @@
     "0"
    ],
    "text": "CFD N 40 5: the face density of the pressure gradient p(n) in the momentum step, 0 that of the current level set, 1 that of the level set of the last projection (before its last transport). Not in the user guide yet.",
-   "documented": false
-  },
-  "N 69": {
-   "title": "SEASTATE with the sweeps on the device (N 60",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "int"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [
-    "-1"
-   ],
-   "text": "SEASTATE with the sweeps on the device (N 60, N 62): -1 (not given) 1 with the conservative DIA (A 769 2), else 0; 1 all quadrants at the same time (one dispatch per diagonal step for all of them; the inflow at the theta ends of a quadrant from the spectrum of the cell before the sweep), 0 one quadrant after the other as the CPU. Not in the user guide yet.",
    "documented": false
   },
   "P 10": {
@@ -18127,7 +17865,7 @@
     "2": "LAGOON store as well as the VTU/VTP files"
    },
    "default": [
-    "0"
+    "1"
    ],
    "text": "Writes the field output into a LAGOON store, the data format of LAGOON, the post-processing and visualisation tool of REEF3D. The store is the folder REEF3D_<M>.lagoon in the simulation directory, a Zarr v3 store with one group per output stream and one block per MPI process. The arrays are stored as float32, compressed (byte shuffle and gzip) in shards of 16 outputs; each process writes its own block in a background thread while the solver goes on, and an output is committed once all processes have written it, so the store can be read during the run. A store holds one run: the store of an earlier run in the same folder is renamed to REEF3D_<M>-<run id>.lagoon-earlier. The outputs keep their print intervals. The store takes the 3D field files of P 10 = 1 or 2 (FNPF, NHFLOW and CFD; not VTR, and not with moving or tilted grids, B 180, B 191, B 192), the free surface VTP files (SFLOW, and P 180 for FNPF and NHFLOW), the bed VTP files (SFLOW, FNPF, NHFLOW, and the CFD topo files of P 190), the mesh refinement output (the .vtr/.vtm files of SFLOW, FNPF, NHFLOW and CFD with G 1 > 0, Section ), the floating body VTP files (the mesh once, then the rigid-body motion per output) together wi",
    "modules": "SFNC"
@@ -21420,7 +21158,7 @@
    "values": 1,
    "options": {},
    "default": [
-    "6.5"
+    "8.3"
    ],
    "text": "Grain velocity u_b = Q59√(R g d) (√(θ) - 0.7√(θ_c)) after Fernandez Luque and van Beek (1976), along the Shields vector, with R = ρ_s/ρ_w - 1. With the defaults the equilibrium transport rate follows Meyer-Peter and M\\\"uller within 8 % for 0.06 < θ < 0.5 (Wong and Parker 2006: 3.2). Used with Q 58.",
    "modules": "C"
@@ -21912,6 +21650,40 @@
     "0"
    ],
    "text": "CPM: open bed at an outflow (C 1x 2), 1: the end column is not held and the bed there follows the column upstream of it (the bed continues beyond the domain: the grains leave across the outflow at the rate the flow carries them, no sill and no brink; Q 92 is not used); 0: Q 92. Not in the user guide yet.",
+   "documented": false
+  },
+  "Q 94": {
+   "title": "CPM: number of the realisation",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "CPM: number of the realisation, the start value of the random numbers of the hops and pickups (Q 58), the depth of deposits in a mixture (S 51) and the dispersion (Q 52); runs that differ in Q 94 only have the same bed at the start and other random numbers. Restart (I 45): the numbers go on where the checkpoint left them if Q 94 is that of the run that wrote it, and start anew from Q 94 if it is another. 0: as before. Not in the user guide yet.",
+   "documented": false
+  },
+  "Q 95": {
+   "title": "CPM with Q 88: transfer of the horizontal velocity of the grains to ...",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "CPM with Q 88: transfer of the horizontal velocity of the grains to the grid, 0: mean of the grains of a cell, 1: with the velocity gradient at the grains (a sheared bed keeps its momentum; with 0 it is slowed at every sub-step, CPM_shear_implicit.cpp). Not in the user guide yet.",
    "documented": false
   },
   "Q 110": {
@@ -22438,6 +22210,23 @@
     "0"
    ],
    "text": "HYDRO sewer network coupled with SFLOW: hydro_sewer.inp, hydro_sewer_inlets.dat. Not in the user guide yet.",
+   "documented": false
+  },
+  "R 130": {
+   "title": "HYDRO groundwater below SFLOW: groundwater.dat",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "int"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0"
+   ],
+   "text": "HYDRO groundwater below SFLOW: groundwater.dat. Not in the user guide yet.",
    "documented": false
   },
   "S 10": {
@@ -25355,6 +25144,23 @@
    "text": "NHFLOW: number of soil layers below the bed (S 225 H n). Not in the user guide yet.",
    "documented": false
   },
+  "S 226": {
+   "title": "Time constant of the low-pass filter of the bed pressure [s] (0: off)",
+   "repeat": false,
+   "params": [
+    {
+     "name": "",
+     "type": "double"
+    }
+   ],
+   "values": 1,
+   "options": {},
+   "default": [
+    "0.0"
+   ],
+   "text": "Time constant of the low-pass filter of the bed pressure [s] (0: off). Not in the user guide yet.",
+   "documented": false
+  },
   "T 10": {
    "title": "Turbulence model",
    "repeat": false,
@@ -25590,7 +25396,8 @@
     "0"
    ],
    "text": "Stabilization of the eddy viscosity in nearly potential flow regions after Larsen and Fuhrman (2018), with the coefficient T 42. For NHFLOW use A 565.",
-   "modules": "C"
+   "modules": "C",
+   "default_text": "chosen by REEF3D for the case"
   },
   "T 42": {
    "title": "Coefficient λ_2 for the k-ω stabilization",
@@ -27846,7 +27653,8 @@
     "0"
    ],
    "text": "In the sigma grid of NHFLOW, every column reaches up to the free surface, also where a surface-piercing body occupies its upper part; this level enters the hydrostatic flux, the pressure boundary condition and the hydrostatic pressure on the hull. With 1, the level in the pierced columns (footprint of the body, ramped over half the direct forcing width A 526 at the waterline) is set after every water level update to the harmonic extension of the surrounding free surface (Laplace equation over the footprint), as in FNPF, so that the restoring forces come from the level of the surrounding water. Only for X 10 1 or 2 without porous body (X 16); otherwise a message is printed and X 13 is ignored. With nets, membranes or the ship module (X 320, X 330, X 350) the footprint of the previous ray cast is used. A log is written every X 19 time steps to REEF3D_NHFLOW_6DOF/REEF3D_6DOF_pierced.dat. Not available on curvilinear grids (G 50) and with the semi-implicit scheme (A 534 1); the run stops. With 2, the water columns under the hull end at the hull bottom instead (as in SWASH): the σ-layers of a covered column run from the bed to the keel, with no body cells and no direct forcing; the top ",
-   "modules": "N"
+   "modules": "N",
+   "default_text": "chosen by REEF3D for the case"
   },
   "X 14": {
    "title": "Preserve tangential velocities for forcing",
@@ -27868,7 +27676,8 @@
     "1"
    ],
    "text": "Controls how the body velocity is imposed by the direct forcing in CFD. With 1, cells inside the body receive the full rigid-body velocity, while in the smoothing layer outside the body (X 41) each velocity component is forced only with the weight of the corresponding component of the surface normal, which preserves tangential velocities.",
-   "modules": "C"
+   "modules": "C",
+   "default_text": "chosen by REEF3D for the case"
   },
   "X 15": {
    "title": "Type of direct forcing near the body surface for NHFLOW",
@@ -28159,7 +27968,8 @@
     "1"
    ],
    "text": "In FNPF, the added mass of the floating bodies (the unit-mode solves of the free degrees of freedom, with several bodies the cross terms) is computed at the first stage of every X 28-th time step; in between, the last added mass is used, while the pressure loads are new at every stage. 1 computes it every time step. See also X 29.",
-   "modules": "F"
+   "modules": "F",
+   "default_text": "chosen by REEF3D for the case"
   },
   "X 29": {
    "title": "Motion thresholds for the added mass update in FNPF",
@@ -28515,7 +28325,8 @@
     "2"
    ],
    "text": "Sets the level set inside solids, so that a structure through the free surface holds no water column of its own: without it, the level set inside a direct forcing solid keeps the free surface of the start, and when the free surface outside moves, the step at the wall drives a spurious jet along it. With options 2 and 3, the level set inside the solids (G 505 0) is extrapolated in layers from the fluid around (up to 8 cells deep), constant in x and y and linear along z, so that a free surface at rest continues through the walls (piles, sloping beds); applied in the level set step of the Runge-Kutta schemes with the level set inside the stages (N 40 2, 3, 4, 22, 23, 24, 33), with a free surface (F 30 > 0).",
-   "modules": "C"
+   "modules": "C",
+   "default_text": "chosen by REEF3D for the case"
   },
   "X 49": {
    "title": "CFD projection (D 30 1): the share of a face that the direct forcing ...",
@@ -30287,7 +30098,7 @@
    "modules": "NC"
   },
   "X 326": {
-   "title": "Dynamic nets",
+   "title": "Not used any more (a bar stands for the twines of its share of the ...",
    "repeat": false,
    "params": [
     {
@@ -30298,9 +30109,9 @@
    "values": 1,
    "options": {},
    "default": [
-    "1"
+    "2"
    ],
-   "text": "Dynamic nets: 1 the stiffness of a bar that of the twines it stands for (the tensions meet the bars' lengths, a folded screen's solidity held at 0.45, the sub-step below the explicit drag limit), 0 that of one twine. Not in the user guide yet.",
+   "text": "Not used any more (a bar stands for the twines of its share of the net). Not in the user guide yet.",
    "documented": false
   },
   "X 327": {
@@ -30486,7 +30297,7 @@
    "modules": "SN"
   },
   "X 411": {
-   "title": "STL draft (X 400 10) extended outside the hull outline over the ...",
+   "title": "STL draft (X 400 10)",
    "repeat": false,
    "params": [
     {
@@ -30497,9 +30308,9 @@
    "values": 1,
    "options": {},
    "default": [
-    "0"
+    "2"
    ],
-   "text": "STL draft (X 400 10) extended outside the hull outline over the smoothing width X 41: no pressure jump at the hull side. Not in the user guide yet.",
+   "text": "STL draft (X 400 10): 2 the volume of the hull on the cell over its area (quadratic B-spline weights): the displacement does not depend on the position on the grid, no waves from passing the grid lines (Cartesian grids; else as 0); 0 at the cell centre; 1 at the cell centre, continued outside the hull outline over the smoothing width X 41: no pressure jump at the hull side. Not in the user guide yet.",
    "documented": false
   },
   "X 500": {
@@ -31128,5 +30939,115 @@
    "text": "Surfers on the waves of NHFLOW: 1 riders with a planing board that read the wave face and choose their line, rating of the break, input surfer.dat. Not in the user guide yet.",
    "documented": false
   }
+ },
+ "retired": {
+  "A 215": {},
+  "A 216": {},
+  "A 223": {},
+  "A 230": {},
+  "A 226": {
+   "stops_at": 1,
+   "text": "the semi-implicit SFLOW is A 210 11, 12 or 13"
+  },
+  "A 229": {
+   "stops_at": 0,
+   "text": "the wetting and drying of the semi-implicit SFLOW follows A 243"
+  },
+  "A 270": {
+   "stops": true,
+   "text": "N 60 switches every model between the CPU and a device (0 CPU, 1 Metal GPU, 2 reference device, 3 reference device in double)"
+  },
+  "A 241": {},
+  "A 300": {
+   "stops": true,
+   "text": "N 60 switches every model between the CPU and a device (0 CPU, 1 Metal GPU, 2 reference device, 3 reference device in double)"
+  },
+  "A 315": {},
+  "A 317": {},
+  "A 322": {},
+  "A 323": {},
+  "A 327": {},
+  "A 340": {},
+  "A 345": {},
+  "A 353": {},
+  "A 363": {},
+  "A 368": {},
+  "A 410": {},
+  "A 440": {},
+  "A 522": {},
+  "A 523": {},
+  "A 525": {},
+  "A 534": {
+   "stops_at": 1,
+   "text": "the semi-implicit NHFLOW is A 510 11, 12 or 13"
+  },
+  "A 500": {
+   "stops": true,
+   "text": "N 60 switches every model between the CPU and a device (0 CPU, 1 Metal GPU, 2 reference device, 3 reference device in double)"
+  },
+  "A 569": {},
+  "A 594": {},
+  "A 759": {
+   "stops": true,
+   "text": "N 60 switches every model between the CPU and a device (0 CPU, 1 Metal GPU, 2 reference device, 3 reference device in double)"
+  },
+  "B 122": {},
+  "B 234": {},
+  "B 267": {},
+  "C 5": {},
+  "C 9": {},
+  "D 31": {},
+  "D 37": {},
+  "F 31": {},
+  "F 32": {},
+  "F 33": {},
+  "F 34": {},
+  "F 36": {},
+  "F 39": {},
+  "F 84": {},
+  "F 89": {},
+  "F 350": {},
+  "G 510": {},
+  "G 511": {},
+  "G 512": {},
+  "G 520": {},
+  "G 521": {},
+  "G 522": {},
+  "G 530": {},
+  "I 240": {},
+  "N 24": {},
+  "N 69": {},
+  "N 68": {
+   "stops": true,
+   "text": "N 60 switches every model between the CPU and a device (0 CPU, 1 Metal GPU, 2 reference device, 3 reference device in double)"
+  },
+  "P 11": {},
+  "P 39": {},
+  "P 99": {},
+  "P 120": {},
+  "P 132": {},
+  "P 312": {},
+  "Q 20": {},
+  "Q 22": {},
+  "Q 23": {},
+  "Q 43": {},
+  "Q 101": {},
+  "Q 102": {},
+  "Q 120": {},
+  "Q 121": {},
+  "Q 122": {},
+  "Q 183": {},
+  "Q 200": {},
+  "Q 201": {},
+  "Q 202": {},
+  "S 60": {},
+  "S 99": {},
+  "S 66": {},
+  "S 79": {},
+  "S 83": {},
+  "S 160": {},
+  "T 43": {},
+  "Y 5": {},
+  "Y 50": {}
  }
 }

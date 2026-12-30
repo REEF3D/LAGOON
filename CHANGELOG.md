@@ -10,6 +10,17 @@ The first release on PyPI. Its main points on a page: `docs/whats-new.md`.
   GitHub takes for one.
 - Python 3.14 is tested, too: uv takes the newest Python by itself.
 
+### The set-up on REEF3D's hans_dev of 30 December 2026
+
+- New commands: A 418 (the shore reflects by its slope, linear FNPF), Q 94 and Q 95 (CPM), R 130
+  (groundwater) and S 226 (soil). G 8, G 9, G 17, G 28 and G 29 are gone, as in REEF3D.
+- *Check* knows REEF3D's old commands: the 78 it leaves out, and those it stops at, with what to take
+  instead: N 60 for A 270, A 300, A 500, A 759 and N 68, A 510 11 for A 534 1. They are not offered
+  any more.
+- Defaults are the program's own. Eleven were out of date, among them A 518 (1, wall function),
+  A 531 (10), Q 59 (8.3), C 15 (5) and P 18: REEF3D writes the LAGOON store without being asked, and
+  *Check* no longer says it is off. Where REEF3D chooses by the case (N 40, N 47, T 41, ...), it says so.
+
 ### Coupled runs with REEF3D::CORAL: checked before they start
 
 - *Check* and *Ready to run?* now read `coral.txt` too (Z 40 1): what CORAL would stop at, files that

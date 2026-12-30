@@ -380,6 +380,8 @@ class Catalog:
         self.program: str = data.get("program", "")
         self.file: str = data.get("file", "")
         self.sections: dict[str, str] = dict(data.get("sections", {}))
+        #: commands the program knows from old files only: left out ({}), or it stops
+        self.retired: dict[str, dict] = dict(data.get("retired", {}))
         self.commands: dict[str, CommandInfo] = {}
         for code, entry in data.get("commands", {}).items():
             letter = code.split()[0]
@@ -440,6 +442,17 @@ class Catalog:
         found.sort(key=lambda pair: (pair[0], pair[1].letter, pair[1].number))
         return [info for _, info in found]
 
+    def _retired(self, number: int, line: Line) -> Problem:
+        entry = self.retired[line.code]
+        values = line.numbers() or [None]
+        stops = entry.get("stops") or entry.get("stops_at", object()) == values[0]
+        text = f"{line.code} is an old command: {self.program} " + (
+            "stops at it" if stops else "leaves it out"
+        )
+        if why := entry.get("text"):
+            text += f". Instead: {why}" if stops else f" ({why})"
+        return Problem(number, line.code, text, "error" if stops else "warning")
+
     def check(self, file: ControlFile, solver: str = "") -> list[Problem]:
         """What the program would stumble over in a file."""
         problems = []
@@ -458,6 +471,9 @@ class Catalog:
                     )
                 continue
             info = self.get(line.code)
+            if info is None and line.code in self.retired:
+                problems.append(self._retired(number, line))
+                continue
             if info is None:
                 problems.append(
                     Problem(

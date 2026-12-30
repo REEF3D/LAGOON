@@ -3054,10 +3054,6 @@
    "label": "Wave pressure (SFLOW)",
    "help": "Hydrostatic for rivers and tides, non-hydrostatic for waves."
   },
-  "A 223": {
-   "label": "Weight of the new water level",
-   "help": "Not used at present."
-  },
   "A 240": {
    "label": "Free surface (SFLOW)"
   },
