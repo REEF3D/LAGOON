@@ -54,6 +54,7 @@ from lagoonviz.core.session_parts.items import ItemsPart
 from lagoonviz.core.session_parts.results import ResultsPart
 from lagoonviz.core.session_parts.rivers import RiversPart
 from lagoonviz.core.session_parts.sea import SeaPart
+from lagoonviz.core.session_parts.solids import SolidsPart
 from lagoonviz.core.session_parts.view import ViewPart
 from lagoonviz.core.shots import Shown
 
@@ -69,6 +70,7 @@ class Session(
     InputsPart,
     RiversPart,
     BlockFilesPart,
+    SolidsPart,
     CoralPart,
     BlocksPart,
     EarthPart,

@@ -139,7 +139,7 @@ def setup_figure(source, spec: FigureSpec | None = None, case: str | None = None
     setup, bed_points = _setup_of(source, case)
     backdrop = _backdrop(source, case)
     spec = spec or FigureSpec.from_style("REEF3D")
-    marks = [m for m in setup.marks() if m.group not in QUIET]
+    marks = [m for m in setup.marks() if m.group not in QUIET and not m.quiet]
     bounds = setup.bounds()
     if bounds is None:
         raise ValueError(f"{setup.path}: nothing to draw (no domain, no gauges)")

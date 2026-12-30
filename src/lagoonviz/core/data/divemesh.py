@@ -72,7 +72,10 @@ def find_solids(case_dir: str | Path) -> Path | None:
             log.info("%s: not shown, control.txt has no solids", vtp)
         return None
     buildable = any(code in BUILDERS or _stl_on(code, values, case_dir) for code, values in solids)
-    if vtp_found and (not buildable or not _older(vtp, control)):
+    stale = _older(vtp, control) if vtp_found else True
+    if vtp_found and not stale and any(_stl_on(c, v, case_dir) for c, v in solids):
+        stale = _older(vtp, case_dir / STL_FILE)  # (solid.stl written since)
+    if vtp_found and (not buildable or not stale):
         return vtp
     return control if buildable else None
 

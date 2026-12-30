@@ -42,6 +42,7 @@ dependencies = [
     "pillow>=9.5",  # map tiles, GeoTIFF without rasterio
     "scipy>=1.10",  # bathymetry onto the grid (TIN, inverse distance)
     "openpyxl>=3.1",  # 2D plots: tables from Excel files
+    "manifold3d>=4.0",  # the solid builder: parts joined to one closed surface (Apache-2.0)
 ]
 
 [project.optional-dependencies]

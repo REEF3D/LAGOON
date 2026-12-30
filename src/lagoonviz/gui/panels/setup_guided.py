@@ -12,7 +12,7 @@ leaves out what it does not use; a module that is off (floating bodies without
 X 10) shows only its switch. A command already in a file is always there.
 
 The set-up's tools sit in their nodes: *Map* in Bed and terrain › Bathymetry,
-*River*, *Blocks*, *Porous*, *Solids*, the hydraulic structures, plants, water
+*River*, *Blocks*, *Porous*, *Solids*, *Solid builder*, the hydraulic structures, plants, water
 quality and the subgrid in theirs, *Sea* in Waves, *CORAL* (a
 turbine on a monopile as coral.txt) in Modules › CORAL structure. Each node page
 ends with the lines it writes, so the keys stay in sight; ctrl.txt and control.txt
@@ -60,6 +60,7 @@ NODE_ROLE = Qt.UserRole
 LEVEL_KEY = "setup/level"
 #: nodes of the GUI only (a tool, no commands of their own): (id, title, parent, after)
 EXTRA_NODES = [
+    ("structures.builder", "Solid builder", "structures", "structures.solids"),
     ("waves.sea", "Sea from hindcasts", "waves", "waves.generation"),
     ("modules.coral", "CORAL structure (coral.txt)", "modules", "modules.fsi"),
     ("ready", "12 Ready to run?", "", "numerics"),
@@ -72,6 +73,7 @@ TOOLS = {
     "grid.multiblock": "blocks_tab",
     "structures.porous": "porous_tab",
     "structures.solids": "solids_tab",
+    "structures.builder": "builder_tab",
     "structures.hydraulic": "hydraulic_tab",
     "structures.vegetation": "plants_tab",
     "bed.subgrid": "subgrid_tab",

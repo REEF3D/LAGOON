@@ -67,6 +67,7 @@ from lagoonviz.gui.panels.refinement_setup import RefinementTab
 from lagoonviz.gui.panels.sea_setup import SeaTab
 from lagoonviz.gui.panels.setup_guided import TOOLS, GuidedSetup
 from lagoonviz.gui.panels.setup_ready import ReadyPage
+from lagoonviz.gui.panels.solid_builder import SolidBuilderTab
 from lagoonviz.gui.panels.structures_setup import StructuresTab
 from lagoonviz.gui.theme import COLORS
 
@@ -714,6 +715,7 @@ class SetupPanel(QWidget):
         # the tools: shown in the Guided tab's nodes (TOOLS)
         self.porous_tab = StructuresTab(self, "porous")
         self.solids_tab = StructuresTab(self, "solid")
+        self.builder_tab = SolidBuilderTab(self)
         self.hydraulic_tab = BlockFileTab(self, STRUCTURES)
         self.plants_tab = BlockFileTab(self, VEGETATION)
         self.transport_tab = BlockFileTab(self, TRANSPORT)
@@ -798,6 +800,7 @@ class SetupPanel(QWidget):
         if hasattr(self, "solids_tab"):
             self.porous_tab.refresh()
             self.solids_tab.refresh()
+            self.builder_tab.refresh()
             self.refinement_tab.refresh()
             for tab in (*self.block_file_tabs(), self.subgrid_tab):
                 tab.refresh()
@@ -900,11 +903,12 @@ class SetupPanel(QWidget):
             self.session.data.set_highlight(self.case_id, file, code, occurrence)
 
     def tools(self) -> list[QWidget]:
-        """The set-up's tools (Porous, Solids, hydraulic structures, plants, water
+        """The set-up's tools (Porous, Solids, Solid builder, hydraulic structures, plants, water
         quality, Subgrid, Refinement, River, Blocks, Map, Sea, CORAL)."""
         return [
             self.porous_tab,
             self.solids_tab,
+            self.builder_tab,
             *self.block_file_tabs(),
             self.subgrid_tab,
             self.refinement_tab,
@@ -929,7 +933,13 @@ class SetupPanel(QWidget):
 
     def tool_shown(self, tool: QWidget) -> None:
         """A tool came into sight in the Guided tab."""
-        lit = (self.porous_tab, self.solids_tab, self.refinement_tab, self.coral_tab)
+        lit = (
+            self.porous_tab,
+            self.solids_tab,
+            self.builder_tab,
+            self.refinement_tab,
+            self.coral_tab,
+        )
         if tool in (*lit, *self.block_file_tabs()):
             tool.highlight()  # its selected structure, the CORAL structure
         elif self.case_id:

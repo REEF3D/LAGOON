@@ -166,6 +166,7 @@ def check_case(case_dir: str | Path) -> InputReport:
                     )
                 )
 
+    _surfaces(report, setup, case_dir)
     if has_ctrl:
         _stl(report, ctrl, case_dir)
         _output_and_end(report, ctrl)
@@ -258,6 +259,105 @@ def _stl(report: InputReport, ctrl, case_dir: Path) -> None:
                 "A 593 into radians each time it reads it: the second is turned wrongly",
             )
         )
+
+
+#: what was found in STL files before, by file, time, size, scale and cell size
+_examined: dict[tuple, object] = {}
+
+
+def _surfaces(report: InputReport, setup, case_dir: Path) -> None:
+    """The STL surfaces a run reads: closed, without parts that overlap, no plates the
+    grid does not see. DIVEMesh and REEF3D count how often a ray meets the surface; a gap
+    or a surface within another turns their inside round."""
+    from lagoonviz.core import solid_builder as sb
+    from lagoonviz.core.data.hulls import hull_names
+
+    ctrl, control = setup.ctrl, setup.control
+    add = report.problems.append
+    read: dict[str, float] = {}  # file -> its scale
+    nhflow = report.solver == "NHFLOW"
+    if _divemesh_stl(control):
+        read[sb.SOLID] = float(control.value("S 4", 1.0))
+        if not (case_dir / sb.SOLID).is_file():
+            add(Finding("error", sb.SOLID, "missing: S 1 1 reads it"))
+    elif nhflow and any((ctrl.values(c) or [0])[0] == 1 for c in ("A 590", "B 230")):
+        read[sb.SOLID] = min(abs(v) for v in (ctrl.values("A 591") or [1.0]))
+    for name in hull_names(ctrl):
+        read[name] = min(abs(v) for v in (ctrl.values("X 181") or [1.0]))
+    cell = _finest_cell(setup)
+    placing = ("S 7", "S 8"), ("A 592", "A 593", "X 182", "X 183")
+    placed = any(c in f for f, codes in zip((control, ctrl), placing, strict=True) for c in codes)
+    for name, scale in read.items():
+        found = _examine(case_dir / name, scale or 1.0, cell, bool(setup.two_d))
+        if found is None:
+            continue
+        at = ("at ({:.4g}, {:.4g}, {:.4g})" + (" of the file" if placed else "")).format
+        if found.open:
+            add(
+                Finding(
+                    "warning",
+                    name,
+                    f"its surface is not closed: {found.open} open edges, the first "
+                    f"{at(*found.open_at)}; cells behind a gap may turn from solid to water "
+                    "or back",
+                )
+            )
+        if found.overlap > 0:
+            add(
+                Finding(
+                    "warning",
+                    name,
+                    f"parts of it overlap, {found.overlap:.3g} m³, the first "
+                    f"{at(*found.overlap_at)}: that is water in the run; join them "
+                    "(Structures › Solid builder)",
+                )
+            )
+        if found.thinnest is not None and found.thin_share >= 0.01:
+            lost = found.thinnest < (1 - 1e-6) * cell
+            add(
+                Finding(
+                    "warning" if lost else "note",
+                    name,
+                    f"a wall is {found.thinnest:.3g} m thick {at(*found.thin_at)}, the cells "
+                    f"are {cell:.3g} m: "
+                    + ("the grid may not see it" if lost else "fewer than two cells across it"),
+                )
+            )
+
+
+def _finest_cell(setup) -> float:
+    """The smallest cell in plan [m] (0: not known), refined levels too."""
+    if setup.domain is None or setup.cells is None:
+        return 0.0
+    sizes = [
+        (setup.domain[2 * k + 1] - setup.domain[2 * k]) / setup.cells[k]
+        for k in range(2)
+        if setup.cells[k] > 1
+    ]
+    size = min((s for s in sizes if s > 0), default=0.0)
+    try:
+        plan = setup.refinement()
+    except (ValueError, ZeroDivisionError, OverflowError):
+        plan = None
+    if plan is not None and plan.levels:
+        size = min(size, min(level.size for level in plan.levels))
+    return float(size)
+
+
+def _examine(path: Path, scale: float, cell: float, two_d: bool):
+    from lagoonviz.core import solid_builder as sb
+    from lagoonviz.core.data.divemesh import read_stl
+
+    try:
+        stat = path.stat()
+        key = (str(path), stat.st_mtime_ns, stat.st_size, scale, cell, two_d)
+        if key not in _examined:
+            while len(_examined) > 32:
+                _examined.pop(next(iter(_examined)))
+            _examined[key] = sb.examine(read_stl(path) * scale, 2.0 * cell, two_d)
+        return _examined[key]
+    except (OSError, ValueError, OverflowError):
+        return None
 
 
 def _output_and_end(report: InputReport, ctrl) -> None:

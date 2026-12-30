@@ -162,12 +162,13 @@ class MainWindow(
         for tab in (
             self.setup_panel.porous_tab,
             self.setup_panel.solids_tab,
+            self.setup_panel.builder_tab,
             self.setup_panel.refinement_tab,
         ):
             tab.drawArea.connect(self.viewport.start_domain_drawing)
             self.viewport.areaDrawn.connect(tab.area_drawn)
         # weirs, gates, culverts, pumps, plants: traced point by point there
-        for tab in self.setup_panel.block_file_tabs():
+        for tab in (*self.setup_panel.block_file_tabs(), self.setup_panel.builder_tab):
             tab.drawLine.connect(self.viewport.start_line_drawing)
             self.viewport.lineDrawn.connect(tab.line_drawn)
         # the River tab: an area drawn, the banks' points dragged there

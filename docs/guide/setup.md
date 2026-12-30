@@ -366,6 +366,58 @@ domain ends at the still water, up to half the water depth above it). DIVEMesh's
 solids are meshed by *Run DIVEMesh*; NHFLOW takes them as A 580 says (0: they raise
 the bed, 1: immersed). In a script: `session.add_structure("S 33", [12.0, 2.5, 0.4])`.
 
+## Solids from parts
+
+*Structures › Solid builder* puts a solid together for which there is no command: a weir
+with its piers, a quay with a recess, a caisson with chambers, the hull of a pontoon. Each
+part is **added** to what is there, **subtracted** from it (a hole, a culvert) or
+**intersected** with it (what is in both stays), in the order of the list:
+
+| Part | Its values |
+| --- | --- |
+| Box, wedge along x or y | where it starts and ends |
+| Cylinder, cone | upright: centre, heights, radii |
+| Pipe or brace | round, between any two points |
+| Sphere | centre, radius |
+| Outline, pulled up | any plan, corner by corner, between two heights |
+| Profile along a line | a cross-section (across the line, height) along a line in plan: a dike, a weir |
+| STL file | a closed surface from another program (*Import STL…*, ASCII or binary) |
+
+- **Add** puts a part in the middle of the domain, **Draw** lays it in the 2D top view:
+  drag its area, or click the corners of an outline or the points of a line.
+- Every part can be **turned** about its middle, **moved**, and **copied** in a row.
+- The part chosen lights up in the 3D view, where the whole is drawn. Below the list
+  stand its volume, its size and that it is closed. A change that makes no solid (a radius
+  of 0, an outline that crosses itself, a line that bends too tightly for its profile) is
+  said and not made.
+
+The parts are joined to one closed surface. This matters: DIVEMesh and REEF3D find the
+inside of an STL by counting how often a ray meets its surface, so where two parts of one
+file overlap, the count is even and the overlap is **water**.
+
+| Solid | Read by |
+| --- | --- |
+| `solid.stl` | DIVEMesh (S 1) for every module; for NHFLOW also as direct forcing (A 590) or a porous body (B 230) |
+| `floating.stl`, `floating-1.stl`, ... | the hulls of the floating bodies (X 180); switch the bodies on with X 10 |
+
+The STL is written at once, in ASCII as REEF3D needs it, with the command that reads it as
+one undo step; the parts are kept in `solids.json` in the case folder. It is in the
+coordinates of the case, so what would scale, move or turn it again (S 4, S 7, S 8, A 591 –
+A 593, X 181 – X 183) is taken out. With DIVEMesh, *Run DIVEMesh* meshes it. An STL that is in
+the folder already is not written over: *Start from the file that is there* makes it the
+first part. In a script:
+
+```python
+session.add_solid_part("box", {"x1": 4, "x2": 6, "y1": 3, "y2": 5, "z1": 0, "z2": 1})
+session.add_solid_part("cylinder", {"x": 5, "y": 4, "z1": 0.5, "z2": 3, "r": 0.5})
+session.add_solid_part("pipe", {"x1": 3, "y1": 4, "z1": 0.4, "x2": 7, "y2": 4, "z2": 0.4,
+                                "r1": 0.2, "r2": 0.2}, "subtract")
+session.change_solid_part(1, values={"r": 0.6}, turn=(0, 0, 10))
+```
+
+*Check* and *Ready to run?* look at every STL a run reads, wherever it was made: edges that
+are open, parts that overlap, walls thinner than two cells.
+
 ## Weirs, gates, culverts and pumps
 
 *Structures › Weirs, gates, culverts and pumps* writes the hydraulic structures of
@@ -1119,6 +1171,8 @@ Kartverket (NLOD 2.0), NOAA CO-OPS, the IOC Sea Level Station Monitoring Facilit
   all, or a `control.txt`, `geo.dat` or `solid.stl` changed after DIVEMesh made it;
 - hydraulic structures, vegetation, water quality and the subgrid: their files, what is
   missing in them, and what they do not work with;
+- the STL surfaces the run reads: open edges, parts that overlap (water in the run), walls
+  thinner than two cells ([Solids from parts](#solids-from-parts) joins them);
 - floating bodies from STL (X 180 1): a hull that is missing (REEF3D then hangs at its
   start) or binary;
 - REEF3D::CORAL (Z 40 1): `coral.txt` itself, as CORAL reads it when the program is there

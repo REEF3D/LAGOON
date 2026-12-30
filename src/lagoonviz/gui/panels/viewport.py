@@ -64,6 +64,8 @@ log = logging.getLogger("lagoon.viewport")
 GAUGES = "gauges"
 #: plants of the set-up: an area traced (panels.blockfiles_setup)
 PLANTS = "plant patch"
+#: an outline of the solid builder: closed, as the plants' is
+OUTLINE = "solid's outline"
 #: the river corridor being edited, drawn over everything
 HIGHLIGHT_SKETCH = "#ffd84a"
 #: how long playing waits for the Sea look's white water at a time [s]
@@ -1695,9 +1697,9 @@ class Viewport3D(QWidget):
             "purpose": purpose,
             "trace": LineTrace(
                 points,
-                3 if purpose == PLANTS else sampling.KINDS.get(purpose, ("", 2))[1],
+                3 if purpose in (PLANTS, OUTLINE) else sampling.KINDS.get(purpose, ("", 2))[1],
                 joined=purpose != GAUGES,
-                closed=purpose in ("balance", PLANTS),
+                closed=purpose in ("balance", PLANTS, OUTLINE),
             ),
             "called": {"discharge": "line", "balance": "area"}.get(purpose, purpose),
             "press": None,

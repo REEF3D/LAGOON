@@ -219,6 +219,10 @@ class Mark:
     faces: np.ndarray | None = None
     #: the file of the command: "control.txt" (DIVEMesh) or "ctrl.txt" (REEF3D)
     file: str = "ctrl.txt"
+    #: drawn only while it is the one chosen in the set-up (a part of a built solid)
+    quiet: bool = False
+    #: the surface of a solid, (k, 3, 3) triangles turned outwards: drawn as a body
+    body: np.ndarray | None = None
 
 
 def _segments(points: list) -> np.ndarray:
@@ -628,7 +632,7 @@ class CaseSetup:
             lines.append(text)
         counts = {}
         for mark in self.marks():
-            if mark.code:
+            if mark.code and not mark.quiet:
                 counts[mark.legend] = counts.get(mark.legend, 0) + 1
         for legend, n in counts.items():
             lines.append(f"  {legend}: {n}")
@@ -1272,6 +1276,7 @@ def _marks(setup: CaseSetup) -> list[Mark]:
 
     # ---- hydraulic structures, vegetation, loads (structures.dat ...)
     marks.extend(_block_file_marks(setup, water_z))
+    marks.extend(_built_solid_marks(setup))
 
     # ---- ctrl.txt commands
     span_z = (low_z, high_z) if low_z is not None else (water_z - 1.0, water_z + 0.5)
@@ -1622,6 +1627,51 @@ def _coral_marks(setup: CaseSetup) -> list[Mark]:
             file=CORAL,
         )
     ]
+
+
+def _built_solid_marks(setup: CaseSetup) -> list[Mark]:
+    """The solids built from parts (solids.json, ``core.solid_builder``): the edges and
+    faces of each, and its parts, drawn when one is chosen."""
+    from lagoonviz.core import solid_builder as sb
+
+    try:
+        solids = sb.Solids.read(setup.path)
+    except (OSError, ValueError) as error:
+        setup.notes.append(f"not drawn: {error}")
+        return []
+    marks = []
+    for name, recipe in (solids.recipes if solids is not None else {}).items():
+        try:
+            built = sb.built(recipe, setup.path)
+        except ValueError as error:
+            setup.notes.append(f"not drawn: {name} ({error})")
+            continue
+        marks.append(
+            Mark(
+                "structures",
+                f"built solid ({name})",
+                COLORS["structures"],
+                segments=_feature_edges(built.corners),
+                body=built.corners,
+                code=name,
+                occurrence=-1,
+                file=sb.FILE,
+            )
+        )
+        marks.extend(
+            Mark(
+                "structures",
+                part.title,
+                COLORS["structures"],
+                segments=_feature_edges(corners),
+                code=name,
+                occurrence=index,
+                file=sb.FILE,
+                quiet=True,
+            )
+            for index, (part, corners) in enumerate(zip(recipe.parts, built.parts, strict=True))
+        )
+    return marks
 
 
 def _block_file_marks(setup: CaseSetup, water_z: float) -> list[Mark]:

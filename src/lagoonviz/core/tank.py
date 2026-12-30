@@ -209,7 +209,9 @@ def _things(setup, two_d: bool) -> list[Thing]:
     ys, ye = setup.domain[2], setup.domain[3]
     out = []
     for mark in setup.marks():
-        solid = mark.code.startswith("S ")
+        if mark.quiet:
+            continue
+        solid = mark.code.startswith("S ") or mark.code == "solid.stl"
         if mark.group not in names and not solid:
             continue
         parts = [p.reshape(-1, 3) for p in (mark.segments, mark.points) if len(p)]

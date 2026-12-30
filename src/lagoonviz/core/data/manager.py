@@ -19,7 +19,7 @@ import zipfile
 from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -339,6 +339,8 @@ class SetupMarks:
     #: the signs of the command selected in the set-up editor: (n, 2, 3) lines and
     #: (m, 3) dots, drawn over the others
     highlight: tuple[np.ndarray, np.ndarray] | None = None
+    #: solids drawn as bodies: (colour, (k, 3, 3) float32), turned outwards
+    bodies: list[tuple[str, np.ndarray]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -4204,6 +4206,7 @@ class DataManager:
         lines: dict[str, list[np.ndarray]] = {}
         points: dict[str, list[np.ndarray]] = {}
         faces: dict[str, list[np.ndarray]] = {}
+        bodies: list[tuple[str, np.ndarray]] = []
         labels = []
         level = self._setup_water_level(item_id, setup)
         flat = self.scene.flat
@@ -4215,12 +4218,16 @@ class DataManager:
         for mark in shown:
             if chosen is not None and mark is chosen:
                 continue  # drawn over the others, below
+            if mark.quiet:
+                continue  # (only when chosen)
             if len(mark.segments):
                 lines.setdefault(mark.color, []).append(place(mark.segments))
             if len(mark.points):
                 points.setdefault(mark.color, []).append(place(mark.points))
             if mark.faces is not None and len(mark.faces) and not flat:
                 faces.setdefault(mark.color, []).append(place(mark.faces))
+            if mark.body is not None and len(mark.body) and not flat:
+                bodies.append((mark.color, place(_lifted(mark.body))))
             if props.get("labels", True):
                 for text, where in mark.labels:
                     if text:
@@ -4237,6 +4244,7 @@ class DataManager:
             labels,
             item.visible,
             highlight,
+            bodies,
         )
 
     def _highlighted(self, item_id: str, setup: CaseSetup):
@@ -4267,6 +4275,16 @@ class DataManager:
         if case is not None and not case.setup_only:
             return self.case_water_level(item_id)
         return setup.water_level if setup.water_level is not None else 0.0
+
+
+def _lifted(corners: np.ndarray) -> np.ndarray:
+    """Triangles moved out by a five-thousandth of their body's size: DIVEMesh's solids,
+    an item of their own, may lie in the same place."""
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    size = np.linalg.norm(normals, axis=1, keepdims=True)
+    normals = normals / np.where(size > 0, size, 1.0)
+    out = 2e-4 * float(np.ptp(corners.reshape(-1, 3), axis=0).max())
+    return corners + out * normals[:, None, :]
 
 
 def case_signature(path: str | Path) -> tuple:

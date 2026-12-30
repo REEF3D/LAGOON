@@ -369,26 +369,29 @@ class WriteCaseFile(Command):
         self.path = Path(path)
         self.case_id = case_id
         self.after = after
-        self.before: str | None = None
+        self.before: bytes | None = None  # (as it was: a binary STL, any encoding)
         self._read = False
         self.script = script
         self.label = label
         self.changed = changed
 
-    def _put(self, text: str | None, scene: Scene) -> None:
+    def _put(self, text: str | bytes | None, scene: Scene) -> None:
         refuse_to_write(self.path)
         if text is None:
             self.path.unlink(missing_ok=True)
         else:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(text, encoding="utf-8")
+            if isinstance(text, bytes):
+                self.path.write_bytes(text)
+            else:
+                self.path.write_text(text, encoding="utf-8")
         if self.changed is not None:
             self.changed()
         scene.inputs_changed(self.case_id)
 
     def do(self, scene: Scene) -> None:
         if not self._read:
-            self.before = self.path.read_text(encoding="utf-8") if self.path.is_file() else None
+            self.before = self.path.read_bytes() if self.path.is_file() else None
             self._read = True
         self._put(self.after, scene)
 

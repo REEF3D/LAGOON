@@ -22,6 +22,20 @@ The first release on PyPI. Its main points on a page: `docs/whats-new.md`.
 - The Run mode gives REEF3D's own message when it stops with one ("X 180 1 reads the hull from
   floating.stl, ..."), not only the exit code.
 
+### Solids from parts
+
+- *Structures › Solid builder*: a solid put together from boxes, cylinders, cones, pipes, spheres,
+  wedges, outlines pulled up, profiles along a line and STL files, each added, subtracted or
+  intersected, turned, moved, copied in a row. The result is one closed surface, written as
+  `solid.stl` or the hull of a floating body with the command that reads it; the parts stay in
+  `solids.json`. In a script: `session.add_solid_part`, `change_solid_part`, `import_solid_part`, ...
+  New dependency: manifold3d.
+- *Check* and *Ready to run?* look at every STL a run reads: open edges, parts that overlap (DIVEMesh
+  and REEF3D make water of the overlap), walls thinner than two cells; and a `solid.stl` that S 1 1
+  reads but is not there.
+- Fixed: after `solid.stl` was changed, DIVEMesh's solids were drawn as they were in its last run.
+- Fixed: undoing the writing of a case file failed when the file before was not text.
+
 ### Ready for the first release
 
 - The notes of a release are a page, `docs/whats-new.md`; the changelog's section is longer than

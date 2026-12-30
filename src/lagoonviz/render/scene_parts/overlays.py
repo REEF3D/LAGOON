@@ -222,6 +222,11 @@ class OverlaysPart:
                 except (AttributeError, ValueError, TypeError):
                     pass
             group.add(gfx.Mesh(gfx.Geometry(positions=positions, indices=indices), material))
+        for color, triangles in marks.bodies:
+            positions = np.ascontiguousarray(triangles.reshape(-1, 3), np.float32)
+            indices = np.arange(len(positions), dtype=np.uint32).reshape(-1, 3)
+            material = gfx.MeshPhongMaterial(color=color, flat_shading=True)
+            group.add(gfx.Mesh(gfx.Geometry(positions=positions, indices=indices), material))
         for color, segments in marks.lines:
             positions = np.ascontiguousarray(segments.reshape(-1, 3), np.float32)
             corners.append(positions)
