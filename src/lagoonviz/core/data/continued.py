@@ -103,8 +103,15 @@ def _members(store: Store):
 
 
 def _start(store: Store) -> float | None:
-    firsts = [float(o.times[0]) for group in _members(store) for o in group.values() if len(o)]
-    return min(firsts, default=None)
+    """The first time a run wrote something of its own. (Not of its bodies, if there is
+    anything else: those of CORAL may follow the water by a lag, and the ones that waited at
+    the checkpoint come into the new store with their times before it.)"""
+    outputs, bodies, *others = _members(store)
+    for groups in ((outputs, *others), (bodies,)):
+        firsts = [float(o.times[0]) for group in groups for o in group.values() if len(o)]
+        if firsts:
+            return min(firsts)
+    return None
 
 
 def stores_before(store: Store) -> list[Path]:
@@ -165,6 +172,8 @@ def join(store: Store, opened=Store) -> Store:
                     break
                 # (a later run without this output still says where the ones before end)
                 parts.insert(0, part) if part is not None else None
+                if part is not None and len(part):
+                    start = min(_late(start), float(part.times[0]))
                 begins.insert(0, (part is not None, start))
             if len(parts) < 2 and parts and parts[0] is together.get(key):
                 continue
@@ -392,8 +401,8 @@ def _same_bodies(a: BodySet, b: BodySet) -> bool:
 
 class JoinedBodies(_Joined, BodySet):
     """The bodies of a run in parts; each part has their meshes and motions of its own, and
-    may have others (REEF3D writes CORAL's own bodies only until a run goes on: from then on
-    the hulls alone)."""
+    may have others (REEF3D up to the end of 2026 wrote CORAL's own bodies only until a run
+    went on: from then on the hulls alone)."""
 
     def __init__(self, parts: list[BodySet], begins):
         last = parts[-1]

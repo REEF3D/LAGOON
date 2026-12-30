@@ -40,7 +40,7 @@ def name(number):
 
 
 def write(case, number, times, blocks=ONE, went_on=False, last=True, extra=False, bodies=(0,),
-          refined=False, x=X):  # fmt: skip
+          refined=False, x=X, body_times=None):  # fmt: skip
     """One run of a case: its store (kept aside when it is not the last), its records and the
     copy of its control file."""
     run = name(number)
@@ -89,8 +89,6 @@ def write(case, number, times, blocks=ONE, went_on=False, last=True, extra=False
             [{"z_bed": np.full_like(level[c], -1.0), "z_surface": level[c],
               "velocity": u[(slice(None), *c)]} for c in cut],
         )  # fmt: skip
-        moved = {n: (CUBE * (n + 1) + [t, 0.0, 0.0]).astype(np.float32) for n in bodies}
-        hull.append(t, step, {n: (v, {}) for n, v in moved.items()})
         count = 2 + step % 3
         lines_.append(
             t, step, np.full((count, 3), t), {"Tension": np.full(count, 100.0 * t)},
@@ -99,6 +97,9 @@ def write(case, number, times, blocks=ONE, went_on=False, last=True, extra=False
         side = np.linspace(t, t + 1.0, 3)
         if refined:
             grids.append(t, step, [AmrGrid(1, side, side, {"phi": np.full((2, 2, 2), t)}, z=side)])
+    for t in times if body_times is None else body_times:
+        moved = {n: (CUBE * (n + 1) + [t, 0.0, 0.0]).astype(np.float32) for n in bodies}
+        hull.append(t, round(10 * t), {n: (v, {}) for n, v in moved.items()})
     writer.close()
     return path
 
@@ -227,6 +228,20 @@ def test_before_its_first_output(case):
     write(case, 4, [], went_on=True)
     surface = open_case(case).by_role("free_surface")
     np.testing.assert_allclose(surface.times, TIMES)
+
+
+def test_bodies_that_waited_for_their_lag(tmp_path):
+    """CORAL's bodies follow the water by 0.3 s: the outputs that waited at the checkpoint
+    are in the new store, with their times. The water of these times is in the one before."""
+    write(tmp_path, 1, TIMES[:9], last=False, body_times=TIMES[:6])
+    write(tmp_path, 2, TIMES[9:], went_on=True, body_times=TIMES[6:10])
+    opened = open_case(tmp_path)
+    np.testing.assert_allclose(opened.by_role("free_surface").times, TIMES)
+    body = opened.by_role("body")
+    np.testing.assert_allclose(body.times, TIMES[:10])
+    assert [float(body.read(t, []).points[:, 0].min()) for t in range(10)] == pytest.approx(
+        TIMES[:10], abs=1e-6
+    )
 
 
 def test_a_run_from_the_beginning_stands_alone(case):
