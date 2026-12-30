@@ -188,12 +188,6 @@
    "parent": "physics"
   },
   {
-   "id": "physics.three_phase",
-   "title": "Three-phase flow",
-   "switch": "",
-   "parent": "physics"
-  },
-  {
    "id": "physics.tracers",
    "title": "Salinity, temperature and density",
    "switch": "",
@@ -6889,204 +6883,6 @@
    ],
    "conditions": []
   },
-  "ctrl.txt:F 300": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 305": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 306": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [],
-   "conditions": []
-  },
-  "ctrl.txt:F 310": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 321": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 322": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 323": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 360": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 361": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 362": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 369": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 370": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 371": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 374": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 375": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 378": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [],
-   "conditions": []
-  },
-  "ctrl.txt:F 379": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [],
-   "conditions": []
-  },
-  "ctrl.txt:F 380": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 381": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 382": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 390": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 391": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 394": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 395": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:F 398": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [],
-   "conditions": []
-  },
-  "ctrl.txt:F 399": {
-   "node": "physics.three_phase",
-   "level": "Expert",
-   "solvers": [],
-   "conditions": []
-  },
   "ctrl.txt:G 1": {
    "node": "grid.refinement",
    "level": "Standard",
@@ -9956,22 +9752,6 @@
    ],
    "conditions": []
   },
-  "ctrl.txt:P 351": {
-   "node": "output.waves",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
-  "ctrl.txt:P 352": {
-   "node": "output.waves",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": []
-  },
   "ctrl.txt:Q 10": {
    "node": "modules.cpm",
    "level": "Basic",
@@ -12484,26 +12264,6 @@
     "C"
    ],
    "conditions": []
-  },
-  "ctrl.txt:W 6": {
-   "node": "physics.fluid",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": [
-    "F 300"
-   ]
-  },
-  "ctrl.txt:W 7": {
-   "node": "physics.fluid",
-   "level": "Expert",
-   "solvers": [
-    "C"
-   ],
-   "conditions": [
-    "F 300"
-   ]
   },
   "ctrl.txt:W 10": {
    "node": "boundaries.inflow_outflow",

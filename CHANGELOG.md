@@ -38,6 +38,8 @@ The first release on PyPI. Its main points on a page: `docs/whats-new.md`.
 - Defaults are the program's own. Eleven were out of date, among them A 518 (1, wall function),
   A 531 (10), Q 59 (8.3), C 15 (5) and P 18: REEF3D writes the LAGOON store without being asked, and
   *Check* no longer says it is off. Where REEF3D chooses by the case (N 40, N 47, T 41, ...), it says so.
+- The third fluid of CFD (F 300 to F 399, W 6, W 7, P 351, P 352) is no longer offered: retired in
+  REEF3D.
 
 ### Coupled runs with REEF3D::CORAL: checked before they start
 

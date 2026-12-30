@@ -685,6 +685,12 @@ def _title(comment: str) -> str:
     return head[:1].upper() + head[1:]
 
 
+#: the third fluid of F 300, retired in December 2026: REEF3D does not read F 300 to F 399 any
+#: more, W 6, W 7, P 351 and P 352 have no effect without it (the guide may still have them)
+_F3 = (300, 305, 306, 310, 321, 322, 323, 350, 360, 361, 362, 369, 370, 371, 374, 375, 378, 379,
+       380, 381, 382, 390, 391, 394, 395, 398, 399)  # fmt: skip
+THIRD_FLUID = [f"F {n}" for n in _F3] + ["W 6", "W 7", "P 351", "P 352"]
+
 #: commands REEF3D still reads and takes with one value only: the value it stops at, and why
 MOVED = {
     "A 226": (1, "the semi-implicit SFLOW is A 210 11, 12 or 13"),
@@ -868,6 +874,8 @@ def main(argv: list[str] | None = None) -> int:
         if reader.is_file():
             catalog = merge(catalog, read_source(reader), name)
             if retired := read_retired(reader):
+                if name == "reef3d":
+                    retired |= {code: {} for code in THIRD_FLUID}
                 catalog["retired"] = retired
                 for code in retired:  # (not offered any more; a file that has one is told)
                     catalog["commands"].pop(code, None)

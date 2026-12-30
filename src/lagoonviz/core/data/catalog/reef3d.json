@@ -14037,546 +14037,6 @@
    "text": "Inverts the sign of the initial level set function of the 3D deformation benchmark (F 150 = 3).",
    "modules": "C"
   },
-  "F 300": {
-   "title": "Three-phase flow level set time scheme",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "int"
-    }
-   ],
-   "values": 1,
-   "options": {
-    "0": "OFF",
-    "3": "3rd-order TVD Runge-Kutta"
-   },
-   "default": [
-    "0"
-   ],
-   "text": "With F 300 > 0, the CFD mesh refinement (G 1, Section ) is switched off with a message.",
-   "modules": "C",
-   "in_program": false
-  },
-  "F 305": {
-   "title": "Three-phase flow level set convection discretization",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "int"
-    }
-   ],
-   "values": 1,
-   "options": {
-    "0": "OFF",
-    "1": "FOU",
-    "2": "CDS2",
-    "3": "QUICK",
-    "4": "WENO5 FLUX",
-    "5": "WENO5 HJ",
-    "6": "CDS4",
-    "10 – 16, 42": "High Resolution TVD schemes, limiters as for F 35"
-   },
-   "default": [
-    "5"
-   ],
-   "text": "The nonlinear weights of the WENO5 schemes (options 4 and 5) are selected with F 37.",
-   "modules": "C"
-  },
-  "F 306": {
-   "title": "",
-   "repeat": false,
-   "params": [],
-   "values": 1,
-   "options": {},
-   "default": [],
-   "text": "Not in the user guide yet.",
-   "documented": false
-  },
-  "F 310": {
-   "title": "Three-phase flow reinitialization",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "int"
-    }
-   ],
-   "values": 1,
-   "options": {
-    "0": "OFF",
-    "3": "3rd-order TVD Runge-Kutta"
-   },
-   "default": [
-    "3"
-   ],
-   "text": "",
-   "modules": "C"
-  },
-  "F 321": {
-   "title": "Epsi12",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "double"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [
-    "1.6"
-   ],
-   "text": "Epsi12. Not in the user guide yet.",
-   "documented": false
-  },
-  "F 322": {
-   "title": "Epsi13",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "double"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [
-    "1.6"
-   ],
-   "text": "Epsi13. Not in the user guide yet.",
-   "documented": false
-  },
-  "F 323": {
-   "title": "Epsi23",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "double"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [
-    "1.6"
-   ],
-   "text": "Epsi23. Not in the user guide yet.",
-   "documented": false
-  },
-  "F 360": {
-   "title": "Initial interface of φ_1 in x-direction",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "double"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [],
-   "text": "φ_1 = F 360 - x, i.e. phase 1 for x < F 360 in m.",
-   "default_text": "-1.0·10^20 m (not set)",
-   "modules": "C"
-  },
-  "F 361": {
-   "title": "Initial interface of φ_1 in y-direction",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "double"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [],
-   "text": "φ_1 = F 361 - y, i.e. phase 1 for y < F 361 in m.",
-   "default_text": "-1.0·10^20 m (not set)",
-   "modules": "C"
-  },
-  "F 362": {
-   "title": "Initial interface of φ_1 in z-direction",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "double"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [],
-   "text": "φ_1 = F 362 - z, i.e. phase 1 below z = F 362 in m.",
-   "default_text": "-1.0·10^20 m (not set)",
-   "modules": "C"
-  },
-  "F 369": {
-   "title": "Tilted box of phase 1 for φ_1",
-   "repeat": true,
-   "params": [
-    {
-     "name": "x_0",
-     "type": "double"
-    },
-    {
-     "name": "z_0",
-     "type": "double"
-    },
-    {
-     "name": "α",
-     "type": "double"
-    },
-    {
-     "name": "s",
-     "type": "double"
-    },
-    {
-     "name": "l",
-     "type": "double"
-    },
-    {
-     "name": "v",
-     "type": "double"
-    }
-   ],
-   "values": 6,
-   "options": {},
-   "default": [],
-   "text": "Tilted rectangle in the x-z plane as for C 75: corner (x_0, z_0) in m, angle α in deg, length s and thickness l in m. Inside, φ_1 > 0 and the initial velocity is u = vα, w = -vα with v in m/s. Can be used multiple times.",
-   "default_text": "not set",
-   "modules": "C"
-  },
-  "F 370": {
-   "title": "Positive box for φ_1",
-   "repeat": true,
-   "params": [
-    {
-     "name": "x_start",
-     "type": "double"
-    },
-    {
-     "name": "x_end",
-     "type": "double"
-    },
-    {
-     "name": "y_start",
-     "type": "double"
-    },
-    {
-     "name": "y_end",
-     "type": "double"
-    },
-    {
-     "name": "z_start",
-     "type": "double"
-    },
-    {
-     "name": "z_end",
-     "type": "double"
-    }
-   ],
-   "values": 6,
-   "options": {},
-   "default": [],
-   "text": "Rectangular box in m where φ_1 > 0 (phase 1). Can be used multiple times.",
-   "default_text": "not set",
-   "modules": "C"
-  },
-  "F 371": {
-   "title": "Negative box for φ_1",
-   "repeat": true,
-   "params": [
-    {
-     "name": "x_start",
-     "type": "double"
-    },
-    {
-     "name": "x_end",
-     "type": "double"
-    },
-    {
-     "name": "y_start",
-     "type": "double"
-    },
-    {
-     "name": "y_end",
-     "type": "double"
-    },
-    {
-     "name": "z_start",
-     "type": "double"
-    },
-    {
-     "name": "z_end",
-     "type": "double"
-    }
-   ],
-   "values": 6,
-   "options": {},
-   "default": [],
-   "text": "Rectangular box in m where φ_1 < 0. Can be used multiple times.",
-   "default_text": "not set",
-   "modules": "C"
-  },
-  "F 374": {
-   "title": "Positive cylinder in y-direction for φ_1",
-   "repeat": true,
-   "params": [
-    {
-     "name": "x_c",
-     "type": "double"
-    },
-    {
-     "name": "z_c",
-     "type": "double"
-    },
-    {
-     "name": "r",
-     "type": "double"
-    }
-   ],
-   "values": 3,
-   "options": {},
-   "default": [],
-   "text": "Horizontal cylinder along the y-axis with center (x_c, z_c) and radius r in m: φ_1 > 0 inside and φ_1 < 0 outside (the whole domain is overwritten). Can be used multiple times.",
-   "default_text": "not set",
-   "modules": "C"
-  },
-  "F 375": {
-   "title": "Negative cylinder in y-direction for φ_1",
-   "repeat": true,
-   "params": [
-    {
-     "name": "x_c",
-     "type": "double"
-    },
-    {
-     "name": "z_c",
-     "type": "double"
-    },
-    {
-     "name": "r",
-     "type": "double"
-    }
-   ],
-   "values": 3,
-   "options": {},
-   "default": [],
-   "text": "As F 374 with inverted sign: φ_1 < 0 inside and φ_1 > 0 outside. Can be used multiple times.",
-   "default_text": "not set",
-   "modules": "C"
-  },
-  "F 378": {
-   "title": "Number of pos ls1 sphere",
-   "repeat": true,
-   "params": [],
-   "values": 4,
-   "options": {},
-   "default": [],
-   "text": "Number of pos ls1 sphere. Not in the user guide yet.",
-   "documented": false
-  },
-  "F 379": {
-   "title": "Number of neg ls1 sphere",
-   "repeat": true,
-   "params": [],
-   "values": 4,
-   "options": {},
-   "default": [],
-   "text": "Number of neg ls1 sphere. Not in the user guide yet.",
-   "documented": false
-  },
-  "F 380": {
-   "title": "Initial interface of φ_2 in x-direction",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "double"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [],
-   "text": "φ_2 = F 380 - x in m.",
-   "default_text": "-1.0·10^20 m (not set)",
-   "modules": "C"
-  },
-  "F 381": {
-   "title": "Initial interface of φ_2 in y-direction",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "double"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [],
-   "text": "φ_2 = F 381 - y in m.",
-   "default_text": "-1.0·10^20 m (not set)",
-   "modules": "C"
-  },
-  "F 382": {
-   "title": "Initial interface of φ_2 in z-direction",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "double"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [],
-   "text": "φ_2 = F 382 - z in m.",
-   "default_text": "-1.0·10^20 m (not set)",
-   "modules": "C"
-  },
-  "F 390": {
-   "title": "Positive box for φ_2",
-   "repeat": true,
-   "params": [
-    {
-     "name": "x_start",
-     "type": "double"
-    },
-    {
-     "name": "x_end",
-     "type": "double"
-    },
-    {
-     "name": "y_start",
-     "type": "double"
-    },
-    {
-     "name": "y_end",
-     "type": "double"
-    },
-    {
-     "name": "z_start",
-     "type": "double"
-    },
-    {
-     "name": "z_end",
-     "type": "double"
-    }
-   ],
-   "values": 6,
-   "options": {},
-   "default": [],
-   "text": "Rectangular box in m where φ_2 > 0. Can be used multiple times.",
-   "default_text": "not set",
-   "modules": "C"
-  },
-  "F 391": {
-   "title": "Negative box for φ_2",
-   "repeat": true,
-   "params": [
-    {
-     "name": "x_start",
-     "type": "double"
-    },
-    {
-     "name": "x_end",
-     "type": "double"
-    },
-    {
-     "name": "y_start",
-     "type": "double"
-    },
-    {
-     "name": "y_end",
-     "type": "double"
-    },
-    {
-     "name": "z_start",
-     "type": "double"
-    },
-    {
-     "name": "z_end",
-     "type": "double"
-    }
-   ],
-   "values": 6,
-   "options": {},
-   "default": [],
-   "text": "Rectangular box in m where φ_2 < 0. Can be used multiple times.",
-   "default_text": "not set",
-   "modules": "C"
-  },
-  "F 394": {
-   "title": "Positive cylinder in y-direction for φ_2",
-   "repeat": true,
-   "params": [
-    {
-     "name": "x_c",
-     "type": "double"
-    },
-    {
-     "name": "z_c",
-     "type": "double"
-    },
-    {
-     "name": "r",
-     "type": "double"
-    }
-   ],
-   "values": 3,
-   "options": {},
-   "default": [],
-   "text": "As F 374, for φ_2. Can be used multiple times.",
-   "default_text": "not set",
-   "modules": "C"
-  },
-  "F 395": {
-   "title": "Negative cylinder in y-direction for φ_2",
-   "repeat": true,
-   "params": [
-    {
-     "name": "x_c",
-     "type": "double"
-    },
-    {
-     "name": "z_c",
-     "type": "double"
-    },
-    {
-     "name": "r",
-     "type": "double"
-    }
-   ],
-   "values": 3,
-   "options": {},
-   "default": [],
-   "text": "As F 375, for φ_2. Can be used multiple times.",
-   "default_text": "not set",
-   "modules": "C"
-  },
-  "F 398": {
-   "title": "Number of pos ls2 sphere",
-   "repeat": true,
-   "params": [],
-   "values": 4,
-   "options": {},
-   "default": [],
-   "text": "Number of pos ls2 sphere. Not in the user guide yet.",
-   "documented": false
-  },
-  "F 399": {
-   "title": "Number of neg ls2 sphere",
-   "repeat": true,
-   "params": [],
-   "values": 4,
-   "options": {},
-   "default": [],
-   "text": "Number of neg ls2 sphere. Not in the user guide yet.",
-   "documented": false
-  },
   "G 1": {
    "title": "Mesh refinement: number of refined levels",
    "repeat": false,
@@ -17980,7 +17440,7 @@
    "default": [
     "0"
    ],
-   "text": "Adds the density rho in kg/m^3. Ignored for multiphase flow (F 300 > 0), which writes its own density field.",
+   "text": "Adds the density rho in kg/m^3.",
    "modules": "C"
   },
   "P 25": {
@@ -20457,46 +19917,6 @@
    ],
    "text": "Adds vb, the artificial viscosity used by the breaking model, in m^2/s.",
    "modules": "F"
-  },
-  "P 351": {
-   "title": "Wave gauge for multiphase level set 1",
-   "repeat": true,
-   "params": [
-    {
-     "name": "x",
-     "type": "double"
-    },
-    {
-     "name": "y",
-     "type": "double"
-    }
-   ],
-   "values": 2,
-   "options": {},
-   "default": [],
-   "text": "Location in m. For multiphase flow (F 300 > 0), records the interface of the first level set function every time step into REEF3D_CFD_WSF/REEF3D-CFD-WSF-HG-1.dat.",
-   "default_text": "na ; na",
-   "modules": "C"
-  },
-  "P 352": {
-   "title": "Wave gauge for multiphase level set 2",
-   "repeat": true,
-   "params": [
-    {
-     "name": "x",
-     "type": "double"
-    },
-    {
-     "name": "y",
-     "type": "double"
-    }
-   ],
-   "values": 2,
-   "options": {},
-   "default": [],
-   "text": "As P 351 for the second level set function. Output: REEF3D_CFD_WSF/REEF3D-CFD-WSF-HG-2.dat.",
-   "default_text": "na ; na",
-   "modules": "C"
   },
   "Q 10": {
    "title": "Sediment model type",
@@ -25541,38 +24961,6 @@
    "default": [],
    "text": "Surface tension between phase 1 and phase 2; 0.0 switches surface tension off.",
    "default_text": "0.0 N/m",
-   "modules": "C"
-  },
-  "W 6": {
-   "title": "Density of phase 3",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "double"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [],
-   "text": "Density of the third fluid (e.g.\\ oil) for the multiphase level set model (F 300).",
-   "default_text": "840.0 kg/m^3",
-   "modules": "C"
-  },
-  "W 7": {
-   "title": "Kinematic viscosity of phase 3",
-   "repeat": false,
-   "params": [
-    {
-     "name": "",
-     "type": "double"
-    }
-   ],
-   "values": 1,
-   "options": {},
-   "default": [],
-   "text": "Viscosity of the third fluid for the multiphase level set model (F 300).",
-   "default_text": "3.0·10^-4 m^2/s",
    "modules": "C"
   },
   "W 10": {
@@ -31006,7 +30394,6 @@
   "F 39": {},
   "F 84": {},
   "F 89": {},
-  "F 350": {},
   "G 510": {},
   "G 511": {},
   "G 512": {},
@@ -31048,6 +30435,37 @@
   "S 160": {},
   "T 43": {},
   "Y 5": {},
-  "Y 50": {}
+  "Y 50": {},
+  "F 300": {},
+  "F 305": {},
+  "F 306": {},
+  "F 310": {},
+  "F 321": {},
+  "F 322": {},
+  "F 323": {},
+  "F 350": {},
+  "F 360": {},
+  "F 361": {},
+  "F 362": {},
+  "F 369": {},
+  "F 370": {},
+  "F 371": {},
+  "F 374": {},
+  "F 375": {},
+  "F 378": {},
+  "F 379": {},
+  "F 380": {},
+  "F 381": {},
+  "F 382": {},
+  "F 390": {},
+  "F 391": {},
+  "F 394": {},
+  "F 395": {},
+  "F 398": {},
+  "F 399": {},
+  "W 6": {},
+  "W 7": {},
+  "P 351": {},
+  "P 352": {}
  }
 }

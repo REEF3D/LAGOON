@@ -995,8 +995,6 @@ MARKS = {
     "P 121": ("gauges", "staff", "bed level gauge", COLORS["bed"]),
     "P 125": ("gauges", "staff", "bed shear stress gauge", COLORS["bed"]),
     "P 140": ("gauges", "staff", "run-up on a cylinder", COLORS["gauges"]),
-    "P 351": ("gauges", "staff", "wave gauge of level set 1", COLORS["gauges"]),
-    "P 352": ("gauges", "staff", "wave gauge of level set 2", COLORS["gauges"]),
     "P 52": ("gauges", "line_x", "free surface line in x", COLORS["gauges"]),
     "P 56": ("gauges", "line_y", "free surface line in y", COLORS["gauges"]),
     "P 123": ("gauges", "line_x", "bed profile in x", COLORS["bed"]),

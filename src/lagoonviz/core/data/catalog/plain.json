@@ -3030,7 +3030,7 @@
   },
   "F 30": {
    "label": "Free surface (CFD)",
-   "help": "The level set, and its time scheme; 0: none (F 80, F 300)."
+   "help": "The level set, and its time scheme; 0: none (F 80)."
   },
   "F 40": {
    "label": "Free surface kept sharp",

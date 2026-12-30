@@ -182,3 +182,14 @@ def test_the_programs_own_defaults_count(tmp_path):
     assert commands["A 518"]["default"] == ["1"]
     assert commands["N 40"]["default"] == ["3"] and "chosen" in commands["N 40"]["default_text"]
     assert commands["X 21"]["default"] == ["900.0"]
+
+
+def test_the_third_fluid_is_retired(tmp_path):
+    from lagoonviz.core.data.controlfile import ControlFile, catalog_for
+
+    catalog = catalog_for("ctrl.txt")
+    for code in _tool().THIRD_FLUID:
+        assert code not in catalog and code in catalog.retired, code
+    text = "A 10 6\nF 30 3\nF 300 3\nF 370 0.0 1.0 0.0 1.0 0.0 0.3\n"
+    problems = catalog.check(ControlFile(tmp_path / "ctrl.txt", text))
+    assert [(p.code, p.level) for p in problems] == [("F 300", "warning"), ("F 370", "warning")]

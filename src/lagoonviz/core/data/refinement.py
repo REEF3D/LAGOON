@@ -753,8 +753,8 @@ def _cfd_without(setup: CaseSetup) -> str:
         return "N 40 2, 3, 5 or 6"
     if value("N 40", 3) == 6 and value("G 7", 0) != 0:
         return "G 7 0 with N 40 6"
-    if value("F 80", 0) != 0 or value("F 300", 0) != 0:
-        return "the level set (F 30) or the single phase flow, no VOF (F 80) or multiphase (F 300)"
+    if value("F 80", 0) != 0:
+        return "the level set (F 30) or the single phase flow, no VOF (F 80)"
     if value("T 10", 0) not in (0, 1, 2, 21, 22):
         return "laminar flow or a RANS model (T 10 0, 1, 2, 21, 22)"
     if value("X 10", 0) > 1:

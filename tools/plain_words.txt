@@ -393,7 +393,7 @@ N 10 | Pressure solver |  |  | 1: REEF3D's own multigrid.
 D 10 | How the flow carries itself along |  |  | 4, WENO5, is the default.
 D 20 | Viscous terms |  |  | Implicit: no limit on the time step.
 D 30 | Pressure and velocity
-F 30 | Free surface (CFD) |  |  | The level set, and its time scheme; 0: none (F 80, F 300).
+F 30 | Free surface (CFD) |  |  | The level set, and its time scheme; 0: none (F 80).
 F 40 | Free surface kept sharp |  |  | The level set stays a distance.
 F 42 | First sharpening over | m |  | From the free surface.
 A 210 | Time scheme (SFLOW)
