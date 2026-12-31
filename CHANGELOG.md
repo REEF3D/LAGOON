@@ -42,6 +42,8 @@ The first release on PyPI. Its main points on a page: `docs/whats-new.md`.
   scour protection and a simple ship's hull, each one part with the numbers an engineer has for it
   (crest level and design head, sills, inverts, CB). They begin with sizes that go with the case;
   *Take apart* makes ordinary parts of them (`session.take_solid_part_apart`).
+- Nine more: bridge piers with their deck, a stepped spillway, a piano key weir, a vertical slot fish
+  pass, a broad-crested weir, a rubble mound breakwater, a semi-submersible, a jacket, tetrapods.
 - *Check* no longer warns of `A 593` with `A 590` and `B 230` together: REEF3D turns both rightly now.
 - *Check* no longer takes a surface that runs out flat, as a weir's toe, for a thin wall.
 

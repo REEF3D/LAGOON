@@ -398,11 +398,20 @@ Whole structures are in the same list below the shapes, each one part with its o
 
 | Structure | What it is |
 | --- | --- |
-| Ogee weir with piers | the standard crest (WES, vertical face, deep approach: an ellipse of 0.28 and 0.164 design heads, then x^1.85 = 2 H^0.85 y), a slope, a rounded toe; piers with a round, pointed or square nose in equal openings |
+| Ogee weir with piers | the standard crest (WES, vertical face, deep approach: arcs of 0.04, 0.2 and 0.5 design heads, then x^1.85 = 2 H^0.85 y), a slope, a rounded toe; piers with a round, pointed or square nose in equal openings |
 | Lock chamber | walls, floor, an upper and a lower head with their sills, gates closed if wanted |
 | Embankment with culvert | round or box barrels with a level at each end, headwalls or cut to the slope |
 | Caisson | on a mound; solid, or with cells open at the top, slots in the front wall, a parapet |
 | Monopile with scour protection | a pile, with a cone if the top is narrower, and a round layer of rock |
+| Bridge piers with deck | piers in equal openings, turned if the flow comes askew; footings, abutments, a deck |
+| Stepped spillway | the ogee weir's crest and whole steps with their edges on the slope; side walls |
+| Piano key weir | type A: units of an inlet key, two walls and two halves of outlet keys on a base, with overhangs Bo and Bi, Wi / Wo, Ts and a parapet R |
+| Fish pass, vertical slot | pools on a slope between long and short baffles, in proportion to the slot (design T1 of Puertas et al. 2004) |
+| Broad-crested weir or sill | a level crest, ramps or upright faces, a rounded upstream edge |
+| Rubble mound breakwater | crest, slopes, a berm, a toe, round heads; porous when NHFLOW reads it (B 230) |
+| Semi-submersible | columns on pontoons, heave plates, braces; it begins in the proportions of the VolturnUS-S; for *floating.stl* |
+| Jacket | leaning legs, X-braces in bays that keep their angle, level braces |
+| Tetrapods | one, or a regular pattern on a slope; each 0.28 H³ |
 | Simple hull | a ship from length, beam, draught, freeboard, CB and CM, bow and stern alike (CB 0.4444 and CM 0.6667: Wigley's hull); choose *floating.stl* for a body that moves |
 
 They begin with sizes that go with the domain and the still water (F 60). The water runs
