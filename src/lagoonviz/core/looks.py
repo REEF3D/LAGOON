@@ -333,6 +333,12 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float | str]] = {
         "troughs: from the curvature of the computed surface",
         False,
     ),
+    "soft_light": (
+        "Soft light",
+        "How much the light of the hall's lamps and windows is spread, as by a cloth under them. "
+        "0 %: the water mirrors each lamp and window as it is; 100 %: an even shine",
+        0.0,
+    ),
 }
 #: the same in groups, as the settings' window shows them
 SEA_GROUPS: dict[str, tuple[str, ...]] = {
@@ -367,7 +373,7 @@ SEA_GROUPS: dict[str, tuple[str, ...]] = {
     "Flood, people and cars": ("buildings", "streets", "mud", "debris", "people", "cars"),
     "Weather and season": ("cloud_shadows", "clouds", "season", "rain", "mist"),
     "Picture": ("weathering", "camera", "film", "lens"),
-    "Wave basin": ("hall", "fittings", "caustics"),
+    "Wave basin": ("hall", "fittings", "caustics", "soft_light"),
 }
 SEA_MOST: dict[str, float] = {
     "mud": 1.0,
@@ -378,6 +384,7 @@ SEA_MOST: dict[str, float] = {
     "rain": 2.0,
     "mist": 1.0,
     "results": 1.0,
+    "soft_light": 1.0,
     "ripples": 2.0,
     "wind_waves": 3.0,
     "whitecaps": 2.0,
@@ -432,6 +439,7 @@ OWN_OPTIONS: dict[str, dict[str, bool | float]] = {
         "hall": True,
         "fittings": True,
         "caustics": True,
+        "soft_light": 0.0,
     },
 }
 

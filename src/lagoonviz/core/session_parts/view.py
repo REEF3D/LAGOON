@@ -391,6 +391,7 @@ class ViewPart:
         hall: bool | None = None,
         fittings: bool | None = None,
         caustics: bool | None = None,
+        soft_light: float | None = None,
     ) -> dict[str, bool | float]:
         """What the Sea and Harbour looks draw besides the results: the ``ocean`` round the domain
         out to the horizon, the ``spray``, ``land`` beyond the domain (with grass, trees
@@ -426,9 +427,10 @@ class ViewPart:
         lower where the run's own waves are (:mod:`lagoonviz.core.wind_waves`; at most 3);
         ``lips``: steep breaking crests overturn (:mod:`lagoonviz.core.lips`).
         Of the Wave basin look only (``look="wave_basin"``): the ``hall`` round the domain,
-        its ``fittings`` (wave maker, railing, cabinets) and the ``caustics``, the net of
-        light on the floor. It has no surroundings and no weather, and keeps its ``ripples``
-        and ``weathering`` for itself.
+        its ``fittings`` (wave maker, railing, cabinets), the ``caustics``, the net of light on
+        the floor, and the ``soft_light`` (0 to 1): how far the light of lamps and windows is
+        spread, so that the water does not mirror their shapes. It has no surroundings and no
+        weather, and keeps its ``ripples`` and ``weathering`` for itself.
         None: as it is.
         Returns all as they are then in the ``look`` (None: the Sea look). View state: not
         an undo step."""
@@ -481,6 +483,7 @@ class ViewPart:
             "hall": hall,
             "fittings": fittings,
             "caustics": caustics,
+            "soft_light": soft_light,
         }
         given = {name: value for name, value in given.items() if value is not None}
         if given:

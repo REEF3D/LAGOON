@@ -536,9 +536,10 @@ class WaterPart:
             mud=mud,
         )
         if self._hall is not None:
-            from lagoonviz.render.basin import room
+            from lagoonviz.render.basin import room, spread
 
             under_, over_, tall = self._things_in_basin(others, level)
+            values.update(hall_even=spread(self.sea_options["soft_light"]))
             values.update(room(self._hall), things=under_, stands=over_, mirror_height=tall)
         self._draw_rain(renderer, weather, sky_light)
         wakes, places = self._wakes(cell)

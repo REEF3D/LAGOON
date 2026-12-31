@@ -97,7 +97,11 @@ def test_gauges_stand_on_the_bed():
 def test_what_there_is_not_in_a_hall_is_off():
     basin = sea_options(None, "wave_basin")
     assert set(basin) == set(SEA_OPTIONS)
-    assert all(basin[k] for k in SEA_GROUPS["Wave basin"])
+    assert all(basin[k] for k in SEA_GROUPS["Wave basin"] if k != "soft_light")
+    assert basin["soft_light"] == 0.0  # (lamps and windows as they are)
+    assert (
+        sea_options({"looks": {"wave_basin": {"soft_light": 3.0}}}, "wave_basin")["soft_light"] == 1
+    )
     out = set(SEA_OPTIONS) - set(INDOOR_OPTIONS)
     assert {"ocean", "land", "rain", "buildings", "cloud_shadows"} <= out
     assert not any(basin[k] for k in out - {"season"})
@@ -107,7 +111,10 @@ def test_what_there_is_not_in_a_hall_is_off():
     assert all_on["season"] == "summer"
     # nor has another look a hall
     for look in ("sea", "harbour"):
-        assert not any(sea_options({"hall": True}, look)[k] for k in SEA_GROUPS["Wave basin"])
+        assert not any(
+            sea_options({"hall": True, "soft_light": 1.0}, look)[k]
+            for k in SEA_GROUPS["Wave basin"]
+        )
         assert "hall" not in options_of(look)
 
 

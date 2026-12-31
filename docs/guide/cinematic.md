@@ -514,7 +514,9 @@ for model tests, flumes and all that is to look like one. As in a film, in the 3
   move with the waves; the longer the way through the water, the bluer. No ripples are drawn on
   it by themselves: what moves is the computed surface (*Short waves* adds some).
 - **Mirror images:** the hall's windows and lamps, at the place where they are, bent by the
-  computed waves; and the bodies and structures.
+  computed waves; and the bodies and structures. *Soft light* spreads the light of the lamps and
+  windows, as a cloth under them does: at 0 % the water shows each lamp, at 60 % soft bands, at
+  100 % an even shine.
 - **Floor:** the bed in its default colours is painted, with a line at each unit of length; what
   slopes or lies dry is grey mortar. *Net of light on the floor*: the waves gather the light under
   their crests and spread it under their troughs, from the curvature of the computed surface.
@@ -532,13 +534,14 @@ in proportion for others. A harbour of 900 m is then a model of it in a basin 45
 on the floor are 20 m apart. The floor round the basin stands above the run's waves.
 
 *View → Sea, Harbour and Wave basin looks...* has the options that mean something here, and *Hall
-around the basin*, *Wave maker, railing and cabinets* and *Net of light on the floor*. There is no
+around the basin*, *Wave maker, railing and cabinets*, *Net of light on the floor* and *Soft light*. There is no
 weather, no land and no time of day, and the light is that of the hall, whatever sun and sky the
 session has. The look keeps *Short waves*, *Weathered paint* and *Film tones* for itself. In a
 script:
 
 ```python
 session.set_sea_look(fittings=False, look="wave_basin")   # the basin and the hall alone
+session.set_sea_look(soft_light=0.6, look="wave_basin")   # no lamps to be seen on the water
 write_movie(session, "basin.mp4", times, style="wave_basin", smooth=True)
 ```
 

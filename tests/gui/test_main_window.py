@@ -886,7 +886,8 @@ def test_the_wave_basin_looks_settings(window):
     assert dialog.amounts["ripples"].value() == 0  # (the Sea look's are not the basin's)
     dialog.amounts["ripples"].setValue(30)
     boxes["fittings"].click()
-    own = {"ripples": 0.3, "fittings": False}
+    dialog.sliders["soft_light"].setValue(60)
+    own = {"ripples": 0.3, "fittings": False, "soft_light": 0.6}
     assert session.scene.sea_look == {"ripples": 1.5, "looks": {"wave_basin": own}}
     window.set_viewport_look("sea")
     assert dialog.amounts["ripples"].value() == 150 and not boxes["ocean"].isHidden()

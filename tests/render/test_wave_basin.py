@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from test_water import _view, gpu, sea_session  # noqa: F401 (a fixture)
 
-from lagoonviz.render.basin import LightNet, colours, light_in_water
+from lagoonviz.render.basin import LightNet, colours, light_in_water, spread
 
 
 def _surface(n=121, long=2.0, high=0.03):
@@ -164,3 +164,29 @@ def test_smaller_pictures_in_a_large_window_only(sea_session):  # noqa: F811
     view.scene.live = False
     view.render(1.0)
     assert pictures.mirror.size == film
+
+
+@gpu
+def test_soft_light_has_no_shapes(sea_session):  # noqa: F811
+    """The water mirrors the lamps' light, but not each lamp; as bright on the whole."""
+    view = _view(sea_session, "wave_basin")
+    view.render(1.0)
+    hall, camera = view.scene._hall, view.scene.camera
+    x, y = hall.middle
+    # down on the water, where it mirrors the ceiling
+    camera.local.position = (x, y - 0.5 * hall.unit, hall.level + 3.0 * hall.unit)
+    camera.look_at((x, y, hall.level))
+    view._camera_set = True
+
+    def picture(soft):
+        sea_session.set_sea_look(look="wave_basin", soft_light=soft, caustics=False)
+        image = view.render(1.0)[..., :3].astype(float).mean(axis=2)
+        shell = view.scene.scenery.shown("hall").children[0].material
+        assert shell.uniform_buffer.data["even"] == pytest.approx(spread(soft))
+        return image
+
+    clear, half, soft = picture(0.0), picture(0.5), picture(1.0)
+    edges = [np.quantile(np.abs(np.diff(p, axis=1)), 0.995) for p in (clear, half, soft)]
+    assert edges[0] > 3.0 * max(edges[1:])
+    assert abs(soft.mean() - clear.mean()) < 12.0
+    np.testing.assert_array_equal(picture(0.0), clear)

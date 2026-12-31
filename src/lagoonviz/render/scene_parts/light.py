@@ -430,7 +430,12 @@ class LightPart:
                     self._makes_waves = key, bool(deep)
                 maker = self._makes_waves[1]
         view.update_basin(
-            made, rim, maker, bool(self.sea_options["hall"]), bool(self.sea_options["fittings"])
+            made,
+            rim,
+            maker,
+            bool(self.sea_options["hall"]),
+            bool(self.sea_options["fittings"]),
+            float(self.sea_options["soft_light"]),
         )
         self._dress_gauges(view, made if self.sea_options["fittings"] else None, heights)
 

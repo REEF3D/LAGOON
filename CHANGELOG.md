@@ -7,6 +7,7 @@
   floor, seen as the waves bend it, with their net of light; a hall whose windows and lamps are
   mirrored by the computed waves; a wave maker, the run's gauges on stands, bodies painted yellow.
   As large as the domain asks for. The hall is drawn, not computed, and can be switched off.
+  *Soft light* spreads the light of its lamps and windows, so that their shapes are not mirrored.
 - The Sea, Harbour and Wave basin looks are quicker: the water is drawn with no more triangles than
   can be seen from where one looks. In Wave basin it also looks for what it mirrors and what lies
   under it only where there is something; and in the 3D view, where the graphics card cannot keep

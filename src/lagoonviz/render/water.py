@@ -1475,7 +1475,8 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     if (indoor) {
         // the hall itself, its windows and lamps where they are
         let soft = 0.0016 + 0.9 * rough + 1.5 * select(m.pixel_angle, 0.0, parallel) / grazing;
-        mirrored = hall_seen((p - m.hall.xyz) / m.hall.w, r, m.hall_walls, m.hall_room, soft);
+        mirrored = hall_seen((p - m.hall.xyz) / m.hall.w, r, m.hall_walls, m.hall_room, soft,
+            m.hall_even);
         if (m.has_mirror > 0.5) {
             // and what stands before it, where the mirrored ray meets it
             let met = hall_met(p, r, m.mirror, m.level, m.hall, m.hall_walls, m.hall_room.x,
@@ -1838,6 +1839,7 @@ def water_classes():
             hall="4xf4",  # of a wave basin: its middle, the still water, its unit (else 0)
             hall_walls="4xf4",  # lagoonviz.render.basin.WGSL
             hall_room="4xf4",
+            hall_even="f4",  # how far its light is spread
             things="4xf4",  # the box (x, y, x, y) of what is in its water
             stands="4xf4",  # and that of what stands over it, the bed's land too
             wash="2xf4",  # white where it meets rock: down to this depth [m], its phase

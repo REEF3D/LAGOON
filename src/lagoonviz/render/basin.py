@@ -23,13 +23,16 @@ NAME = "wave_basin"
 ABSORB, SCATTER = (0.42, 0.075, 0.055), (0.010, 0.075, 0.095)
 #: how bright what is mirrored may be over what a picture can hold: lamps, windows
 LAMP, WINDOW_LOW, WINDOW_HIGH = (4.4, 4.2, 3.8), (0.62, 0.74, 0.82), (1.05, 1.25, 1.5)
+#: how far soft light spreads that of the lamps and windows at 100 % [units of the hall]
+SPREAD = 1.5
 #: how fine the map of the light's net is at most
 NET_CELLS = 640
 
 #: the hall seen along a ray from inside it, in the hall's units from the basin's middle and
 #: the still water; ``walls``: x, x, y, y; ``room``: the floor, the ceiling, how far
 #: from the middle the lamps go, how deep the basin is. ``soft``: how wide an edge is, as a
-#: share of the way to it
+#: share of the way to it; ``even``: how far their light is spread (0: lamps and windows as they
+#: are), as much of it as before
 WGSL = """
 fn hall_line(x: f32, size: f32, wide: f32, soft: f32) -> f32 {
     let off = abs(x / size - floor(x / size + 0.5)) * size;
@@ -41,18 +44,35 @@ fn hall_within(x: f32, half: f32, soft: f32) -> f32 {
     return clamp((half - abs(x)) / s + 0.5, 0.0, 1.0);
 }
 fn hall_cell(x: f32, size: f32) -> f32 { return (fract(x / size) - 0.5) * size; }
+// light from -half to half, spread by b
+fn hall_soft(x: f32, half: f32, b: f32) -> f32 {
+    return 0.5 * (tanh((x + half) / b) - tanh((x - half) / b));
+}
+// the same of a row of them, one in each size
+fn hall_row(x: f32, size: f32, half: f32, b: f32) -> f32 {
+    let u = hall_cell(x, size);
+    var s = 0.0;
+    for (var k = -3; k <= 3; k++) { s += hall_soft(u + f32(k) * size, half, b); }
+    return s;
+}
 // the ceiling's and the walls' colour at a place; way: 0 the ceiling, 1 a wall along y,
 // 2 one along x, 3 that with the windows
-fn hall_colour(q: vec3<f32>, way: i32, room: vec4<f32>, soft: f32) -> vec3<f32> {
+fn hall_colour(q: vec3<f32>, way: i32, room: vec4<f32>, soft: f32, even: f32)
+        -> vec3<f32> {
+    let b = max(even, 0.6 * soft);
     if (way == 0) {
         var c = vec3<f32>(0.30, 0.31, 0.32) * 0.34;
-        c *= 1.0 - 0.35 * hall_line(q.x + 1.2, 4.8, 0.12, soft);
+        c *= 1.0 - 0.35 * hall_line(q.x + 1.2, 4.8, 0.12, soft) * max(1.0 - 2.0 * even, 0.0);
+        if (even > 0.0) {
+            return c + vec3<f32>(LAMP_COLOUR) * hall_row(q.x, 2.4, 0.14, b)
+                * hall_row(q.y, 1.6, 0.72, b) * hall_soft(q.y, room.z, b);
+        }
         let lamp = hall_within(hall_cell(q.x, 2.4), 0.14, soft)
             * hall_within(hall_cell(q.y, 1.6), 0.72, soft) * step(abs(q.y), room.z);
         return mix(c, vec3<f32>(LAMP_COLOUR), lamp);
     }
     let share = clamp(q.z / 5.0, 0.0, 1.0);
-    let s = max(soft, 0.01);
+    let s = max(max(soft, 0.01), 0.6 * even);
     var c = mix(vec3<f32>(0.20, 0.25, 0.30), vec3<f32>(0.50, 0.51, 0.50),
         smoothstep(1.29 - s, 1.29 + s, q.z));
     c *= 1.0 - 0.12 * hall_line(select(q.x, q.y, way == 1), 2.6, 0.02, soft);
@@ -64,24 +84,43 @@ fn hall_colour(q: vec3<f32>, way: i32, room: vec4<f32>, soft: f32) -> vec3<f32> 
         var pane = hall_within(across, 1.12, soft) * hall_within(q.z - middle, middle - 1.7, soft);
         pane *= 1.0 - max(hall_line(across, 100.0, 0.03, soft),
             hall_line(q.z - 1.7 - 0.58 * (top - 1.7), 100.0, 0.03, soft));
+        if (even > 0.0) {
+            pane = 0.97 * hall_row(q.x, 2.6, 1.12, b) * hall_soft(q.z - middle, middle - 1.7, b);
+        }
         let sky = mix(vec3<f32>(WINDOW_LOW), vec3<f32>(WINDOW_HIGH),
             smoothstep(1.5, top + 0.1, q.z));
         c = mix(c, sky, pane);
     }
     return c;
 }
-fn hall_seen(q: vec3<f32>, d: vec3<f32>, walls: vec4<f32>, room: vec4<f32>, soft: f32)
-        -> vec3<f32> {
+fn hall_seen(q: vec3<f32>, d: vec3<f32>, walls: vec4<f32>, room: vec4<f32>, soft: f32,
+        even: f32) -> vec3<f32> {
     let e = select(d, vec3<f32>(1e-6), abs(d) < vec3<f32>(1e-6));
     let tx = (select(walls.x, walls.y, e.x > 0.0) - q.x) / e.x;
     let ty = (select(walls.z, walls.w, e.y > 0.0) - q.y) / e.y;
     let tz = (room.y - q.z) / max(e.z, 1e-6);
     let t = max(min(min(tx, ty), tz), 0.0);
     let at = q + t * e;
+    if (even > 0.0) {
+        // (soft light knows no edges between the ceiling and the walls either: the colours on
+        // both sides of a corner, that behind it as if its wall went on)
+        let side = min(tx, ty);
+        let up = q + min(tz, side + 2.0 * even) * e;
+        let on = q + side * e;
+        let high = min(on.z, room.y);
+        let a = q + min(tx, side + 2.0 * even) * e;
+        let b = q + min(ty, side + 2.0 * even) * e;
+        let inside = select(b.x - walls.x, walls.y - b.x, e.x > 0.0);
+        let beside = mix(hall_colour(vec3<f32>(a.xy, high), 1, room, soft * t, even),
+            hall_colour(vec3<f32>(b.xy, high), select(2, 3, e.y > 0.0), room, soft * t, even),
+            smoothstep(-even, even, inside));
+        let over = hall_colour(up, 0, room, soft * t, even);
+        return mix(over, beside, 1.0 - smoothstep(room.y - even, room.y + even, on.z));
+    }
     // (seen flatly an edge along the way is as much softer)
-    if (t == tz) { return hall_colour(at, 0, room, soft * t / max(e.z, 0.05)); }
-    if (t == tx) { return hall_colour(at, 1, room, soft * t); }
-    return hall_colour(at, select(2, 3, e.y > 0.0), room, soft * t);
+    if (t == tz) { return hall_colour(at, 0, room, soft * t / max(e.z, 0.05), 0.0); }
+    if (t == tx) { return hall_colour(at, 1, room, soft * t, 0.0); }
+    return hall_colour(at, select(2, 3, e.y > 0.0), room, soft * t, 0.0);
 }
 """
 for _name, _value in (
@@ -90,6 +129,11 @@ for _name, _value in (
     ("WINDOW_HIGH", WINDOW_HIGH),
 ):
     WGSL = WGSL.replace(_name, ", ".join(f"{v}" for v in _value))
+
+
+def spread(soft_light: float) -> float:
+    """How far the light is spread [units of the hall] at so much of the look's soft light."""
+    return SPREAD * float(np.clip(soft_light, 0.0, 1.0)) ** 1.5
 
 
 def room(hall: Hall) -> dict[str, tuple[float, ...]]:
@@ -252,6 +296,7 @@ def shell_class():
             hall_walls="4xf4",
             hall_room="4xf4",
             way="i4",
+            even="f4",
         )
 
         def set(self, **values) -> None:
@@ -268,7 +313,8 @@ def shell_class():
                 """
     let shell_at = (varyings.world_pos - u_material.hall.xyz) / u_material.hall.w;
     let shell_soft = 0.7 * max(length(dpdx(shell_at)), length(dpdy(shell_at)));
-    let shell_light = hall_colour(shell_at, u_material.way, u_material.hall_room, shell_soft);
+    let shell_light = hall_colour(shell_at, u_material.way, u_material.hall_room, shell_soft,
+        select(0.0, u_material.even, u_material.way == 0));
     let physical_albedo = min(shell_light, vec3<f32>(1.0));
 """,
                 1,

@@ -807,13 +807,20 @@ class Scenery:
 
     # ------------------------------------------------------------- a wave basin
     def update_basin(
-        self, hall, rim=None, maker: bool = False, around: bool = True, fittings: bool = True
+        self,
+        hall,
+        rim=None,
+        maker: bool = False,
+        around: bool = True,
+        fittings: bool = True,
+        soft_light: float = 0.0,
     ) -> None:
         """The hall round the results (:mod:`lagoonviz.core.basin`; None: none): ``rim``: (a
         key, how high the bed is at places) or None; ``maker``: waves come in at the low x;
-        ``around``: the basin's walls, the floors and the hall itself."""
+        ``around``: the basin's walls, the floors and the hall itself; ``soft_light``: how far
+        the light of its lamps is spread (0 to 1)."""
         from lagoonviz.core import basin
-        from lagoonviz.render.basin import shell_meshes
+        from lagoonviz.render.basin import shell_meshes, spread
 
         maker = maker and fittings
         self.hall = hall if around else None
@@ -831,6 +838,8 @@ class Scenery:
 
         self._show("hall floor", (hall, None if rim is None else rim[0], maker), floor)
         self._show("hall", hall, lambda: shell_meshes(hall))
+        for mesh in self.shown("hall").children:
+            mesh.material.set(even=spread(soft_light))
         self._show("hall beams", hall, lambda: self._unshaded(basin.beams(hall)))
         for name, wanted, build in (
             ("wave maker", maker, basin.wave_maker),
