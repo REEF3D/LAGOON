@@ -239,6 +239,16 @@ class MainWindow(
         self.act_wide_setup.setIconText("Wide")
         self.wide_button = self.setup_panel.add_action_button(self.act_wide_setup)
         self._build_menus()
+        self.setup_panel.offer_starts(
+            {
+                "empty": self.act_new_case,
+                "scenario": self.act_new_case_scenario,
+                "map": self.act_new_case_map,
+                "coupled": self.act_new_case_coupled,
+                "open": self.act_open_case,
+                "first run": self.act_first_run,
+            }
+        )
         self._build_toolbar()
         self._restore_layout()
         self._on_history()

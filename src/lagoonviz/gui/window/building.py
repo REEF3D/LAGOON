@@ -85,7 +85,8 @@ class BuildingPart:
         self.act_new_case = self._action(
             "&New case...",
             self.new_case_dialog,
-            tip="Start a case in a folder: control.txt and ctrl.txt, edited in the Set-up panel",
+            tip="Start an empty case: the solver, the domain and the water depth, then the rest in "
+            "the Set-up panel",
         )
         self.act_new_case_map = self._action(
             "New case from &map...",
@@ -419,11 +420,12 @@ class BuildingPart:
     def _build_menus(self) -> None:
         bar = self.menuBar()
         file_menu = bar.addMenu("&File")
-        file_menu.addAction(self.act_open_case)
-        file_menu.addAction(self.act_new_case_scenario)
-        file_menu.addAction(self.act_new_case_coupled)
         file_menu.addAction(self.act_new_case)
+        file_menu.addAction(self.act_new_case_scenario)
         file_menu.addAction(self.act_new_case_map)
+        file_menu.addAction(self.act_new_case_coupled)
+        file_menu.addSeparator()
+        file_menu.addAction(self.act_open_case)
         file_menu.addAction(self.act_open_file)
         file_menu.addAction(self.act_open_remote)
         file_menu.addAction(self.act_reload)

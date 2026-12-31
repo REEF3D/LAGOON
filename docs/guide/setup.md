@@ -5,10 +5,25 @@ LAGOON shows a case before it has run: open a folder with DIVEMesh's
 set up. The same signs can be laid over the results of a run, and drawn as a
 paper figure in plan and side view.
 
-## A new case from a scenario
+## Start a case
 
-*File → New case from a scenario…* starts a case from a few values instead of
-empty files:
+With no case open the *Set-up* shows the ways to start one: an **empty case**, one **from a
+scenario**, one **on the map**, or a CFD box in the waves of an FNPF case; and *Open a case…* for one
+that is there. With a case open, *New* beside the case's name has the same, and so has the *File*
+menu.
+
+### An empty case
+
+*Empty case…* asks the solver, the length and width of the domain (width 0: a 2D slice), the water
+depth and, if you like, the cell size; CFD the air above the water, too. The rest is worked out. What
+you get is still water between walls: it runs as it is, and is yours to build on. The *Guided* tab
+opens at the domain; go down its list and add what the case needs, for instance waves (*Waves*,
+with `C 11` 6 where they come in and `C 14` 7 for a beach), a bed, structures or a floating body, and
+end at *Ready to run?*.
+
+### A case from a scenario
+
+*From a scenario…* starts a case that has its waves or its flow already, from a few values:
 
 - **Wave flume**: regular waves along a flume. It asks the water depth, the wave
   height and period, the length of the test section (in wavelengths), the width
@@ -139,15 +154,11 @@ switches with `session.set_mode("setup")` or `session.set_mode("results")`.
 The third button, *2D plots* (++ctrl+shift+d++), puts the figure editor in place
 of the 3D view without changing the mode of the session ([2D plots](plots2d.md)).
 
-## Starting a case
+## Starting a case in a script, on the map
 
-*File → Open case…* opens a folder that has input files or output. For a case
-that does not exist yet, *File → New case…* asks for a folder (make one in the
-dialog with *New Folder*), starts its `control.txt` and `ctrl.txt` with a comment
-line, and opens it in the set-up. Add DIVEMesh's commands in the Set-up panel's
-`control.txt` tab (the domain B 10, the cell size B 1, the sides C 11 – C 16),
-then REEF3D's in the `ctrl.txt` tab, and *Save*. In a script:
-`session.new_case("~/runs/flume")`.
+`session.new_case_from_scenario("empty_tank", "~/runs/mine", solver="CFD", length=4.0, depth=0.5)`
+makes an empty case in a script, `session.new_case("~/runs/mine")` one with two files that hold a
+comment line only.
 
 *File → New case from map…* starts a case at a place on the Earth instead: a
 draft with a domain and a background map, which you move and turn on the map, give

@@ -102,6 +102,38 @@ _BOX = [
 ]
 
 FIELDS: dict[str, list[Field]] = {
+    "empty_tank": [
+        Field("length", "Length", "m", 0.01, 1e6, 3, 1.0, "Of the domain, along x", symbol="L"),
+        _width("0: a 2D slice; else the domain's width along y", "2D (a slice)"),
+        _depth("Still water depth, from z = 0 up"),
+        Field(
+            "air",
+            "Air above the water",
+            "m",
+            0.0,
+            1e4,
+            3,
+            0.1,
+            "Room for the waves: CFD",
+            zero="as the depth",
+            symbol="air",
+        ),
+        Field(
+            "cell",
+            "Cell size",
+            "m",
+            0.0,
+            1e4,
+            4,
+            0.01,
+            "Along x and y; CFD: cubes",
+            zero="recommended",
+            symbol="dx",
+        ),
+        _LAYERS,
+        _duration("0: a long wave there and back"),
+        _PROCESSES,
+    ],
     "wave_flume": [
         Field(
             "depth",

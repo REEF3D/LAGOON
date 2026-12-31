@@ -40,36 +40,19 @@ class FilesPart:
             self.open_case(path)
 
     def new_case_dialog(self) -> str | None:
-        """File → New case: a folder (made in the dialog) for a case's input files."""
-        path = QFileDialog.getExistingDirectory(
-            self, "Folder of the new case (make one with New Folder)", self._last_dir()
-        )
-        if not path:
-            return None
-        try:
-            case_id = self.session.new_case(path)
-        except (OSError, ValueError) as error:
-            QMessageBox.warning(self, "Could not start the case", str(error))
-            return None
-        self._remember_dir(path)
-        self.setup_panel.refresh()
-        dock = self.docks["setup"]
-        dock.show()
-        dock.raise_()
-        self.statusBar().showMessage(
-            f"New case {Path(path).name}: add DIVEMesh's commands (control.txt: domain B 10, "
-            "cells B 1) and REEF3D's (ctrl.txt) in the Set-up panel, then Save",
-            15000,
-        )
-        return case_id
+        """File → New case: a tank of still water to build on (the scenarios' dialog at
+        *Empty case*), then the set-up at its domain."""
+        return self.new_case_from_scenario_dialog("empty_tank")
 
-    def new_case_from_scenario_dialog(self) -> str | None:
+    def new_case_from_scenario_dialog(self, name="") -> str | None:
         """File → New case from a scenario: a wave flume or an open channel from a few
         values (gui.panels.scenario_dialog), then the case in the set-up at its *Ready
         to run?* page."""
         from lagoonviz.gui.panels.scenario_dialog import ScenarioDialog
 
         dialog = ScenarioDialog(self._last_dir(), self)
+        if name and isinstance(name, str):  # (an action's trigger gives a bool)
+            dialog.choose(name)
         self._scenario_dialog = dialog  # (for tests and scripts while it is open)
         if dialog.exec() != QDialog.Accepted:
             return None
@@ -89,6 +72,14 @@ class FilesPart:
         dock.show()
         dock.raise_()
         panel.tabs.setCurrentWidget(panel.guided)
+        if scenario.key == "empty_tank":
+            panel.guided.select("grid.domain")
+            self.statusBar().showMessage(
+                f"New case {Path(folder).name}: still water for REEF3D::{scenario.solver}. Go "
+                "through the list on the left, then Ready to run?",
+                15000,
+            )
+            return case_id
         panel.guided.select("ready")
         self.statusBar().showMessage(
             f"New case {Path(folder).name}: {scenario.title.lower()} for "

@@ -2,7 +2,7 @@
 # Architect: Hans Bihs
 """New cases from a scenario: waves in a flume, on a beach, a pile or a breakwater, a
 channel with a pier, a weir or a groyne, a river reach, a dam break, a floating box let go
-or moored in waves, the scour around a pier (no Qt).
+or moored in waves, the scour around a pier; or a tank of still water to build on (no Qt).
 
 A scenario asks only what a first run needs (the water depth, the wave or the
 discharge, the length, how fine), works out the rest (the wavelength, the zones,
@@ -17,8 +17,8 @@ and REEF3D's ``ctrl.txt`` with a comment on every line::
     channel = OpenChannel(solver="CFD", discharge=0.5, width=1.0, depth=0.5)
     weir = scenario("channel_weir", discharge=0.2, height=0.3)
 
-:mod:`.waves`, :mod:`.flow` and :mod:`.floating` hold them, :mod:`.base` what they share;
-:data:`SCENARIOS` lists them by name. What each asks, in words:
+:mod:`.waves`, :mod:`.flow`, :mod:`.floating` and :mod:`.blank` hold them, :mod:`.base` what
+they share; :data:`SCENARIOS` lists them by name. What each asks, in words:
 :mod:`lagoonviz.core.scenario_fields`.
 
 The numbers it works out:
@@ -63,6 +63,7 @@ from lagoonviz.core.scenarios.base import (
     wavelength,
     wavenumber,
 )
+from lagoonviz.core.scenarios.blank import EmptyTank
 from lagoonviz.core.scenarios.floating import DecayTest, FloatingBox, PierScour
 from lagoonviz.core.scenarios.flow import (
     ChannelGroyne,
@@ -87,6 +88,7 @@ from lagoonviz.core.scenarios.waves import (
 SCENARIOS: dict[str, type[Scenario]] = {
     kind.key: kind
     for kind in (
+        EmptyTank,
         WaveFlume,
         IrregularWaves,
         SolitaryWave,
@@ -106,6 +108,7 @@ SCENARIOS: dict[str, type[Scenario]] = {
 }
 #: the dialog's list: a heading and the scenarios under it
 GROUPS: dict[str, tuple[str, ...]] = {
+    "Your own": ("empty_tank",),
     "Waves": (
         "wave_flume",
         "irregular_waves",

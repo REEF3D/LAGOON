@@ -51,6 +51,15 @@ The first release on PyPI. Its main points on a page: `docs/whats-new.md`.
   GitHub takes for one.
 - Python 3.14 is tested, too: uv takes the newest Python by itself.
 
+### Start a case in the set-up
+
+- With no case open the *Set-up* shows how to start one: an empty case, from a scenario, on the map, a
+  CFD box in the waves of FNPF, or the guided first run. Before, it only asked for a case folder, and
+  showed settings that belonged to none. *New* beside the case's name has the same.
+- **Empty case** is new: the solver, the domain, the water depth and the cells give a tank of still
+  water that runs as it is with SFLOW, FNPF, NHFLOW or CFD, to add waves, a flow, structures or bodies
+  to. *File → New case…* does this now instead of making two blank files.
+
 ### The set-up on REEF3D's hans_dev of 30 December 2026
 
 - New commands: A 418 (the shore reflects by its slope, linear FNPF), Q 94 and Q 95 (CPM), R 130

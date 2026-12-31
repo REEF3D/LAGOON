@@ -52,7 +52,7 @@ class ScenarioDialog(QDialog):
     def __init__(self, folder: str | Path = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("scenarioDialog")
-        self.setWindowTitle("New case from a scenario")
+        self.setWindowTitle("New case")
         self.resize(1000, 660)
         self.base = Path(folder).expanduser() if folder else Path.home()
         self.widgets: dict[str, QWidget] = {}
@@ -133,6 +133,10 @@ class ScenarioDialog(QDialog):
         item = self.list.currentItem()
         return str(item.data(Qt.UserRole) or "wave_flume") if item is not None else "wave_flume"
 
+    @property
+    def folder_name(self) -> str:
+        return "new_case" if self.name == "empty_tank" else self.name
+
     def _chosen(self, _row: int) -> None:
         old = self.form_holder.layout().takeAt(0)
         while old is not None:
@@ -175,7 +179,7 @@ class ScenarioDialog(QDialog):
         self.form_layout.addWidget(form_widget)
         self.form_layout.addStretch(1)
         if not self._name_edited:
-            self.folder.setText(str(_free(self.base / self.name)))
+            self.folder.setText(str(_free(self.base / self.folder_name)))
         self.update_view()
 
     def _widget(self, spec: Field, value) -> QWidget:
@@ -262,7 +266,7 @@ class ScenarioDialog(QDialog):
         path = QFileDialog.getExistingDirectory(self, "Where the case folder goes", str(self.base))
         if path:
             self.base = Path(path)
-            self.folder.setText(str(_free(self.base / self.name)))
+            self.folder.setText(str(_free(self.base / self.folder_name)))
             self._name_edited = True
 
     def target(self) -> Path:

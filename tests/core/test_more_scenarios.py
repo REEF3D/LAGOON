@@ -31,6 +31,7 @@ from lagoonviz.core.scenarios import (
     WavesOnBreakwater,
     WavesOnPile,
     recorded_scenario,
+    scenario,
 )
 
 G = 9.81
@@ -288,3 +289,15 @@ def test_scour():
     assert ctrl.value("B 50") == pytest.approx(3 * ctrl.value("S 20"))
     wide = ControlFile("ctrl.txt", PierScour(diameter=0.5, length=3.0).files()["ctrl.txt"])
     assert all(0 < x < 3.0 for x, _y in wide.all("P 51"))
+
+
+def test_an_empty_case_is_still_water():
+    made = scenario("empty_tank", solver="CFD", length=4.0, depth=0.5, air=0.3)
+    grid = made.grid()
+    assert grid.cube == 0.025 and grid.domain[5] == pytest.approx(0.8) and grid.cells[1] == 1
+    text = made.files()["ctrl.txt"]
+    assert "B 90" not in text and "F 60 0.5 " in text and "I 12 1 " in text
+    wide = scenario("empty_tank", solver="NHFLOW", width=2.0, cell=0.1, layers=6)
+    assert wide.grid().cells == (100, 20, 6) and "C 12 21 " in wide.files()["control.txt"]
+    assert not wide.uses("air") and made.uses("air")
+    assert scenario("empty_tank", cell=20.0).findings()[0][0] == "error"

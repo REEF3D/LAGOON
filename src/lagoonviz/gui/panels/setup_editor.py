@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -67,6 +68,7 @@ from lagoonviz.gui.panels.refinement_setup import RefinementTab
 from lagoonviz.gui.panels.sea_setup import SeaTab
 from lagoonviz.gui.panels.setup_guided import TOOLS, GuidedSetup
 from lagoonviz.gui.panels.setup_ready import ReadyPage
+from lagoonviz.gui.panels.setup_start import WAYS, SetupStart
 from lagoonviz.gui.panels.solid_builder import SolidBuilderTab
 from lagoonviz.gui.panels.structures_setup import StructuresTab
 from lagoonviz.gui.theme import COLORS
@@ -653,6 +655,10 @@ class InputEditor(QWidget):
                 self._fields[0].selectAll()
 
 
+#: said with no case open
+NO_CASE = "No case is open: start a new one, or open one."
+
+
 class SetupPanel(QWidget):
     """The set-up of the current case: its input files and DIVEMesh (module doc)."""
 
@@ -672,6 +678,11 @@ class SetupPanel(QWidget):
         self.case_box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.case_box.setMinimumContentsLength(12)
         self.case_box.currentIndexChanged.connect(self._case_chosen)
+        #: start another case (its menu: :meth:`offer_starts`)
+        self.new_button = QPushButton("New")
+        self.new_button.setObjectName("setupNew")
+        self.new_button.setToolTip("Start a new case")
+        self.new_button.setEnabled(False)
         self.save_button = QPushButton("Save")
         self.save_button.setToolTip("Write the edited input files of the case")
         self.save_button.clicked.connect(self.save)
@@ -692,6 +703,7 @@ class SetupPanel(QWidget):
         top.setContentsMargins(4, 4, 4, 0)
         top.addWidget(QLabel("Case"))
         top.addWidget(self.case_box, 1)
+        top.addWidget(self.new_button)
         top.addWidget(self.save_button)
         top.addWidget(self.run_button)
         top.addWidget(self.check_button)
@@ -747,12 +759,31 @@ class SetupPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addLayout(top)
-        layout.addWidget(self.tabs, 1)
+        #: with no case: how to start one, instead of settings that belong to none
+        self.start_page = SetupStart()
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self.start_page)
+        self.pages.addWidget(self.tabs)
+        layout.addWidget(self.pages, 1)
         layout.addWidget(self.message)
 
+        self._tool_first = False
         self._due = False  # cases came or went while more was coming
         bridge.sceneChanged.connect(self._on_scene)
         self._fill_cases()
+
+    def offer_starts(self, actions: dict) -> None:
+        """The window's actions that start or open a case (``setup_start.WAYS``): for the page
+        shown with no case, and in the *New* button's menu."""
+        self.start_page.offer(actions)
+        menu = QMenu(self.new_button)
+        for key, words, about in WAYS:
+            if key in actions and key not in ("open", "first run"):
+                entry = menu.addAction(words)
+                entry.setToolTip(about)
+                entry.triggered.connect(lambda _c=False, a=actions[key]: a.trigger())
+        self.new_button.setMenu(menu)
+        self.new_button.setEnabled(True)
 
     def add_action_button(self, action) -> QToolButton:
         """A button for a window's action at the end of the top row (Wide set-up)."""
@@ -788,6 +819,9 @@ class SetupPanel(QWidget):
 
     def refresh(self) -> None:
         has_case = bool(self.case_id)
+        self._tool_first = self._tool_first and not has_case
+        shown = self.tabs if has_case or self._tool_first else self.start_page
+        self.pages.setCurrentWidget(shown)
         for editor in self.editors.values():
             editor.setEnabled(has_case)
             editor.refresh()
@@ -828,8 +862,8 @@ class SetupPanel(QWidget):
             else "Save control.txt and run DIVEMesh in the case folder: the grid, solids and bed"
         )
         if not has_case:
-            self.status("Open a case folder (File → Open case…) to edit its input files.")
-        elif not self.message.text() or self.message.text().startswith("Open a case folder"):
+            self.status(NO_CASE)
+        elif self.message.text() in ("", NO_CASE):
             self._describe()
 
     def check_input(self):
@@ -926,6 +960,8 @@ class SetupPanel(QWidget):
 
     def show_tool(self, tool: QWidget) -> None:
         """The Guided tab at the node of a tool (``self.map_tab`` ...)."""
+        self._tool_first = not self.case_id  # (the map helps to start a case, too)
+        self.pages.setCurrentWidget(self.tabs)
         self.tabs.setCurrentWidget(self.guided)
         node = self.guided.node_of_tool(tool)
         if node:
