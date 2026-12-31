@@ -587,6 +587,28 @@ def test_ssh_asks(tmp_path, run, monkeypatch, caplog):
 
 
 @unix
+def test_a_wrong_password_is_said(tmp_path, run, monkeypatch, caplog):
+    """ssh asks the same again: that the answer was wrong must be seen."""
+    body = """
+    for try in 1 2 3; do
+        said=$("$SSH_ASKPASS" "hans@idun's password: ") || exit 255
+        [ "$said" = "sesam" ] && exec sh -c "$command"
+    done
+    exit 255
+    """
+    monkeypatch.setenv("LAGOON_SSH", str(fake_ssh(tmp_path, body)))
+    monkeypatch.setenv("LAGOON_REMOTE_COMMAND", f"cd {Path.cwd()} && exec {THIS_LAGOON}")
+    asked, answers = [], ["my own", "sesam"]
+    askpass.ask = lambda _c, question, _k: (asked.append(question), answers.pop(0))[1]
+    caplog.set_level("INFO")
+    Session().open_case(f"ssh://hans@idun{run}")
+    first, second = asked
+    assert first == "hans@idun's password: "
+    assert second == f"{askpass.REFUSED}\n\n{first}"
+    assert "asks again" in caplog.text and "my own" not in caplog.text
+
+
+@unix
 def test_only_ssh_may_ask():
     askpass.ask = lambda *_a: "secret"
     desk = askpass.desk("idun")

@@ -63,6 +63,10 @@ if __name__ != "__main__":
     ask: Callable[[str, str, str], str | None] | None = None
 
 
+#: said with a question that is asked again
+REFUSED = "That was not accepted. Please try again."
+
+
 def desk(computer: str) -> Desk | None:
     """Where the questions of one ssh arrive; None when nobody here answers them."""
     if ask is None or not hasattr(socket, "AF_UNIX"):
@@ -82,6 +86,7 @@ class Desk:
         #: the user is being asked: the time this takes is the user's
         self.asking = False
         self._closed = False
+        self._asked: set[str] = set()
         self._token = secrets.token_hex(16)
         # (a socket's path may have some hundred characters: not $TMPDIR on macOS)
         base = "/tmp" if os.path.isdir("/tmp") else None
@@ -126,6 +131,13 @@ class Desk:
                     if not secrets.compare_digest(token.encode(), self._token.encode()):
                         continue
                     line.settimeout(None)
+                    # (ssh asks the same again when the answer was wrong, and says so only
+                    # where nobody sees it)
+                    known = question in self._asked and kind != "none"
+                    self._asked.add(question)
+                    log.info("%s asks%s: %s", self.computer, " again" * known, question.strip())
+                    if known:
+                        question = f"{REFUSED}\n\n{question}"
                     self.asking = True
                     try:
                         answer = ask(self.computer, question, kind) if ask is not None else None
