@@ -388,12 +388,16 @@ class ViewPart:
         foam: float | None = None,
         foam_life: float | None = None,
         wind_waves: float | None = None,
+        hall: bool | None = None,
+        fittings: bool | None = None,
+        caustics: bool | None = None,
     ) -> dict[str, bool | float]:
         """What the Sea and Harbour looks draw besides the results: the ``ocean`` round the domain
         out to the horizon, the ``spray``, ``land`` beyond the domain (with grass, trees
         and houses unless these are switched off), ``grass`` on land above the beach,
         ``trees``, ``houses``, and the ``film`` tones (the last five by themselves in the Harbour
-        look only; with ``look``, "sea" or "harbour", they are set for that look alone);
+        look only; with ``look``, "sea", "harbour" or "wave_basin", they are set for that look
+        alone);
         ``wind`` moves the trees with the run's time;
         how strong the ``ripples`` are, the short waves drawn on the water (0: none, 1: as
         by default, at most 2), and how high the spray is thrown, its ``spray_strength``
@@ -421,10 +425,14 @@ class ViewPart:
         significant height [m] of short waves of the wind drawn on the water with real heights,
         lower where the run's own waves are (:mod:`lagoonviz.core.wind_waves`; at most 3);
         ``lips``: steep breaking crests overturn (:mod:`lagoonviz.core.lips`).
+        Of the Wave basin look only (``look="wave_basin"``): the ``hall`` round the domain,
+        its ``fittings`` (wave maker, railing, cabinets) and the ``caustics``, the net of
+        light on the floor. It has no surroundings and no weather, and keeps its ``ripples``
+        and ``weathering`` for itself.
         None: as it is.
         Returns all as they are then in the ``look`` (None: the Sea look). View state: not
         an undo step."""
-        from lagoonviz.core.looks import LOOKS_OWN, sea_options
+        from lagoonviz.core.looks import looks_own, sea_options
 
         given = {
             "ocean": ocean,
@@ -470,18 +478,22 @@ class ViewPart:
             "foam": foam,
             "foam_life": foam_life,
             "wind_waves": wind_waves,
+            "hall": hall,
+            "fittings": fittings,
+            "caustics": caustics,
         }
         given = {name: value for name, value in given.items() if value is not None}
         if given:
             before = dict(self.scene.sea_look)
             looks = {k: dict(v) for k, v in before.pop("looks", {}).items()}
             for name, value in given.items():
-                if look is not None and name in LOOKS_OWN:
+                if look is not None and name in looks_own(look):
                     looks.setdefault(look, {})[name] = value
-                else:  # for both looks
+                else:  # for all looks, but what one has for itself
                     before[name] = value
-                    for own in looks.values():
-                        own.pop(name, None)
+                    for other, own in looks.items():
+                        if look is None or name not in looks_own(other):
+                            own.pop(name, None)
             self.scene.set_sea_look(before | {"looks": looks})
         return sea_options(self.scene.sea_look, look)
 

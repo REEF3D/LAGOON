@@ -14,6 +14,7 @@ import pygfx as gfx
 from lagoonviz.core import curved, skerries
 from lagoonviz.core.data.manager import DisplaySurface
 from lagoonviz.core.looks import DEPTHS
+from lagoonviz.core.scenery import DETAILS
 from lagoonviz.core.weather import WIND
 from lagoonviz.render import groves
 from lagoonviz.render.cinematic import scene_light
@@ -33,6 +34,8 @@ DEPTHS_TINT = 0.72
 FOAM_OUT = 1.6
 #: the tile of the foam's pattern on CFD's surface, in heights of its waves
 CUT_FOAM_TILE = 1.0
+#: the Wave basin look: how much wider than the view the picture of what is under water is
+BELOW_WIDE = 1.6
 #: the height of the waves [m] whose whitecaps are as large as drawn at sea
 CAPS_WAVES = 5.0
 
@@ -74,10 +77,12 @@ class WaterPart:
         ripples move with it."""
         self._water_time = (float(time), interval)
 
-    def set_sea_waves(self, waves) -> None:
+    def set_sea_waves(self, waves, made: bool = False) -> None:
         """The waves of the sea around the domain (a
-        :class:`~lagoonviz.core.data.sea_waves.SeaWaves`; None: they die out there)."""
+        :class:`~lagoonviz.core.data.sea_waves.SeaWaves`; None: they die out there), and
+        whether the run makes waves at its low x."""
         self._sea_waves = waves
+        self._waves_come = made
 
     def set_foam(self, picture) -> None:
         """The white water on the Sea look's water and the spray over it (a FoamPicture,
@@ -394,6 +399,8 @@ class WaterPart:
             haze = max(haze, water.MOUNTAIN_HAZE)
             if not self.sea_options["grass"]:
                 alpine = (1.0, alpine[1])  # nothing but rock
+        if self.indoors:
+            haze = 1.0e9
         weather = self._weather()
         if weather.sight is not None:
             haze = min(haze, weather.sight)
@@ -405,6 +412,7 @@ class WaterPart:
         woods = float(scenery is not None and scenery.shown("trees") is not None)
         solid = [(s.mesh, self._grass_from(s, depth, alpine[0] > 0)) for s in others]
         solid += [(mesh, 0.0) for mesh in self._stand.values()]
+        net = self._light_net(lead, [m for m, _ in solid], scenery)
         streets = scenery.street_map if scenery is not None else None
         sandy = [s.mesh for s in others if self._is_sand(s)]
         for mesh, grass_from in solid:
@@ -428,7 +436,10 @@ class WaterPart:
                     trees=woods,
                     weather=(falls, winter, autumn, beat),
                     mud=mud,
+                    **net,
                 )
+                if self._hall is not None and any(mesh is m for m in sandy):
+                    material.set(detail=float(DETAILS["tiles"]))
         if scenery is not None:
             green = max((self._grass_from(s, depth, alpine[0] > 0) for s in others), default=0.0)
             for material in scenery.materials:
@@ -447,22 +458,37 @@ class WaterPart:
                     trees=woods,
                     weather=(falls, winter * float(material.takes_snow), autumn, beat),
                     mud=mud * float(material.takes_snow),
+                    **net,
                 )
                 if rocky:
                     tufts = skerries.TREE_LINE if self.sea_options["grass"] else 1.0
                     material.set(grass_from=skerries.GRASS_FROM, alpine=(tufts, skerries.SNOW_LINE))
-            self._light_lamps([m for m, _ in solid], level)
+            if not self.indoors:
+                self._light_lamps([m for m, _ in solid], level)
         if self._spray is not None:
             self._spray.light(self.sun_direction, 0.55 * sun, 0.42 * sky_light)
         if self._rotors is not None:
             self._rotors.wash.light(self.sun_direction, 0.55 * sun, 0.42 * sky_light)
         hidden = self._hide_for_pictures()
+        shows = bool(others) or (scenery is not None and scenery.hall is not None)
+        for group in scenery.shell if scenery is not None else ():
+            group.visible = False  # (the water has them of its own)
+            hidden.append(group)
         under = [getattr(mesh, "material", None) for mesh, _ in solid]
         under += scenery.materials if scenery is not None else []
         under = [m for m in under if hasattr(m, "from_the_sea")]
         try:
             values = self._water.prepare(
-                renderer, self.camera, self.scene, level, mirrors, bool(others), under
+                renderer,
+                self.camera,
+                self.scene,
+                level,
+                mirrors,
+                shows,
+                under,
+                BELOW_WIDE if self._hall is not None else 1.0,
+                0.5 * wave_height,
+                self._hall is not None,
             )
         finally:
             for thing in hidden:
@@ -501,6 +527,11 @@ class WaterPart:
             wind=WIND,
             mud=mud,
         )
+        if self._hall is not None:
+            from lagoonviz.render.basin import room
+
+            tall = max(2.6 * self._hall.unit, self._hall.top - level)
+            values.update(room(self._hall), mirror_height=tall)
         self._draw_rain(renderer, weather, sky_light)
         wakes, places = self._wakes(cell)
         values.update(places)
@@ -553,6 +584,32 @@ class WaterPart:
                 cut=float(self._is_cut(shown)),
                 bed_box=self._bed_box(shown),
             )
+
+    def _light_net(self, lead: _Shown, meshes: list, scenery) -> dict:
+        """The Wave basin look: the net of light that the surface throws on what is under it,
+        put to the materials of all that is solid; their settings for it."""
+        if self._hall is None:
+            return {"hall": (0.0,) * 4, "net": (0.0,) * 4}
+        from lagoonviz.render.basin import LightNet, light_in_water, room
+
+        out = {"hall": room(self._hall)["hall"], "net": (0.0, 0.0, 0.0, 1.0)}
+        if not self.sea_options["caustics"]:
+            return out
+        if self._net is None:
+            self._net = LightNet()
+        display = lead.display
+        slopes = curved.slopes(display.normals * self._faces(lead))
+        texture = self._net.at(display.positions, slopes, display.wet, self._is_cut(lead))
+        if texture is None:
+            return out
+        materials = [getattr(mesh, "material", None) for mesh in meshes]
+        materials += scenery.materials if scenery is not None else []
+        for material in materials:
+            if hasattr(material, "from_the_sea"):
+                material.glow = texture
+                material.set(lamps=0.0, glow_box=self._net.box)
+        x, y, z = light_in_water()
+        return out | {"net": (1.0, x / z, y / z, 1.0 / z)}
 
     def _bed_box(self, shown) -> tuple[float, float, float, float]:
         """The sides of a CFD domain that lies in the open sea, (corner, size); zeros: none."""

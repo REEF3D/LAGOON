@@ -36,7 +36,7 @@ from functools import lru_cache
 import numpy as np
 
 from lagoonviz.core import curved
-from lagoonviz.render import open_sky
+from lagoonviz.render import basin, open_sky
 
 #: the ripples' tile: texels across, grid cells across, and at most this many metres
 RIPPLE_TEXELS = 256
@@ -623,14 +623,19 @@ def mirror_matrices(world: np.ndarray, projection: np.ndarray, level: float):
     m[2, :3] *= -1.0
     m[2, 3] = 2.0 * level - m[2, 3]
     m[:3, 1] *= -1.0  # the camera's up turned back: right-handed again
-    plane = np.array([0.0, 0.0, 1.0, -level])  # what is over the water is kept
-    c = m.T @ plane  # in the camera's own frame
+    return m, _cut_off(m, projection, (0.0, 0.0, 1.0, -level))  # what is over the water is kept
+
+
+def _cut_off(world: np.ndarray, projection: np.ndarray, plane) -> np.ndarray:
+    """The ``projection`` of a camera with its near plane laid into a ``plane`` (its normal, to
+    the side that is kept, and offset); the camera is on the other side."""
+    c = np.asarray(world, np.float64).T @ np.asarray(plane, np.float64)  # in the camera's frame
     p = np.asarray(projection, np.float64).copy()
     corner = np.linalg.inv(p) @ np.array([_sign(c[0]), _sign(c[1]), 1.0, 1.0])
     reach = float(c @ corner)
     if abs(reach) > 1e-12:
         p[2] = c * (float(p[3] @ corner) / reach)
-    return m, p
+    return p
 
 
 def _sign(x: float) -> float:
@@ -771,6 +776,62 @@ fn vs_main(in: VertexInput) -> Varyings {
 """
 
 _FRAGMENT = """
+// where the picture of what lies under water, taken ``wide`` times as wide as the view, has
+// a place of the view (both 0 to 1)
+fn below_uv(uv: vec2<f32>, wide: f32) -> vec2<f32> {
+    if (wide <= 1.0) { return uv; }
+    return (uv - 0.5) / wide + 0.5;
+}
+// a place as projected, on that picture; it ends somewhere: what lies past that is pulled in
+fn below_on(at: vec4<f32>, screen: vec2<f32>, wide: f32) -> vec2<f32> {
+    let shift = below_uv(at.xy / at.w * vec2<f32>(0.5, -0.5) + 0.5, wide) - screen;
+    let left = select(screen, 1.0 - screen, shift > vec2<f32>(0.0));
+    let over = abs(shift) / max(left, vec2<f32>(1e-4));
+    let most = max(over.x, over.y);
+    return min(screen + shift / pow(1.0 + pow(most, 6.0), 0.16667), vec2<f32>(0.9995));
+}
+// what a ray from the water meets, followed up through the picture from under the water (its
+// alpha: how high what it shows is over the ``level``), from ``low`` to ``top`` over it: the
+// colour, and whether there is something
+fn mirror_height(at: vec3<f32>, view: mat4x4<f32>) -> vec3<f32> {
+    let c = view * vec4<f32>(at, 1.0);
+    let uv = c.xy / c.w * vec2<f32>(0.5, -0.5) + 0.5;
+    if (c.w <= 0.0 || any(uv < vec2<f32>(0.0)) || any(uv >= vec2<f32>(1.0))) {
+        return vec3<f32>(uv, -3.0e4);
+    }
+    let size = vec2<f32>(textureDimensions(t_mirror));
+    return vec3<f32>(uv, textureLoad(t_mirror, vec2<i32>(uv * size), 0).a);
+}
+fn mirror_met(p: vec3<f32>, r: vec3<f32>, view: mat4x4<f32>, level: f32, low: f32, top: f32)
+        -> vec4<f32> {
+    let grows = pow(max(top / low, 2.0), 1.0 / 13.0);
+    var h = low;
+    var under_ = 0.0;
+    var was = -1.0;
+    for (var k = 0; k < 14; k++) {
+        let there = mirror_height(p + r * (h / r.z), view).z;
+        let past = select(-1.0, h - there, there > -2.9e4);
+        if (past >= 0.0 && was < 0.0) {
+            var a = under_;
+            var b = h;
+            var off = past;
+            for (var i = 0; i < 6; i++) {
+                let c = 0.5 * (a + b);
+                let seen = mirror_height(p + r * (c / r.z), view).z;
+                if (seen > -2.9e4 && c >= seen) { b = c; off = c - seen; } else { a = c; }
+            }
+            if (off < 0.06 * h + 0.2 * low) {
+                let on = mirror_height(p + r * (b / r.z), view).xy;
+                let size = vec2<f32>(textureDimensions(t_mirror));
+                return vec4<f32>(textureLoad(t_mirror, vec2<i32>(on * size), 0).rgb, 1.0);
+            }
+        }
+        was = past;
+        under_ = h;
+        h *= grows;
+    }
+    return vec4<f32>(0.0);
+}
 // the slopes of the waves behind a ship (x, y) and what of them a pixel does not show (z):
 // ``at``: amidships and where she heads, ``box``: of the map in her frame
 fn ship_waves(map: texture_2d<f32>, how: sampler, p: vec2<f32>, at: vec4<f32>, box: vec4<f32>,
@@ -1120,7 +1181,12 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     var washed = 0.0;
     var creased = 0.0;
     var strong = 0.0;  // how strongly it breaks here
-    let bed = textureLoad(t_below, vec2<i32>(varyings.position.xy), 0).a;
+    var on_below = varyings.position.xy;
+    if (m.below_wide > 1.0) {
+        on_below = below_uv(on_below / u_stdinfo.physical_size, m.below_wide)
+            * vec2<f32>(textureDimensions(t_below));
+    }
+    let bed = textureLoad(t_below, vec2<i32>(on_below), 0).a;
     let down = p.z - m.level - bed;
     let falls = length(vec2<f32>(dpdx(down), dpdy(down)))
         / max(length(vec4<f32>(dpdx(p.xy), dpdy(p.xy))), 1e-6);
@@ -1324,7 +1390,17 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     let small_ones = clamp(m.ripple_slope / 0.04, 0.0, 1.0) * (1.0 - 0.6 * m.still);
     r = normalize(r + vec3<f32>(0.0, 0.0, 0.10 * max(small_ones, rough)));
     var mirrored = sky(r, max(1.0 + 3.0 * rough, 6.0 * small_ones));
-    if (m.has_mirror > 0.5) {
+    let indoor = m.hall.w > 0.0;
+    if (indoor) {
+        // the hall itself, its windows and lamps where they are
+        let soft = 0.0016 + 0.9 * rough + 1.5 * select(m.pixel_angle, 0.0, parallel) / grazing;
+        mirrored = hall_seen((p - m.hall.xyz) / m.hall.w, r, m.hall_walls, m.hall_room, soft);
+        if (m.has_mirror > 0.5) {
+            // and what stands before it, where the mirrored ray meets it
+            let met = mirror_met(p, r, m.mirror, m.level, 0.02 * m.hall.w, m.mirror_height);
+            mirrored = mix(mirrored, met.rgb, met.a);
+        }
+    } else if (m.has_mirror > 0.5) {
         let at = m.mirror * vec4<f32>(p.xy, m.level, 1.0);
         let uv = at.xy / at.w * vec2<f32>(0.5, -0.5) + 0.5;
         // the ripples throw the picture about by as much as what stands there is high
@@ -1423,7 +1499,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     // what lies under it, seen through it
     if (m.has_below > 0.5 && above) {
         let size = vec2<f32>(textureDimensions(t_below));  // the picture's: the view's
-        let screen = varyings.position.xy / size;
+        let screen = on_below / size;
         let straight = textureLoad(t_below, vec2<i32>(screen * size), 0);
         let depth0 = max(p.z - m.level - straight.a, 0.0);
         // light bends at the surface: the picture under water shifts with the ripples
@@ -1467,6 +1543,53 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
             under = vec4<f32>(under.rgb * mix(1.0, focus, 0.85 * net), under.a);
         }
         body = body * (1.0 - clear) + under.rgb * clear;
+        if (indoor) {
+            // clear water: the floor where the bent ray meets it, not where the straight one does
+            // (followed down through the picture of what is under water)
+            let view_ = u_stdinfo.projection_transform * u_stdinfo.cam_transform;
+            let down_ray = inside / max(-inside.z, 0.2);
+            let whole = 1.02 * m.hall_room.w * m.hall.w + max(p.z - m.level, 0.0);
+            let step_ = whole / 12.0;
+            var deep_ = whole;
+            var found = false;
+            var was = -1.0;
+            for (var k = 1; k <= 12; k++) {
+                var far = step_ * f32(k);
+                let at = below_on(view_ * vec4<f32>(p + down_ray * far, 1.0), screen,
+                    m.below_wide);
+                let there = textureLoad(t_below, vec2<i32>(at * size), 0).a;
+                let past = select(-1.0, far - (p.z - m.level - there), there > -2.9e4);
+                if (past >= 0.0 && (was < 0.0 || k == 12)) {
+                    // it is past something: met it, or went by behind it
+                    var near_ = far - step_;
+                    var off = past;
+                    for (var i = 0; i < 5; i++) {
+                        let d = 0.5 * (near_ + far);
+                        let on = below_on(view_ * vec4<f32>(p + down_ray * d, 1.0), screen,
+                            m.below_wide);
+                        let a = textureLoad(t_below, vec2<i32>(on * size), 0).a;
+                        let by = d - (p.z - m.level - a);
+                        if (a > -2.9e4 && by >= 0.0) { far = d; off = by; } else { near_ = d; }
+                    }
+                    if (off < 0.2 * step_) { deep_ = far; found = true; break; }
+                }
+                was = past;
+            }
+            let met = below_on(view_ * vec4<f32>(p + down_ray * deep_, 1.0), screen,
+                m.below_wide);
+            // (hidden there behind something: the floor as it is straight ahead)
+            let shown_at = select(screen, met, found || straight.a < -2.9e4);
+            let seen = textureSampleLevel(t_below, s_below, shown_at, 0.0).rgb;
+            let way = deep_ / max(-inside.z, 0.35) / m.hall.w * max(u_material.opacity, 0.05);
+            var through = exp(-vec3<f32>(WATER_ABSORB) * way);
+            let glows = vec3<f32>(WATER_SCATTER)
+                * vec3<f32>(1.0 - through.r, vec2<f32>(1.0 - exp(-0.20 * way)));
+            var tinted = seen * through + glows;
+            $$ if use_map
+            tinted = mix(tinted, srgb2physical(shown.rgb) * matt, m.tint);
+            $$ endif
+            body = mix(tinted, pale, milky);
+        }
     }
 
     // (a small wave's far side, seen flatly, is behind the wave before it: not all mirror)
@@ -1491,6 +1614,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         let glint = a2 / (PI * dn * dn) * facing * 0.25 / max(nv, 0.08)
             * max(dot(n, sun), 0.0) / max(sun.z, 0.1);
         var shine = lit * min(glint * 1.5, 5.0) * (1.0 - 0.45 * rough) * (1.0 - 0.6 * far);
+        if (indoor) { shine = 0.0; }  // (daylight from windows, which it mirrors)
         $$ if use_map
         shine *= 1.0 - 0.7 * m.tint;  // its colours stay readable
         $$ endif
@@ -1511,7 +1635,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
             if (here < 1.0 && falls < 0.7) {
                 let size = vec2<f32>(textureDimensions(t_below));
                 let seen = textureLoad(t_below,
-                    vec2<i32>(varyings.position.xy / size * size), 0).rgb;
+                    vec2<i32>(on_below / size * size), 0).rgb;
                 color = mix(seen, color, here);
             }
         }
@@ -1563,6 +1687,10 @@ _CAPTURE = """
         return vec4<f32>(color.rgb, z);
     }
 """
+
+
+for _name, _value in (("WATER_ABSORB", basin.ABSORB), ("WATER_SCATTER", basin.SCATTER)):
+    _FRAGMENT = _FRAGMENT.replace(_name, ", ".join(f"{v}" for v in _value))
 
 
 @lru_cache(maxsize=1)
@@ -1619,6 +1747,7 @@ def water_classes():
             wake_gone="2xf4",  # how far they have come (0: none)
             has_mirror="f4",
             has_below="f4",
+            below_wide="f4",  # its picture is so many times as wide as the view
             tint="f4",  # coloured by a variable: how much of its colour (1: all)
             lines="2xf4",  # its contour lines: how many over the colour range, the first
             weather="4xf4",  # rain, storm, the time [s]
@@ -1633,6 +1762,9 @@ def water_classes():
             form="f4",  # 1: overturning crests change the water's surface
             lip="4xf4",  # a sheet of water they throw: the waves' height, a period, its foam
             shelter_box="4xf4",  # the map of where they get to (size 0: everywhere)
+            hall="4xf4",  # of a wave basin: its middle, the still water, its unit (else 0)
+            hall_walls="4xf4",  # lagoonviz.render.basin.WGSL
+            hall_room="4xf4",
             wash="2xf4",  # white where it meets rock: down to this depth [m], its phase
             **open_sky.UNIFORMS,
         )
@@ -1657,6 +1789,8 @@ def water_classes():
             self.uniform_buffer.data["shelter_box"] = 0.0
             open_sky.nothing(self)
             self.uniform_buffer.data["wash"] = 0.0
+            self.uniform_buffer.data["hall"] = 0.0
+            self.uniform_buffer.data["below_wide"] = 1.0
             self.uniform_buffer.data["faces"] = 1.0
             self.uniform_buffer.data["foam_out"] = 0.0
             self.uniform_buffer.data["cut"] = 0.0
@@ -1775,7 +1909,7 @@ def water_classes():
 
         def get_code(self):
             return _VERTEX.replace("CURVED_MOST", f"{curved.MOST:.4f}") + _FRAGMENT.replace(
-                "@fragment", open_sky.WGSL + "\n@fragment", 1
+                "@fragment", open_sky.WGSL + basin.WGSL + "\n@fragment", 1
             )
 
     class CapturePass(EffectPass):
@@ -1895,7 +2029,7 @@ class WaterView:
         self.wet_level = 0.0  # the still water level its heights count from
         self.below: _Picture | None = None
         self.mirror: _Picture | None = None
-        self._mirror_camera = _mirror_camera()
+        self._mirror_camera, self._wide_camera = _mirror_camera(), _mirror_camera()
         self._made: tuple | None = None
 
     def material(self, sky, **kwargs):
@@ -2071,12 +2205,25 @@ class WaterView:
         return kept if kept is not None and kept.size == size else _Picture(size)
 
     def prepare(
-        self, renderer, camera, scene, level: float, mirrors: bool, shows: bool, solids=()
+        self,
+        renderer,
+        camera,
+        scene,
+        level: float,
+        mirrors: bool,
+        shows: bool,
+        solids=(),
+        wide: float = 1.0,
+        under: float = 0.0,
+        heights: bool = False,
     ) -> dict:
         """Take the pictures the water needs for the next draw of ``scene`` (its water,
         lines and background hidden by the caller). ``mirrors``: something stands over
         the water; ``shows``: something lies under it; ``solids``: the materials of what
-        does (:mod:`lagoonviz.render.solids`). Returns the water's uniforms."""
+        does (:mod:`lagoonviz.render.solids`); ``wide``: how much more than the view the picture of
+        that shows, for water one sees far aside in, and only up to ``under`` over the level;
+        ``heights``: the mirror image in full and with the heights in it. Returns the water's
+        uniforms."""
         width, height = (max(int(v), 1) for v in renderer.physical_size)
         camera.set_view_size(*renderer.logical_size)
         projection = np.asarray(camera.projection_matrix, np.float64)
@@ -2091,24 +2238,35 @@ class WaterView:
             "pixel_angle": pixel,
             "pixel_size": pixel,
             "view_pixel": pixel / drawn,
+            "below_wide": 1.0,
         }
         if shows:
-            self.below = self._picture(self.below, (width, height))
+            size, sight = (width, height), camera
+            if wide > 1.0 and not parallel:
+                size = (round(0.5 * (1.0 + wide) * width), round(0.5 * (1.0 + wide) * height))
+                seen = projection.copy()
+                seen[:2] /= wide
+                top = level + under
+                if camera.world.position[2] > top:  # (what stands over it would hide some)
+                    seen = _cut_off(camera.world.matrix, seen, (0.0, 0.0, -1.0, top))
+                self._wide_camera.place(camera.world.matrix, seen)
+                sight, values["below_wide"] = self._wide_camera, wide
+            self.below = self._picture(self.below, size)
             for material in solids:
                 material.set(sunk=1.0)
             try:
-                self.below.take(scene, camera, level)
+                self.below.take(scene, sight, level)
             finally:
                 for material in solids:
                     material.set(sunk=0.0)
             values["has_below"] = 1.0
         eye = float(camera.world.position[2])
         if mirrors and not parallel and eye > level:
-            size = (max(width // 2, 1), max(height // 2, 1))
+            size = (max(width // 2, 1), max(height // 2, 1)) if not heights else (width, height)
             self.mirror = self._picture(self.mirror, size)
             world, oblique = mirror_matrices(camera.world.matrix, projection, level)
             self._mirror_camera.place(world, oblique)
-            self.mirror.take(scene, self._mirror_camera)
+            self.mirror.take(scene, self._mirror_camera, level if heights else None)
             values["has_mirror"] = 1.0
             values["mirror_view"] = 0.5 * abs(projection[1, 1])
             values["mirror"] = (oblique @ np.linalg.inv(world)).T

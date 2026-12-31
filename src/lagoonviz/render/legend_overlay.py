@@ -17,7 +17,7 @@ import numpy as np
 from lagoonviz.core import Session
 from lagoonviz.core.captions import make_room
 from lagoonviz.core.legend import colour_bars, place, plain
-from lagoonviz.core.looks import SKY_LOOKS
+from lagoonviz.core.looks import WATER_LOOKS
 from lagoonviz.render.captions import logo_room
 
 INK = (30, 40, 51, 255)
@@ -74,7 +74,7 @@ class LegendOverlay:
         picture = Image.fromarray(np.ascontiguousarray(image[..., :4], dtype=np.uint8), "RGBA")
         layer = Image.new("RGBA", picture.size, (0, 0, 0, 0))
         draw = ImageDraw.Draw(layer)
-        light = self.look in SKY_LOOKS and not settings["box"]
+        light = self.look in WATER_LOOKS and not settings["box"]
         ink = LIGHT if light else INK
         edge = {"stroke_width": max(round(1.5 * spots.unit), 1), "stroke_fill": EDGE}
 

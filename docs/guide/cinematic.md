@@ -4,7 +4,7 @@ For showcase pictures rather than for reading values.
 
 ## Cinematic looks
 
-*View → Viewport look* has seven cinematic looks besides Studio and Ocean:
+*View → Viewport look* has eight cinematic looks besides Studio and Ocean:
 
 === "Sea"
 
@@ -21,6 +21,14 @@ For showcase pictures rather than for reading values.
     [The Harbour look](#the-harbour-look).
 
     ![Harbour](../images/look-harbour.png)
+
+=== "Wave basin"
+
+    The run as a model in a hydraulics laboratory: clear turquoise water over a painted
+    floor, a hall with windows and lamps mirrored in the waves. See
+    [The Wave basin look](#the-wave-basin-look).
+
+    ![Wave basin](../images/look-wave-basin.png)
 
 === "Open ocean"
 
@@ -99,7 +107,7 @@ domain; *Results on the water* shows the velocity on it. Bodies in their default
   drifts with the water. Between two outputs a breaking crest is followed on its way; one
   that stands in a stream stays where it is. *White water* (none, light, medium, heavy) of the
   free surface sets how much (Properties; CFD's too), and *Foam* and *Foam lasts* in *View →
-  Sea and Harbour look...* set it in steps of a per cent: how much of the white is drawn (0 to
+  Sea, Harbour and Wave basin looks...* set it in steps of a per cent: how much of the white is drawn (0 to
   200 %) and how long it stays after the crest broke (0 to 300 %; 0 %: only where the water
   breaks now). No breaking in the results, no whitecaps in the picture.
   On CFD's surface it is laid on from above, from ahead and from the side, by how the surface
@@ -170,7 +178,7 @@ domain; *Results on the water* shows the velocity on it. Bodies in their default
   to five domain sizes. They are the undisturbed first order sea the run generates.
 - **Whitecaps:** none by themselves. Short waves that break in the wind, drawn as the short
   waves are; 100 % covers 5 % of the sea, as in a wind of 16 m/s.
-- **Wind waves:** none by themselves. *Wind waves* in *View → Sea and Harbour look...* puts
+- **Wind waves:** none by themselves. *Wind waves* in *View → Sea, Harbour and Wave basin looks...* puts
   waves of the wind on the water that are too short for the run's grid, with real heights: up to
   300 cm significant height, each some 20 times as long as high (1 m: 22 m). They ride on the
   waves of the results, are lower where those are low, as behind a breakwater (a tenth of them
@@ -193,7 +201,7 @@ domain; *Results on the water* shows the velocity on it. Bodies in their default
   large as the height of the bank says, away from structures and quays. Drawn, not surveyed: the
   water does not feel them, and the bed is where the run has it.
 
-*View → Sea and Harbour look...* turns the background ocean, the spray, the rotor wash, the weathered paint, the
+*View → Sea, Harbour and Wave basin looks...* turns the background ocean, the spray, the rotor wash, the weathered paint, the
 film camera, the surroundings and what else is described below on or off, and sets how many whitecaps there are (0 to
 200 %), how much **foam** and how long it lasts, how strong the **short waves** on the water are (0 to 200 %) and how high the **spray**
 is thrown (0 to 500 %); the view follows at once. The spray's 100 % is what follows from the
@@ -209,7 +217,7 @@ session.set_sea_look(wind_waves=1.2)               # short waves of the wind, 1.
 ```
 
 What is REEF3D's and what is drawn: the surface's shape and its waves inside the domain
-are the results. The *short waves* (*View → Sea and Harbour look...*) are small waves below what
+are the results. The *short waves* (*View → Sea, Harbour and Wave basin looks...*) are small waves below what
 the grid resolves; they only tilt the light and leave the heights as they are. The sea
 around the domain is drawn too. Both follow the time of the data, so a film comes out
 the same every time. With outputs far apart the ripples run slower than they would in
@@ -279,7 +287,7 @@ water, spray, sun and sky work as in the Sea look. It also draws surroundings:
   is coloured by values, so those colours are those of the colour bar. Mooring lines and
   structures in their default colours are drawn as ropes and in their material here.
 
-*View → Sea and Harbour look...* switches each on or off, in the Sea look too: there a tick at
+*View → Sea, Harbour and Wave basin looks...* switches each on or off, in the Sea look too: there a tick at
 *Land beyond the domain* is enough for a coast: grass, trees and houses come with it. Each of the
 two looks keeps its own land, grass, trees, houses, mountains, skerries, film tones and ship waves; the rest holds for
 both. The first time, land and ships appear a moment after the picture. In a script:
@@ -302,7 +310,7 @@ Both looks can also show the results, more of the surroundings and other hours o
 
 ### Results on the realistic water
 
-In *View → Sea and Harbour look...*, group *Results*:
+In *View → Sea, Harbour and Wave basin looks...*, group *Results*:
 
 - **Colours of the results** (0 to 100 %): the free surface's variable, its elevation by
   default, as a tint on the water, which keeps its mirror images and waves. At 30 to 50 % a
@@ -424,7 +432,7 @@ Path traced, the Harbour look is the Sea look's coast, without the surroundings.
 
 ### Weather and seasons
 
-*View → Sea and Harbour look...*, group *Weather and season*; all of it is drawn and none of it
+*View → Sea, Harbour and Wave basin looks...*, group *Weather and season*; all of it is drawn and none of it
 is in the run:
 
 - The **sky Storm** (*View → Sun and sky...*) has low, dark, torn clouds, and brings rain and
@@ -496,6 +504,53 @@ session.set_sea_look(buildings=True, mud=0.7, debris=1.0, people=1.0, cars=1.0)
 session.set_sea_look(streets=False)       # the buildings alone
 session.set_sea_look(depths=2.0)          # colours from 0 to 2 m
 ```
+
+## The Wave basin look
+
+*View → Viewport look → Wave basin*: the run as a model that stands in a hydraulics laboratory,
+for model tests, flumes and all that is to look like one. As in a film, in the 3D view itself:
+
+- **Water:** clear and turquoise. The floor is seen where the bent light comes from, so its lines
+  move with the waves; the longer the way through the water, the bluer. No ripples are drawn on
+  it by themselves: what moves is the computed surface (*Short waves* adds some).
+- **Mirror images:** the hall's windows and lamps, at the place where they are, bent by the
+  computed waves; and the bodies and structures.
+- **Floor:** the bed in its default colours is painted, with a line at each unit of length; what
+  slopes or lies dry is grey mortar. *Net of light on the floor*: the waves gather the light under
+  their crests and spread it under their troughs, from the curvature of the computed surface.
+- **Hall:** the basin's walls, the floor round it, walls, windows, ceiling, beams and lamps. Seen
+  from outside, the walls on your side and the ceiling are left out, so that one can look in.
+  Where the bed is higher than the hall's floor, the wall goes up with it.
+- **Wave maker, railing and cabinets:** the boards of a wave maker where the run makes waves (at
+  its lowest x, where the water is deep enough), a railing, a desk, cabinets. The run's **wave
+  gauges** stand on the floor, their heads in the colours of the plots, when their item is ticked.
+- **Bodies** in their default colour and material are painted yellow with a light deck on level
+  tops, structures without a material of their own light grey, mooring lines are chains.
+
+The hall is as large as the domain asks for: 1 to 1 for domains of 5 to 45 m, larger and smaller
+in proportion for others. A harbour of 900 m is then a model of it in a basin 45 m long; its lines
+on the floor are 20 m apart. The floor round the basin stands above the run's waves.
+
+*View → Sea, Harbour and Wave basin looks...* has the options that mean something here, and *Hall
+around the basin*, *Wave maker, railing and cabinets* and *Net of light on the floor*. There is no
+weather, no land and no time of day, and the light is that of the hall, whatever sun and sky the
+session has. The look keeps *Short waves*, *Weathered paint* and *Film tones* for itself. In a
+script:
+
+```python
+session.set_sea_look(fittings=False, look="wave_basin")   # the basin and the hall alone
+write_movie(session, "basin.mp4", times, style="wave_basin", smooth=True)
+```
+
+!!! warning "Drawn, not computed"
+
+    The hall, the wave maker, the stands of the gauges and the colours are drawings. The boards do
+    not move, and the walls drawn at the domain's sides are not walls of the run: what its sides
+    do to the waves is as its control file says.
+
+Water and mirror images are made from what the camera sees and what it would see from under the
+water: what is hidden there behind a body is filled in with the floor beside it. Path traced, the look lights the domain with the hall's light,
+without the hall.
 
 ## Path tracing with Blender
 

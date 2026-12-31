@@ -12,6 +12,7 @@ LOOK_SUNS: dict[str, tuple[float, float, float]] = {
     "open_ocean": (-0.75, -0.35, 0.56),  # low, from the side: long shadows, a glint
     "sea": (-0.88, 0.24, 0.41),  # low (24 degrees), ahead and to the side: glitter
     "harbour": (-0.844, 0.449, 0.292),  # low (17 degrees): long shadows, warm light
+    "wave_basin": (0.22, 0.74, 0.635),  # the hall's windows, high on one long side
     "wave_flume": (0.0, 0.25, 1.0),  # the ceiling lights, nearly overhead
     "underwater": (-0.2, -0.1, 1.0),  # light from above through the surface
     "diorama": (-0.5, -0.6, 1.0),  # high and to the front: soft, short shadows
@@ -36,6 +37,10 @@ DEFAULT_SKY = "fair"
 SKY_LOOKS: tuple[str, ...] = ("sea", "harbour")
 #: their own sky
 OWN_SKIES: dict[str, str] = {"harbour": "hazy"}
+#: the looks in a hall: no sky, sea, land or weather around them, and light of their own
+INDOOR_LOOKS: tuple[str, ...] = ("wave_basin",)
+#: the looks that draw natural water (:data:`SEA_OPTIONS`), and what they are called
+WATER_LOOKS: dict[str, str] = {"sea": "Sea", "harbour": "Harbour", "wave_basin": "Wave basin"}
 
 #: what the Sea look draws besides the results: (label, tip, as by default). True or False
 #: is on or off, a number an amount (1: as by default, 0: none, at most as in SEA_MOST). The
@@ -309,6 +314,25 @@ SEA_OPTIONS: dict[str, tuple[str, str, bool | float | str]] = {
         "water's speed in the results; 200 %: twice as high; 0 %: none",
         1.0,
     ),
+    "hall": (
+        "Hall around the basin",
+        "The basin's walls, the floor around it, the hall with its windows and lamps, as large as "
+        "the domain asks for. Walls and ceiling are left out where the view is from outside. "
+        "Drawn, not computed. Off: the domain alone; the water still mirrors the hall",
+        False,
+    ),
+    "fittings": (
+        "Wave maker, railing and cabinets",
+        "The boards of a wave maker at the side the waves come from (x at its lowest), the railing "
+        "and what stands along the hall's walls. Drawn, not computed",
+        False,
+    ),
+    "caustics": (
+        "Net of light on the floor",
+        "The waves of the results gather the light under their crests and spread it under their "
+        "troughs: from the curvature of the computed surface",
+        False,
+    ),
 }
 #: the same in groups, as the settings' window shows them
 SEA_GROUPS: dict[str, tuple[str, ...]] = {
@@ -343,6 +367,7 @@ SEA_GROUPS: dict[str, tuple[str, ...]] = {
     "Flood, people and cars": ("buildings", "streets", "mud", "debris", "people", "cars"),
     "Weather and season": ("cloud_shadows", "clouds", "season", "rain", "mist"),
     "Picture": ("weathering", "camera", "film", "lens"),
+    "Wave basin": ("hall", "fittings", "caustics"),
 }
 SEA_MOST: dict[str, float] = {
     "mud": 1.0,
@@ -373,6 +398,23 @@ SEA_UNITS: dict[str, tuple[str, float]] = {
 }
 #: how many of an option's unit there are in one of its value: shares in %, metres in cm
 SEA_SCALES: dict[str, int] = {"%": 100, "cm": 100, "m": 1}
+#: what there is in a hall only, and of all the rest what there is in one too
+HALL_OPTIONS: tuple[str, ...] = SEA_GROUPS["Wave basin"]
+INDOOR_OPTIONS: tuple[str, ...] = (
+    *HALL_OPTIONS,
+    *SEA_GROUPS["Results"],
+    *SEA_GROUPS["Picture"],
+    "spray",
+    "rollers",
+    "lips",
+    "wet",
+    "rapids",
+    "wake",
+    "ripples",
+    "foam",
+    "foam_life",
+    "spray_strength",
+)
 #: a look's own settings where they are others than the Sea look's
 OWN_OPTIONS: dict[str, dict[str, bool | float]] = {
     "harbour": {
@@ -382,11 +424,19 @@ OWN_OPTIONS: dict[str, dict[str, bool | float]] = {
         "houses": True,
         "film": True,
         "wake": True,
-    }
+    },
+    "wave_basin": {
+        "film": True,
+        "weathering": False,
+        "ripples": 0.0,
+        "hall": True,
+        "fittings": True,
+        "caustics": True,
+    },
 }
 
 
-#: what each look keeps for itself when it is chosen in one of them; the rest holds for both
+#: what each look keeps for itself when it is chosen in one of them; the rest holds for all
 LOOKS_OWN: tuple[str, ...] = (
     "land",
     "grass",
@@ -396,7 +446,23 @@ LOOKS_OWN: tuple[str, ...] = (
     "film",
     "wake",
     "mountains",
+    *HALL_OPTIONS,
 )
+
+
+def looks_own(look: str | None) -> tuple[str, ...]:
+    """The options that ``look`` keeps for itself: :data:`LOOKS_OWN`; one in a hall also those
+    it has differently by itself (the Sea look's short waves are not the basin's)."""
+    if look not in INDOOR_LOOKS:
+        return LOOKS_OWN
+    return tuple(dict.fromkeys((*LOOKS_OWN, *OWN_OPTIONS[look])))
+
+
+def options_of(look: str | None) -> tuple[str, ...]:
+    """The :data:`SEA_OPTIONS` that mean something in ``look`` (None: the Sea look)."""
+    if look in INDOOR_LOOKS:
+        return INDOOR_OPTIONS
+    return tuple(name for name in SEA_OPTIONS if name not in HALL_OPTIONS)
 
 
 def sea_options(
@@ -405,10 +471,12 @@ def sea_options(
     """All of :data:`SEA_OPTIONS`, with what was changed of them (for all looks, and under
     "looks" for one: ``{"ocean": False, "looks": {"sea": {"land": True}}}``); as ``look`` has
     them by itself (None: the Sea look). Land switched on brings grass, trees and houses,
-    unless these were switched off."""
+    unless these were switched off. What there is not in the look (:func:`options_of`) is off."""
     options = {name: own for name, (_, _, own) in SEA_OPTIONS.items()}
     options |= OWN_OPTIONS.get(look or "", {})
     given = {k: v for k, v in (changed or {}).items() if k != "looks"}
+    if look in INDOOR_LOOKS:
+        given = {k: v for k, v in given.items() if k not in looks_own(look)}
     given |= (changed or {}).get("looks", {}).get(look or "sea", {})
     wanted = any(given.get(name) for name in ("real", "mountains", "skerries"))
     if wanted:  # they want to be seen
@@ -426,6 +494,10 @@ def sea_options(
             continue
         amount = not isinstance(options[name], bool)
         options[name] = min(max(float(value), 0.0), SEA_MOST[name]) if amount else bool(value)
+    if look is not None:
+        for name in set(options) - set(options_of(look)):
+            own = SEA_OPTIONS[name][2]
+            options[name] = own if isinstance(own, str) else type(own)(0)
     return options
 
 
@@ -438,6 +510,7 @@ DEFAULT_SUN: tuple[float, float, float] = (-0.9, -0.4, 0.6)
 NATURAL_KINDS: dict[str, tuple[str, ...]] = {
     "sea": ("free_surface", "amr", "bathymetry"),
     "harbour": ("free_surface", "amr", "bathymetry", "structure", "mooring"),
+    "wave_basin": ("free_surface", "amr", "bathymetry", "structure", "mooring"),
 }
 
 
@@ -447,7 +520,7 @@ def drawn_natural(
     """Whether a look draws an item in natural colours, not by its variable (so it has no
     colour bar either). ``options``: the look's (:func:`sea_options`); results shown on the
     water and tensions on the lines keep their variable."""
-    if options is not None and look in SKY_LOOKS:
+    if options is not None and look in WATER_LOOKS:
         if kind in ("free_surface", "amr") and options["depths"] > 0:
             return False
         if kind in ("free_surface", "amr") and (options["results"] > 0 or options["lines"]):

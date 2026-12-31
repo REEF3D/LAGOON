@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Wave basin**, a third look with natural water beside *Sea* and *Harbour* (*View → Viewport
+  look*): the run as a model in a hydraulics laboratory. Clear turquoise water over a painted
+  floor, seen as the waves bend it, with their net of light; a hall whose windows and lamps are
+  mirrored by the computed waves; a wave maker, the run's gauges on stands, bodies painted yellow.
+  As large as the domain asks for. The hall is drawn, not computed, and can be switched off.
 - A password asked for when a case on another computer is opened can be typed: "Connecting…"
   came over the question and blocked it. A wrong one is said to be wrong when ssh asks again.
 - A case on another computer: the status bar says when the connection is lost, not only when

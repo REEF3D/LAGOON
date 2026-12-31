@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from lagoonviz.core.looks import sea_options
+from lagoonviz.core.looks import INDOOR_LOOKS, sea_options
 from lagoonviz.render.scene_parts.common import (
     HEADLAMP,
     PLAN_HEADLAMP,
@@ -19,8 +19,15 @@ from lagoonviz.render.scene_parts.common import (
     _plain_solid,
     _seen_from,
     _seen_on,
+    _srgb_to_linear,
     _sun_direction,
 )
+
+
+def _same_heights(before, bed) -> bool:
+    if before is None or bed is None or before.shape != bed.shape:
+        return before is bed
+    return bool(np.array_equal(before, bed, equal_nan=True))
 
 
 class LightPart:
@@ -46,9 +53,14 @@ class LightPart:
     def sky_sun(self) -> np.ndarray:
         """Towards the sun itself, which is below the horizon at night: what the sky is made
         for. ``sun_direction``: where the scene's light comes from, then the moon."""
-        if self.sun_override is not None:
+        if self.sun_override is not None and not self.indoors:
             return self.sun_override
         return _sun_direction(STYLES[self.style_name])
+
+    @property
+    def indoors(self) -> bool:
+        """The look is in a hall: it has the light of that, whatever the session's sun and sky."""
+        return self.style_name in INDOOR_LOOKS
 
     def _aim_light(self) -> None:
         from lagoonviz.render.sky import light_from
@@ -174,6 +186,17 @@ class LightPart:
         corners = self.bounds(visible_only=False) if self.sun.cast_shadow else None
         if corners is None or getattr(self.sun, "shadow", None) is None:
             return
+        if self._hall is not None and self.scenery.hall is not None:
+            # all of a hall, always: what stands along its walls would lose its shadow as the
+            # camera comes nearer to the water
+            x0, x1, _, y1 = self._hall.walls
+            y0, unit = -self._hall.half[1], self._hall.unit
+            low, high = self._hall.out([(x0, y0, 0.0), (x1, y1, self._hall.decks + 2.0)])
+            low = np.minimum(low, corners[0])
+            low[2], high[2] = min(low[2], self._hall.floor), max(high[2], corners[1][2])
+            high[:2] = np.maximum(high[:2], corners[1][:2])
+            self._fit_shadow((low, high), (low - unit, high + unit))
+            return
         low, high = corners
         plane = level
         ground = self.scenery.ground if self.scenery and self.scenery.group.visible else None
@@ -241,9 +264,11 @@ class LightPart:
         land = wanted and any(self.sea_options[k] for k in ("land", "trees", "houses"))
         rubble = wanted and self.sea_options["rubble"]
         things = wanted and any(self.sea_options[k] > 0 for k in ("people", "cars", "debris"))
-        quays = self.quays if wanted else []
+        quays = self.quays if wanted and not self.indoors else []
         if self.scenery is None:
-            if not (land or rubble or quays or things or built or any(ships.values())):
+            if not (
+                self.indoors or land or rubble or quays or things or built or any(ships.values())
+            ):
                 return
         view = self._surroundings_of()
         if view.group.parent is None:
@@ -251,6 +276,7 @@ class LightPart:
         view.group.visible = wanted
         if not wanted:
             view.hides.clear()
+            self._dress_gauges(view, None)
             return
         preset = self.preset
         view.set_light(preset.env_intensity)
@@ -274,6 +300,7 @@ class LightPart:
             if s.kind == "bathymetry" and s.display is not None and s.mesh.visible
         ]
         beds.sort(key=extent, reverse=True)
+        self._update_basin(view, beds, seas, level)
         found, first = True, not view.blocks
         for item_id, shown in bodies:
             if built and beds and _plain_solid(shown) and not ships[item_id]:
@@ -351,6 +378,81 @@ class LightPart:
         if maps and georef is None:
             view.report = "no maps without a georeference (Set-up > Map)"
 
+    def _update_basin(self, view, beds: list, seas: list, level: float) -> None:
+        """The hall of the Wave basin look round what is shown."""
+        from lagoonviz.core.basin import as_before, hall
+
+        if not seas and self._hall is not None:  # (switched off: the hall stays)
+            level = self._hall.level
+        corners = self.bounds() if self.indoors and (seas or self._hall is not None) else None
+        if corners is None:
+            self._hall = None
+            self._dress_gauges(view, None)
+            view.update_basin(None, around=False)
+            return
+        # (the basin is where the water and the bed are, not as far as a mooring reaches)
+        basin = [s for s in (*seas, *beds) if s.low is not None]
+        low, high = corners
+        if basin:
+            low, high = np.array(low), np.array(high)
+            low[:2] = np.min([s.low[:2] for s in basin], axis=0)
+            high[:2] = np.max([s.high[:2] for s in basin], axis=0)
+        floor = min((float(s.low[2]) for s in beds), default=None)
+        waves = float(self._water.waves or 0.0) if self._water is not None else 0.0
+        top = max((float(s.high[2]) for s in self._shown.values() if s.low is not None
+                   and s.mesh.visible and s not in seas), default=level)  # fmt: skip
+        high[2] = top
+        self._hall = made = as_before(self._hall, hall(low, high, level, floor, waves))
+        rim, maker, heights = None, self._waves_come, None
+        if beds and np.isfinite(beds[0].display.positions).all(axis=1).any():
+            bed = beds[0].display.positions
+            number = view._as_before("hall bed", bed, _same_heights)
+
+            if self._bed_tree is None or self._bed_tree[0] != (number, len(bed)):
+                from scipy.spatial import cKDTree
+
+                some = bed[np.isfinite(bed).all(axis=1)]
+                self._bed_tree = (number, len(bed)), some[:, 2], cKDTree(some[:, :2])
+            _, tops, tree = self._bed_tree
+
+            def heights(places) -> np.ndarray:
+                far, near = tree.query(places)
+                return np.where(far < 0.05 * max(made.size), tops[np.minimum(near, len(tops) - 1)],
+                                -np.inf)  # fmt: skip
+
+            rim = number, heights
+            if maker:
+                side = np.linspace(0.02, 0.98, 40) * made.size[1] + made.low[1]
+                key = made, number
+                if self._makes_waves is None or self._makes_waves[0] != key:
+                    at = np.stack([np.full(40, made.low[0]), side], 1)
+                    deep = np.mean(heights(at) < level - 0.1 * made.unit) > 0.8
+                    self._makes_waves = key, bool(deep)
+                maker = self._makes_waves[1]
+        view.update_basin(
+            made, rim, maker, bool(self.sea_options["hall"]), bool(self.sea_options["fittings"])
+        )
+        self._dress_gauges(view, made if self.sea_options["fittings"] else None, heights)
+
+    def _dress_gauges(self, view, hall, heights=None) -> None:
+        """The run's wave gauges, where they are shown, as such on stands in the basin."""
+        from lagoonviz.core.basin import GAUGES_MOST
+
+        groups = [g for g in self._gauges.values() if g.visible]
+        staffs = [g.children[0].geometry for g in groups if len(g.children) == 2]
+        places = [np.array(s.positions.data[::2, :2], float) for s in staffs]
+        dressed = hall is not None and 0 < sum(map(len, places)) <= GAUGES_MOST
+        for group in self._gauges.values():
+            for child in group.children:
+                child.visible = not (dressed and len(group.children) == 2)
+        if not dressed:
+            view.update_gauges(None)
+            return
+        places = np.concatenate(places)
+        colors = np.concatenate([np.array(s.colors.data[::2, :3], float) for s in staffs])
+        floor = np.full(len(places), hall.floor) if heights is None else heights(places)
+        view.update_gauges(hall, places, floor, _srgb_to_linear(colors)[:, :3])
+
     def map_credits(self) -> list[str]:
         """Whom the map data round the results is from, to be named on the picture."""
         shown = self.scenery is not None and self.scenery.group.visible and self.sea
@@ -411,10 +513,12 @@ class LightPart:
         wanted = shown and self.sea_options["film"]
         kept = tuple(p for p in passes if p is not self._film and p is not self._camera)
         if wanted:
-            if self._film is None:
-                from lagoonviz.render.harbour import film_class
+            from lagoonviz.render.basin import tones_class
+            from lagoonviz.render.harbour import film_class
 
-                self._film = film_class()()
+            tones = (tones_class if self.indoors else film_class)()
+            if not isinstance(self._film, tones):
+                self._film = tones()
             at = 1 if self._corners is not None and kept[:1] == (self._corners,) else 0
             kept = (*kept[:at], self._film, *kept[at:])
         # (the film camera has a curve and a glow of its own)

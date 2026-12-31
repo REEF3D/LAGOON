@@ -870,6 +870,35 @@ def test_the_harbour_looks_settings(window, tmp_path):
     dialog.close()
 
 
+def test_the_wave_basin_looks_settings(window):
+    """Only what there is in a hall, kept for this look alone."""
+    session = window.session
+    window.set_viewport_look("sea")
+    dialog = window.show_sea_dialog()
+    assert dialog.groups["Wave basin"].isHidden() and not dialog.groups["Surroundings"].isHidden()
+    session.set_sea_look(ripples=1.5)
+    window.set_viewport_look("wave_basin")
+    boxes = dialog.boxes
+    assert not dialog.groups["Wave basin"].isHidden() and dialog.quayside.isHidden()
+    assert all(dialog.groups[g].isHidden() for g in ("Surroundings", "Weather and season"))
+    assert boxes["ocean"].isHidden() and not boxes["spray"].isHidden()
+    assert all(boxes[k].isChecked() for k in ("hall", "fittings", "caustics", "film"))
+    assert dialog.amounts["ripples"].value() == 0  # (the Sea look's are not the basin's)
+    dialog.amounts["ripples"].setValue(30)
+    boxes["fittings"].click()
+    own = {"ripples": 0.3, "fittings": False}
+    assert session.scene.sea_look == {"ripples": 1.5, "looks": {"wave_basin": own}}
+    window.set_viewport_look("sea")
+    assert dialog.amounts["ripples"].value() == 150 and not boxes["ocean"].isHidden()
+    dialog.close()
+    sun = window.show_sun_dialog()
+    assert "hall" not in sun.note.text()
+    sun.look = lambda: "wave_basin"  # (no 3D view here to have a look)
+    sun.show_sun()
+    assert "hall" in sun.note.text() and sun.sky.isHidden()
+    sun.close()
+
+
 def test_captions_in_their_window(window, tmp_path):
     """View > Captions: words, and a number read from the run."""
     from harbour_case import make

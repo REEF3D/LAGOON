@@ -190,6 +190,37 @@ fn solid_detail(kind: i32, base: vec3<f32>, at: vec3<f32>, n: vec3<f32>, pixel: 
         c *= 1.0 + 0.34 * (solid_noise(at.xy * 19.0) - 0.5) * (1.0 - smoothstep(0.02, 0.08, pixel));
         c *= 1.0 - 0.20 * solid_lines(at.x, 5.0, 0.06, pixel);
         c *= 1.0 - 0.25 * smoothstep(0.60, 0.85, solid_noise(at.xy * 0.33 + 4.0));
+    } else if (kind >= 25 && kind <= 28) {  // in a wave basin's hall (lagoonviz.core.basin)
+        let unit = max(u_material.hall.w, 1e-6);
+        let q = (at - u_material.hall.xyz) / unit;
+        let fine = pixel / unit;
+        let broad = solid_fbm(q.xy * 0.9 + 0.7 * q.z, 4);
+        let small = solid_fbm(q.xy * 4.3 + 2.0 * q.z + 7.0, 3);
+        let near = (solid_noise(q.xy * 31.0) - 0.5) * (1.0 - smoothstep(0.01, 0.05, fine));
+        if (kind == 25) {
+            // painted, a line on it at each unit; what slopes or lies dry is of mortar
+            c = vec3<f32>(0.17, 0.38, 0.47) * (0.86 + 0.18 * broad + 0.12 * (small - 0.5)
+                + 0.05 * near);
+            c *= 1.0 - 0.42 * max(solid_lines(q.x, 1.0, 0.012, fine),
+                solid_lines(q.y, 1.0, 0.012, fine));
+            let mortar = vec3<f32>(0.36, 0.36, 0.34) * (0.72 + 0.34 * broad + 0.20 * (small - 0.5)
+                + 0.10 * near);
+            c = mix(c, mortar, max(1.0 - smoothstep(0.985, 0.9993, abs(n.z)),
+                smoothstep(-0.03, 0.02, q.z)));
+        } else if (kind == 26) {
+            c = vec3<f32>(0.125, 0.135, 0.142) * (0.78 + 0.34 * broad + 0.16 * (small - 0.5)
+                + 0.06 * near);
+            c *= 1.0 - 0.25 * max(solid_lines(q.x + 0.4, 3.0, 0.010, fine),
+                solid_lines(q.y, 3.0, 0.010, fine));
+        } else if (kind == 27) {
+            c = vec3<f32>(0.30, 0.42, 0.47) * (0.88 + 0.16 * small);
+        } else {
+            // a painted model, its level top a light deck (not where it is round)
+            c *= 0.93 + 0.12 * solid_noise((at.xy + at.z) / (0.3 * unit));
+            let round_ = length(fwidth(n)) / max(pixel, 1e-6) * unit;
+            let level_ = smoothstep(0.94, 0.965, n.z) * (1.0 - smoothstep(0.2, 0.8, round_));
+            c = mix(c, vec3<f32>(0.47, 0.475, 0.465), level_);
+        }
     } else if (kind == 18) {  // timber out in the weather: grey, cracked, green at the water
         let grain = vec2<f32>(dot(at.xy, vec2<f32>(9.0, 7.0)), at.z * 0.6);
         let lying = vec2<f32>(at.y * 9.0 + at.z * 9.0, at.x * 0.7);
@@ -779,7 +810,8 @@ _CHANGES = (
     // wet from the water up to where the waves reach, with an uneven edge
     let solid_over = varyings.world_pos.z - u_material.sea_level;
     let solid_reach = max(u_material.wave_reach, 1e-6);
-    let solid_edge = solid_noise(varyings.world_pos.xy / solid_reach * 0.7) - 0.5;
+    let solid_ragged = select(1.0, 0.0, u_material.hall.w > 0.0);  // (even on paint)
+    let solid_edge = solid_ragged * (solid_noise(varyings.world_pos.xy / solid_reach * 0.7) - 0.5);
     let solid_at = (varyings.world_pos.xy - u_material.shore_box.xy) / u_material.shore_box.zw;
     let solid_near = u_material.has_sea * textureSampleLevel(t_shore, s_shore, solid_at, 0.0).r;
     var solid_wet = solid_near
@@ -792,8 +824,9 @@ _CHANGES = (
         let there = (varyings.world_pos.xy - u_material.wet_box.xy) / u_material.wet_box.zw;
         let was = textureSampleLevel(t_wet, s_wet, there, 0.0);
         let inside = select(0.0, 1.0, all(there > vec2<f32>(0.0)) && all(there < vec2<f32>(1.0)));
-        let grain = solid_noise(varyings.world_pos.xy * 1.7) - 0.5;
-        let soft = 0.10 * solid_reach + 0.02;
+        let grain = solid_ragged * (solid_noise(varyings.world_pos.xy * 1.7) - 0.5);
+        let soft = 0.10 * solid_reach + 0.02 * mix(min(u_material.hall.w, 1.0), 1.0, solid_ragged)
+            * mix(0.4, 1.0, solid_ragged);
         let steep = 1.0 - abs(surface_normal.z);
         let below = inside * smoothstep(-soft, soft,
             was.g - solid_over + soft * (1.2 * solid_edge + (0.6 + 2.0 * steep) * grain));
@@ -1182,6 +1215,22 @@ _CHANGES = (
         """
     $$ if lighting
     reflected_light.direct_diffuse *= solid_sky.x;
+    if (u_material.hall.w > 0.0 && solid_over < 0.0) {
+        // in the water of a basin there is less light than over it
+        let solid_sunk = smoothstep(0.0, 0.05 * u_material.hall.w, -solid_over);
+        reflected_light.direct_diffuse *= 1.0 - 0.36 * solid_sunk;
+        reflected_light.indirect_diffuse *= 1.0 - 0.25 * solid_sunk;
+    }
+    if (u_material.net.x > 0.0 && solid_over < 0.0) {
+        // the light that the waves over it gather and spread (lagoonviz.render.basin)
+        let solid_down_ = -solid_over;
+        let from_ = (varyings.world_pos.xy + u_material.net.yz * solid_down_
+            - u_material.glow_box.xy) / u_material.glow_box.zw;
+        let bent = textureSampleLevel(t_glow, s_glow, from_, 0.0).r;
+        let gathers = 1.0 + 0.34 * u_material.net.w * solid_down_ * bent;
+        reflected_light.direct_diffuse *= mix(1.0, clamp(1.0 / max(gathers, 0.35),
+            0.45, 2.3), u_material.net.x * smoothstep(0.0, 0.05 * u_material.hall.w, solid_down_));
+    }
     // (what is under water does not shine: the glints of wet sand came up through the sea as
     // bright blue flakes)
     reflected_light.direct_specular *= solid_sky.x * (1.0 - u_material.sunk);
@@ -1420,6 +1469,8 @@ def solid_classes():
             weather="4xf4",  # rain, winter, autumn, the time [s]
             mud="f4",  # the water leaves silt
             street_box="4xf4",  # the map of the streets: x, y, width, height
+            hall="4xf4",  # of a wave basin: its middle, the still water, its unit (else 0)
+            net="4xf4",  # the net of light: how much of it, how far aside per depth, its way
             wind_beats="4xf4",  # lagoonviz.render.groves.gusts
             **open_sky.UNIFORMS,
         )
@@ -1436,7 +1487,7 @@ def solid_classes():
             open_sky.nothing(self)
             self.set(wet=wet, has_sea=0.0, haze=1.0, wave_reach=1.0, detail=-1.0, glow_top=1.0)
             self.set(glow_box=(0.0, 0.0, 1.0, 1.0), lamps=0.0, trees=0.0, wet_box=0.0)
-            self.set(weather=0.0, mud=0.0)
+            self.set(weather=0.0, mud=0.0, hall=0.0, net=0.0)
             self.takes_snow = True
 
         @property

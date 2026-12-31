@@ -61,6 +61,9 @@ _ROUGH = {
     "birch": 0.8,
     "facade": 0.88,
     "gravel": 0.95,
+    "tiles": 0.6,
+    "screed": 0.62,
+    "basin wall": 0.6,
 }
 #: how much of a metal they are
 _METAL = {"metal": 0.85}
@@ -111,6 +114,8 @@ class Scenery:
         self.blocks: dict = {}
         self._sight = (None, None, 1.0)  # where from, which way and how wide the camera looks
         self._eye = None  # the camera's place
+        self._eye_now = None
+        self.hall = None  # the hall of a wave basin (lagoonviz.core.basin.Hall)
         self._glow = (None, None)  # which lamps are drawn, and the light on the ground
         #: items whose own mesh stays hidden while ships are drawn for them
         self.hides: set[str] = set()
@@ -449,6 +454,8 @@ class Scenery:
         """Where the camera is, which ``way`` it looks and how far to the side [rad]: the
         boats and trees near it are drawn in full, trees only where it looks."""
         eye = np.asarray(eye, float)
+        self._eye_now = eye
+        self._look_into_hall()
         if way is not None:
             self._sight = (eye, np.asarray(way, float), half)
             for grove in self._groves.values():
@@ -797,6 +804,76 @@ class Scenery:
         if plan is not self.streets:
             self.streets = plan
             self.street_map = None if plan is None else _street_map(plan)
+
+    # ------------------------------------------------------------- a wave basin
+    def update_basin(
+        self, hall, rim=None, maker: bool = False, around: bool = True, fittings: bool = True
+    ) -> None:
+        """The hall round the results (:mod:`lagoonviz.core.basin`; None: none): ``rim``: (a
+        key, how high the bed is at places) or None; ``maker``: waves come in at the low x;
+        ``around``: the basin's walls, the floors and the hall itself."""
+        from lagoonviz.core import basin
+        from lagoonviz.render.basin import shell_meshes
+
+        maker = maker and fittings
+        self.hall = hall if around else None
+        if self.hall is None:
+            for name in ("hall floor", "hall", "hall beams", "wave maker", "hall things"):
+                self.drop(name)
+            return
+
+        def floor() -> list:
+            solids = basin.floors(hall, None if rim is None else rim[1], maker)
+            meshes = self._meshes(solids)
+            for mesh, detail in zip(meshes, solids, strict=True):
+                mesh.cast_shadow = detail in ("basin wall", "tiles")
+            return meshes
+
+        self._show("hall floor", (hall, None if rim is None else rim[0], maker), floor)
+        self._show("hall", hall, lambda: shell_meshes(hall))
+        self._show("hall beams", hall, lambda: self._unshaded(basin.beams(hall)))
+        for name, wanted, build in (
+            ("wave maker", maker, basin.wave_maker),
+            ("hall things", fittings, basin.furniture),
+        ):
+            if wanted:
+                self._show(name, hall, lambda b=build: self._meshes(b(hall)))
+            else:
+                self.drop(name)
+        self._look_into_hall()
+
+    def update_gauges(self, hall, places=None, floor=None, colors=None) -> None:
+        """Wave gauges on stands in the basin (places None: none)."""
+        from lagoonviz.core import basin
+
+        if places is None:
+            self.drop("wave gauges")
+            return
+        key = hall, places.tobytes(), floor.tobytes(), colors.tobytes()
+        self._show(
+            "wave gauges", key, lambda: self._meshes(basin.gauges(hall, places, floor, colors))
+        )
+
+    def _unshaded(self, solids) -> list:
+        """What hangs in the light but should not throw a shadow: it comes from the windows."""
+        meshes = self._meshes(solids)
+        for mesh in meshes:
+            mesh.cast_shadow = False
+        return meshes
+
+    def _look_into_hall(self) -> None:
+        """From outside one sees into the hall: its beams would stand in the way."""
+        beams = self.shown("hall beams")
+        if beams is not None and self.hall is not None and self._eye_now is not None:
+            x0, x1, y0, y1 = self.hall.walls
+            at = (self._eye_now - (*self.hall.middle, self.hall.level)) / self.hall.unit
+            beams.visible = bool(x0 < at[0] < x1 and y0 < at[1] < y1 and at[2] < self.hall.ceiling)
+
+    @property
+    def shell(self) -> list:
+        """The hall's walls and ceiling: the water mirrors these by itself."""
+        group = self.shown("hall")
+        return [] if group is None else [group]
 
     def update_crowd(
         self,

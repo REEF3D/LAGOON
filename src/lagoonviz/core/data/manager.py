@@ -3220,6 +3220,23 @@ class DataManager:
             return cache[case.path]
         return None
 
+    def makes_waves(self) -> bool:
+        """Whether waves come in at the low x of the run shown (its first free surface)."""
+        from lagoonviz.core.data.sea_waves import makes_waves
+
+        cache = self.__dict__.setdefault("_makes_waves", {})
+        for item_id in self.data_items():
+            item = self.scene.get(item_id)
+            if not (item.kind == "free_surface" or is_water(item)) or not self.shown(item_id):
+                continue
+            case = self.case(item_id)
+            if case is None:
+                return False
+            if case.path not in cache:
+                cache[case.path] = makes_waves(case.path)
+            return cache[case.path]
+        return False
+
     def has_default_colours(self, item_id: str) -> bool:
         """Whether an item is coloured as its kind is by default (a free surface by eta)."""
         return _default_colours(self.scene.get(item_id))

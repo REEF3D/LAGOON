@@ -94,18 +94,18 @@ class SceneItem:
 
 
 def _chosen(options: dict) -> dict:
-    """The Sea and Harbour looks' options that were chosen: those that are not as by default,
+    """The natural water looks' options that were chosen: those that are not as by default,
     or that the looks have differently by themselves; under "looks" those of one look."""
-    from lagoonviz.core.looks import LOOKS_OWN, SKY_LOOKS, sea_options
+    from lagoonviz.core.looks import LOOKS_OWN, WATER_LOOKS, looks_own, sea_options
 
     flat = {k: v for k, v in options.items() if k != "looks"}
     whole, own = sea_options(flat), sea_options()
     out: dict = {k: whole[k] for k in whole if k in flat and (whole[k] != own[k] or k in LOOKS_OWN)}
     looks = {}
     for look, given in (options.get("looks") or {}).items():
-        if look not in SKY_LOOKS:
-            raise ValueError(f"unknown look {look!r}: {', '.join(SKY_LOOKS)}")
-        given = {k: v for k, v in given.items() if k in LOOKS_OWN}
+        if look not in WATER_LOOKS:
+            raise ValueError(f"unknown look {look!r}: {', '.join(WATER_LOOKS)}")
+        given = {k: v for k, v in given.items() if k in looks_own(look)}
         kept = {k: v for k, v in sea_options(given).items() if k in given}
         if kept:
             looks[look] = kept

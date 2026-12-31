@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Architect: Hans Bihs
-"""View → Sea and Harbour look: what these looks draw besides the results, for the 3D view
-and films.
+"""View → Sea, Harbour and Wave basin looks: what these looks draw besides the
+results, for the 3D view and films.
 
 The background ocean, the spray, grass, land beyond the domain, trees, houses and film tones on or
 off, and sliders for how strong the short waves on the water and the spray are; what the
@@ -33,13 +33,15 @@ from PySide6.QtWidgets import (
 from lagoonviz.core import Session
 from lagoonviz.core.kinds import KINDS
 from lagoonviz.core.looks import (
+    INDOOR_LOOKS,
     SEA_CHOICES,
     SEA_GROUPS,
     SEA_MOST,
     SEA_OPTIONS,
     SEA_SCALES,
     SEA_UNITS,
-    SKY_LOOKS,
+    WATER_LOOKS,
+    options_of,
     sea_options,
 )
 
@@ -50,7 +52,7 @@ class SeaDialog(QDialog):
 
     def __init__(self, parent: QWidget, session: Session, look, choose) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Sea and Harbour look")
+        self.setWindowTitle("Sea, Harbour and Wave basin looks")
         self.session = session
         self.look = look  # the viewport's look now
         self._quiet = False
@@ -60,8 +62,8 @@ class SeaDialog(QDialog):
         row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(QLabel("The view has another look now."), 1)
         self.choose = {}
-        for name in SKY_LOOKS:
-            button = self.choose[name] = QPushButton(f"Use the {name.capitalize()} look")
+        for name, label in WATER_LOOKS.items():
+            button = self.choose[name] = QPushButton(f"Use the {label} look")
             button.clicked.connect(lambda _on=False, n=name: choose(n))
             row.addWidget(button)
         box.addWidget(self.other)
@@ -72,10 +74,13 @@ class SeaDialog(QDialog):
         self.amounts: dict[str, QSpinBox] = {}
         self.sliders: dict[str, QSlider] = {}
         self.choices: dict[str, QComboBox] = {}
+        #: what belongs to an option, and the groups of them: some looks do not have them
+        self.rows: dict[str, tuple[QWidget, ...]] = {}
+        self.groups: dict[str, QGroupBox] = {}
         columns = QHBoxLayout()
         sides = [QVBoxLayout(), QVBoxLayout()]
         for title, names in SEA_GROUPS.items():
-            group = QGroupBox(title)
+            group = self.groups[title] = QGroupBox(title)
             column = QVBoxLayout(group)
             rows = QGridLayout()
             rows.setColumnStretch(1, 1)
@@ -88,6 +93,7 @@ class SeaDialog(QDialog):
                     check.setToolTip(tip)
                     check.toggled.connect(lambda on, n=name: self._changed(n, on))
                     column.addWidget(check)
+                    self.rows[name] = (check,)
                 else:
                     self._amount(rows, name, label, tip)
             column.addLayout(rows)
@@ -125,6 +131,10 @@ class SeaDialog(QDialog):
         self.ships.currentIndexChanged.connect(lambda _i: self._ships_changed())
         row.addWidget(self.ships, 1)
         box.addLayout(row)
+        self.quayside = QWidget()  # (there is none in a hall)
+        box.addWidget(self.quayside)
+        box = QVBoxLayout(self.quayside)
+        box.setContentsMargins(0, 0, 0, 0)
         self.quays = QListWidget()
         self.quays.setMaximumHeight(72)
         box.addWidget(QLabel("Quays with a container terminal"))
@@ -167,8 +177,10 @@ class SeaDialog(QDialog):
         box.setToolTip(tip)
         box.currentIndexChanged.connect(lambda _i: self._changed(name, box.currentData()))
         row = rows.rowCount()
-        rows.addWidget(QLabel(label), row, 0)
+        words = QLabel(label)
+        rows.addWidget(words, row, 0)
         rows.addWidget(box, row, 1, 1, 2)
+        self.rows[name] = (words, box)
 
     def _amount(self, rows: QGridLayout, name: str, label: str, tip: str) -> None:
         unit, step = SEA_UNITS.get(name, ("%", 10.0))
@@ -193,7 +205,8 @@ class SeaDialog(QDialog):
         spin.valueChanged.connect(slider.setValue)
         spin.valueChanged.connect(lambda v: self._changed(name, v / share))
         row = rows.rowCount()
-        for column, widget in enumerate((QLabel(label), slider, spin)):
+        self.rows[name] = (QLabel(label), slider, spin)
+        for column, widget in enumerate(self.rows[name]):
             rows.addWidget(widget, row, column)
 
     def show_report(self, text: str) -> None:
@@ -235,7 +248,14 @@ class SeaDialog(QDialog):
         self.boxes["skerries"].setEnabled(bool(options["ocean"]) and not options["real"])
         self._quiet = False
         self.show_report(self.report.text())
-        sea = look in SKY_LOOKS
+        sea = look in WATER_LOOKS
+        there = options_of(look if sea else None)
+        for name, widgets in self.rows.items():
+            for widget in widgets:
+                widget.setVisible(name in there)
+        for title, group in self.groups.items():
+            group.setVisible(any(name in there for name in SEA_GROUPS[title]))
+        self.quayside.setVisible(look not in INDOOR_LOOKS)
         self.settings.setEnabled(sea)
         self.other.setVisible(not sea)
         self.own.setEnabled(sea and bool(scene.sea_look))
@@ -243,4 +263,4 @@ class SeaDialog(QDialog):
     def _changed(self, name: str, value) -> None:
         if not self._quiet:
             look = self.look()
-            self.session.set_sea_look(**{name: value}, look=look if look in SKY_LOOKS else None)
+            self.session.set_sea_look(**{name: value}, look=look if look in WATER_LOOKS else None)

@@ -377,10 +377,10 @@ class BuildingPart:
         )
         self.sun_dialog = None
         self.act_sea = self._action(
-            "S&ea and Harbour look...",
+            "S&ea, Harbour and Wave basin looks...",
             self.show_sea_dialog,
             tip="What these looks draw besides the results: the ocean, spray, grass, land, "
-            "trees, ships and quays",
+            "trees, ships and quays; the hall of the Wave basin",
         )
         self.sea_dialog = None
         self._quay_from_3d = False
@@ -490,7 +490,7 @@ class BuildingPart:
         look_menu = view_menu.addMenu("&Viewport look")
         current_look = str(self.settings.value("view/look", "studio"))
         self.look_actions = {}
-        from lagoonviz.core.looks import SKY_LOOKS
+        from lagoonviz.core.looks import WATER_LOOKS
         from lagoonviz.gui.menus import add_header
         from lagoonviz.render.cinematic import PRESETS
 
@@ -498,8 +498,8 @@ class BuildingPart:
         # LAGOON's own looks, then those that show what Blender renders
         looks = (
             ("LAGOON, plain", {"studio": "&Studio (light)", "ocean": "&Ocean (dark blue)"}),
-            ("LAGOON, natural water", {n: t for n, t in named.items() if n in SKY_LOOKS}),
-            ("Blender", {n: t for n, t in named.items() if n not in SKY_LOOKS}),
+            ("LAGOON, natural water", {n: t for n, t in named.items() if n in WATER_LOOKS}),
+            ("Blender", {n: t for n, t in named.items() if n not in WATER_LOOKS}),
         )
         for header, entries in looks:
             add_header(look_menu, header)

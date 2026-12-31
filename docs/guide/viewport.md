@@ -58,7 +58,7 @@ above the view counts its tiles while they come.
 ## Looks
 
 *View → Viewport look* sets how the 3D view is drawn. The menu has three sections:
-LAGOON's plain looks (Studio, Ocean), its natural water (Sea, Harbour), and the looks
+LAGOON's plain looks (Studio, Ocean), its natural water (Sea, Harbour, Wave basin), and the looks
 that show what Blender renders.
 
 - **Studio** (light grey, the default) and **Ocean** (dark blue): plain, even
@@ -68,6 +68,8 @@ that show what Blender renders.
   [The Sea look](cinematic.md#the-sea-look).
 - **Harbour**: a port or coast in hazy, low sun, with land, trees, ships and quays drawn
   around the results. See [The Harbour look](cinematic.md#the-harbour-look).
+- **Wave basin**: the run as a model in a laboratory hall, clear water over a painted floor. See
+  [The Wave basin look](cinematic.md#the-wave-basin-look).
 - **Open ocean**, **Wave flume**, **Underwater**, **Diorama** and **Diorama
   classic**: the other cinematic looks, with physically based materials, reflections
   and, under water, fog. Open ocean, Wave flume and Diorama show what Blender
@@ -92,9 +94,9 @@ session.set_sun()                           # the look's own sun again
 
 In the Sea and Harbour looks the window also has a **Sky**: *clear*, *fair* (the Sea look's
 own), *cloudy*, *overcast* or *hazy* (the Harbour look's own; `session.set_sky("overcast")`),
-see [The Sea look](cinematic.md#the-sea-look). *View → Sea and Harbour look...* sets what else
+see [The Sea look](cinematic.md#the-sea-look). *View → Sea, Harbour and Wave basin looks...* sets what else
 these looks draw: the background ocean, spray, grass, land, trees, ships, quays and the short
-waves.
+waves, and the hall of the Wave basin look, which has light of its own whatever the sun.
 
 The sun casts shadows in the 3D view (in the looks that have them), not in 2D: a
 2D view, from the top, the front or the side, is a drawing straight at the items.

@@ -187,7 +187,7 @@ class OffscreenView:
         self.scene.quays = session.scene.quays
         if self.scene.sea:
             self.scene.set_water_time(session.scene.time, session.data.picture_interval())
-            self.scene.set_sea_waves(session.data.sea_waves())
+            self.scene.set_sea_waves(session.data.sea_waves(), session.data.makes_waves())
         for item_id in session.data.data_items():
             item = session.scene.get(item_id)
             if not session.data.shown(item_id):  # switched off, or results in the set-up

@@ -137,6 +137,7 @@ IMAGES: dict[str, Callable] = {
     "view-slice": _view("view-slice", setup=_slice),
     "look-sea": _view("look-sea", style="sea"),
     "look-harbour": _view("look-harbour", style="harbour"),
+    "look-wave-basin": _view("look-wave-basin", style="wave_basin"),
     "look-open-ocean": _view("look-open-ocean", style="open_ocean"),
     "look-wave-flume": _view("look-wave-flume", style="wave_flume"),
     "look-underwater": _view("look-underwater", style="underwater"),

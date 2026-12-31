@@ -239,6 +239,7 @@ def test_sun_casts_shadows_over_the_whole_scene(reef3d_run):
 def test_sun_points_where_asked_in_every_look(reef3d_run):
     """The light shines from the sun's direction (light minus target) in looks with
     and without shadows, after switching looks and in 2D; the sky's glow follows."""
+    from lagoonviz.core.looks import INDOOR_LOOKS, LOOK_SUNS
     from lagoonviz.render.scene3d import STYLES, SceneRenderer
 
     session = Session()
@@ -257,6 +258,10 @@ def test_sun_points_where_asked_in_every_look(reef3d_run):
     view.set_sun_direction(wanted)
     for style in [*STYLES, "open_ocean"]:
         view.set_style(style)
+        if style in INDOOR_LOOKS:  # (a hall has light of its own)
+            own = np.array(LOOK_SUNS[style]) / np.linalg.norm(LOOK_SUNS[style])
+            assert np.allclose(shining_from(), own, atol=1e-5), style
+            continue
         assert np.allclose(shining_from(), wanted, atol=1e-5), style
         view.set_sun_direction(wanted)
         assert np.allclose(shining_from(), wanted, atol=1e-5), style

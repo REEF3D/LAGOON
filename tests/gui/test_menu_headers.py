@@ -21,9 +21,9 @@ def test_the_looks_sections(qtbot, tmp_path):
     assert all(a.font().bold() for a in entries if a is not None and a.text() in headers)
     texts = ["-" if a is None else a.text() for a in entries]
     at = texts.index("Blender")
-    # a separator and the header between Harbour and Open ocean
+    # a separator and the header between Wave basin and Open ocean
     assert texts[at - 2 : at + 2] == [
-        "Harbour (cinematic)",
+        "Wave basin (cinematic)",
         "-",
         "Blender",
         "Open ocean (cinematic)",

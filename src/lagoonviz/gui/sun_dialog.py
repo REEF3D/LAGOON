@@ -31,9 +31,10 @@ from PySide6.QtWidgets import (
 
 from lagoonviz.core import Session
 from lagoonviz.core.daytime import LATITUDE, rises, spoken
-from lagoonviz.core.looks import DEFAULT_SKY, OWN_SKIES, SKIES, SKY_LOOKS
+from lagoonviz.core.looks import DEFAULT_SKY, INDOOR_LOOKS, OWN_SKIES, SKIES, SKY_LOOKS
 
 OWN = "The look's own sun."
+INDOORS = "The Wave basin look has the light of its hall: the sun and the sky do not reach it."
 YOURS = "Your sun: films and path tracing use it too."
 #: how the clock goes on with the run
 STILL, UNTIL, REAL = "still", "until", "real"
@@ -238,6 +239,8 @@ class SunDialog(QDialog):
         self._quiet = False
         own = self.session.scene.sun is None and clock is None
         self.note.setText(OWN if own else YOURS if clock is None else self.clock_note)
+        if self.look() in INDOOR_LOOKS:
+            self.note.setText(INDOORS)
         self.own.setEnabled(not own)
 
     def _own_sky(self) -> str:

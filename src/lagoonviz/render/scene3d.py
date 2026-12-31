@@ -96,6 +96,8 @@ NO_SHADOW_CAST = frozenset({"slice", "volume", "iso_volume"})
 
 #: mooring lines in the Harbour look
 ROPE = "#4a463c"
+#: and in the Wave basin look: chains
+CHAIN = "#3c3d3f"
 
 
 class SceneRenderer(
@@ -193,6 +195,9 @@ class SceneRenderer(
         self._laid: dict[str, tuple] = {}
         #: where the water breaks, and the rollers drawn there
         self._rain = None
+        #: the hall of the Wave basin look (lagoonviz.core.basin.Hall), whether waves come in
+        #: at its low x, and the net of light on its floor (lagoonviz.render.basin.LightNet)
+        self._hall = self._makes_waves = self._net = self._bed_tree = None
         self._cells = None
         self._deep: dict = {}  # item -> what its depths were made from
         self._things = None  # what the water has reached and carries: a FoamPicture
@@ -207,6 +212,7 @@ class SceneRenderer(
         self._water_time: tuple[float, float | None] = (0.0, None)
         #: the waves of the sea around, as the run's wave theory has them (None: unknown)
         self._sea_waves = None
+        self._waves_come = False
         #: for films: what takes too long for a picture on screen may be drawn (the clouds
         #: moving over the sky)
         self.films = False
@@ -268,6 +274,8 @@ class SceneRenderer(
         if preset is None:
             return None
         sun, sky = getattr(self, "sun_override", None), getattr(self, "sky_override", None)
+        if self.indoors:
+            sun = sky = None
         key = (preset.name, sky, None if sun is None else sun_key(sun))
         if self._exposed is None or self._exposed[0] != key:
             self._exposed = (key, exposed(with_sun(preset, sun, sky)))
@@ -395,7 +403,7 @@ class SceneRenderer(
         )
         if not natural or shown.values is None:
             return shown
-        rope = {"color": ROPE} if kind == "mooring" else {}
+        rope = {"color": CHAIN if self.indoors else ROPE} if kind == "mooring" else {}
         return replace(shown, values=None, variable="none", bands=(), **rope)
 
     def update(self, kind: str, shown: DisplaySurface) -> None:
@@ -521,7 +529,9 @@ class SceneRenderer(
         look = STYLES[self.style_name]
         self.sea_options = sea_options(self._sea_changed, self.style_name)
         self.scene.remove(self.background)
-        self.background = _look_background(look, self.sun_override, self.sky_override)
+        self.background = _look_background(
+            look, None if self.indoors else self.sun_override, self.sky_override
+        )
         self.scene.add(self.background)
         self._aim_light()
         self._light()

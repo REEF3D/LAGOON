@@ -74,6 +74,15 @@ def _keys(folder: Path) -> dict[str, list[float]]:
     return keys
 
 
+def makes_waves(folder: str | Path) -> bool:
+    """Whether a case's own control keys have waves come in, as they do at its low x."""
+    try:
+        keys = _keys(Path(folder))
+    except OSError:
+        return False
+    return keys.get("B 90", [0])[0] > 0 or keys.get("B 98", [0])[0] > 1
+
+
 def sea_waves(folder: str | Path) -> SeaWaves | None:
     """The components of a case's irregular sea; None where it has none that are known."""
     folder = Path(folder)

@@ -309,6 +309,24 @@ def test_the_sea_looks_settings_in_the_window(live):
     live.wait_for_data()
 
 
+def test_the_wave_basin_look_in_the_window(live):
+    """The hall comes with the look and goes with it, and the water plays in it."""
+    live.window.look_actions["wave_basin"].trigger()
+    live.wait_for_data()
+    live.settle()
+    scenery = live.view.scenery
+    assert {"hall", "hall floor", "hall things"} <= set(scenery._drawn)
+    assert live.view._hall is not None and "free_surface-1" not in live.view._around
+    live.window.session.set_time(1.0)
+    live.wait_for_data()
+    live.window.look_actions["sea"].trigger()
+    live.wait_for_data()
+    live.settle()
+    assert not scenery._drawn and "free_surface-1" in live.view._around
+    live.window.look_actions["studio"].trigger()
+    live.wait_for_data()
+
+
 def test_the_harbour_look_in_the_window(live, qtbot, tmp_path):
     """The Harbour look: its surroundings come from a thread while the window goes on, a
     quay is clicked in the 2D view, and off again without a trace."""
@@ -549,7 +567,9 @@ def test_switching_faster_than_it_is_drawn(live, tmp_path, caplog):
         lambda: session.set_sea_look(grass=bool(pick.integers(2)), land=bool(pick.integers(2))),
         lambda: session.set_property("free_surface-1", "foam", str(pick.choice(["none", "heavy"]))),
         lambda: session.set_time(float(pick.choice(window.timeline.times))),
-        lambda: window.look_actions[str(pick.choice(["sea", "harbour", "studio"]))].trigger(),
+        lambda: window.look_actions[
+            str(pick.choice(["sea", "harbour", "wave_basin", "studio"]))
+        ].trigger(),
     ]
     with caplog.at_level("WARNING", logger="lagoonviz"):
         for k in range(48):

@@ -280,7 +280,7 @@ class ViewsPart:
         return self.captions_dialog
 
     def show_sea_dialog(self):
-        """View → Sea and Harbour look: what is drawn besides the results."""
+        """View → Sea, Harbour and Wave basin looks: what is drawn besides the results."""
         from lagoonviz.gui.sea_dialog import SeaDialog
 
         if self.sea_dialog is None:

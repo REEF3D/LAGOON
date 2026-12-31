@@ -33,7 +33,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from lagoonviz.core.looks import DEFAULT_SKY, LOOK_SUNS, OWN_SKIES
+from lagoonviz.core.looks import DEFAULT_SKY, INDOOR_LOOKS, LOOK_SUNS, OWN_SKIES
 
 # ======================================================================== presets
 
@@ -91,6 +91,9 @@ class Preset:
     haze: float | None = None
     #: the colour of floating bodies in their default colour and material (a painted hull)
     body: str | None = None
+    #: the surface of structures in :attr:`structure`'s colour, and of such bodies
+    structure_surface: str = "painted"
+    body_surface: str = "hull"
     sky_size: int = 256  # texels across a face of the surroundings' cube map
     #: a made sky's weather (lagoonviz.render.sky.SKIES); the light follows it
     sky: str = DEFAULT_SKY
@@ -160,6 +163,35 @@ HARBOUR = replace(
     sky=OWN_SKIES["harbour"],
     river=((0.110, 0.135, 0.095), (0.125, 0.145, 0.095), 0.52, 1.2),
     haze=5200.0,
+)
+#: a model in a hydraulics laboratory, as in the film of the Istanbul tests of a floating
+#: breakwater: clear turquoise water over a painted floor, daylight from high windows on one
+#: side, lamps under the ceiling (lagoonviz.core.basin, lagoonviz.render.basin)
+WAVE_BASIN = Preset(
+    "wave_basin",
+    "Wave basin",
+    "basin",
+    zenith="#5a5b5c",
+    horizon="#b9bbb9",
+    ground="#7b7f81",
+    sun_direction=LOOK_SUNS["wave_basin"],
+    sun_color="#f6faff",
+    sun=3.2,
+    ambient=0.28,
+    headlamp=0.0,
+    env_intensity=0.55,
+    water_color="#4aa3b8",
+    water_roughness=0.04,
+    contours="#e8eef5",
+    background=("#2a3137", "#4a545c"),  # past the hall, seen from outside
+    water="sea",
+    sun_angle=8.0,
+    structure="#c5cbcd",
+    structure_surface="plain",
+    body="#e7b131",
+    body_surface="model",
+    # (nearly the film's: the scattered light, and how far one sees)
+    river=((0.010, 0.075, 0.095), (0.030, 0.150, 0.180), 1.0, 4.0),
 )
 WAVE_FLUME = Preset(
     "wave_flume",
@@ -236,7 +268,17 @@ DIORAMA_CLASSIC = replace(
     structure=None,
 )
 PRESETS = {
-    p.name: p for p in (SEA, HARBOUR, OPEN_OCEAN, WAVE_FLUME, UNDERWATER, DIORAMA, DIORAMA_CLASSIC)
+    p.name: p
+    for p in (
+        SEA,
+        HARBOUR,
+        WAVE_BASIN,
+        OPEN_OCEAN,
+        WAVE_FLUME,
+        UNDERWATER,
+        DIORAMA,
+        DIORAMA_CLASSIC,
+    )
 }
 
 
@@ -266,6 +308,7 @@ SURFACES = {
     "wood": Surface(0.7),
     "plain": Surface(0.6),
     "hull": Surface(0.38, clearcoat=0.35),  # a painted hull: light, glossy
+    "model": Surface(0.42),  # a model of painted wood or metal in a wave basin
     "painted": Surface(1.0, metalness=0.5),  # ÆgirFrames' solids: half metallic, matte
 }
 #: the material of an item kind that names none
@@ -302,15 +345,17 @@ def look_colour(preset: Preset | None, kind: str, color, material: str = "", vie
         return None
     if kind == "body" and preset.body and material in ("", "steel"):
         if color.lower() == PLAIN_COLORS["body"].lower():
-            return preset.body, "hull"
+            return preset.body, preset.body_surface
     if material:
         return None
     if color.lower() != PLAIN_COLORS.get(kind, "").lower():
         return None
+    if kind == "bathymetry" and view and preset.name in INDOOR_LOOKS:
+        return color, "plain"  # a floor: no grains of sand
     if kind == "bathymetry" and preset.bed and not view:
         return preset.bed, "rock"
     if kind in ("structure", "body") and preset.structure:
-        return preset.structure, "painted"
+        return preset.structure, preset.structure_surface
     return None
 
 
@@ -462,12 +507,20 @@ def deep_faces(size: int, preset: Preset) -> np.ndarray:
     return _to_uint8(deep_colours(cube_directions(size), preset))
 
 
+def basin_colours(d: np.ndarray, preset: Preset, light: float = 1.0) -> np.ndarray:
+    """The hall of the Wave basin look (:func:`lagoonviz.render.basin.colours`)."""
+    from lagoonviz.render.basin import colours
+
+    return colours(d, preset, light)
+
+
 #: the surroundings: colours (sRGB values, the lights may exceed 1) in directions
 ENVIRONMENTS = {
     "sky": sky_colours,
     "clouds": clouded_colours,
     "hall": hall_colours,
     "deep": deep_colours,
+    "basin": basin_colours,
 }
 
 
@@ -862,7 +915,7 @@ def pbr_material(surface: str, preset: Preset):
     if preset.water == "sea" and solids.available():
         wet = solids.WET.get(surface, solids.WET_ELSE)
         material = solids.solid_classes()[0](wet=wet, **kwargs)
-        weathered = {"wood": "timber", "rock": "boulder"}.get(surface)
+        weathered = {"wood": "timber", "rock": "boulder", "model": "model"}.get(surface)
         if weathered:
             from lagoonviz.core.scenery import DETAILS
 

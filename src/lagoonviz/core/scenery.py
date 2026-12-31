@@ -46,6 +46,10 @@ DETAILS = {
     "birch": 22,
     "facade": 23,
     "gravel": 24,
+    "tiles": 25,
+    "screed": 26,
+    "basin wall": 27,
+    "model": 28,
 }
 #: the light of lamps (linear): sodium on masts and in streets, floodlights, red ones on
 #: what stands high, a ship's side lights
