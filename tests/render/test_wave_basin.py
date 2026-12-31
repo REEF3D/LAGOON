@@ -190,3 +190,18 @@ def test_soft_light_has_no_shapes(sea_session):  # noqa: F811
     assert edges[0] > 3.0 * max(edges[1:])
     assert abs(soft.mean() - clear.mean()) < 12.0
     np.testing.assert_array_equal(picture(0.0), clear)
+
+
+def test_no_shader_takes_the_tanh_of_a_large_number():
+    """On some graphics cards, Apple's among them, that is not a number, and what it lights is
+    black: soft light at low values left holes in the picture."""
+    import re
+    from pathlib import Path
+
+    from lagoonviz.render import basin
+
+    assert "clamp(vec2<f32>(x + half, x - half) / b, vec2<f32>(-9.0)" in basin.WGSL
+    for path in Path(basin.__file__).parent.rglob("*.py"):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            bare = re.findall(r"(?<![\w.])(?:tanh|sinh|cosh)\((?!to\.)", line)
+            assert not bare, f"{path.name}: {line.strip()}"

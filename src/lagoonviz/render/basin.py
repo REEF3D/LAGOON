@@ -44,9 +44,11 @@ fn hall_within(x: f32, half: f32, soft: f32) -> f32 {
     return clamp((half - abs(x)) / s + 0.5, 0.0, 1.0);
 }
 fn hall_cell(x: f32, size: f32) -> f32 { return (fract(x / size) - 0.5) * size; }
-// light from -half to half, spread by b
+// light from -half to half, spread by b. (tanh is 1 long before 9; of a large number it is not
+// a number on some graphics cards, Apple's among them: what it lights would be black)
 fn hall_soft(x: f32, half: f32, b: f32) -> f32 {
-    return 0.5 * (tanh((x + half) / b) - tanh((x - half) / b));
+    let to = clamp(vec2<f32>(x + half, x - half) / b, vec2<f32>(-9.0), vec2<f32>(9.0));
+    return 0.5 * (tanh(to.x) - tanh(to.y));
 }
 // the same of a row of them, one in each size
 fn hall_row(x: f32, size: f32, half: f32, b: f32) -> f32 {
