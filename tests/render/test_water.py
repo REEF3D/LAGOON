@@ -310,6 +310,21 @@ def test_steep_crests_overturn_when_wished(sea_session):
     assert [m.parts for m in materials] == [2] * len(materials)
     assert all(m.uniform_buffer.data["parts"] == 2.0 for m in materials)
     assert scene._lip is None and not scene._water.formed
+    # from far away no more of them than can be seen, for both alike: no gap between
+    near = scene.camera.get_state()
+    scene.camera.local.position = (100.0, 45.0, 9000.0)
+    scene.camera.show_pos((60.0, 45.0, 3.0))
+    draw()
+    assert [m.parts for m in materials] == [1] * len(materials)
+    # (what is drawn on them needs them: the waves of the wind, crests that turn over)
+    for drawn in ({"wind_waves": 0.4}, {"lips": True}):
+        scene.set_sea_look(drawn)
+        draw()
+        assert [m.parts for m in materials] == [2] * len(materials)
+    scene.set_sea_look({})
+    scene.camera.set_state(near)
+    draw()
+    assert [m.parts for m in materials] == [2] * len(materials)
     scene.set_sea_look({"lips": True})
     over = draw()
     assert scene._lip is not None and scene._water.formed

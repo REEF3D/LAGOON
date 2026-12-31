@@ -6,6 +6,7 @@ them after a change elsewhere broke it (the commit named in the test).
 A real 3D view is needed (conftest.py); ``tools/check_live_view.sh`` runs these.
 """
 
+import threading
 import time
 
 import numpy as np
@@ -444,6 +445,34 @@ def test_white_water_is_made_ahead_while_playing(live, tmp_path):
     session.set_time(coming[0])
     live.wait_for_data()
     assert not port._foam_busy and live.view._things is layer.made(coming[0])
+
+
+def test_a_case_closed_while_its_white_water_is_made(live, qtbot, tmp_path, monkeypatch, caplog):
+    """That is given up: no error is noted, and nothing waits for it."""
+    live.window.new_session()
+    live.window.open_case(make_run(tmp_path / "timed", frames=4, print_interval=0.5))
+    live.wait_for_data()
+    live.window.look_actions["sea"].trigger()
+    live.wait_for_data()
+    live.wait_for_foam()
+    port = live.window.viewport
+    layer, closed = port._foam_layer, threading.Event()
+
+    def picture(self, *_):
+        closed.wait(30)
+        return port.session.scene.get(self.item)  # (as it is read there)
+
+    monkeypatch.setattr(type(layer), "made", lambda *_: None)
+    monkeypatch.setattr(type(layer), "picture", picture)
+    with caplog.at_level("WARNING", logger="lagoonviz"):
+        port._update_foam()
+        assert port._foam_busy
+        live.window.new_session()
+        closed.set()
+        qtbot.waitUntil(lambda: not port._foam_busy, timeout=20_000)
+        live.settle()
+    assert not port.busy and layer.ok
+    assert not [r.getMessage() for r in caplog.records]
 
 
 def test_playing_waits_for_the_white_water(live):

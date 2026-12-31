@@ -5,7 +5,7 @@
 import numpy as np
 import pytest
 
-from lagoonviz.core.curved import MOST, PARTS, TRIANGLES, bend, over, parts, seen, slopes
+from lagoonviz.core.curved import FLAT, MOST, PARTS, TRIANGLES, bends, over, parts, seen, slopes
 
 
 def _triangles(height, rise):
@@ -88,22 +88,35 @@ def test_finer_on_coarse_grids_within_limits():
     assert slopes(np.array([0.0, 0.0, 0.0])) == pytest.approx([0.0, 0.0])
 
 
+def _bowl(n=21, cell=0.1, curve=0.5):
+    """A grid of ``cell`` metres on a surface whose slope grows by ``curve`` a metre along x."""
+    x, y = (v.ravel() for v in np.meshgrid(np.arange(n) * cell, np.arange(n) * cell))
+    at = np.arange(n * n).reshape(n, n)
+    a, b, c, d = (v.ravel() for v in (at[:-1, :-1], at[:-1, 1:], at[1:, 1:], at[1:, :-1]))
+    triangles = np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)])
+    normals = np.column_stack([-curve * x, 0 * x, 1 + 0 * x])
+    return np.column_stack([x, y, 0.5 * curve * x * x]), triangles, normals
+
+
 def test_no_more_parts_than_can_be_seen():
-    assert seen(4, 0.1, 0.0, 1000.0) == 1  # flat water
-    assert seen(4, 0.1, 0.2, 100.0) == 1 and seen(4, 0.1, 0.2, 1000.0) == 4
-    assert seen(4, 0.1, 0.2, 1e9) == 4  # (never more than the grid asks for)
-    # what is left of the curve is less than a pixel's quarter
-    for pixels in (300.0, 900.0, 3000.0):
-        n = seen(99, 0.1, 0.2, pixels)
-        assert 0.1 * 0.2 / 8 * pixels / n**2 <= 0.25 + 1e-9
-        assert n == 1 or 0.1 * 0.2 / 8 * pixels / (n - 1) ** 2 > 0.25
+    flat, bowl = bends(*_bowl(curve=0.0)), bends(*_bowl())
+    near, far = np.array([1.0, 1.0, 1.5]), np.array([1.0, 1.0, 400.0])
+    assert seen(4, [flat], 1000.0, near) == 1
+    assert seen(4, [bowl], 1000.0, far) == 1 < seen(99, [bowl], 1000.0, near)
+    assert seen(4, [bowl], 1e9, near) == 4  # (never more than the grid asks for)
+    assert seen(4, [flat, bowl], 1e9, near) == 4  # (the most bent one counts)
+    # what is left of the curve is less than half a pixel, and no part is for nothing
+    off = bowl[2].max()
+    assert off == pytest.approx(0.1 * np.sqrt(2) * 0.05 / 8)
+    for pixels in (300.0, 3000.0, 30000.0):
+        n = seen(99, [bowl], pixels, None)
+        assert off * pixels / n**2 <= FLAT + 1e-6
+        assert n == 1 or off * pixels / (n - 1) ** 2 > FLAT
 
 
-def test_how_much_the_water_bends_within_a_triangle():
-    x = np.linspace(0.0, 2.0, 21)
-    normals = np.column_stack([-0.5 * x, 0 * x, 1 + 0 * x])  # the slope grows by 0.05 a step
-    triangles = np.column_stack([np.arange(20), np.arange(1, 21), np.arange(20)])
-    assert bend(triangles, normals) == pytest.approx(0.05)
-    assert bend(triangles[:0], normals) == 0.0
-    normals[3] = np.nan
-    assert np.isfinite(bend(triangles, normals))
+def test_the_bend_of_water_with_holes():
+    positions, triangles, normals = _bowl()
+    positions[30] = normals[31] = np.nan
+    assert all(np.isfinite(v).all() for v in bends(positions, triangles, normals))
+    none = bends(positions, triangles[:0], normals)
+    assert seen(4, [none], 1000.0, np.zeros(3)) == 1 and seen(4, [], 1000.0, None) == 1

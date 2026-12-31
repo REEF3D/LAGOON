@@ -34,27 +34,41 @@ def parts(cell: float, waves: float, triangles: int) -> int:
 
 
 #: a part is flat enough where the curve leaves it by no more than this [pixels]
-FLAT = 0.25
+FLAT = 0.5
+#: and so many of a surface's triangles may be less flat (at a sill, where it runs dry)
+SOME = 1.0e-4
 
 
-def bend(triangles: np.ndarray, normals: np.ndarray, most: int = 40_000) -> float:
-    """How much the slope of the water differs between the corners of a triangle, nearly at
-    its most."""
+def bends(
+    positions: np.ndarray, triangles: np.ndarray, normals: np.ndarray, most: int = 60_000
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The curve of the water over its triangles (every so many of more than ``most``): their
+    middles (n, 3), how long they are (n,) and how far the curve is from flat (n,) [m]."""
     some = np.asarray(triangles)[:: max(len(triangles) // most, 1), :3]
-    if not len(some):
-        return 0.0
-    corners = slopes(np.asarray(normals)[some])
-    corners = corners[np.isfinite(corners).all(axis=(1, 2))]
-    apart = np.linalg.norm(np.ptp(corners, axis=1), axis=1) if len(corners) else np.zeros(1)
-    return float(np.quantile(apart, 0.999))
+    corners = np.asarray(positions, np.float64)[some]
+    rises = slopes(np.asarray(normals)[some])
+    ways = corners - np.roll(corners, 1, axis=1)
+    long = np.linalg.norm(ways[..., :2], axis=2).max(axis=1)
+    apart = np.linalg.norm(rises - np.roll(rises, 1, axis=1), axis=2).max(axis=1)
+    middles = corners.mean(axis=1)
+    known = np.isfinite(middles).all(axis=1) & np.isfinite(long)
+    off = long * np.minimum(apart, 4.0 * MOST) / 8.0
+    return middles[known], long[known], off[known]
 
 
-def seen(parts: int, cell: float, bend: float, pixels: float) -> int:
-    """No more of the ``parts`` than can be seen: a cell ``cell`` wide [m] over which the slope
-    changes by ``bend`` is ``cell * bend / 8`` higher in its middle than flat; ``pixels``: how
-    large 1 m is at its nearest."""
-    off = cell * bend / 8.0 * pixels / FLAT
-    return min(parts, max(int(np.ceil(math.sqrt(max(off, 0.0)))), 1))
+def seen(parts: int, bent: list, per_metre: float, eye: np.ndarray | None) -> int:
+    """No more of the ``parts`` than can be seen of surfaces so ``bent`` (:func:`bends`), each
+    triangle where it is. ``per_metre``: how many pixels 1 m has, at 1 m from the ``eye`` (None:
+    seen in parallel, everywhere)."""
+    most = 0.0
+    for middles, long, off in bent:
+        if len(off) and eye is not None:
+            off = off / np.maximum(np.linalg.norm(middles - eye, axis=1) - long, 0.1 * long + 1e-9)
+        if len(off):
+            rest = int(SOME * len(off))
+            most = max(most, float(np.partition(off, -1 - rest)[-1 - rest]) * per_metre)
+    # (in n parts the curve is n * n times nearer to flat)
+    return min(parts, max(math.ceil(math.sqrt(most / FLAT) - 1e-9), 1))
 
 
 def slopes(normals: np.ndarray) -> np.ndarray:

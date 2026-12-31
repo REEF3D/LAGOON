@@ -84,7 +84,8 @@ BOTTOM = QColor(COLORS["viewport_bottom"])
 
 
 class _OtherWanted(Exception):
-    """White water being made for settings of the look that have changed meanwhile."""
+    """White water being made for settings of the look that have changed meanwhile, or for a
+    case that was closed."""
 
 
 def _edges_near(box, point, reach: float) -> set[str]:
@@ -1197,7 +1198,8 @@ class Viewport3D(QWidget):
             except _OtherWanted as given_up:
                 picture, error = None, given_up
             except Exception as failed:  # noqa: BLE001 (said, the window goes on)
-                picture, error = None, failed
+                gone = layer.item not in self.session.scene
+                picture, error = None, _OtherWanted() if gone else failed
             try:
                 self._foam_made.emit((layer, making), picture, error)
             except RuntimeError:  # the view was closed meanwhile

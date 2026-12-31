@@ -340,12 +340,14 @@ class WaterPart:
             self._water.set_whitecaps(water.film_time(*self._water_time))
         waves = 0.0 if self._is_cut(lead) else float(self._water.waves or 0.0)
         parts = curved.parts(cell, waves, len(lead.display.triangles))
-        if parts > 1 and self._hall is not None:
-            parts = curved.seen(parts, cell, self._bend_of(lead), self._pixels_at(renderer, seas))
+        wind = 0.0 if self._given(lead) else float(self.sea_options["wind_waves"])
+        # (the waves of the wind and crests that turn over are drawn with all of them)
+        if parts > 1 and not wind > 0 and not self._water.formed:
+            parts = curved.seen(parts, self._bent_seas(seas), *self._pixels_at(renderer))
         for mesh in (*(s.mesh for _, s in seas), *(m for _, m in self._around.values() if m)):
             mesh.material.parts = parts
         blown = self._water.set_wind_waves(
-            0.0 if self._given(lead) else float(self.sea_options["wind_waves"]),
+            wind,
             *self._water_time,
             cell / parts,
         )
@@ -591,28 +593,29 @@ class WaterPart:
                 bed_box=self._bed_box(shown),
             )
 
-    def _bend_of(self, lead: _Shown) -> float:
-        """How much the water bends within a triangle (kept while the same water is shown)."""
-        display = lead.display
-        if self._bent is None or self._bent[0] is not display.normals:
-            self._bent = display.normals, curved.bend(display.triangles, display.normals)
+    def _bent_seas(self, seas) -> list:
+        """How the water bends from triangle to triangle, that around the domain too (kept
+        while the same water is shown)."""
+        drawn = [(s.display.positions, s.display.triangles, s.display.normals) for _, s in seas]
+        for _, mesh in self._around.values():
+            if mesh is not None and mesh.visible:
+                g = mesh.geometry
+                drawn.append((g.positions.data, g.indices.data, g.normals.data))
+        # (the buffers of the sea around are written again in place: its water's time tells)
+        what = [id(array) for arrays in drawn for array in arrays], self._water_time
+        if self._bent is None or self._bent[0] != what:
+            self._bent = what, [curved.bends(*arrays) for arrays in drawn], drawn
         return self._bent[1]
 
-    def _pixels_at(self, renderer, seas) -> float:
-        """How many pixels 1 m of the water has where it is nearest to the eye."""
-        height = max(int(renderer.physical_size[1]), 1)
+    def _pixels_at(self, renderer) -> tuple[float, np.ndarray | None]:
+        """How many pixels 1 m has at 1 m from the eye, and where that is (None: seen in
+        parallel, 1 m is as large everywhere)."""
         self.camera.set_view_size(*renderer.logical_size)
         projection = np.asarray(self.camera.projection_matrix, np.float64)
-        per_metre = 0.5 * height * abs(projection[1, 1])
-        if projection[3, 2] == 0.0:  # (parallel: as large everywhere)
-            return per_metre
-        eye = np.asarray(self.camera.world.position, np.float64)
-        ways = [
-            np.linalg.norm(np.maximum(np.maximum(s.low - eye, eye - s.high), 0.0))
-            for _, s in seas
-            if s.low is not None
-        ]
-        return per_metre / max(min(ways, default=0.0), 1e-3)
+        per_metre = 0.5 * max(int(renderer.physical_size[1]), 1) * abs(projection[1, 1])
+        if projection[3, 2] == 0.0:
+            return per_metre, None
+        return per_metre, np.asarray(self.camera.world.position, np.float64)
 
     def _things_in_basin(self, others: list, level: float) -> tuple:
         """Where in the basin's water something is, where something stands over it (boxes: x, y,
