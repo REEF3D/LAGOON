@@ -5,7 +5,7 @@
 import numpy as np
 import pytest
 
-from lagoonviz.core.curved import MOST, PARTS, TRIANGLES, over, parts, slopes
+from lagoonviz.core.curved import MOST, PARTS, TRIANGLES, bend, over, parts, seen, slopes
 
 
 def _triangles(height, rise):
@@ -86,3 +86,24 @@ def test_finer_on_coarse_grids_within_limits():
     assert parts(6.0, 8.0, TRIANGLES // 5) == 2 and parts(6.0, 8.0, 2 * TRIANGLES) == 1
     assert parts(6.0, 0.0, 1000) == parts(0.0, 1.0, 1000) == 1
     assert slopes(np.array([0.0, 0.0, 0.0])) == pytest.approx([0.0, 0.0])
+
+
+def test_no_more_parts_than_can_be_seen():
+    assert seen(4, 0.1, 0.0, 1000.0) == 1  # flat water
+    assert seen(4, 0.1, 0.2, 100.0) == 1 and seen(4, 0.1, 0.2, 1000.0) == 4
+    assert seen(4, 0.1, 0.2, 1e9) == 4  # (never more than the grid asks for)
+    # what is left of the curve is less than a pixel's quarter
+    for pixels in (300.0, 900.0, 3000.0):
+        n = seen(99, 0.1, 0.2, pixels)
+        assert 0.1 * 0.2 / 8 * pixels / n**2 <= 0.25 + 1e-9
+        assert n == 1 or 0.1 * 0.2 / 8 * pixels / (n - 1) ** 2 > 0.25
+
+
+def test_how_much_the_water_bends_within_a_triangle():
+    x = np.linspace(0.0, 2.0, 21)
+    normals = np.column_stack([-0.5 * x, 0 * x, 1 + 0 * x])  # the slope grows by 0.05 a step
+    triangles = np.column_stack([np.arange(20), np.arange(1, 21), np.arange(20)])
+    assert bend(triangles, normals) == pytest.approx(0.05)
+    assert bend(triangles[:0], normals) == 0.0
+    normals[3] = np.nan
+    assert np.isfinite(bend(triangles, normals))

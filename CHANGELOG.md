@@ -7,6 +7,10 @@
   floor, seen as the waves bend it, with their net of light; a hall whose windows and lamps are
   mirrored by the computed waves; a wave maker, the run's gauges on stands, bodies painted yellow.
   As large as the domain asks for. The hall is drawn, not computed, and can be switched off.
+- The Wave basin look is quicker: its water is drawn with no more triangles than can be seen, and
+  looks for what it mirrors and what lies under it only where there is something. In the 3D view,
+  where the graphics card cannot keep up, it is drawn with fewer pixels while the view is turned
+  or the run plays, and in full once it stands still; pictures and films are always in full.
 - A password asked for when a case on another computer is opened can be typed: "Connecting…"
   came over the question and blocked it. A wrong one is said to be wrong when ssh asks again.
 - A case on another computer: the status bar says when the connection is lost, not only when

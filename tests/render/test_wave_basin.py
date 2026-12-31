@@ -128,3 +128,39 @@ def test_gauges_stand_in_the_basin(sea_session):  # noqa: F811
     scene.set_style("studio")
     scene._update_scenery()
     assert all(child.visible for child in scene._gauges["series-9"].children)
+
+
+@gpu
+def test_the_water_looks_for_things_only_where_they_are(sea_session):  # noqa: F811
+    view = _view(sea_session, "wave_basin")
+    view.render(1.0)
+    scene = view.scene
+    hall = scene._hall
+    inside = scene._things_in_basin([], hall.level)
+    assert inside[0][2] < inside[0][0] and inside[1][2] < inside[1][0]  # nothing: no box
+    x, y = hall.middle
+    scene._gauge_places = np.array([[x - 1.0, y], [x + 0.5, y + 2.0]])
+    under, over, tall = scene._things_in_basin([], hall.level)
+    assert under == over and under[0] < x - 1.0 and under[3] > y + 2.0
+    assert under[2] - under[0] < 1.5 + 0.2 * hall.unit and tall > 0
+
+
+@gpu
+def test_smaller_pictures_in_a_large_window_only(sea_session):  # noqa: F811
+    from lagoonviz.render.scene_parts import water
+
+    view = _view(sea_session, "wave_basin")
+    view.render(1.0)
+    pictures = view.scene._water
+    assert pictures.mirror is not None  # (the basin's edge, though no body stands in it)
+    film = pictures.mirror.size
+    view.scene.live = True
+    most, water.LIVE_PIXELS = water.LIVE_PIXELS, 0.25 * np.prod(film)
+    try:
+        view.render(1.0)
+    finally:
+        water.LIVE_PIXELS = most
+    assert np.divide(pictures.mirror.size, film) == pytest.approx([0.5, 0.5], abs=0.01)
+    view.scene.live = False
+    view.render(1.0)
+    assert pictures.mirror.size == film

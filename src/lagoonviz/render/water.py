@@ -35,6 +35,7 @@ from functools import lru_cache
 
 import numpy as np
 
+from lagoonviz.core import basin as hall
 from lagoonviz.core import curved
 from lagoonviz.render import basin, open_sky
 
@@ -790,9 +791,50 @@ fn below_on(at: vec4<f32>, screen: vec2<f32>, wide: f32) -> vec2<f32> {
     let most = max(over.x, over.y);
     return min(screen + shift / pow(1.0 + pow(most, 6.0), 0.16667), vec2<f32>(0.9995));
 }
+// how deep under the water at ``p`` the ray ``down_ray`` (1 deep) meets what the picture of all
+// under it shows, and whether it does: over a bed alone by trying where that one's depth has it,
+// from ``start`` on; past things, or where that comes to no end, step by step down to ``whole``
+fn bed_past(p: vec3<f32>, view: mat4x4<f32>, screen: vec2<f32>, size: vec2<f32>, wide: f32,
+        level: f32, top: f32, d: f32) -> f32 {
+    let at = below_on(view * vec4<f32>(p, 1.0), screen, wide);
+    let there = textureLoad(t_below, vec2<i32>(at * size), 0).a;
+    return select(-1.0e6, d - (top - level - there), there > -2.9e4);
+}
+fn bed_met(p: vec3<f32>, down_ray: vec3<f32>, view: mat4x4<f32>, screen: vec2<f32>,
+        size: vec2<f32>, level: f32, wide: f32, whole: f32, start: f32, things: bool)
+        -> vec2<f32> {
+    let step_ = whole / 12.0;
+    if (!things) {
+        var d = min(start, whole);
+        for (var k = 0; k < 4; k++) {
+            let past = bed_past(p + down_ray * d, view, screen, size, wide, level, p.z, d);
+            if (past < -9.0e5) { break; }
+            if (abs(past) < 0.06 * step_) { return vec2<f32>(d, 1.0); }
+            d = clamp(d - past, 0.0, whole);
+        }
+    }
+    var was = -1.0;
+    for (var k = 1; k <= 12; k++) {
+        var far = step_ * f32(k);
+        let past = bed_past(p + down_ray * far, view, screen, size, wide, level, p.z, far);
+        if (past >= 0.0 && (was < 0.0 || k == 12)) {
+            // it is past something: met it, or went by behind it
+            var near_ = far - step_;
+            var off = past;
+            for (var i = 0; i < 5; i++) {
+                let d = 0.5 * (near_ + far);
+                let by = bed_past(p + down_ray * d, view, screen, size, wide, level, p.z, d);
+                if (by >= 0.0) { far = d; off = by; } else { near_ = d; }
+            }
+            if (off < 0.2 * step_) { return vec2<f32>(far, 1.0); }
+        }
+        was = past;
+    }
+    return vec2<f32>(whole, 0.0);
+}
 // what a ray from the water meets, followed up through the picture from under the water (its
-// alpha: how high what it shows is over the ``level``), from ``low`` to ``top`` over it: the
-// colour, and whether there is something
+// alpha: how high what it shows is over the level, as the ray's start is ``over`` it), from
+// ``low`` to ``top`` over its start: the colour, and whether there is something
 fn mirror_height(at: vec3<f32>, view: mat4x4<f32>) -> vec3<f32> {
     let c = view * vec4<f32>(at, 1.0);
     let uv = c.xy / c.w * vec2<f32>(0.5, -0.5) + 0.5;
@@ -802,15 +844,15 @@ fn mirror_height(at: vec3<f32>, view: mat4x4<f32>) -> vec3<f32> {
     let size = vec2<f32>(textureDimensions(t_mirror));
     return vec3<f32>(uv, textureLoad(t_mirror, vec2<i32>(uv * size), 0).a);
 }
-fn mirror_met(p: vec3<f32>, r: vec3<f32>, view: mat4x4<f32>, level: f32, low: f32, top: f32)
-        -> vec4<f32> {
-    let grows = pow(max(top / low, 2.0), 1.0 / 13.0);
+fn mirror_met(p: vec3<f32>, r: vec3<f32>, view: mat4x4<f32>, over: f32, low: f32, top: f32,
+        steps: i32) -> vec4<f32> {
+    let grows = pow(max(top / low, 1.001), 1.0 / f32(steps - 1));
     var h = low;
     var under_ = 0.0;
     var was = -1.0;
-    for (var k = 0; k < 14; k++) {
+    for (var k = 0; k < steps; k++) {
         let there = mirror_height(p + r * (h / r.z), view).z;
-        let past = select(-1.0, h - there, there > -2.9e4);
+        let past = select(-1.0, over + h - there, there > -2.9e4);
         if (past >= 0.0 && was < 0.0) {
             var a = under_;
             var b = h;
@@ -818,18 +860,52 @@ fn mirror_met(p: vec3<f32>, r: vec3<f32>, view: mat4x4<f32>, level: f32, low: f3
             for (var i = 0; i < 6; i++) {
                 let c = 0.5 * (a + b);
                 let seen = mirror_height(p + r * (c / r.z), view).z;
-                if (seen > -2.9e4 && c >= seen) { b = c; off = c - seen; } else { a = c; }
+                let by = select(-1.0, over + c - seen, seen > -2.9e4);
+                if (by >= 0.0) { b = c; off = by; } else { a = c; }
             }
-            if (off < 0.06 * h + 0.2 * low) {
-                let on = mirror_height(p + r * (b / r.z), view).xy;
-                let size = vec2<f32>(textureDimensions(t_mirror));
-                return vec4<f32>(textureLoad(t_mirror, vec2<i32>(on * size), 0).rgb, 1.0);
-            }
+            if (off < 0.06 * h + 0.2 * low) { return mirror_at(p + r * (b / r.z), view); }
         }
         was = past;
         under_ = h;
         h *= grows;
     }
+    return vec4<f32>(0.0);
+}
+fn mirror_at(at: vec3<f32>, view: mat4x4<f32>) -> vec4<f32> {
+    let on = mirror_height(at, view).xy;
+    let size = vec2<f32>(textureDimensions(t_mirror));
+    return vec4<f32>(textureLoad(t_mirror, vec2<i32>(on * size), 0).rgb, 1.0);
+}
+// in a hall one knows where to look: at what stands in the water (within ``things``, up to
+// ``top``), then the basin's wall, then what stands behind it. ``deck``: the floor there
+fn hall_met(p: vec3<f32>, r: vec3<f32>, view: mat4x4<f32>, level: f32, hall: vec4<f32>,
+        walls: vec4<f32>, deck: f32, things: vec4<f32>, top: f32) -> vec4<f32> {
+    let unit = hall.w;
+    let low = 0.02 * unit;
+    let over = p.z - level;
+    let way = select(r.xy, vec2<f32>(1.0e-6), abs(r.xy) < vec2<f32>(1.0e-6));
+    // (heights over the level stand for the way along the ray)
+    let rise = r.z / way;
+    let one = (things.xy - p.xy) * rise;
+    let two = (things.zw - p.xy) * rise;
+    let enter = max(max(min(one.x, two.x), min(one.y, two.y)), 0.0);
+    let leave = min(max(one.x, two.x), max(one.y, two.y));
+    if (things.z > things.x && leave > enter && enter < top) {
+        let last = max(min(leave, top), 1.5 * low);
+        let met = mirror_met(p, r, view, over, max(enter, low), last, 14);
+        if (met.a > 0.0) { return met; }
+    }
+    let half_ = vec2<f32>(0.5 * (walls.y - walls.x) - BASIN_X, walls.w - BASIN_Y) * unit;
+    let sides = (hall.xy + sign(way) * half_ - p.xy) * rise;
+    let out_ = max(min(sides.x, sides.y), 0.0);
+    if (over + out_ < deck * unit) {
+        let on = p + r * (out_ / r.z);
+        let there = mirror_height(on, view).z;
+        if (abs(there - over - out_) < 0.1 * unit) { return mirror_at(on, view); }
+        return mirror_met(p, r, view, over, low, 1.6 * deck * unit, 8);
+    }
+    let tall = (deck + THINGS_TOP) * unit;
+    if (out_ < tall) { return mirror_met(p, r, view, over, max(out_, low), tall, 8); }
     return vec4<f32>(0.0);
 }
 // the slopes of the waves behind a ship (x, y) and what of them a pixel does not show (z):
@@ -1104,28 +1180,32 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     let q2 = (turn * q1) * 2.7 + vec2<f32>(0.29, 0.18);
     let level1 = clamp(log2(max(foot * texels / m.ripple_tile, 1.0)), 0.0, last);
     let level2 = clamp(log2(max(foot * 2.7 * texels / m.ripple_tile, 1.0)), 0.0, last);
-    let r1 = textureSampleLevel(t_ripples, s_ripples, q1, level1);
-    let r2 = textureSampleLevel(t_ripples, s_ripples, q2, level2);
-    // seen from near, a third one finer still: the small sharp ripples on the others
-    let turn3 = mat2x2<f32>(0.28, 0.96, -0.96, 0.28);
-    let q3 = (turn3 * q1) * 8.3 + vec2<f32>(0.61, 0.47);
-    let level3 = clamp(log2(max(foot * 8.3 * texels / m.ripple_tile, 1.0)), 0.0, last);
-    let r3 = textureSampleLevel(t_ripples, s_ripples, q3, level3);
-    // and from very near a fourth: what the breeze draws on all of them
-    let turn4 = mat2x2<f32>(0.90, 0.44, -0.44, 0.90);
-    let q4 = (turn4 * q1) * 23.0 + vec2<f32>(0.13, 0.77);
-    let level4 = clamp(log2(max(foot * 23.0 * texels / m.ripple_tile, 1.0)), 0.0, last);
-    let r4 = textureSampleLevel(t_ripples, s_ripples, q4, level4);
-    let gust = 0.65 + 0.7 * value_noise(p.xy / m.ripple_tile * vec2<f32>(0.51, 0.37));
-    let strength = m.ripple_slope * gust;
+    var slope = vec2<f32>(0.0);
+    var lost = 0.0;
     // near by the small ones make the picture, far off the long ones
     let close = select(1.0 - smoothstep(12.0, 160.0, distance), 0.0, parallel);
-    let share = mix(vec4<f32>(1.0, 0.42, 0.34, 0.20), vec4<f32>(0.42, 0.50, 0.62, 0.62), close);
-    var slope = strength * (share.x * r1.xy + share.y * (transpose(turn) * r2.xy)
-        + share.z * (transpose(turn3) * r3.xy) + share.w * (transpose(turn4) * r4.xy));
-    var lost = strength * strength * dot(share * share, max(vec4<f32>(
-        r1.z - dot(r1.xy, r1.xy), r2.z - dot(r2.xy, r2.xy),
-        r3.z - dot(r3.xy, r3.xy), r4.z - dot(r4.xy, r4.xy)), vec4<f32>(0.0)));
+    if (m.ripple_slope > 0.0) {
+        let r1 = textureSampleLevel(t_ripples, s_ripples, q1, level1);
+        let r2 = textureSampleLevel(t_ripples, s_ripples, q2, level2);
+        // seen from near, a third one finer still: the small sharp ripples on the others
+        let turn3 = mat2x2<f32>(0.28, 0.96, -0.96, 0.28);
+        let q3 = (turn3 * q1) * 8.3 + vec2<f32>(0.61, 0.47);
+        let level3 = clamp(log2(max(foot * 8.3 * texels / m.ripple_tile, 1.0)), 0.0, last);
+        let r3 = textureSampleLevel(t_ripples, s_ripples, q3, level3);
+        // and from very near a fourth: what the breeze draws on all of them
+        let turn4 = mat2x2<f32>(0.90, 0.44, -0.44, 0.90);
+        let q4 = (turn4 * q1) * 23.0 + vec2<f32>(0.13, 0.77);
+        let level4 = clamp(log2(max(foot * 23.0 * texels / m.ripple_tile, 1.0)), 0.0, last);
+        let r4 = textureSampleLevel(t_ripples, s_ripples, q4, level4);
+        let gust = 0.65 + 0.7 * value_noise(p.xy / m.ripple_tile * vec2<f32>(0.51, 0.37));
+        let strength = m.ripple_slope * gust;
+        let share = mix(vec4<f32>(1.0, 0.42, 0.34, 0.20), vec4<f32>(0.42, 0.50, 0.62, 0.62), close);
+        slope = strength * (share.x * r1.xy + share.y * (transpose(turn) * r2.xy)
+            + share.z * (transpose(turn3) * r3.xy) + share.w * (transpose(turn4) * r4.xy));
+        lost = strength * strength * dot(share * share, max(vec4<f32>(
+            r1.z - dot(r1.xy, r1.xy), r2.z - dot(r2.xy, r2.xy),
+            r3.z - dot(r3.xy, r3.xy), r4.z - dot(r4.xy, r4.xy)), vec4<f32>(0.0)));
+    }
     // the waves of ships under way that the grid does not have
     var wake = vec3<f32>(0.0);
     if (m.wake_gone.x > 0.0 && m.roller <= 0.0) {
@@ -1389,15 +1469,17 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
     // with sharp outlines (the picture's level 6), nor the dark below the horizon
     let small_ones = clamp(m.ripple_slope / 0.04, 0.0, 1.0) * (1.0 - 0.6 * m.still);
     r = normalize(r + vec3<f32>(0.0, 0.0, 0.10 * max(small_ones, rough)));
-    var mirrored = sky(r, max(1.0 + 3.0 * rough, 6.0 * small_ones));
+    var mirrored = vec3<f32>(0.0);
     let indoor = m.hall.w > 0.0;
+    if (!indoor) { mirrored = sky(r, max(1.0 + 3.0 * rough, 6.0 * small_ones)); }
     if (indoor) {
         // the hall itself, its windows and lamps where they are
         let soft = 0.0016 + 0.9 * rough + 1.5 * select(m.pixel_angle, 0.0, parallel) / grazing;
         mirrored = hall_seen((p - m.hall.xyz) / m.hall.w, r, m.hall_walls, m.hall_room, soft);
         if (m.has_mirror > 0.5) {
             // and what stands before it, where the mirrored ray meets it
-            let met = mirror_met(p, r, m.mirror, m.level, 0.02 * m.hall.w, m.mirror_height);
+            let met = hall_met(p, r, m.mirror, m.level, m.hall, m.hall_walls, m.hall_room.x,
+                m.stands, m.mirror_height);
             mirrored = mix(mirrored, met.rgb, met.a);
         }
     } else if (m.has_mirror > 0.5) {
@@ -1536,7 +1618,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         // the ripples' net of light on a harbour's shallow bed
         let net = m.still * noon * lit * smoothstep(0.05, 0.4, down)
             * (1.0 - smoothstep(3.0, 7.0, down));
-        if (net > 0.01) {
+        if (net > 0.01 && !indoor) {
             let where_ = p.xy + inside.xy * path;
             let focus = ripple_focus(where_, m.ripple_tile, m.ripple_slope, clamp(down, 0.3, 2.5),
                 foot);
@@ -1549,32 +1631,14 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
             let view_ = u_stdinfo.projection_transform * u_stdinfo.cam_transform;
             let down_ray = inside / max(-inside.z, 0.2);
             let whole = 1.02 * m.hall_room.w * m.hall.w + max(p.z - m.level, 0.0);
-            let step_ = whole / 12.0;
-            var deep_ = whole;
-            var found = false;
-            var was = -1.0;
-            for (var k = 1; k <= 12; k++) {
-                var far = step_ * f32(k);
-                let at = below_on(view_ * vec4<f32>(p + down_ray * far, 1.0), screen,
-                    m.below_wide);
-                let there = textureLoad(t_below, vec2<i32>(at * size), 0).a;
-                let past = select(-1.0, far - (p.z - m.level - there), there > -2.9e4);
-                if (past >= 0.0 && (was < 0.0 || k == 12)) {
-                    // it is past something: met it, or went by behind it
-                    var near_ = far - step_;
-                    var off = past;
-                    for (var i = 0; i < 5; i++) {
-                        let d = 0.5 * (near_ + far);
-                        let on = below_on(view_ * vec4<f32>(p + down_ray * d, 1.0), screen,
-                            m.below_wide);
-                        let a = textureLoad(t_below, vec2<i32>(on * size), 0).a;
-                        let by = d - (p.z - m.level - a);
-                        if (a > -2.9e4 && by >= 0.0) { far = d; off = by; } else { near_ = d; }
-                    }
-                    if (off < 0.2 * step_) { deep_ = far; found = true; break; }
-                }
-                was = past;
-            }
+            // (where nothing stands in the water at once; else along the ray step by step)
+            let ends = p.xy + down_ray.xy * whole;
+            let by_things = all(max(p.xy, ends) > m.things.xy)
+                && all(min(p.xy, ends) < m.things.zw);
+            let on_bed = bed_met(p, down_ray, view_, screen, size, m.level, m.below_wide, whole,
+                select(whole, depth0, straight.a > -2.9e4), by_things);
+            let deep_ = on_bed.x;
+            let found = on_bed.y > 0.5;
             let met = below_on(view_ * vec4<f32>(p + down_ray * deep_, 1.0), screen,
                 m.below_wide);
             // (hidden there behind something: the floor as it is straight ahead)
@@ -1628,9 +1692,12 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         color += m.sun_color.rgb * shine;
         if (m.has_below > 0.5 && bed > -2.9e4) {
             // the film at its very edge runs between the grains: no straight line
-            let at = p.xy * 1.3;
-            let grain = 0.65 * value_noise(at) + 0.35 * value_noise(at * 4.7 + 3.0);
             let film = 0.035 * clamp(m.wave_height, 0.05, 1.2) * (1.0 - 0.7 * foam);
+            var grain = 0.0;
+            if (down < 1.7 * film) {
+                let at = p.xy * 1.3;
+                grain = 0.65 * value_noise(at) + 0.35 * value_noise(at * 4.7 + 3.0);
+            }
             let here = smoothstep(film * (1.5 * grain - 0.25), film * (1.5 * grain + 0.15), down);
             if (here < 1.0 && falls < 0.7) {
                 let size = vec2<f32>(textureDimensions(t_below));
@@ -1644,7 +1711,7 @@ fn fs_main(varyings: Varyings, @builtin(front_facing) is_front: bool) -> Fragmen
         let soft = 1.0 - exp(-(color - 0.55) / 0.45) * 0.45;
         color = select(color, soft, color > vec3<f32>(0.55));
         // haze: far off the sea takes the colour of the sky over the horizon
-        if (!parallel) {
+        if (!parallel && !indoor) {
             let haze = 1.0 - exp(-distance / m.haze);
             let air = sky(normalize(vec3<f32>(-v.xy, 0.015)), 3.0);
             color = mix(color, air * mix(0.94, 1.0, m.still), haze);
@@ -1689,7 +1756,13 @@ _CAPTURE = """
 """
 
 
-for _name, _value in (("WATER_ABSORB", basin.ABSORB), ("WATER_SCATTER", basin.SCATTER)):
+for _name, _value in (
+    ("WATER_ABSORB", basin.ABSORB),
+    ("WATER_SCATTER", basin.SCATTER),
+    ("BASIN_X", (0.5 * (hall.BEFORE + hall.BEHIND),)),
+    ("BASIN_Y", (hall.BESIDE,)),
+    ("THINGS_TOP", (hall.TALLEST,)),
+):
     _FRAGMENT = _FRAGMENT.replace(_name, ", ".join(f"{v}" for v in _value))
 
 
@@ -1765,6 +1838,8 @@ def water_classes():
             hall="4xf4",  # of a wave basin: its middle, the still water, its unit (else 0)
             hall_walls="4xf4",  # lagoonviz.render.basin.WGSL
             hall_room="4xf4",
+            things="4xf4",  # the box (x, y, x, y) of what is in its water
+            stands="4xf4",  # and that of what stands over it, the bed's land too
             wash="2xf4",  # white where it meets rock: down to this depth [m], its phase
             **open_sky.UNIFORMS,
         )
@@ -2216,14 +2291,16 @@ class WaterView:
         wide: float = 1.0,
         under: float = 0.0,
         heights: bool = False,
+        most: float | None = None,
     ) -> dict:
         """Take the pictures the water needs for the next draw of ``scene`` (its water,
         lines and background hidden by the caller). ``mirrors``: something stands over
         the water; ``shows``: something lies under it; ``solids``: the materials of what
         does (:mod:`lagoonviz.render.solids`); ``wide``: how much more than the view the picture of
         that shows, for water one sees far aside in, and only up to ``under`` over the level;
-        ``heights``: the mirror image in full and with the heights in it. Returns the water's
-        uniforms."""
+        ``heights``: the mirror image in full and with the heights in it; ``most``: so many
+        pixels are enough for a picture as wide as the view (the window's, whose pixels are
+        small). Returns the water's uniforms."""
         width, height = (max(int(v), 1) for v in renderer.physical_size)
         camera.set_view_size(*renderer.logical_size)
         projection = np.asarray(camera.projection_matrix, np.float64)
@@ -2240,10 +2317,13 @@ class WaterView:
             "view_pixel": pixel / drawn,
             "below_wide": 1.0,
         }
+        fine = 1.0 if most is None else min(math.sqrt(most / (width * height)), 1.0)
         if shows:
             size, sight = (width, height), camera
+            if most is not None or (wide > 1.0 and not parallel):
+                more = fine * (0.5 * (1.0 + wide) if not parallel else 1.0)
+                size = (max(round(more * width), 1), max(round(more * height), 1))
             if wide > 1.0 and not parallel:
-                size = (round(0.5 * (1.0 + wide) * width), round(0.5 * (1.0 + wide) * height))
                 seen = projection.copy()
                 seen[:2] /= wide
                 top = level + under
@@ -2262,7 +2342,9 @@ class WaterView:
             values["has_below"] = 1.0
         eye = float(camera.world.position[2])
         if mirrors and not parallel and eye > level:
-            size = (max(width // 2, 1), max(height // 2, 1)) if not heights else (width, height)
+            size = (max(width // 2, 1), max(height // 2, 1))
+            if heights:
+                size = (max(round(fine * width), 1), max(round(fine * height), 1))
             self.mirror = self._picture(self.mirror, size)
             world, oblique = mirror_matrices(camera.world.matrix, projection, level)
             self._mirror_camera.place(world, oblique)

@@ -11,6 +11,8 @@ water's shader does the same (lagoonviz.render.water). NumPy only.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 #: a slope at a point moves the edge by no more than this share of its length: no overshoot
@@ -29,6 +31,30 @@ def parts(cell: float, waves: float, triangles: int) -> int:
         return 1
     wanted = int(np.ceil(cell / (FINE * waves)))
     return max(min(wanted, PARTS, int(np.sqrt(TRIANGLES / triangles))), 1)
+
+
+#: a part is flat enough where the curve leaves it by no more than this [pixels]
+FLAT = 0.25
+
+
+def bend(triangles: np.ndarray, normals: np.ndarray, most: int = 40_000) -> float:
+    """How much the slope of the water differs between the corners of a triangle, nearly at
+    its most."""
+    some = np.asarray(triangles)[:: max(len(triangles) // most, 1), :3]
+    if not len(some):
+        return 0.0
+    corners = slopes(np.asarray(normals)[some])
+    corners = corners[np.isfinite(corners).all(axis=(1, 2))]
+    apart = np.linalg.norm(np.ptp(corners, axis=1), axis=1) if len(corners) else np.zeros(1)
+    return float(np.quantile(apart, 0.999))
+
+
+def seen(parts: int, cell: float, bend: float, pixels: float) -> int:
+    """No more of the ``parts`` than can be seen: a cell ``cell`` wide [m] over which the slope
+    changes by ``bend`` is ``cell * bend / 8`` higher in its middle than flat; ``pixels``: how
+    large 1 m is at its nearest."""
+    off = cell * bend / 8.0 * pixels / FLAT
+    return min(parts, max(int(np.ceil(math.sqrt(max(off, 0.0)))), 1))
 
 
 def slopes(normals: np.ndarray) -> np.ndarray:

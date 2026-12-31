@@ -327,6 +327,32 @@ def test_the_wave_basin_look_in_the_window(live):
     live.wait_for_data()
 
 
+def test_the_wave_basin_is_drawn_coarser_only_while_it_moves(live, qtbot):
+    """On a graphics card that cannot keep up: fewer pixels while the view is turned, all of
+    them once it stands still, and none fewer in the other looks."""
+    panel = live.window.viewport
+    live.window.look_actions["wave_basin"].trigger()
+    live.wait_for_data()
+    live.settle()
+    full = panel.renderer.pixel_scale
+    scales = []
+    draw = panel.view.render
+    panel.view.render = lambda renderer: (scales.append(renderer.pixel_scale), draw(renderer))
+    try:
+        panel.sharpness.step = 2
+        live.drag(live.at(0.4, 0.5), live.at(0.6, 0.5))
+        assert min(scales) == 0.5 * full
+        qtbot.waitUntil(lambda: panel._sharp and scales[-1] == full, timeout=60_000)
+        assert panel.canvas_snapshot() is not None and scales[-1] == full
+        live.window.look_actions["studio"].trigger()
+        live.settle()
+        scales.clear()
+        live.drag(live.at(0.4, 0.5), live.at(0.6, 0.5))
+        assert set(scales) == {full}
+    finally:
+        panel.view.render = draw
+
+
 def test_the_harbour_look_in_the_window(live, qtbot, tmp_path):
     """The Harbour look: its surroundings come from a thread while the window goes on, a
     quay is clicked in the 2D view, and off again without a trace."""

@@ -23,6 +23,8 @@ SHORTEST, LONGEST = 5.0, 45.0
 BEFORE, BEHIND, BESIDE, CEILING = 6.0, 6.4, 4.35, 5.2
 #: the floor over the still water, and the basin's depth where the run has no bed
 DECK, DEPTH = 0.25, 0.6
+#: what stands round it is no higher than this over that floor
+TALLEST = 2.0
 #: how thick the basin's walls are, and the wave maker's boards
 WALL, BOARD = 0.12, 0.06
 

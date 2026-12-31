@@ -542,6 +542,10 @@ session.set_sea_look(fittings=False, look="wave_basin")   # the basin and the ha
 write_movie(session, "basin.mp4", times, style="wave_basin", smooth=True)
 ```
 
+While the view is turned or the run plays, the 3D view measures how long the graphics card takes for
+a picture in this look. Where it cannot keep up, it is drawn with fewer pixels (three quarters or half
+of them a side) until nothing moves any more. Images and films are always drawn in full.
+
 !!! warning "Drawn, not computed"
 
     The hall, the wave maker, the stands of the gauges and the colours are drawings. The boards do

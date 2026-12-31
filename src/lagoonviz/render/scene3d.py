@@ -198,6 +198,9 @@ class SceneRenderer(
         #: the hall of the Wave basin look (lagoonviz.core.basin.Hall), whether waves come in
         #: at its low x, and the net of light on its floor (lagoonviz.render.basin.LightNet)
         self._hall = self._makes_waves = self._net = self._bed_tree = None
+        self._gauge_places = self._land = self._bent = None
+        #: drawn in the window, again and again, not once for a picture or a film
+        self.live = False
         self._cells = None
         self._deep: dict = {}  # item -> what its depths were made from
         self._things = None  # what the water has reached and carries: a FoamPicture

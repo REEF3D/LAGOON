@@ -34,6 +34,8 @@ DEPTHS_TINT = 0.72
 FOAM_OUT = 1.6
 #: the tile of the foam's pattern on CFD's surface, in heights of its waves
 CUT_FOAM_TILE = 1.0
+#: and in the window its pictures have no more pixels than this, as wide as the view
+LIVE_PIXELS = 1.6e6
 #: the Wave basin look: how much wider than the view the picture of what is under water is
 BELOW_WIDE = 1.6
 #: the height of the waves [m] whose whitecaps are as large as drawn at sea
@@ -338,6 +340,8 @@ class WaterPart:
             self._water.set_whitecaps(water.film_time(*self._water_time))
         waves = 0.0 if self._is_cut(lead) else float(self._water.waves or 0.0)
         parts = curved.parts(cell, waves, len(lead.display.triangles))
+        if parts > 1 and self._hall is not None:
+            parts = curved.seen(parts, cell, self._bend_of(lead), self._pixels_at(renderer, seas))
         for mesh in (*(s.mesh for _, s in seas), *(m for _, m in self._around.values() if m)):
             mesh.material.parts = parts
         blown = self._water.set_wind_waves(
@@ -368,6 +372,7 @@ class WaterPart:
         clear = min(water.CLEAR_SHARE * depth, water.CLEAR_MOST)
         over = level + 0.02 * max(float(np.ptp(z)) if len(z) else 0.0, 1e-3 * extent)
         mirrors = any(s.high[2] > over for s in others) or top > over
+        mirrors = mirrors or self._hall is not None  # (the basin's edge and what stands on it)
         river = self.preset.river
         deep, light = water.water_colours(self.preset.water_color)
         if river is not None:
@@ -489,6 +494,7 @@ class WaterPart:
                 BELOW_WIDE if self._hall is not None else 1.0,
                 0.5 * wave_height,
                 self._hall is not None,
+                LIVE_PIXELS if self._hall is not None and self.live else None,
             )
         finally:
             for thing in hidden:
@@ -530,8 +536,8 @@ class WaterPart:
         if self._hall is not None:
             from lagoonviz.render.basin import room
 
-            tall = max(2.6 * self._hall.unit, self._hall.top - level)
-            values.update(room(self._hall), mirror_height=tall)
+            under_, over_, tall = self._things_in_basin(others, level)
+            values.update(room(self._hall), things=under_, stands=over_, mirror_height=tall)
         self._draw_rain(renderer, weather, sky_light)
         wakes, places = self._wakes(cell)
         values.update(places)
@@ -584,6 +590,72 @@ class WaterPart:
                 cut=float(self._is_cut(shown)),
                 bed_box=self._bed_box(shown),
             )
+
+    def _bend_of(self, lead: _Shown) -> float:
+        """How much the water bends within a triangle (kept while the same water is shown)."""
+        display = lead.display
+        if self._bent is None or self._bent[0] is not display.normals:
+            self._bent = display.normals, curved.bend(display.triangles, display.normals)
+        return self._bent[1]
+
+    def _pixels_at(self, renderer, seas) -> float:
+        """How many pixels 1 m of the water has where it is nearest to the eye."""
+        height = max(int(renderer.physical_size[1]), 1)
+        self.camera.set_view_size(*renderer.logical_size)
+        projection = np.asarray(self.camera.projection_matrix, np.float64)
+        per_metre = 0.5 * height * abs(projection[1, 1])
+        if projection[3, 2] == 0.0:  # (parallel: as large everywhere)
+            return per_metre
+        eye = np.asarray(self.camera.world.position, np.float64)
+        ways = [
+            np.linalg.norm(np.maximum(np.maximum(s.low - eye, eye - s.high), 0.0))
+            for _, s in seas
+            if s.low is not None
+        ]
+        return per_metre / max(min(ways, default=0.0), 1e-3)
+
+    def _things_in_basin(self, others: list, level: float) -> tuple:
+        """Where in the basin's water something is, where something stands over it (boxes: x, y,
+        x, y; the water's shader looks for things there only), and how high over the level."""
+        unit, near = self._hall.unit, 0.05 * self._hall.unit
+        under, over, top = [], [], 0.0
+        for shown in others:
+            low, high = shown.low, shown.high
+            if shown.kind == "bathymetry":
+                land = self._land_of(shown, level + 0.02 * unit)
+                if land is not None:
+                    over.append(land)
+                    top = max(top, float(high[2]) - level)
+                continue
+            box = (*low[:2], *high[:2])
+            if low[2] < level:
+                under.append(box)
+            if high[2] > level:
+                over.append(box)
+                top = max(top, float(high[2]) - level)
+        if self._gauge_places is not None:
+            box = (*self._gauge_places.min(axis=0), *self._gauge_places.max(axis=0))
+            under.append(box)
+            over.append(box)
+            top = max(top, (self._hall.decks + 0.25) * unit)
+
+        def all_of(boxes) -> tuple[float, ...]:
+            if not boxes:
+                return (0.0, 0.0, -1.0, -1.0)
+            b = np.array(boxes, float)
+            return (*(b[:, :2].min(axis=0) - near), *(b[:, 2:].max(axis=0) + near))
+
+        return all_of(under), all_of(over), max(top, 0.1 * unit)
+
+    def _land_of(self, bed: _Shown, level: float):
+        """The box of what of the bed is higher than ``level``, None without any (kept while
+        the same bed is shown)."""
+        points = bed.display.positions
+        if self._land is None or self._land[0] is not points or self._land[1] != level:
+            high = points[points[:, 2] > level, :2]
+            box = (*high.min(axis=0), *high.max(axis=0)) if len(high) else None
+            self._land = points, level, box
+        return self._land[2]
 
     def _light_net(self, lead: _Shown, meshes: list, scenery) -> dict:
         """The Wave basin look: the net of light that the surface throws on what is under it,

@@ -57,6 +57,7 @@ from lagoonviz.gui.panels.colorbar import ColorBarEntry, ColorBarStrip
 from lagoonviz.gui.panels.probe_box import ProbeBox
 from lagoonviz.gui.perf import PERF
 from lagoonviz.gui.resources import resource_path
+from lagoonviz.gui.sharpness import REST, Sharpness, timed
 from lagoonviz.gui.theme import COLORS, SERIES_COLORS
 
 log = logging.getLogger("lagoon.viewport")
@@ -429,6 +430,12 @@ class Viewport3D(QWidget):
             self.canvas = QRenderWidget(self)
         self.renderer = gfx.WgpuRenderer(self.canvas)
         self.view = SceneRenderer(style)
+        self.view.live = True
+        #: fewer pixels while something moves, where the graphics card cannot keep up
+        self.sharpness = Sharpness()
+        self._drawn_from: dict | None = None
+        self._drawn_at = -1.0e9
+        self._sharp = True
         self.controller = FreeOrbitController(self.view.camera, register_events=self.renderer)
         self.controller.before_press = self._anchor_middle
         #: when the view was last zoomed (a zoom after a pause starts at the middle)
@@ -639,6 +646,10 @@ class Viewport3D(QWidget):
         self._sun_timer.setInterval(150)
         self._sun_timer.timeout.connect(self._sun_rests)
 
+        self._sharp_timer = QTimer(self)  # drawn in full again once nothing moves
+        self._sharp_timer.setSingleShot(True)
+        self._sharp_timer.timeout.connect(self._sharpen)
+
         self._loaded.connect(self._on_loaded)
         self._lic_made.connect(self._on_lic_made)
         #: the flow textures (LIC) are made beside the window, one at a time: item ->
@@ -700,11 +711,45 @@ class Viewport3D(QWidget):
     def _draw(self) -> None:
         self._follow_camera()
         with PERF.track("render"):
-            self.view.render(self.renderer)
+            self._draw_in_time()
         report = self.view.map_report()
         if report != self._map_report:  # the surroundings from maps came, or did not
             self._map_report = report
             QTimer.singleShot(0, self._map_told)
+
+    def _draw_in_time(self) -> None:
+        """Draw the view; in the Wave basin look with fewer pixels while something moves, if
+        the graphics card cannot keep up (:mod:`lagoonviz.gui.sharpness`)."""
+        camera = self.view.camera.get_state()
+        turned = self._drawn_from is not None and not _same_camera(camera, self._drawn_from)
+        self._drawn_from = camera
+        moves = self.view.indoors and (turned or self.session.data.moving)
+        self._set_sharp(not moves)
+        if moves and self.sharpness.due():
+            device = self.renderer.device
+            self.sharpness.measured(timed(device, lambda: self.view.render(self.renderer)))
+        else:
+            self.view.render(self.renderer)
+        self._drawn_at = monotonic()
+        if not self._sharp and not self._sharp_timer.isActive():
+            self._sharp_timer.start(int(1000 * REST))
+
+    def _set_sharp(self, sharp: bool) -> None:
+        factor = 1.0 if sharp else self.sharpness.factor
+        self._sharp = factor == 1.0
+        self.renderer.pixel_scale = None  # (what the screen asks for)
+        if not self._sharp:
+            self.renderer.pixel_scale = factor * self.renderer.pixel_scale
+
+    def _sharpen(self) -> None:
+        """Draw the view in full once nothing has moved for a while."""
+        if self._sharp:
+            return
+        left = self._drawn_at + REST - monotonic()
+        if left > 0.0 or self.session.data.moving:
+            self._sharp_timer.start(int(1000 * max(left, 0.05)))
+        else:
+            self.redraw()
 
     def _map_told(self) -> None:
         self._show_credits()

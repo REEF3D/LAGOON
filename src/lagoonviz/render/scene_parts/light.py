@@ -445,10 +445,11 @@ class LightPart:
         for group in self._gauges.values():
             for child in group.children:
                 child.visible = not (dressed and len(group.children) == 2)
+        self._gauge_places = np.concatenate(places) if dressed else None
         if not dressed:
             view.update_gauges(None)
             return
-        places = np.concatenate(places)
+        places = self._gauge_places
         colors = np.concatenate([np.array(s.colors.data[::2, :3], float) for s in staffs])
         floor = np.full(len(places), hall.floor) if heights is None else heights(places)
         view.update_gauges(hall, places, floor, _srgb_to_linear(colors)[:, :3])
