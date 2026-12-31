@@ -409,3 +409,19 @@ def test_a_file_that_cannot_be_read_says_so(session, case):
     (case / "solids.json").write_text("{")
     with pytest.raises(ValueError, match="solids.json"):
         session.solids()
+
+
+def test_a_new_part_beside_the_others():
+    domain = (0.0, 10.0, 0.0, 4.0, 0.0, 2.0)
+    box = sb.default_part("box", domain)
+    first = sb.Recipe([box]).build().parts
+    pile, free = sb.beside(sb.default_part("cylinder", domain), first, domain)
+    assert free and pile.values["x"] - pile.values["r"] >= box.values["x2"]
+    line, free = sb.beside(sb.default_part("profile", domain), first, domain)
+    assert free and line.values["line"][0][0] == line.values["line"][1][0] > box.values["x2"]
+    # no room after it: before it; nowhere: left where it is
+    late = sb.Part("box", {**box.values, "x1": 5.0, "x2": 9.8})
+    pile, free = sb.beside(pile, sb.Recipe([late]).build().parts, domain)
+    assert free and pile.values["x"] + pile.values["r"] <= 5.0
+    wall = sb.Part("box", {**box.values, "x1": 0.1, "x2": 9.9})
+    assert sb.beside(box, sb.Recipe([wall]).build().parts, domain) == (box, False)

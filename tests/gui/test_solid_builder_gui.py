@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Architect: Hans Bihs
-"""The Solid builder in the Guided tab: parts added, drawn, changed, put in order."""
+"""Build a solid in the Guided tab: parts added, drawn, changed, put in order."""
 
 import numpy as np
 import pytest
 from PySide6.QtCore import QSettings
 
-from lagoonviz.core import Session
+from lagoonviz.core import Session, packages
 from lagoonviz.core import solid_builder as sb
 from lagoonviz.gui.main_window import MainWindow
+from lagoonviz.gui.panels import solid_builder as builder
+from lagoonviz.gui.panels.solid_builder import form_rows
+from lagoonviz.gui.panels.solid_gallery import SolidGallery, groups, picture
 
 
 @pytest.fixture
@@ -53,8 +56,7 @@ def test_a_pier_from_parts(window, case):
     asked = []
     tab.drawLine.disconnect(window.viewport.start_line_drawing)
     tab.drawLine.connect(lambda *a: asked.append(a))
-    tab.kind_box.setCurrentIndex(tab.kind_box.findData("outline"))
-    tab.draw()
+    tab.draw("outline")
     assert asked == [(panel.case_id, "solid's outline", None)]
     tab.line_drawn("plant patch", [(0, 0), (1, 0), (1, 1)])  # another tool's
     assert tab.recipe() is None
@@ -63,20 +65,21 @@ def test_a_pier_from_parts(window, case):
     assert window.session.input_file("control.txt").value("S 1") == 1
     assert window.session.data.highlight[1:] == ("solids.json", "solid.stl", 0)
     _type(tab.fields["z2"], "1")
-    assert "4 m³" in tab.result.text() and "closed" in tab.result.text()
+    assert "4 m³" in tab.result.text() and "closed" in tab.result.toolTip()
 
     # a cylinder over an area, its values typed
     tab.drawArea.disconnect(window.viewport.start_domain_drawing)
     tab.drawArea.connect(lambda *a: asked.append(a))
-    tab.kind_box.setCurrentIndex(tab.kind_box.findData("cylinder"))
-    tab.draw()
+    tab.draw("cylinder", "subtract")
     assert asked[-1] == (panel.case_id, "solid part")
     tab.area_drawn("solid part", (4.5, 5.5, 3.5, 4.5))
     part = tab.selected()
     assert (part.shape, part.values["r"], tab._chosen) == ("cylinder", 0.5, 1)
+    assert part.operation == "subtract"
+    assert tab.tree.topLevelItem(1).text(1) == "cut out"
+    _choose(tab.operation_box, "add")
+    assert tab.selected().operation == "add"
     _choose(tab.operation_box, "subtract")
-    assert tab.selected().operation == "subtract"
-    assert tab.tree.topLevelItem(1).text(0).startswith("−")
     _type(tab.name_field, "drain  hole")
     assert tab.selected().name == "drain hole"
 
@@ -88,7 +91,11 @@ def test_a_pier_from_parts(window, case):
     assert tab.fields["r"].text() == "0.5" and (case / "solid.stl").read_text() == before
     _type(tab.fields["r"], "wide")
     assert said[-1] == ("radius [m]: it must be a number", True)
+    assert tab.said.isVisible() and "it must be a number" in tab.said.text()  # (on the page)
+    _type(tab.fields["r"], "0,4")  # a comma as in 0.4
+    assert tab.selected().values["r"] == 0.4 and tab.said.isHidden()
 
+    assert not tab.up_button.isEnabled()  # (the first part has to be an added one)
     tab.shift(-1)  # nothing to cut it out of yet
     assert said[-1][1] and "first part is added" in said[-1][0] and tab._chosen == 1
 
@@ -100,7 +107,7 @@ def test_a_pier_from_parts(window, case):
     tab.copies_box.editingFinished.emit()
     part = tab.selected()
     assert part.copies == 3 and part.step[0] == pytest.approx(1.5 * 2 * 2**0.5, rel=1e-3)
-    assert "3 bodies" in tab.result.text()
+    assert "3 separate pieces" in tab.result.text()
 
     count = len(tab.recipe().parts)
     tab.duplicate()
@@ -115,13 +122,16 @@ def test_a_hull_and_what_reads_the_solid(window, case):
     window.open_case(case)
     tab = window.setup_panel.builder_tab
     window.setup_panel.show_tool(tab)
-    assert tab.reader_box.count() == 1  # CFD: DIVEMesh only
+    assert tab.reader_box.count() == 1 and tab.reader_box.isHidden()  # CFD: DIVEMesh only
     _choose(tab.file_box, "floating.stl")
     assert tab.reader_box.isHidden()
     tab.add("box")
     assert (case / "floating.stl").is_file()
     assert window.session.input_file("ctrl.txt").value("X 180") == 1
     assert tab.file_box.findData("floating-1.stl") >= 0
+    assert tab.next_button.text() == "Let it float…"  # (X 10 is not on)
+    tab.next_button.click()
+    assert window.setup_panel.guided.current_node() == "modules.floating.body"
 
     window.session.set_input("ctrl.txt", "A 10", [5])
     _choose(tab.file_box, "solid.stl")
@@ -157,12 +167,10 @@ def test_a_whole_structure(window, case):
     window.open_case(case)
     tab = window.setup_panel.builder_tab
     window.setup_panel.show_tool(tab)
-    tab.kind_box.setCurrentIndex(tab.kind_box.findData("ogee"))
-    assert tab.draw_button.isEnabled()
-    tab.add_button.click()
+    assert tab.add("ogee")
     part = tab.selected()
     assert part.shape == "ogee" and part.values["piers"] == 2
-    assert "2 piers" in tab.tree.topLevelItem(0).text(1)
+    assert "2 piers" in tab.tree.topLevelItem(0).text(2)
 
     said = []
     tab.message.connect(lambda text, error: said.append((text, error)))
@@ -185,8 +193,7 @@ def test_a_whole_structure(window, case):
     window.session.undo()
 
     # another one drawn over an area, its form in place of the first one's
-    tab.kind_box.setCurrentIndex(tab.kind_box.findData("monopile"))
-    tab._drawing = ("monopile", None)
+    tab._drawing = ("monopile", "add", None)
     tab.area_drawn("solid part", (1, 3, 1, 3))
     assert tab.selected().shape == "monopile" and "nose" not in tab.fields
     assert tab.tree.topLevelItemCount() == 2
@@ -199,3 +206,82 @@ def test_a_hull_is_one_piece(window, case):
     _choose(tab.file_box, "floating.stl")
     assert tab.add("hull")
     assert tab.apart_button.isHidden() and (case / "floating.stl").is_file()
+
+
+def test_a_part_from_the_gallery(window, case, monkeypatch):
+    window.open_case(case)
+    tab = window.setup_panel.builder_tab
+    window.setup_panel.show_tool(tab)
+    assert tab.empty.isVisible() and not tab.tree.isVisible() and not tab.numbers.isVisible()
+
+    def pick(word, cut=False):
+        def chosen(dialog):
+            dialog.choose(word)
+            assert dialog.word == word and dialog.about.text()
+            assert dialog.cuts.isHidden() == (tab.recipe() is None)
+            dialog.cuts.setChecked(cut)
+            return 1
+
+        monkeypatch.setattr(SolidGallery, "exec", chosen)
+        tab.add_button.click()
+        return tab.selected()
+
+    box = pick("box")
+    assert not tab.empty.isVisible() and tab.numbers.isVisible()
+    assert tab.next_button.text() == "Put it in the grid"  # (DIVEMesh has not run)
+    # one more stands beside it, a hole goes through the one chosen
+    pile = pick("cylinder")
+    assert pile.values["x"] - pile.values["r"] >= box.values["x2"]
+    tab.select(0)
+    hole = pick("pipe", cut=True)
+    assert hole.operation == "subtract"
+    assert hole.values["x1"] < box.values["x1"] and hole.values["x2"] > box.values["x2"]
+    assert [tab.tree.topLevelItem(n).text(1) for n in range(3)] == ["added", "added", "cut out"]
+    tab.select(1)
+    tab.duplicate()
+    copy = tab.selected()
+    assert copy.values["x"] >= pile.values["x"] + 2 * pile.values["r"] and not any(copy.move)
+
+
+def test_every_shape_has_a_picture_and_a_page():
+    words = [w for page in groups().values() for w in page]
+    assert sorted(words) == sorted(w for w in sb.BY_WORD if w != "stl") and "More" not in groups()
+    for word in words:
+        assert not picture(word).isNull(), word
+        rows = form_rows(sb.BY_WORD[word].values)
+        assert [v for _l, values, _b in rows for v in values] == list(sb.BY_WORD[word].values)
+    assert [r[0] for r in form_rows(sb.BY_WORD["cylinder"].values)] == [
+        "centre x, y [m]", "z [m]", "radius [m]",
+    ]  # fmt: skip
+
+
+def test_the_numbers_stay_in_sight(window, case, qtbot):
+    window.open_case(case)
+    window.set_mode("setup")
+    window.resize(1280, 800)
+    panel = window.setup_panel
+    panel.show_tool(panel.builder_tab)
+    tab = panel.builder_tab
+    for shape in ("box", "ogee", "cylinder"):
+        assert tab.add(shape)
+    qtbot.wait(50)
+    for widget in (tab.numbers, tab.result, tab.next_button, tab.remove_button):
+        corner = widget.mapTo(panel, widget.rect().bottomRight())
+        assert widget.isVisible() and panel.rect().contains(corner), widget
+    # a tool is as wide as it needs, not as the widest of all
+    assert panel.guided.tools.minimumSizeHint().width() < panel.coral_tab.minimumSizeHint().width()
+
+
+def test_without_the_package(window, case, monkeypatch):
+    window.open_case(case)
+    tab = window.setup_panel.builder_tab
+    window.setup_panel.show_tool(tab)
+    tab._can_build = False
+    tab.refresh()
+    assert tab.missing.isVisible() and not tab.work.isVisible()
+    assert "manifold3d" in tab.missing_text.text()
+    asked = []
+    monkeypatch.setattr(packages, "install", lambda *a: asked.append(a))
+    monkeypatch.setattr(builder, "run_job", lambda _w, _t, work, done, _f: done(work(None)))
+    tab.install()
+    assert asked == [("manifold3d>=4.0", "manifold3d")] and tab.work.isVisible()

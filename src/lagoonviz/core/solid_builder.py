@@ -295,6 +295,53 @@ def default_part(word: str, domain, two_d: bool = False, area=None, water=None) 
     return Part(word, {k: tidy(v) for k, v in values.items()})
 
 
+def shifted(part: Part, by: float) -> Part:
+    """A part moved along x, in its own values (x, x1, x2, the points in plan)."""
+    values = {}
+    for key, value in part.values.items():
+        if key in ("x", "x1", "x2"):
+            values[key] = round(value + by, 6)
+        elif key in ("points", "line"):
+            values[key] = [[round(x + by, 6), y] for x, y in value]
+    return part.changed(values=values)
+
+
+def beside(part: Part, taken: list[np.ndarray], domain, folder=None) -> tuple[Part, bool]:
+    """A new part where none of the surfaces ``taken`` is: after the last one along x, or
+    before the first; as it is where there is no room for it. Returns it and whether it
+    stands free."""
+    if not taken:
+        return part, True
+    ends = [(float(c[:, :, 0].min()), float(c[:, :, 0].max())) for c in taken]
+    low, high = np.split(np.asarray(part_solid(part, folder, 24).bounding_box(), float), 2)
+
+    def free(shift: float) -> bool:
+        for corners in taken:
+            points = corners.reshape(-1, 3)
+            a, b = points.min(0), points.max(0)
+            if (low[:2] + (shift, 0) < b[:2] - 1e-9).all() and (
+                high[:2] + (shift, 0) > a[:2] + 1e-9
+            ).all():
+                return False
+        return True
+
+    if free(0.0):
+        return part, True
+    gap = 0.1 * (high[0] - low[0])
+    after, before = max(e[1] for e in ends) + gap, min(e[0] for e in ends) - gap
+    for shift in (after - low[0], before - high[0]):
+        fits = low[0] + shift >= domain[0] - 1e-9 and high[0] + shift <= domain[1] + 1e-9
+        if fits and free(shift):
+            return shifted(part, _nice(shift, low[0], high[0])), True
+    return part, False
+
+
+def _nice(shift: float, low: float, high: float) -> float:
+    """A shift away from what is there, up to a round number of the part's size."""
+    unit = 10.0 ** math.floor(math.log10(max(high - low, 1e-9)) - 1)
+    return math.copysign(math.floor(abs(shift) / unit) * unit, shift)
+
+
 def default_profile(width: float, low: float, high: float) -> list[list[float]]:
     """A trapezoid: a dike's or a breakwater's cross-section."""
     half = 0.5 * width

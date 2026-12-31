@@ -299,7 +299,7 @@ def _surfaces(report: InputReport, setup, case_dir: Path) -> None:
                     name,
                     f"parts of it overlap, {found.overlap:.3g} m³, the first "
                     f"{at(*found.overlap_at)}: that is water in the run; join them "
-                    "(Structures › Solid builder)",
+                    "(Structures › Build a solid)",
                 )
             )
         if found.thinnest is not None and found.thin_share >= 0.01:

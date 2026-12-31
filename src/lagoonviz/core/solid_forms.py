@@ -287,7 +287,7 @@ TEMPLATES = (
         "hull",
         "Simple hull",
         "A ship from its main dimensions, bow and stern alike, the bow to +x; build it as "
-        "floating.stl for a body that moves. CB 0.4444 and CM 0.6667: Wigley's hull",
+        "a floating body if it moves. CB 0.4444 and CM 0.6667: Wigley's hull",
         (
             Value("x", "x amidships [m]"),
             Value("y", "y of its axis [m]"),
@@ -441,7 +441,7 @@ TEMPLATES = (
     Shape(
         "semisub",
         "Semi-submersible",
-        "Columns on pontoons, for a floating turbine; build it as floating.stl. In proportion "
+        "Columns on pontoons, for a floating turbine; build it as a floating body. In proportion "
         "it begins as the UMaine VolturnUS-S",
         (
             Value("x", "x of its centre [m]"),

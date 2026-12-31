@@ -937,7 +937,7 @@ class SetupPanel(QWidget):
             self.session.data.set_highlight(self.case_id, file, code, occurrence)
 
     def tools(self) -> list[QWidget]:
-        """The set-up's tools (Porous, Solids, Solid builder, hydraulic structures, plants, water
+        """The set-up's tools (Porous, Solids, Build a solid, hydraulic structures, plants, water
         quality, Subgrid, Refinement, River, Blocks, Map, Sea, CORAL)."""
         return [
             self.porous_tab,

@@ -377,12 +377,29 @@ domain ends at the still water, up to half the water depth above it). DIVEMesh's
 solids are meshed by *Run DIVEMesh*; NHFLOW takes them as A 580 says (0: they raise
 the bed, 1: immersed). In a script: `session.add_structure("S 33", [12.0, 2.5, 0.4])`.
 
-## Solids from parts
+## Build a solid
 
-*Structures › Solid builder* puts a solid together for which there is no command: a weir
-with its piers, a quay with a recess, a caisson with chambers, the hull of a pontoon. Each
-part is **added** to what is there, **subtracted** from it (a hole, a culvert) or
-**intersected** with it (what is in both stays), in the order of the list:
+*Structures › Build a solid* makes a structure, or the hull of a floating body, from parts: a weir
+with its piers, a quay with a recess, a caisson with chambers. The page goes from top to bottom:
+
+1. **Build**: *structures that stand still*, or *a floating body*. NHFLOW also asks how it uses the
+   structures: as walls in the grid, immersed (no DIVEMesh run needed), or as porous rock.
+2. **Add a part…** shows the shapes and whole structures as pictures. *Place it* puts it where there
+   is room, beside what is there; *Draw it in the view* lets you drag its area, or click the points
+   of an outline or a line, seen from above. From the second part on you choose whether it is
+   **added** to the solid or **cut out** of it; a hole goes through the part that is selected.
+   *Import STL…* takes a closed surface from another program, ASCII or binary.
+3. **The list** has the parts in the order they are put together. The one you select lights up in the
+   3D view, and its **numbers** are below the list: change one, and the solid is made again. *Turn,
+   move or repeat it* opens more of them.
+4. The line at the bottom says how large the whole is, and the button beside it what is left to do:
+   *Put it in the grid* runs DIVEMesh, *Let it float…* leads to the settings of the floating body.
+
+What makes no solid (a radius of 0, an outline that crosses itself) is said in red above the numbers
+and not made. Every other change is an undo step. An installation of LAGOON from before December 2026
+lacks a package the page needs, `manifold3d`: it says so and installs it when you ask.
+
+A part can be one of these:
 
 | Part | Its values |
 | --- | --- |
@@ -392,9 +409,9 @@ part is **added** to what is there, **subtracted** from it (a hole, a culvert) o
 | Sphere | centre, radius |
 | Outline, pulled up | any plan, corner by corner, between two heights |
 | Profile along a line | a cross-section (across the line, height) along a line in plan: a dike, a weir |
-| STL file | a closed surface from another program (*Import STL…*, ASCII or binary) |
+| STL file | a closed surface from another program (*Import STL…*) |
 
-Whole structures are in the same list below the shapes, each one part with its own numbers:
+Whole structures, each one part with its own numbers:
 
 | Structure | What it is |
 | --- | --- |
@@ -409,22 +426,14 @@ Whole structures are in the same list below the shapes, each one part with its o
 | Fish pass, vertical slot | pools on a slope between long and short baffles, in proportion to the slot (design T1 of Puertas et al. 2004) |
 | Broad-crested weir or sill | a level crest, ramps or upright faces, a rounded upstream edge |
 | Rubble mound breakwater | crest, slopes, a berm, a toe, round heads; porous when NHFLOW reads it (B 230) |
-| Semi-submersible | columns on pontoons, heave plates, braces; it begins in the proportions of the VolturnUS-S; for *floating.stl* |
+| Semi-submersible | columns on pontoons, heave plates, braces; it begins in the proportions of the VolturnUS-S; build it as *a floating body* |
 | Jacket | leaning legs, X-braces in bays that keep their angle, level braces |
 | Tetrapods | one, or a regular pattern on a slope; each 0.28 H³ |
-| Simple hull | a ship from length, beam, draught, freeboard, CB and CM, bow and stern alike (CB 0.4444 and CM 0.6667: Wigley's hull); choose *floating.stl* for a body that moves |
+| Simple hull | a ship from length, beam, draught, freeboard, CB and CM, bow and stern alike (CB 0.4444 and CM 0.6667: Wigley's hull); build it as *a floating body* |
 
 They begin with sizes that go with the domain and the still water (F 60). The water runs
 along x, waves come from the x start side; *turn* them for another direction. **Take
 apart** makes ordinary parts of one, to change each by itself (not a hull).
-
-- **Add** puts a part in the middle of the domain, **Draw** lays it in the 2D top view:
-  drag its area, or click the corners of an outline or the points of a line.
-- Every part can be **turned** about its middle, **moved**, and **copied** in a row.
-- The part chosen lights up in the 3D view, where the whole is drawn. Below the list
-  stand its volume, its size and that it is closed. A change that makes no solid (a radius
-  of 0, an outline that crosses itself, a line that bends too tightly for its profile) is
-  said and not made.
 
 The parts are joined to one closed surface. This matters: DIVEMesh and REEF3D find the
 inside of an STL by counting how often a ray meets its surface, so where two parts of one
@@ -439,7 +448,7 @@ The STL is written at once, in ASCII as REEF3D needs it, with the command that r
 one undo step; the parts are kept in `solids.json` in the case folder. It is in the
 coordinates of the case, so what would scale, move or turn it again (S 4, S 7, S 8, A 591 –
 A 593, X 181 – X 183) is taken out. With DIVEMesh, *Run DIVEMesh* meshes it. An STL that is in
-the folder already is not written over: *Start from the file that is there* makes it the
+the folder already is not written over: *Go on from this file* makes it the
 first part. In a script:
 
 ```python
@@ -1210,7 +1219,7 @@ Kartverket (NLOD 2.0), NOAA CO-OPS, the IOC Sea Level Station Monitoring Facilit
 - hydraulic structures, vegetation, water quality and the subgrid: their files, what is
   missing in them, and what they do not work with;
 - the STL surfaces the run reads: open edges, parts that overlap (water in the run), walls
-  thinner than two cells ([Solids from parts](#solids-from-parts) joins them);
+  thinner than two cells ([Solids from parts](#build-a-solid) joins them);
 - floating bodies from STL (X 180 1): a hull that is missing (REEF3D then hangs at its
   start) or binary;
 - REEF3D::CORAL (Z 40 1): `coral.txt` itself, as CORAL reads it when the program is there

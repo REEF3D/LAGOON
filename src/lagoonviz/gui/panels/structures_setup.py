@@ -71,6 +71,7 @@ class StructuresTab(QWidget):
 
         self.note = QLabel()
         self.note.setWordWrap(True)
+        self.note.linkActivated.connect(lambda _l: self.panel.show_tool(self.panel.builder_tab))
 
         self.kind_box = QComboBox()
         self.kind_box.setToolTip(f"The kind of {self.purpose} to add")
@@ -175,7 +176,10 @@ class StructuresTab(QWidget):
                 "solids (S, control.txt; NHFLOW takes them as A 580 says, Run DIVEMesh "
                 "to mesh them)."
             )
-        return text
+        return (
+            f"{text} For other forms, holes, whole weirs, breakwaters and hulls, or an STL file: "
+            "<a href='builder'>Build a solid</a>."
+        )
 
     def refresh(self) -> None:
         """The structures of the case again from its files, the selection kept."""

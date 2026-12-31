@@ -151,6 +151,48 @@ class SolidsPart:
         water = ctrl.value("F 60") if ctrl is not None else None
         return sb.default_part(shape, [*domain[:4], *box[4:6]], two_d, area, water)
 
+    def solid_part_placed(
+        self,
+        shape: str,
+        operation: str = "add",
+        file: str = "solid.stl",
+        case: str | None = None,
+        target: int | None = None,
+    ):
+        """A part of usual size where one would put it: an added one beside those that are
+        there, one that is cut out through the middle of part ``target`` (default: of the
+        whole). Returns (the part, whether it stands free of the others)."""
+        from lagoonviz.core import solid_builder as sb
+
+        folder = self.data.case_folder(self._case_id(case))
+        recipe = (self.solids(case) or sb.Solids()).recipes.get(file)
+        whole = sb.built(recipe, folder) if recipe is not None and recipe.parts else None
+        if whole is None:
+            return self.solid_part_default(shape, case).changed(operation=operation), True
+        setup = self.data.case_setup(self._case_id(case), create=True)
+        if operation == "add":
+            part = self.solid_part_default(shape, case)
+            domain = setup.domain if setup is not None and setup.domain is not None else None
+            stand = [
+                corners
+                for one, corners in zip(recipe.parts, whole.parts, strict=True)
+                if one.operation == "add"  # (a hole takes no room)
+            ]
+            return sb.beside(part, stand, domain or whole.box[::3], folder)
+        if target is not None and 0 <= target < len(whole.parts):
+            points = whole.parts[target].reshape(-1, 3)
+            (x0, y0, z0), (x1, y1, z1) = points.min(0).tolist(), points.max(0).tolist()
+        else:
+            x0, y0, z0, x1, y1, z1 = whole.box
+        two_d = bool(setup is not None and setup.two_d)
+        dx, dy = x1 - x0, 0.0 if two_d else y1 - y0
+        if shape == "pipe":  # (lengthways through it)
+            area = (x0 - 0.1 * dx, x1 + 0.1 * dx, y0 + 0.25 * dy, y1 - 0.25 * dy)
+        else:
+            area = (x0 + 0.25 * dx, x1 - 0.25 * dx, y0 + 0.25 * dy, y1 - 0.25 * dy)
+        part = sb.default_part(shape, (x0, x1, y0, y1, z0, z1), two_d, area, z1)
+        return part.changed(operation=operation), True
+
     def add_solid_part(
         self,
         shape: str,

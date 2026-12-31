@@ -24,7 +24,7 @@ The first release on PyPI. Its main points on a page: `docs/whats-new.md`.
 
 ### Solids from parts
 
-- *Structures › Solid builder*: a solid put together from boxes, cylinders, cones, pipes, spheres,
+- *Structures › Build a solid*: a solid put together from boxes, cylinders, cones, pipes, spheres,
   wedges, outlines pulled up, profiles along a line and STL files, each added, subtracted or
   intersected, turned, moved, copied in a row. The result is one closed surface, written as
   `solid.stl` or the hull of a floating body with the command that reads it; the parts stay in
@@ -35,6 +35,20 @@ The first release on PyPI. Its main points on a page: `docs/whats-new.md`.
   reads but is not there.
 - Fixed: after `solid.stl` was changed, DIVEMesh's solids were drawn as they were in its last run.
 - Fixed: undoing the writing of a case file failed when the file before was not text.
+
+### Build a solid: a page one can follow
+
+- The page goes from top to bottom: what is built, *Add a part…*, the parts, the numbers of the one
+  selected, and what is left to do (*Put it in the grid*, *Let it float…*). Before, the numbers were
+  below the edge of the window, and so was what went wrong.
+- *Add a part…* shows the shapes and the whole structures as pictures, in groups, and asks whether the
+  part is added or cut out.
+- A new part stands beside those that are there; it was put into the middle of them, where it could
+  not be seen. A part that is cut out goes through the one selected.
+- An installation without the package `manifold3d` says so on the page and installs it when asked;
+  every *Add* failed there. Numbers may have a comma (0,5).
+- Every tool of the *Guided* tab gets the size it needs. All of them were as wide as the widest, CORAL,
+  and as high as the highest, *River*, and were cut off at the window's edge.
 
 ### Whole structures in the solid builder
 

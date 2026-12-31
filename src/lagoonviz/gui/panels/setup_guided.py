@@ -12,7 +12,7 @@ leaves out what it does not use; a module that is off (floating bodies without
 X 10) shows only its switch. A command already in a file is always there.
 
 The set-up's tools sit in their nodes: *Map* in Bed and terrain › Bathymetry,
-*River*, *Blocks*, *Porous*, *Solids*, *Solid builder*, the hydraulic structures, plants, water
+*River*, *Blocks*, *Porous*, *Solids*, *Build a solid*, the hydraulic structures, plants, water
 quality and the subgrid in theirs, *Sea* in Waves, *CORAL* (a
 turbine on a monopile as coral.txt) in Modules › CORAL structure. Each node page
 ends with the lines it writes, so the keys stay in sight; ctrl.txt and control.txt
@@ -25,7 +25,7 @@ from __future__ import annotations
 import html
 import logging
 
-from PySide6.QtCore import QSettings, QStringListModel, Qt, QTimer
+from PySide6.QtCore import QSettings, QSize, QStringListModel, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase
 from PySide6.QtWidgets import (
     QComboBox,
@@ -60,7 +60,7 @@ NODE_ROLE = Qt.UserRole
 LEVEL_KEY = "setup/level"
 #: nodes of the GUI only (a tool, no commands of their own): (id, title, parent, after)
 EXTRA_NODES = [
-    ("structures.builder", "Solid builder", "structures", "structures.solids"),
+    ("structures.builder", "Build a solid", "structures", "structures.solids"),
     ("waves.sea", "Sea from hindcasts", "waves", "waves.generation"),
     ("modules.coral", "CORAL structure (coral.txt)", "modules", "modules.fsi"),
     ("ready", "12 Ready to run?", "", "numerics"),
@@ -358,6 +358,25 @@ class KeyTable(QWidget):
             self.page.remove(self.entry, occurrence=row)
 
 
+class ToolStack(QStackedWidget):
+    """The tools' pages, as large as the one shown needs: a stack takes the size of its
+    largest page otherwise, and one wide tool cuts off all the others."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.currentChanged.connect(lambda _i: self.updateGeometry())
+
+    def sizeHint(self) -> QSize:  # noqa: N802 (Qt naming)
+        page = self.currentWidget()
+        return page.sizeHint() if page is not None else super().sizeHint()
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt naming)
+        page = self.currentWidget()
+        if page is None:
+            return super().minimumSizeHint()
+        return page.minimumSizeHint().expandedTo(page.minimumSize())
+
+
 class GuidedSetup(QWidget):
     """The Guided tab (module doc). ``panel`` is the SetupPanel."""
 
@@ -434,7 +453,7 @@ class GuidedSetup(QWidget):
         # ---- the page: the node's tool above its commands
         self.heading = QLabel()
         self.heading.setWordWrap(True)
-        self.tools = QStackedWidget()
+        self.tools = ToolStack()
         self.tools.addWidget(QWidget())  # no tool
         self._tool_pages: dict[str, QWidget] = {}
         self.form_area = QScrollArea()
