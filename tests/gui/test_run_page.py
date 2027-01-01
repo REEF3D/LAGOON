@@ -451,3 +451,29 @@ def test_which_reef3d_the_runs_take(window, tmp_path, monkeypatch):
     dialog.edits["reef3d"].setText(str(tmp_path / "bin" / "DiveMESH"))
     dialog._keep()
     assert settings.value(SETTINGS["reef3d"]) == str(tmp_path / "bin" / "DiveMESH")
+
+
+def test_a_set_another_program_made(window, tmp_path, monkeypatch, qtbot):
+    """As the guide says it: a folder with campaign.json; the box is there only with a set."""
+    import json
+
+    window.set_mode("run")
+    page = window.run_page
+    page.queue.pause(True)
+    assert page.sets_box.isHidden() and page.open_campaign_button.isVisible()
+    folder = tmp_path / "set"
+    for name in ("001", "002"):
+        (folder / name).mkdir(parents=True)
+        (folder / name / "ctrl.txt").write_text("A 10 5\nM 10 1\n")
+    said = []
+    monkeypatch.setattr("lagoonviz.gui.run_page.QMessageBox.warning", lambda *a: said.append(a[-1]))
+    page.open_campaign(folder)
+    assert "no set of runs" in said[0] and page.sets_box.isHidden()
+    runs = [{"folder": "001", "values": []}, {"folder": "002", "values": []}]
+    (folder / "campaign.json").write_text(json.dumps({"parameters": [], "runs": runs}))
+    page.open_campaign(folder)
+    assert [j.state for j in page.queue.jobs] == ["waiting"] * 2
+    assert not page.sets_box.isHidden() and page.campaign == str(folder.resolve())
+    for job in list(page.queue.jobs):
+        page._change(lambda job=job: page.queue.remove(job))
+    assert page.sets_box.isHidden()

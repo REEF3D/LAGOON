@@ -203,7 +203,7 @@ two 3D views with linked cameras and time ([The 3D view](viewport.md#compare)).
 **Run** in the toolbar (between *Set-up* and *Results*; *View → Run*,
 ++ctrl+shift+n++) fills the window with the runs of this Mac:
 
-- **Machines**: this Mac, its cores as blocks (filled while busy), its memory and
+- **Machine**: this Mac, its cores as blocks (filled while busy), its memory and
   GPU. *Cores for runs* says how many the runs may take together: at first the fast
   ones (Apple silicon: the performance cores), as a run waits for its slowest process.
 - **The queue** in four columns: *Waiting*, *Running*, *Done*, *Needs a look*. A card
@@ -266,15 +266,26 @@ was built, in yellow when a newer build is there or the source has changed since
 ### Sets of runs
 
 Runs that belong together, those of a [validation](#validation-cases-with-a-known-answer) say,
-have a card on the left of the Run mode with how far they are; a click shows these runs only.
+have a card on the left of the Run mode, below the machine, with how far they are; a click shows
+these runs only.
 
 - *Pause* starts no more of them, *Go on* does again; other runs are not affected.
 - **When three of them in a row fail, the set is held**, as the others most likely would fail
   too: the card says why. *Go on* continues with the next runs.
 - A right click: *Run its next runs first*, *Run again what needs a look*, *Stop the set*, *Take
   the set out of the queue*.
-- *Open…* brings the folder of a set back into the queue: what has finished as done, the rest
+- *Open a set…* brings the folder of a set into the queue: what has finished as done, the rest
   waiting until *Go on*.
+
+A script or another program can make a set too: a folder with a case folder for each run, and a
+file `campaign.json` that names them, here with a wave height that differs:
+
+```json
+{"parameters": [{"key": "H", "label": "Wave height", "unit": "m"}],
+ "runs": [{"folder": "001", "values": ["0.10"]}, {"folder": "002", "values": ["0.15"]}]}
+```
+
+`parameters` and `values` may be empty lists.
 
 ### A case as a report
 

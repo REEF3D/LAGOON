@@ -113,7 +113,7 @@ def set_record(folder: Path) -> dict:
         assert all(isinstance(r["folder"], str) for r in record["runs"])
         assert all(isinstance(p["key"], str) for p in record["parameters"])
     except OSError:
-        raise ValueError(f"{folder} is no campaign (it has no {RECORD})") from None
+        raise ValueError(f"{folder} is no set of runs (it has no {RECORD})") from None
     except (ValueError, KeyError, TypeError, AssertionError):
         raise ValueError(f"{folder / RECORD} does not read") from None
     return record

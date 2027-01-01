@@ -617,6 +617,12 @@ class RunPage(QWidget):
             "folder of them, to post-process and compare (they are not run)"
         )
         self.add_results_button.clicked.connect(self._add_results_dialog)
+        self.open_campaign_button = QPushButton("Open a set…")
+        self.open_campaign_button.setToolTip(
+            "The folder of a set of runs (a validation, or cases another program made) "
+            "into the queue, with the runs it still lacks"
+        )
+        self.open_campaign_button.clicked.connect(self._open_campaign)
         self.post_settings_button = QPushButton("Post-processing…")
         self.post_settings_button.setToolTip(
             "What is made of a run when it is done: wave spectra, reflection, spurious waves, "
@@ -646,6 +652,7 @@ class RunPage(QWidget):
             self.add_button,
             self.add_open_button,
             self.add_results_button,
+            self.open_campaign_button,
             self.validation_button,
         ):
             adding.addWidget(button)
@@ -660,23 +667,13 @@ class RunPage(QWidget):
         machines = QFrame()
         machines.setObjectName("runMachines")
         left = QVBoxLayout(machines)
-        left.addWidget(QLabel("<b>MACHINES</b>"))
+        left.addWidget(QLabel("<b>MACHINE</b>"))
         left.addWidget(self.machine_card)
-        hint = QLabel("Other computers come in a later version: the runs use this one.")
-        hint.setWordWrap(True)
-        hint.setStyleSheet(f"color: {COLORS['dim']};")
-        left.addWidget(hint)
-        self.campaigns_title = QLabel("<b>SETS OF RUNS</b>")
-        left.addSpacing(10)
-        self.open_campaign_button = QPushButton("Open…")
-        self.open_campaign_button.setToolTip(
-            "The folder of a set of runs back into the queue, with the runs it still lacks"
-        )
-        self.open_campaign_button.clicked.connect(self._open_campaign)
-        campaigns_top = QHBoxLayout()
-        campaigns_top.addWidget(self.campaigns_title, 1)
-        campaigns_top.addWidget(self.open_campaign_button)
-        left.addLayout(campaigns_top)
+        # the sets of runs: only there when there is one
+        self.sets_box = QWidget()
+        sets = QVBoxLayout(self.sets_box)
+        sets.setContentsMargins(0, 10, 0, 0)
+        sets.addWidget(QLabel("<b>SETS OF RUNS</b>"))
         self.campaigns_holder = QWidget()
         self.campaigns_list = QVBoxLayout(self.campaigns_holder)
         self.campaigns_list.setContentsMargins(0, 0, 0, 0)
@@ -686,11 +683,14 @@ class RunPage(QWidget):
         campaigns.setFrameShape(QFrame.NoFrame)
         campaigns.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         campaigns.setWidget(self.campaigns_holder)
-        left.addWidget(campaigns, 1)
+        sets.addWidget(campaigns, 1)
+        left.addWidget(self.sets_box, 1)
+        left.addStretch(0)  # (without sets, the machine stays at the top)
         # (as wide as what is in it needs, which a fixed width overruled)
         need = machines.layout().minimumSize().width()
         machines.setMinimumWidth(max(225, need))
         machines.setMaximumWidth(max(280, need))
+        self.sets_box.hide()
 
         # ---- the queue
         self.lanes = {column: Lane(column, takes=column == "Waiting") for column in COLUMNS}
@@ -976,7 +976,6 @@ class RunPage(QWidget):
         if folder:
             self.add_results(folder)
 
-    # --------------------------------------------------------------- campaigns
     # --------------------------------------------------------------- validation
     def new_validation(self, chosen: list[tuple[str, str]] | None = None) -> None:
         """The dialog of the validation library, then its cases made and queued;
@@ -1420,6 +1419,7 @@ class RunPage(QWidget):
                 self.campaigns_list.insertWidget(index, card)
             held = self.queue.held.get(folder, "")
             card.show_runs(jobs, self.queue.cores, folder == self.campaign, held)
+        self.sets_box.setVisible(bool(campaigns))
         self.all_button.setVisible(bool(self.campaign))
         self._refresh_tanks()
         shown = self.middle.currentWidget()
