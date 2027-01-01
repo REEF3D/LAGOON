@@ -9,9 +9,9 @@ import numpy as np
 import pytest
 
 from lagoonviz.core import validation as v
-from lagoonviz.core.campaigns import campaign_runs, campaign_table
 from lagoonviz.core.data.controlfile import CONTROL, CTRL, ControlFile
 from lagoonviz.core.input_check import check_case
+from lagoonviz.core.run_sets import campaign_runs, campaign_table
 from lagoonviz.core.scenarios.base import G
 
 

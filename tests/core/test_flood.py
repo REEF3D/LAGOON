@@ -191,26 +191,6 @@ def test_a_row_per_run_with_what_the_campaign_varied(tmp_path):
     ]
 
 
-def test_the_flooded_land_as_a_number_of_a_campaign(tmp_path):
-    from lagoonviz.core.campaign_results import Results
-
-    runs_of_a_campaign(tmp_path)
-    for name in ("Q100", "Q200"):
-        (tmp_path / name / "LAGOON_Run").mkdir()
-        (tmp_path / name / "LAGOON_Run" / "exit").write_text("0")
-    results = Results(tmp_path)
-    results.numbers = results.defaults()
-    assert [n.symbol for n in results.numbers] == ["A_flood", "Q_Weir", "volume_Weir"]
-    results.compute()
-    area = next(c for c in results.columns() if c.symbol == "A_flood")
-    assert area.unit == "m2" and area.values[1] > 1.8 * area.values[0]
-    (tmp_path / "Q100" / "LAGOON_Post" / "nwt.json").unlink()
-    fresh = Results(tmp_path)
-    fresh.numbers = [fresh.number("flood", "", "area")]
-    fresh.compute()
-    assert "not post-processed" in fresh.columns()[-1].reasons[0]
-
-
 def test_a_line_drawn_since_makes_a_result_old(tmp_path):
     import os
     import time

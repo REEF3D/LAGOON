@@ -60,7 +60,7 @@ from pathlib import Path
 import numpy as np
 
 from lagoonviz.core.analysis import spectrum, wave_parameters
-from lagoonviz.core.campaign_results import IRREGULAR, REGULAR
+from lagoonviz.core.run_numbers import IRREGULAR, REGULAR
 from lagoonviz.core.tank import Tank, read_tank
 from lagoonviz.core.waves import MOST_PHASE, G, reflection, wavenumber, zero_crossing
 

@@ -327,7 +327,7 @@ def has_flood(result) -> bool:
 
 def _parameters(results) -> tuple[list[str], dict[str, list]]:
     """What the campaigns of the runs varied: (columns, a run's folder -> its values)."""
-    from lagoonviz.core.campaigns import campaign_table
+    from lagoonviz.core.run_sets import campaign_table
 
     names: list[str] = []
     values: dict[str, dict] = {}

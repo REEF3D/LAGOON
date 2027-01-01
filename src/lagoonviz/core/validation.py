@@ -33,9 +33,9 @@ from pathlib import Path
 
 import numpy as np
 
-from lagoonviz.core.campaign_results import Run
-from lagoonviz.core.campaigns import RECORD, TABLE
 from lagoonviz.core.data.controlfile import CONTROL, CTRL, ControlFile
+from lagoonviz.core.run_numbers import Run
+from lagoonviz.core.run_sets import RECORD, TABLE
 from lagoonviz.core.scenarios import SCENARIOS
 from lagoonviz.core.scenarios.base import COST, G
 from lagoonviz.core.scenarios.waves import maccamy_fuchs
@@ -120,7 +120,7 @@ class Benchmark:
 
     def cost(self, solver: str) -> tuple[int, float]:
         """(cells, seconds of one process, rough)."""
-        from lagoonviz.core.grid_study import grid_of
+        from lagoonviz.core.run_sets import grid_of
 
         texts = self.files(solver)
         control = ControlFile(CONTROL, texts[CONTROL])

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The Run mode runs cases; it no longer makes them.** Campaigns (many runs from a table of
+  parameters), campaigns that look for a goal and grid studies are taken out. Everything about
+  running stays: the queue, start times, runs that end once settled, *Go on*, post-processing,
+  validation and case reports. Folders of campaigns that are there stay as they are, and *Open…*
+  brings them back into the queue. For scripts: what the numbers of one run need is now in
+  `lagoonviz.core.run_numbers`, what reads a set of runs in `lagoonviz.core.run_sets`.
 - **Wave basin**, a third look with natural water beside *Sea* and *Harbour* (*View → Viewport
   look*): the run as a model in a hydraulics laboratory. Clear turquoise water over a painted
   floor, seen as the waves bend it, with their net of light; a hall whose windows and lamps are

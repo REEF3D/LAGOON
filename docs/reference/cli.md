@@ -124,7 +124,7 @@ lagoon-post CASE [CASE ...] [options]
 
 | | |
 | --- | --- |
-| `CASE` | case folders, or folders of case folders (a campaign) |
+| `CASE` | case folders, or folders of case folders |
 | `--table TABLE` | write a table with a row per case (CSV, or Excel with `.xlsx`); with wave tanks and floods among the cases two: a sheet each, or `<name>-flood.csv` beside the CSV |
 | `--new` | only the cases run, changed or asked for with other settings since the last time; the table has all of them |
 | `--jobs JOBS` | so many cases at the same time (default 1) |
@@ -148,10 +148,10 @@ lagoon-post CASE [CASE ...] [options]
 
 ```bash
 lagoon-post ~/runs/flume
-lagoon-post ~/campaigns/beach --time 20,40,end --table beach.csv
+lagoon-post ~/runs/beach --time 20,40,end --table beach.csv
 lagoon-post run_*/ --gauges P1,P2,P3 --from 60 --session look.lagoon-session
-lagoon-post ~/campaigns/beach --new --jobs 4 --table beach.xlsx
-lagoon-post ~/campaigns/floods --lines ~/campaigns/floods/001 --balance --gis --table floods.xlsx
+lagoon-post ~/runs/beach --new --jobs 4 --table beach.xlsx
+lagoon-post ~/runs/floods --lines ~/runs/floods/001 --balance --gis --table floods.xlsx
 ```
 
 It writes into each case's `LAGOON_Post`: `nwt.json` (all numbers, the notes and the

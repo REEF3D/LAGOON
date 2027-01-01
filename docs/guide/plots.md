@@ -86,7 +86,7 @@ are dashed in the same row, with bias and RMSE for gauges.
 Gauges are kept as tables in the case's `LAGOON_Gauges` folder, in the format of REEF3D's
 wave gauges, so everything made for those takes them as well: the
 [wave analysis](#wave-analysis), also the one [in a batch](#wave-tanks-in-a-batch) for tanks
-without gauges of their own, measured data, figures, reports and campaigns. Sections are in
+without gauges of their own, measured data, figures and reports. Sections are in
 `LAGOON_Sections`. The case opens with both, switched off. In the properties, *Edit…* changes
 the places, *Update* reads outputs written since, *Save table…* writes a CSV file, *Delete…*
 removes the item and its file.
@@ -150,9 +150,9 @@ The same for all runs of a series, with nothing to click: after every run of the
 1. Open one run, draw the lines and areas that matter, and give them names.
 2. *Post-processing…*, page *Discharge and flood*: *Lines and areas* takes those of that run for all.
    Without that, each run's own are read again.
-3. *Post-process its finished runs* in the campaign's right-click menu.
+3. *Post-process its finished runs* in the right-click menu of a set of runs.
 
-*Discharge and flood* above the queue then has a row per run, after what the campaign varied:
+*Discharge and flood* above the queue then has a row per run, after what varies between them:
 
 | | |
 | --- | --- |
@@ -168,8 +168,7 @@ of SFLOW, NHFLOW and FNPF without waves; *Always* does it with waves (the run-up
 Into each run's `LAGOON_Post` go the discharge, the balances, the flooded land over time and a map of
 the greatest depth on it, and with *GIS maps* those [of the whole run](maps.md#gis-maps-of-the-run). The
 lines are placed in every run, so it opens with them; one of the same name that a run has elsewhere stays,
-the common one is then called *(series)*. In a campaign's *Results* the numbers can be plotted against what
-was varied: *Add a number*, *Flooded land* or the line's name.
+the common one is then called *(series)*.
 
 ## Measured data
 

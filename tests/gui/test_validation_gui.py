@@ -54,7 +54,7 @@ def test_from_the_library_to_the_outcome(window, qtbot, tmp_path, monkeypatch): 
     assert validation.is_suite(suite) and page.campaign == str(suite.resolve())
     (job,) = page.queue.campaigns()[page.campaign]
     actions = {a.text(): a for a in page.campaign_menu(page.campaign).actions()}
-    assert not actions["Add runs…"].isEnabled()
+    assert actions["Results"].isEnabled()
     _write_waves(job.folder, 1.02)
     page.results_button.click()
     view = page.validation_view

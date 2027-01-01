@@ -17,10 +17,10 @@ from pathlib import Path
 
 import numpy as np
 
-from lagoonviz.core.campaign_results import Run, _clean, series_sources
 from lagoonviz.core.data import origin
 from lagoonviz.core.data.setup import read_setup
 from lagoonviz.core.motion import motion_name
+from lagoonviz.core.run_numbers import Run, _clean, series_sources
 from lagoonviz.core.scenarios.base import group_velocity
 from lagoonviz.core.waves import zero_crossing
 

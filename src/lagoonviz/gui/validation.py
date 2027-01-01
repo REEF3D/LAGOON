@@ -54,7 +54,7 @@ from lagoonviz.core.validation import (
     save_table,
     suites_beside,
 )
-from lagoonviz.gui.campaign_results import _axis
+from lagoonviz.gui.axis import nice_axis
 from lagoonviz.gui.theme import COLORS
 
 log = logging.getLogger(__name__)
@@ -98,11 +98,11 @@ class CurvesPlot(QWidget):
             small.setPointSizeF(max(small.pointSizeF() - 1.0, 7.5))
         painter.setFont(small)
         frame = QRectF(self.rect()).adjusted(64, 24, -12, -38)
-        x_ticks, x_low, x_high = _axis(
+        x_ticks, x_low, x_high = nice_axis(
             min(float(np.min(c.x)) for c in self.curves),
             max(float(np.max(c.x)) for c in self.curves),
         )
-        y_ticks, y_low, y_high = _axis(
+        y_ticks, y_low, y_high = nice_axis(
             min(float(np.nanmin(c.y)) for c in self.curves),
             max(float(np.nanmax(c.y)) for c in self.curves),
         )

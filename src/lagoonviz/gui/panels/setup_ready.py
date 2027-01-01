@@ -59,19 +59,6 @@ class ReadyPage(QWidget):
             "REEF3D on this Mac (the run goes on when LAGOON closes)"
         )
         self.run_button.clicked.connect(self._run)
-        self.campaign_button = QPushButton("Campaign…")
-        self.campaign_button.setObjectName("readyCampaign")
-        self.campaign_button.setToolTip(
-            "Many runs from this case: a table of the values that vary (Run mode)"
-        )
-        self.campaign_button.clicked.connect(self._campaign)
-        self.grids_button = QPushButton("Grid study…")
-        self.grids_button.setObjectName("readyGrids")
-        self.grids_button.setToolTip(
-            "The same case on three grids: the order of convergence and the error of the grid "
-            "(Run mode)"
-        )
-        self.grids_button.clicked.connect(lambda: self._in_run_mode("new_grid_study"))
         self.copy_button = QPushButton("Copy the REEF3D command")
         self.copy_button.setToolTip(
             "The command that starts REEF3D in the case folder, for a terminal"
@@ -88,8 +75,7 @@ class ReadyPage(QWidget):
         buttons.addStretch(1)
         runs = QHBoxLayout()
         runs.setContentsMargins(0, 0, 0, 0)
-        for button in (self.run_button, self.campaign_button, self.grids_button):
-            runs.addWidget(button)
+        runs.addWidget(self.run_button)
         runs.addStretch(1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -119,8 +105,6 @@ class ReadyPage(QWidget):
             self.divemesh_button,
             self.copy_button,
             self.run_button,
-            self.campaign_button,
-            self.grids_button,
         ):
             button.setEnabled(has_case)
         unsaved = self.session.inputs_modified(case) if has_case else []
@@ -168,9 +152,6 @@ class ReadyPage(QWidget):
     def _run(self) -> None:
         """The case into the Run mode's queue (saved first), the Run mode shown."""
         self._in_run_mode("run_case")
-
-    def _campaign(self) -> None:
-        self._in_run_mode("new_campaign")
 
     def _in_run_mode(self, what: str) -> None:
         case = self.panel.case_id

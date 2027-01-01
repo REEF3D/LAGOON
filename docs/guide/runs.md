@@ -250,7 +250,7 @@ was built, in yellow when a newer build is there or the source has changed since
   between two times of the day (20:00 and 07:00, say), or both. A right click on a waiting
   card, *Not before…*, does it for one run. Runs that have started go on. LAGOON has to stay
   open; it keeps the Mac awake while runs wait for their time.
-- **Ended once settled.** *End it once it has settled* (right click on a card; for a campaign
+- **Ended once settled.** *End it once it has settled* (right click on a card; for a set of runs
   *End its runs once they have settled* on its card) ends a run when its gauges, forces and
   body motions change by less than 2 %: with regular waves the last five periods against the
   five before, once the waves have passed the last gauge; in a flow the last fifth of the
@@ -260,135 +260,21 @@ was built, in yellow when a newer build is there or the source has changed since
   is to a later time; the gauges and outputs are continued, and the view shows the run from its
   start (the stores `*.lagoon-earlier` hold the parts before). For this LAGOON adds a line to
   the `ctrl.txt` of single runs (`P 48 0 1e9`) with which REEF3D saves its whole state at the
-  end, in `REEF3D_Checkpoint`. *Schedule…* switches that off; runs of campaigns do not keep
+  end, in `REEF3D_Checkpoint`. *Schedule…* switches that off; runs of a set do not keep
   it, and a coupled run cannot go on. *Run again* starts from the beginning.
 
-### Campaigns: many runs from one case
+### Sets of runs
 
-*New campaign…* (or *Campaign…* in the set-up's *Ready to run?*) makes many runs from a
-case and a table of the values that vary:
+Runs that belong together, those of a [validation](#validation-cases-with-a-known-answer) say,
+have a card on the left of the Run mode with how far they are; a click shows these runs only.
 
-1. **The case** and a name: the campaign's folder, beside the case, with a case folder
-   per run in it (`001_H0.05_T1.5`, …). The case itself is not changed.
-2. **What varies**: chosen from the list, or typed (`N 47`, `B 93:2` for the second value
-   of B 93, `control B 1`).
-    - For a case made from a scenario, the first ones are the scenario's: wave height,
-      period, depth, discharge, resolution, the solver, … Each run is set up anew for
-      them, so the grid, the zones, the gauges and the simulated time follow. What you
-      changed by hand in the files is kept in every run; where that stops something from
-      following (a simulated time typed in N 41, say) the dialog says so.
-    - Any other number of ctrl.txt and control.txt: only that value changes. M 10 goes
-      into both files.
-3. **The runs**: *All combinations…* takes the values of each parameter (`0.05, 0.1`,
-   `1 to 3 step 0.5`, `5 from 1 to 3`) and makes a run of every combination. Or type
-   them, paste cells from Excel, or read a CSV or Excel file whose first line names the
-   parameters (*From file…*).
-
-   *Suggested* has the campaigns that suit a scenario: the response curve of a floating box
-   over the wave period, the transmission of a breakwater over its crest height.
-
-Every run is checked as it would be made: *Check* says how many cells it has, what the
-input check finds, and whether it needs more processes than the Mac has cores. Below the
-table are the number of runs and, for cases from a scenario, roughly how long they take
-and how much they write (in red when the disk has less free). *Create and queue* makes
-the folders, all of them or none, and puts the runs at the end of the queue.
-*Elsewhere…* makes the campaign's folder in another place, a larger disk say. Large
-input files (bathymetry) are cloned on a Mac's disk and take no extra space.
-
-On the left of the Run mode each campaign has a card with how far it is; a click shows
-its runs only.
-
-- *Pause* starts no more of its runs, *Go on* does again; other runs are not affected.
-- **When three of its runs in a row fail, a campaign is held**, as the others most likely
-  would too: the card says why. *Go on* continues with the next runs.
-- A right click: *Add runs…* (the same dialog; the runs that are there stay as they are),
-  *Run its next runs first*, *Run again what needs a look*, *Stop the campaign*, *Take the
-  campaign out of the queue*.
-- *Open…* brings a campaign's folder back into the queue: what has finished as done, the
-  rest waiting until *Go on*.
-
-The campaign's folder keeps the table (`campaign.csv`), what LAGOON needs to go on with
-it (`campaign.json`) and the case as it was (`000_case`): runs can be added even when the
-case has been changed or deleted since.
-
-Cases made from a scenario before this version have no record of it: there only single
-values can vary. Other Macs come in a later version.
-
-### The results of a campaign
-
-With a campaign shown, *Results* (beside *Runs*, or in the campaign's right-click menu)
-gives a row per run with its parameters and the numbers chosen, and below it a plot.
-Finished runs come in by themselves while the others go on.
-
-- LAGOON starts with what the runs wrote: the wave height at up to three gauges, the
-  reflection coefficient, the largest force of each force box, the run-up, a floating body's
-  motions. The runs of a *Moored floating box* also start with its response per wave
-  amplitude (`RAO_heave`, `RAO_surge`) and per wave slope (`RAO_pitch`), those of a *Decay
-  test* with the natural period (`heave_Tn`) and the damping ratio (`heave_zeta`).
-- *Add number…*: any statistic (mean, significant or largest wave height, period,
-  maximum, mean, standard deviation, …) of any time series REEF3D wrote (wave gauges,
-  forces, run-up gauges, floating bodies, probes), the reflection and the spurious waves,
-  or how long the run took.
-- *Formula…*: a column worked out from the others by their short names, e.g.
-  `Fx_peak / (1000 * 9.81 * H * d)`. Besides the columns there are `swl`, the still water
-  level, and for cases from a scenario its values (`d` the depth, `H`, `T`, …) and `L`,
-  the wavelength.
-- **over** says which part of each run counts. *The settled part*: the last eight periods
-  of regular waves, all but the first quarter of irregular ones, else the whole run. For
-  the largest force of the whole run, say, choose *the whole run*.
-- **The plot**: a number over a parameter, a line per value of a second one, and all runs
-  or only those with one value of a third. Points are joined where nothing else changes
-  between them. The mouse on a point names its run; a click selects it.
-- A click on a column's head sorts, a right click puts it on the plot or removes it. A
-  double click on a run opens it in the Results. **–** is no number; the mouse on it says
-  why.
-- *Save table…* writes Excel (with a sheet that explains the columns) or CSV, *Save
-  figure…* PDF, SVG or PNG, *Copy* puts the table on the clipboard.
-
-What is chosen stays in the campaign's folder (`results.json`).
-
-### Campaigns that look for a goal
-
-*Goal…* in the campaign dialog takes a question instead of a table: *the lowest crest above the
-water between 0 and 0.3 m for which the wave height behind it over the incident one is at most
-0.1*, or *the wave period at which the amplitude in heave is largest*.
-
-1. Choose the parameter and its range, the number that counts (LAGOON lists what the case will
-   write: heights and transmission, reflection, forces, motions, scour, run-up), what is wanted
-   of it, how close the answer has to be, and the most runs.
-2. LAGOON starts with three runs over the range (five for a largest or smallest value). When
-   they have finished, it chooses the next from their results, until the answer is known to the
-   tolerance. LAGOON has to be open for this; it goes on with it when it is opened again.
-3. The campaign's results say what has been found, with the run on the other side of the
-   limit: *Crest above the water 0.152 m: … is 0.097 (at 0.147 m it is 0.102)*.
-
-This takes for granted that the number goes one way over the range, or has one peak. The plot
-shows whether it does. When a run that is needed fails, the search stops and says so.
-
-### Grid studies
-
-*Grid study…* (in *Ready to run?* and in the campaign dialog) runs the case on three grids
-or more and says how large the grid's error is:
-
-1. Choose how many grids, how far apart (1.5 times from one to the next) and which is the
-   finest: the case's own, or finer ones. LAGOON says how much work that is together.
-2. All directions change alike, the layers in z too. A 2D case stays one cell wide, its
-   gauges in the middle of the cell. The time step follows through `N 47`.
-3. In the results, plot a number over `dx`. Below the plot stand the observed order of
-   convergence, the value without grid error and the uncertainty of the finest grid; the
-   dashed line is the fit, its open point the value for dx → 0.
-
-The grid can vary together with other parameters: *a line per* wave height gives an order for
-each. The method is that of Eça and Hoekstra (2014); with three grids it is the grid
-convergence index (Celik et al. 2008). Where the values do not converge one way, LAGOON says so
-and gives three times their range. Grids of several blocks, of a river corridor or with the
-extent from `geo.dat` cannot be scaled.
-
-```python
-campaign = Campaign("~/runs/flume")
-campaign.grid_study(grids=3, ratio=1.5)
-campaign.create()
-```
+- *Pause* starts no more of them, *Go on* does again; other runs are not affected.
+- **When three of them in a row fail, the set is held**, as the others most likely would fail
+  too: the card says why. *Go on* continues with the next runs.
+- A right click: *Run its next runs first*, *Run again what needs a look*, *Stop the set*, *Take
+  the set out of the queue*.
+- *Open…* brings the folder of a set back into the queue: what has finished as done, the rest
+  waiting until *Go on*.
 
 ### A case as a report
 
@@ -425,7 +311,7 @@ the results against the reference and says how far off they are:
 | Breaking wave forces on a cylinder | measurements of tutorial 11.15 | CFD, NHFLOW |
 
 1. Tick the cases; the quick ones, together a few minutes, are ticked already. *Create and
-   queue* makes them as a campaign.
+   queue* makes them as a set of runs.
 2. Its *Results* have a row per number: REEF3D's, the reference, the difference and what it
    may be. A click shows the curves, the reference broad and grey, REEF3D's on it.
 3. After a change of REEF3D, *Run these again…* runs the same cases anew. *beside* then puts an
@@ -476,13 +362,13 @@ saved session shows its own: set the view up once, save the session, choose it.
   priority than the simulations. It goes on when LAGOON closes. One that takes longer
   than an hour is ended.
 - *Post-process* does it for the selected run, again after a change of the settings;
-  *Post-process its finished runs* in a campaign's right-click menu for all of them.
+  *Post-process its finished runs* in the right-click menu of a set for all of them.
 - *Add results…* takes a case that ran elsewhere, on a cluster say, or a folder of such
   cases: they are post-processed, not run. One post-processed before with
   [`lagoon-post`](../reference/cli.md#lagoon-post) brings its numbers along.
 - *Show figures* opens the run's `LAGOON_Post` folder.
 
-*Wave tanks*, above the queue, has a row per post-processed run (of the campaign shown,
+*Wave tanks*, above the queue, has a row per post-processed run (of the set shown,
 or all): the incident wave height and its share of the target, $K_r$ and its spread, the
 spurious waves, the height lost along the tank, and notes on what could not be told.
 *Save table…* writes Excel or CSV; a double click opens the run's results. *Discharge and

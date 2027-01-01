@@ -124,7 +124,7 @@ class ScheduleDialog(QDialog):
         self.keep.setChecked(queue.keep_checkpoints)
         self.keep.setToolTip(
             "Adds P 48 to ctrl.txt when it has none: REEF3D then saves the whole state at the "
-            "end, and when it is stopped. Not for the runs of campaigns"
+            "end, and when it is stopped. Not for the runs of sets"
         )
         note = QLabel(
             "LAGOON has to stay open. It keeps the Mac awake while runs wait for their time; leave "

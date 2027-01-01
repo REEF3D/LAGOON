@@ -34,7 +34,7 @@ POINTS = 3000
 
 def _series_figures(folder: Path, place: Path) -> list[tuple[str, Path, str]]:
     """The main time series of a run, drawn: ("results", PNG, caption)."""
-    from lagoonviz.core.campaign_results import Run, series_sources
+    from lagoonviz.core.run_numbers import Run, series_sources
     from lagoonviz.render.figure import FigureSpec, _context, _figure, _label, save_figure
 
     run = Run(folder)

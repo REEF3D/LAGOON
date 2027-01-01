@@ -189,7 +189,7 @@ def _of_water(number) -> bool:
 
 def result_rows(folder: str | Path) -> list[tuple[str, str]]:
     """The numbers a campaign's table would start with, of one run."""
-    from lagoonviz.core.campaign_results import Window, single_run_numbers
+    from lagoonviz.core.run_numbers import Window, single_run_numbers
 
     rows = []
     for number, value, unit, _why in single_run_numbers(folder, Window()):
@@ -260,8 +260,8 @@ def case_blocks(
     "sketch", "results" or "water"; ``water``: its discharge and flood
     (:func:`water_blocks`)."""
     from lagoonviz import __version__
-    from lagoonviz.core.campaigns import case_scenario
     from lagoonviz.core.input_check import check_case
+    from lagoonviz.core.run_sets import case_scenario
 
     folder = Path(folder).expanduser().resolve()
     parts = parts or Parts()

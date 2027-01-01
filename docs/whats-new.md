@@ -20,8 +20,6 @@ REEF3D's results; it now goes with a case from the first idea to the figure in t
 
 - **The Run page**: a queue of runs on your computer with progress, gauges and time step as they go;
   at night, or ended by themselves once settled.
-- **Campaigns**: many runs from one case and a table of parameters, their results in one table and
-  plotted against the parameters.
 - **Validation**: cases with a known answer, run on your computer and held against theory and
   measurements.
 
