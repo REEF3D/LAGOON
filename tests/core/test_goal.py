@@ -247,3 +247,10 @@ def test_a_goal_is_followed_by_one_window_only(tmp_path, programs, monkeypatch):
     assert all(j.state == "done" for j in second.jobs)  # not read again yet
     second._follow_goals()
     assert len(made) == 1 and len(campaign_runs(campaign.folder)) == 4
+
+
+def test_a_goal_that_does_not_read_is_none(tmp_path):
+    for text in ("", "{", "[]", '{"numbers": 3}'):
+        (tmp_path / "goal.json").write_text(text)
+        assert Goal.load(tmp_path) is None
+        assert progress_text(tmp_path) == ""

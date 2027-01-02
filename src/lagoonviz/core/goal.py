@@ -97,7 +97,7 @@ class Goal:
             data["numbers"] = [Number(**one) for one in data.get("numbers", [])]
             goal = cls(**data)
             goal.check()
-        except (OSError, ValueError, TypeError, KeyError):
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
             return None
         return goal
 

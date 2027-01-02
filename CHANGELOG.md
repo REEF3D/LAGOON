@@ -28,6 +28,7 @@
   *Go on* is then left to that program, also when the campaign is taken out of the queue and opened again.
 - Run mode: *Campaigns* is only there when there is one; *Open a campaign…* is beside the other buttons
   that add runs. A script or another program can make a campaign's folder too.
+- Fixed: a damaged `goal.json` of a campaign stopped what is shown of it.
 - Grid studies of a 2D case with a `coral.txt` say that its masses and springs do not follow the cells.
 - For scripts: what the numbers of one run need is in `lagoonviz.core.run_numbers`, what reads the folder
   of a campaign in `lagoonviz.core.run_sets`.
