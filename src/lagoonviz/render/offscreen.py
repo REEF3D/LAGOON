@@ -4,6 +4,7 @@
     lagoon-render run/ view.png                     # a case folder: default view
     lagoon-render figure.lagoon-session view.png    # a saved session: its view and time
     lagoon-render run/ frame.png --time 120 --size 1920x1080
+    lagoon-render run_2/ run_2.png --like harbour.lagoonview   # as another run was shown
     lagoon-render run/ waves.mp4 --fps 25 --start 110 --end 400   # an animation
     lagoon-render run/ still.png --engine cycles --style open_ocean  # path traced (Blender)
 
@@ -159,8 +160,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--style",
         choices=["studio", "ocean", *PRESETS],
-        default="studio",
-        help="look: studio, ocean, or a cinematic one (sea, open_ocean, wave_flume, ...)",
+        help="look: studio, ocean, or a cinematic one (sea, open_ocean, wave_flume, ...); "
+        "default: that of the saved view (--like), else studio",
+    )
+    parser.add_argument(
+        "--like",
+        metavar="VIEW",
+        help="show the case as a saved view does (View > Save this view, .lagoonview): items, "
+        "colours, cuts, camera",
     )
     cycles = parser.add_argument_group("path tracing (Blender Cycles, a cinematic look)")
     cycles.add_argument(
@@ -214,6 +221,16 @@ def main(argv: list[str] | None = None) -> int:
     width, _, height = args.size.lower().partition("x")
     size = (int(width), int(height))
     session = _session_for(Path(args.source).expanduser())
+    if args.like:
+        try:
+            applied = session.use_view(args.like)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        for note in applied.notes:
+            print(f"note: {note}")
+        if args.style is None and applied.look in ("studio", "ocean", *PRESETS):
+            args.style = applied.look
+    args.style = args.style or "studio"
     if args.engine == "cycles":
         return _path_trace(session, args, size)
     if Path(args.output).suffix.lower() in MOVIE_SUFFIXES:

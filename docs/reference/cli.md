@@ -49,7 +49,8 @@ lagoon-render SOURCE OUTPUT [options]
 | `--time TIME` | the time (or output) to show |
 | `--size SIZE` | image size, e.g. `1920x1080` (default `1600x900`) |
 | `--view VIEW` | `perspective`, `top`, `front`, `right`, or the 2D views `2d`, `2d-front`, `2d-right` (default: the session's view) |
-| `--style STYLE` | the look: `studio`, `ocean`, `sea`, `harbour`, `open_ocean`, `wave_flume`, `underwater` |
+| `--like VIEW` | show the case as a saved view does (*View → Save this view…*, `.lagoonview`): items, colours, cuts, camera; what does not fit is printed |
+| `--style STYLE` | the look (default: that of `--like`, else `studio`): `studio`, `ocean`, `sea`, `harbour`, `open_ocean`, `wave_flume`, `underwater` |
 | `--fps FPS` | films: frames per second (default 25) |
 | `--start START` | films: the first output (default: the first with data) |
 | `--end END` | films: the last output (default: the last) |
@@ -67,6 +68,7 @@ lagoon-render SOURCE OUTPUT [options]
 lagoon-render ~/runs/flume view.png --time 120 --size 1920x1080
 lagoon-render flume.lagoon-session flume.mp4 --start 100 --end 400 --every 2
 lagoon-render flume.lagoon-session still.png --engine cycles --style open_ocean
+lagoon-render ~/runs/flume_2 view_2.png --like flume.lagoonview
 ```
 
 ## lagoon-convert

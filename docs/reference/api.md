@@ -2,7 +2,8 @@
 
 Every action of the window is a method of `Session`; see [Scripting](../scripting.md)
 for how to use it. Changes to the scene are commands (undo, redo, the script);
-view state (time, camera, camera path, 2D view) is not.
+view state (time, camera, camera path, 2D view) is not, unless it is taken over from another
+run (`show_run`, `same_view`, `use_view`): then it goes with the items.
 
 ::: lagoonviz.core.session.Session
     options:

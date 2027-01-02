@@ -829,7 +829,8 @@ class Viewport3D(QWidget):
         if self.case_filter and self.case_filter not in self.session.scene:
             self.case_filter = ""  # its case was removed
         current = set(self.items())
-        for item_id in list(self.view.item_ids):
+        # (also those whose frame is still to come: it was shown once it had come)
+        for item_id in [*self.view.item_ids, *(i for i in self._wanted if i not in current)]:
             if item_id not in current:
                 self.view.remove(item_id)
                 self._shown_keys.pop(item_id, None)
@@ -1352,6 +1353,14 @@ class Viewport3D(QWidget):
             return
         if event == "follow":  # (from the view as it is)
             self._follow_at = None
+        if event == "camera":  # another run's view taken over, or given back
+            if self.session.scene.camera:
+                self.view.set_camera_state(self.session.scene.camera)
+                self.controller.sync()  # (moved by LAGOON: the controller follows)
+                self._show_heading()
+                self._view_moved()
+                self.redraw()
+            return
         if event in ("camera_keys", "follow"):
             self.follow_path()
             return

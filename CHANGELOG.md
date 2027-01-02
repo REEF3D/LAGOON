@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Same view for another run** (*View → Same view for another run…*, Ctrl/Cmd+Shift+V): another run
+  with the items, colours, cuts, camera and light of the one shown, in its place or beside it, as
+  one undo step. The runs in the same folder are in a list. Colour ranges are the same in both
+  unless switched off. Gauges, sections, discharge lines and statistics placed in LAGOON are read
+  from the other run; what does not fit is said. Works between solvers and for coupled runs.
+  *Save this view…* and *Use a saved view…* keep a view as a file (`.lagoonview`), `lagoon-render
+  --like` draws any run so. Scripts: `session.show_run`, `same_view`, `save_view`, `use_view`.
+- Fixed: an item moved to an output without its variable kept the flow texture and the iso-line of
+  that variable, and was not drawn.
+- Fixed: *Compare side by side*: an item whose data was still being read when a view was given to the
+  other case was drawn in both views.
 - **The Run mode runs cases; it does not make them.** Many runs from a table of parameters, which
   earlier states of this version could make, are left to scripts and other programs. The folder of
   such runs comes into the queue with *Open a set…*. For scripts: what the numbers of one run need

@@ -298,6 +298,23 @@ class BuildingPart:
             tip="Two 3D views, one case each; cameras and time move together",
         )
         self.act_compare.setCheckable(True)
+        self.act_same_view = self._action(
+            "&Same view for another run...",
+            self.same_view_dialog,
+            "Ctrl+Shift+V",
+            tip="Show another run as this one is shown: items, colours, cuts, camera and light; "
+            "in its place, or beside it to compare",
+        )
+        self.act_save_view = self._action(
+            "Save this &view...",
+            self.save_view_dialog,
+            tip="Keep the items, colours, cuts, camera and light as a file, for any other run",
+        )
+        self.act_use_view = self._action(
+            "&Use a saved view...",
+            self.use_view_dialog,
+            tip="Show the case of the selected item as a saved view does",
+        )
         self.act_wide_setup = self._action(
             "&Wide set-up",
             self.set_wide_setup,
@@ -428,6 +445,7 @@ class BuildingPart:
         file_menu.addAction(self.act_open_case)
         file_menu.addAction(self.act_open_file)
         file_menu.addAction(self.act_open_remote)
+        file_menu.addAction(self.act_same_view)
         file_menu.addAction(self.act_reload)
         file_menu.addAction(self.act_follow)
         file_menu.addSeparator()
@@ -534,6 +552,9 @@ class BuildingPart:
         view_menu.addAction(self.act_captions)
         view_menu.addAction(self.act_shots)
         view_menu.addSeparator()
+        view_menu.addAction(self.act_same_view)
+        view_menu.addAction(self.act_save_view)
+        view_menu.addAction(self.act_use_view)
         view_menu.addAction(self.act_compare)
         view_menu.addAction(self.act_full_screen)
         view_menu.addAction(self.act_play)

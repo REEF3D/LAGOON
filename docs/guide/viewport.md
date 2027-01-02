@@ -114,6 +114,55 @@ in each (with two cases open). The cameras and the time move together, so the
 same wave can be compared in two runs. For their difference as a map and in numbers:
 [Difference of two runs](scene.md#difference-of-two-runs).
 
+## Same view for another run
+
+A run is set up to be looked at: colours, a cut, the camera, the light. *View → Same view for another
+run…* (++ctrl+shift+v++; also in the File menu, and a right click in the Scene panel) gives all of
+it to another run:
+
+1. The list has the other open cases and the runs in the same folder; *Another folder…* takes one
+   from elsewhere.
+2. **In its place** closes the run shown now and shows the other. **Beside it, to compare** keeps
+   both, in two views with one camera and one time.
+3. *Show*, or a double click on the run.
+
+*Undo* brings back what was, in one step.
+
+**What goes over**: the items with their colours, contour lines, arrows, cuts and names, and which are
+switched off; the vertical scale and the calculated fields; the camera, 2D or 3D, the time, the sun
+and the looks' settings; captions, shots and the camera path. Gauges, sections, discharge lines and
+statistics maps placed in LAGOON are read anew from the other run's outputs (only those that are
+switched on).
+
+**Same colours for the same values**: automatic colour ranges are fixed as they are now, so two
+pictures can be compared. With *Beside it* they are fixed in both runs. Without the tick each run keeps a
+range of its own.
+
+**What does not fit** is left out, and LAGOON says what and why: a slice where the other run wrote no 3D
+output, a variable it does not have. What only the other run has stays as it opened. Another solver will
+do: NHFLOW's view fits CFD as far as the outputs are alike. The models of a coupled run go together.
+
+**Another size or place**: where the two domains share less than half of their length or width, cuts go
+to the same share of the domain and the camera is moved and set back to match. Otherwise both stay
+where they are, in metres.
+
+*View → Save this view…* keeps it as a file (`.lagoonview`), *Use a saved view…* gives it to the case of
+the selected item, today or next month. For many runs without a window:
+
+```bash
+for run in runs/*/; do lagoon-render "$run" "$(basename "$run").png" --like harbour.lagoonview; done
+```
+
+In a script:
+
+```python
+session.show_run("runs/run_2")                # in the place of the first case
+session.show_run("runs/run_3", beside=True)
+session.save_view("harbour.lagoonview")
+done = session.use_view("harbour.lagoonview")
+print(done.notes)                             # what did not fit
+```
+
 ## Full screen
 
 *View → Full screen viewer* (++ctrl+shift+f++) shows only the 3D view and the

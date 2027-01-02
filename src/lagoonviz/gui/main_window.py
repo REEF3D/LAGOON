@@ -64,6 +64,7 @@ from lagoonviz.gui.window.files import FilesPart
 from lagoonviz.gui.window.items import ItemsPart
 from lagoonviz.gui.window.modes import ModesPart
 from lagoonviz.gui.window.results import ResultsPart
+from lagoonviz.gui.window.same_view import SameViewPart
 from lagoonviz.gui.window.views import ViewsPart
 
 
@@ -73,6 +74,7 @@ class MainWindow(
     ItemsPart,
     ResultsPart,
     ViewsPart,
+    SameViewPart,
     FilesPart,
     QMainWindow,
 ):
@@ -236,6 +238,7 @@ class MainWindow(
         self.bridge.timeChanged.connect(self._plots_time)
 
         self._build_actions()
+        self.scene_tree.tree.addAction(self.act_same_view)  # (its right click)
         self.act_wide_setup.setIconText("Wide")
         self.wide_button = self.setup_panel.add_action_button(self.act_wide_setup)
         self._build_menus()

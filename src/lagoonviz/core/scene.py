@@ -36,6 +36,7 @@ DATA_RESET = "data"
 
 #: events of view state, not of the items (panels that only show items skip them)
 VIEW_EVENTS = (
+    "camera",
     "camera_keys",
     "sun",
     "sky",
@@ -51,6 +52,12 @@ VIEW_EVENTS = (
 
 #: the Sea look's ripples as sessions had them on a free surface -> its "ripples" now
 OLD_RIPPLES = {"none": 0.0, "light": 0.5, "strong": 1.6}
+
+#: what :meth:`Scene.to_dict` has of the view: all but the items and the mode
+VIEW_KEYS = (
+    "time", "camera", "plan_view", "plan_side", "camera_keys", "camera_path", "follow", "sun",
+    "clock", "sky", "sea_look", "quays", "play_range", "legend", "captions", "shots",
+)  # fmt: skip
 
 #: what the session works on: the results of a run, or its set-up (the input files,
 #: DIVEMesh's grid); each mode shows its own items
@@ -473,6 +480,27 @@ class Scene:
             item.properties = merged
         self._items = {item.id: item for item in items}
         self._counters = {str(k): int(v) for k, v in data.get("counters", {}).items()}
+        old_look: dict[str, Any] = {}
+        for item in items:  # (two were settings of each free surface once)
+            if item.properties.pop("sea_around", True) is False:
+                old_look["ocean"] = False
+            ripples = item.properties.pop("ripples", "medium")
+            if ripples in OLD_RIPPLES:
+                old_look["ripples"] = OLD_RIPPLES[ripples]
+        self._read_view(data, old_look)
+        mode = str(data.get("mode", "results"))
+        self.mode = mode if mode in MODES else "results"
+        other = data.get("other_visibility", {})
+        self.other_visibility = (
+            {str(k): bool(v) for k, v in other.items() if k in self._items}
+            if isinstance(other, dict)
+            else {}
+        )
+        self._notify("reset", None)
+
+    def _read_view(self, data: dict[str, Any], old_look: dict[str, Any] | None = None) -> None:
+        """What is not an item of a saved session: the time, the camera, the sun, ...; what
+        another version wrote and this one cannot read is left out."""
         self.time = float(data.get("time", 0.0))
         camera = data.get("camera")
         self.camera = copy.deepcopy(camera) if isinstance(camera, dict) else None
@@ -509,13 +537,7 @@ class Scene:
         self.sky = sky if sky in SKIES else None
         look = data.get("sea_look") or {}
         look = {k: v for k, v in look.items() if k in SEA_OPTIONS or k == "looks"}
-        for item in items:  # (two were settings of each free surface once)
-            if item.properties.pop("sea_around", True) is False:
-                look["ocean"] = False
-            ripples = item.properties.pop("ripples", "medium")
-            if ripples in OLD_RIPPLES:
-                look["ripples"] = OLD_RIPPLES[ripples]
-        self.sea_look = _chosen(look)
+        self.sea_look = _chosen(look | (old_look or {}))
         self.quays = [_quay(q) for q in data.get("quays") or []]
         played = data.get("play_range")
         self.play_range = (
@@ -548,15 +570,38 @@ class Scene:
             except ValueError:
                 full = dict(LAYOUT)
             self.legend = {k: v for k, v in full.items() if v != LAYOUT[k]}
-        mode = str(data.get("mode", "results"))
-        self.mode = mode if mode in MODES else "results"
-        other = data.get("other_visibility", {})
-        self.other_visibility = (
-            {str(k): bool(v) for k, v in other.items() if k in self._items}
-            if isinstance(other, dict)
-            else {}
-        )
-        self._notify("reset", None)
+
+    def view(self) -> dict[str, Any]:
+        """All of the view but the items: the time, the camera, 2D or 3D, the sun, the looks'
+        settings, captions, shots, ... (:data:`VIEW_KEYS`), as a saved session has it."""
+        whole = self.to_dict()
+        return {k: whole[k] for k in VIEW_KEYS}
+
+    def put_view(self, view: dict[str, Any]) -> None:
+        """Take a :meth:`view` over (a part of one: the rest stays); observers are told of
+        each thing that changed."""
+        before = self.view()
+        self._read_view(before | {k: copy.deepcopy(v) for k, v in view.items() if k in VIEW_KEYS})
+        now = self.view()
+        changed = {k for k in VIEW_KEYS if now[k] != before[k]}
+        # (2D or 3D first: it frames the view, the camera comes after)
+        for event, keys in (
+            ("view", ("plan_view", "plan_side")),
+            ("sun", ("sun", "clock")),
+            ("sky", ("sky",)),
+            ("sea_look", ("sea_look", "quays")),
+            ("play_range", ("play_range",)),
+            ("legend", ("legend",)),
+            ("captions", ("captions",)),
+            ("shots", ("shots",)),
+            ("time", ("time",)),
+            ("camera", ("plan_view", "plan_side", "camera")),
+            ("follow", ("follow",)),
+            ("camera_keys", ("camera_keys", "camera_path")),
+        ):
+            # (the 3D view may have moved since it told its camera)
+            if changed & set(keys) or (event == "camera" and "camera" in view):
+                self._notify(event, None)
 
     def save(self, path: str | Path) -> None:
         Path(path).write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")

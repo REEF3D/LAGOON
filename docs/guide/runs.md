@@ -195,7 +195,8 @@ say it.
 ## Several runs
 
 Open more cases into the same session; each item has a *Case* property naming the
-case it shows. *View → Compare side by side* (++ctrl+shift+2++) shows two cases in
+case it shows. [*Same view for another run…*](viewport.md#same-view-for-another-run) opens the next
+one with the colours, cuts and camera of this one. *View → Compare side by side* (++ctrl+shift+2++) shows two cases in
 two 3D views with linked cameras and time ([The 3D view](viewport.md#compare)).
 
 ## The Run mode

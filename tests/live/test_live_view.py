@@ -686,3 +686,40 @@ def test_drawing_on_a_case_in_utm(live, tmp_path):
     dots = np.asarray(sketched[-1][1])
     assert abs(dots[:, :2]).max() < 1000
     port.set_2d(False)
+
+
+# ======================================================================== another run
+def test_another_run_is_seen_from_the_same_place(live, tmp_path):
+    """Same view for another run: the camera stays, in its place, and Undo brings back the
+    run and the camera it was seen with."""
+    session, window = live.window.session, live.window
+    case = next(i.id for i in session.scene if i.kind == "case")
+    live.zoom(4)
+    before, forward = live.position.copy(), live.forward.copy()
+    other = make_run(tmp_path / "other", frames=3)
+    window.show_same_view(other, case)
+    live.wait_for_data()
+    live.settle()
+    np.testing.assert_allclose(live.position, before, atol=1e-6)
+    np.testing.assert_allclose(live.forward, forward, atol=1e-6)
+    assert live.seen() > 0.15
+    live.zoom(-6)
+    assert np.linalg.norm(live.position - before) > 0.1
+    window.act_undo.trigger()
+    live.wait_for_data()
+    live.settle()
+    np.testing.assert_allclose(live.position, before, atol=1e-6)
+    assert case in session.scene and live.seen() > 0.15
+
+
+def test_compared_each_view_has_its_own_run_alone(live, tmp_path):
+    """A frame that came after the view was given to the other run was shown there too."""
+    session, window = live.window.session, live.window
+    case = next(i.id for i in session.scene if i.kind == "case")
+    session.add_slice("y")  # (its frame is not there yet)
+    window.show_same_view(make_run(tmp_path / "other", frames=3), case, beside=True)
+    live.wait_for_data()
+    live.settle()
+    for view, owner in ((window.viewport, case), (window.viewport2, "case-2")):
+        assert view.view.item_ids
+        assert {session.data.case_item(i).id for i in view.view.item_ids} == {owner}

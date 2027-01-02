@@ -21,6 +21,39 @@ from lagoonviz.core.kinds import KINDS
 from lagoonviz.core.session_parts.common import _StatisticsJob, log
 
 
+def variables_fitted(kind: str, properties: dict, dataset, calculated=()) -> dict[str, Any]:
+    """The properties of an item that name a variable ``dataset`` has not (nor can calculate),
+    with one it has: what it is coloured by, its contour lines, iso-surface, arrows, ..."""
+    from lagoonviz.core.calculator import usable
+    from lagoonviz.core.data.manager import BED_ARRAYS
+    from lagoonviz.core.data.mesh import variable_names
+    from lagoonviz.core.vectors import split_vectors
+
+    made = variable_names(usable(list(calculated), dataset.components))
+    if kind == "bathymetry":  # (made where the output has none)
+        made = [*made, *BED_ARRAYS]
+    names = set(dataset.variables()) | set(made) | {"none"}
+    fields = {n.partition(".")[0] for n in names}
+    vectors = [n for n, c in dataset.components.items() if c == 3]
+    scalars = [n for n in [*dataset.variables(), *made] if n != "none"]
+    fitted: dict[str, Any] = {}
+    for key, value in properties.items():
+        value = str(value)
+        if key == "variable" and value not in names and value.partition(".")[0] not in fields:
+            fitted[key] = dataset.default_variable()
+        elif key in ("contour_by", "iso_line_of") and value not in names:
+            fitted[key] = "none"
+        elif key == "iso_by" and value != "none" and value.partition(".")[0] not in fields:
+            fitted[key] = scalars[0] if scalars else "none"
+        elif key == "vectors_of" and value != "none" and split_vectors(value)[0] not in vectors:
+            fitted[key] = "none"
+        elif key == "lic_of" and value != "none" and value not in vectors:
+            fitted[key] = "none"
+        elif key == "streamlines_of" and value != "none" and value not in vectors:
+            fitted[key] = vectors[0] if vectors else "none"
+    return fitted
+
+
 class ItemsPart:
     """A part of :class:`Session` (module doc)."""
 
@@ -346,8 +379,6 @@ class ItemsPart:
         lines, iso-surface, arrows, streamlines) that the new one lacks, as it has them
         (a variable it has none of made the item fail at every frame: "no variable
         'phi'")."""
-        from lagoonviz.core.vectors import split_vectors
-
         item = self.scene.get(item_id)
         props = {**item.properties, **changes}
         try:
@@ -357,28 +388,7 @@ class ItemsPart:
             return {}
         if dataset is None:
             return {}
-        from lagoonviz.core.calculator import usable
-        from lagoonviz.core.data.mesh import variable_names
-
-        made = variable_names(usable(self.data.calculated(item_id), dataset.components))
-        names = set(dataset.variables()) | set(made) | {"none"}
-        fields = {n.partition(".")[0] for n in names}
-        vectors = [n for n, c in dataset.components.items() if c == 3]
-        scalars = [n for n in [*dataset.variables(), *made] if n != "none"]
-        fitted: dict[str, Any] = {}
-        for key, value in item.properties.items():
-            value = str(value)
-            if key == "variable" and value not in names and value.partition(".")[0] not in fields:
-                fitted[key] = dataset.default_variable()
-            elif key == "contour_by" and value not in names:
-                fitted[key] = "none"
-            elif key == "iso_by" and value != "none" and value.partition(".")[0] not in fields:
-                fitted[key] = scalars[0] if scalars else "none"
-            elif key == "vectors_of" and value != "none" and split_vectors(value)[0] not in vectors:
-                fitted[key] = "none"
-            elif key == "streamlines_of" and value != "none" and value not in vectors:
-                fitted[key] = vectors[0] if vectors else "none"
-        return fitted
+        return variables_fitted(item.kind, item.properties, dataset, self.data.calculated(item_id))
 
     def _cut_moved_to_case(self, item_id: str, case_id: str) -> dict[str, Any] | None:
         """A slice (or streamlines' seed plane) put on another case: its new properties,

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from contextlib import contextmanager
 from typing import Any
 
 from lagoonviz.core.kinds import default_properties, kind_spec, validate
@@ -424,6 +425,26 @@ class Batch(Command):
         return self.script
 
 
+class PutView(Command):
+    """The camera, the time, the sun, the looks' settings, ... taken over from another run's
+    view (``scene.view()``), with the items that go with them: so these are undone too."""
+
+    def __init__(self, view: dict[str, Any], script: str = "", label: str = "View"):
+        self.view, self.script, self.label = view, script, label
+        self._before: dict[str, Any] | None = None
+
+    def do(self, scene: Scene) -> None:
+        self._before = scene.view()
+        scene.put_view(self.view)
+
+    def undo(self, scene: Scene) -> None:
+        assert self._before is not None
+        scene.put_view(self._before)
+
+    def to_script(self) -> str:
+        return self.script
+
+
 class SetMode(Command):
     """Switch between the results of a run and its set-up (see ``scene.MODES``).
 
@@ -481,6 +502,42 @@ class CommandStack:
         self._listeners: list[StackListener] = []
         self._merge_open = False
         self._merged_pending = False
+        #: commands that are being made one step (:meth:`as_one`); None: each is its own
+        self._joined: list[Command] | None = None
+
+    @contextmanager
+    def as_one(self, script: str, label: str, more_of: Batch | None = None):
+        """The commands executed meanwhile are one undo step, and one line of script; what
+        went wrong in between takes them all back. ``more_of``: they belong to that step,
+        the last one done. Gives the step."""
+        if self._joined is not None:
+            raise RuntimeError("already making one step of several commands")
+        step = Batch([], script, label)
+        self._joined = step.commands
+        try:
+            with self.scene.together():
+                yield step
+        except BaseException:
+            self._joined = None
+            step.undo(self.scene)
+            self._notify("undo", step)
+            raise
+        self._joined = None
+        if more_of is not None and self._done and self._done[-1] is more_of:
+            more_of.commands += step.commands
+            more_of.script = step.script
+            self._done.pop()
+            step = more_of
+        self._record(step)
+
+    def _record(self, command: Command) -> None:
+        self._done.append(command)
+        if len(self._done) > self.limit:
+            self._done.pop(0)
+        self._merge_open = False
+        self._merged_pending = False
+        self._undone.clear()
+        self._notify("do", command)
 
     def subscribe(self, callback: StackListener) -> None:
         self._listeners.append(callback)
@@ -492,6 +549,9 @@ class CommandStack:
     def execute(self, command: Command, merge: bool = False) -> Command:
         """Run a command. With ``merge=True`` it may fold into the previous one."""
         command.do(self.scene)
+        if self._joined is not None:
+            self._joined.append(command)
+            return command
         if merge and self._merge_open and self._done and self._done[-1].merge(command):
             merged = self._done[-1]
             self._merged_pending = True

@@ -97,6 +97,27 @@ def test_command_line(reef3d_run, tmp_path, capsys):
     assert "Free surface" in capsys.readouterr().out
 
 
+def test_command_line_like_a_saved_view(reef3d_run, tmp_path, capsys):
+    """--like: the case as a saved view shows it, here without the free surface."""
+    from reef3d_fixtures import make_run
+
+    session = Session()
+    session.open_case(str(reef3d_run))
+    session.set_visible("free_surface-1", False)
+    session.add_slice("y")
+    view = session.save_view(tmp_path / "cut", look="ocean")
+    out = tmp_path / "frame.png"
+    other = make_run(tmp_path / "other", objects=True)
+    asked = [str(other), str(out), "--size", "200x120", "--like", str(view)]
+    assert main(asked) == 0
+    said = capsys.readouterr().out
+    assert "Slice" in said and "Free surface" not in said
+    assert "note: Only in this run" in said
+    (tmp_path / "no.lagoonview").write_text("nothing")
+    with pytest.raises(SystemExit):
+        main([*asked[:-1], str(tmp_path / "no.lagoonview")])
+
+
 def test_render_slice(reef3d_run):
     session = Session()
     session.open_case(reef3d_run)
