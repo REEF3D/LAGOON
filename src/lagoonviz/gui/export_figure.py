@@ -43,6 +43,7 @@ CONTENTS = (
     ("spectra", "Wave spectra of the plots"),
     ("validation", "Compare with measurements"),
     ("profiles", "Free surface lines"),
+    ("verticals", "Vertical profiles"),
     ("view", "3D view"),
     ("setup", "Case set-up (plan and side view)"),
 )
@@ -60,6 +61,10 @@ def available_contents(session: Session, has_rows: bool) -> list[tuple[str, str]
             continue
         if key == "profiles" and not any(
             session.scene.get(i).visible and data.profile_lines(i) for i in data.profile_items()
+        ):
+            continue
+        if key == "verticals" and not any(
+            session.scene.get(i).visible and data.vertical_curves(i) for i in data.vertical_items()
         ):
             continue
         if key == "view" and not data.data_items():
@@ -374,6 +379,10 @@ def make_figure(window, settings: dict, dpi: int | None = None):
         ), spec
     if content == "profiles":
         return profile_figure(session, spec), spec
+    if content == "verticals":
+        from lagoonviz.render.figure import vertical_figure
+
+        return vertical_figure(session, spec), spec
     if content == "setup":
         from lagoonviz.render.setup_sketch import setup_figure
 

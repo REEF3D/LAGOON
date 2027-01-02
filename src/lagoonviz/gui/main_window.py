@@ -39,6 +39,7 @@ from lagoonviz.gui.panels import (
     SceneTreePanel,
     SetupPanel,
     TimelinePanel,
+    VerticalsPanel,
     create_viewport,
 )
 from lagoonviz.gui.resources import app_icon_path
@@ -150,6 +151,7 @@ class MainWindow(
         self.timeline.waits_for = self._views_wait_for
         self.plots = PlotsPanel(self.bridge)
         self.profiles = ProfilesPanel(self.bridge)
+        self.verticals = VerticalsPanel(self.bridge)
         self.run_monitor = RunMonitorPanel(self.bridge)
         self.run_monitor.follow = lambda on: self.set_follow(on)
         self.console = ConsolePanel(self.bridge)
@@ -223,9 +225,11 @@ class MainWindow(
         # free surface lines share the plots' place, as a tab next to them
         self._dock("profiles", "Free surface lines", self.profiles, Qt.BottomDockWidgetArea)
         self.tabifyDockWidget(self.docks["plots"], self.docks["profiles"])
+        self._dock("verticals", "Vertical profiles", self.verticals, Qt.BottomDockWidgetArea)
+        self.tabifyDockWidget(self.docks["profiles"], self.docks["verticals"])
         # how the latest run is going, a tab there too
         self._dock("run", "Run monitor", self.run_monitor, Qt.BottomDockWidgetArea)
-        self.tabifyDockWidget(self.docks["profiles"], self.docks["run"])
+        self.tabifyDockWidget(self.docks["verticals"], self.docks["run"])
         self.docks["plots"].raise_()
         for name in HIDDEN_AT_START:  # in their places, for when they are shown
             self.docks[name].hide()

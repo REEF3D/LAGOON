@@ -17,7 +17,7 @@ SESSION_FILTER = f"LAGOON session (*{SESSION_EXTENSION});;All files (*)"
 LAYOUT_VERSION = 6  # 5: the Run monitor; 6: the timeline alone at the bottom
 #: the panels at the bottom that start hidden (View shows them; ticking time series or
 #: free surface lines shows theirs): the timeline alone below the 3D view
-HIDDEN_AT_START = ("plots", "profiles", "run", "console")
+HIDDEN_AT_START = ("plots", "profiles", "verticals", "run", "console")
 #: the settings key of View → Wide set-up, and the share of the window it takes
 WIDE_SETUP_KEY = "setup/wide"
 WIDE_SETUP_SHARE = 0.56

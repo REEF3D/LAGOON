@@ -108,8 +108,9 @@ def lay(address: Address, name: str, files: list[tuple[str, float, bytes]]) -> P
     # what LAGOON itself works out of the results may be kept for the session
     from lagoonviz.core.sampling import GAUGES, SECTIONS
     from lagoonviz.core.statistics import FOLDER
+    from lagoonviz.core.verticals import FOLDER as PROFILES
 
-    for name in (FOLDER, GAUGES, SECTIONS):
+    for name in (FOLDER, GAUGES, SECTIONS, PROFILES):
         (root / name).mkdir(exist_ok=True)
     for folder in folders:
         folder.chmod(0o555)

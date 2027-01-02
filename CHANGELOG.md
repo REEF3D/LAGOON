@@ -11,6 +11,13 @@
   *velocity along* the cut or *velocity across* it, with grid lines, arrows, contour lines and flow
   textures as any slice. An upright one reads only the columns beside it from a LAGOON store (0.1 s
   for 12 million points). Scripts: `session.add_slice_along`, `add_slice_at_an_angle`.
+- **Vertical profiles after the run** (*Profiles* in the view's bar, *Add → Vertical profiles after
+  the run…*): the velocity, pressure, turbulence from the bed to the surface at places clicked, read
+  from the 3D outputs of CFD, NHFLOW and FNPF. At the time shown or as a mean over time, over z, the
+  height above the bed or the share of the depth, with the lowest and highest values, the
+  logarithmic law (shear velocity and roughness height), measured profiles and the same places in
+  another run. In a panel of their own, at their places in the 3D view, as a CSV table and as a
+  figure. Scripts: `session.add_vertical_profiles`.
 - **Same view for another run** (*View → Same view for another run…*, Ctrl/Cmd+Shift+V): another run
   with the items, colours, cuts, camera and light of the one shown, in its place or beside it, as
   one undo step. The runs in the same folder are in a list. Colour ranges are the same in both
@@ -20,6 +27,7 @@
   --like` draws any run so. Scripts: `session.show_run`, `same_view`, `save_view`, `use_view`.
 - Fixed: an item moved to an output without its variable kept the flow texture and the iso-line of
   that variable, and was not drawn.
+- Fixed: axis labels at steps of 0.25 and 2.5 were rounded (0.2, 0.5, 0.8).
 - Fixed: *Compare side by side*: an item whose data was still being read when a view was given to the
   other case was drawn in both views.
 - Campaigns that look for a goal, and the numbers a goal offers: the **transmission counts over the wave

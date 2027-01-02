@@ -9,12 +9,14 @@ from lagoonviz.gui.panels.run_monitor import RunMonitorPanel
 from lagoonviz.gui.panels.scene_tree import SceneTreePanel
 from lagoonviz.gui.panels.setup_editor import SetupPanel
 from lagoonviz.gui.panels.timeline import TimelinePanel
+from lagoonviz.gui.panels.verticals import VerticalsPanel
 from lagoonviz.gui.panels.viewport import ViewportPlaceholder, create_viewport
 
 __all__ = [
     "ConsolePanel",
     "PlotsPanel",
     "ProfilesPanel",
+    "VerticalsPanel",
     "PropertiesPanel",
     "RunMonitorPanel",
     "SceneTreePanel",

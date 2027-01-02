@@ -32,6 +32,7 @@ plots: 'Plots' in BottomDockWidgetArea hidden
 timeline: 'Timeline' in BottomDockWidgetArea
 console: 'Python console' in BottomDockWidgetArea hidden
 profiles: 'Free surface lines' in BottomDockWidgetArea hidden
+verticals: 'Vertical profiles' in BottomDockWidgetArea hidden
 run: 'Run monitor' in BottomDockWidgetArea hidden
 
 PLAYER

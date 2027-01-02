@@ -63,6 +63,8 @@ from lagoonviz.gui.theme import COLORS, SERIES_COLORS
 log = logging.getLogger("lagoon.viewport")
 #: what :meth:`Viewport3D.start_line_drawing` is asked for to place gauges: no line
 GAUGES = "gauges"
+#: what is clicked as places by themselves, and what one is called
+PLACES = {GAUGES: "gauge", "verticals": "profile"}
 #: plants of the set-up: an area traced (panels.blockfiles_setup)
 PLANTS = "plant patch"
 #: an outline of the solid builder: closed, as the plants' is
@@ -546,6 +548,15 @@ class Viewport3D(QWidget):
         )
         self.section_button.clicked.connect(lambda: self.samplingWanted.emit("section"))
         bar.addWidget(self.section_button)
+        self.verticals_button = QToolButton()
+        self.verticals_button.setText("Profiles")
+        self.verticals_button.setAutoRaise(True)
+        self.verticals_button.setToolTip(
+            "Vertical profiles after the run: click places on the result for the velocity from "
+            "the bed to the surface there, at a time or as a mean"
+        )
+        self.verticals_button.clicked.connect(lambda: self.samplingWanted.emit("verticals"))
+        bar.addWidget(self.verticals_button)
         self.discharge_button = QToolButton()
         self.discharge_button.setText("Discharge")
         self.discharge_button.setAutoRaise(True)
@@ -562,12 +573,13 @@ class Viewport3D(QWidget):
             "degrees: where it looks, from the model's y towards its x (from the top: "
             "0° the model's y up the screen, 90° its x up); the tilt and the zoom stay"
         )
-        bar.addSpacing(6)
+        bar.addSpacing(4)
         self.turn_slider = QSlider(Qt.Horizontal)
         self.turn_slider.setRange(0, 360)
         self.turn_slider.setSingleStep(1)  # 1° per step: arrow keys, page keys, clicks
         self.turn_slider.setPageStep(1)
-        self.turn_slider.setFixedWidth(120)
+        self.turn_slider.setMinimumWidth(36)  # (shorter where the bar has little room)
+        self.turn_slider.setMaximumWidth(120)
         self.turn_slider.setToolTip(turn_tip)
         self.turn_slider.valueChanged.connect(lambda value: self.turn_view(float(value)))
         bar.addWidget(self.turn_slider)
@@ -1011,7 +1023,7 @@ class Viewport3D(QWidget):
     def _update_gauges_now(self) -> None:
         """Wave gauge positions and free surface lines, in the colours of their plot lines."""
         data = self.session.data
-        profiles = {i for i in data.profile_items() if self._in_view(i)}
+        profiles = {i for i in data.line_items() if self._in_view(i)}
         wanted = {i for i in data.series_items() if self._in_view(i)} | profiles
         for item_id in self.view.gauge_ids:
             if item_id not in wanted:
@@ -1080,7 +1092,7 @@ class Viewport3D(QWidget):
         """Header bar colours from the current theme (again after a theme switch)."""
         self.header.setStyleSheet(
             f"#viewportHeader {{ background: {COLORS['panel']}; }}"
-            f"QToolButton {{ color: {COLORS['text']}; padding: 3px 8px; }}"
+            f"QToolButton {{ color: {COLORS['text']}; padding: 3px 4px; }}"
         )
         self.info.setStyleSheet(f"color: {COLORS['dim']};")
         if hasattr(self, "probe_box"):
@@ -1754,12 +1766,15 @@ class Viewport3D(QWidget):
             "trace": LineTrace(
                 points,
                 3 if purpose in (PLANTS, OUTLINE) else sampling.KINDS.get(purpose, ("", 2))[1],
-                joined=purpose != GAUGES,
+                joined=purpose not in PLACES,
                 closed=purpose in ("balance", PLANTS, OUTLINE),
             ),
-            "called": {"discharge": "line", "balance": "area", "slice": "line"}.get(
-                purpose, purpose
-            ),
+            "called": {
+                "discharge": "line",
+                "balance": "area",
+                "slice": "line",
+                "verticals": "profiles",
+            }.get(purpose, purpose),
             "press": None,
             "grab": None,
         }
@@ -1768,8 +1783,11 @@ class Viewport3D(QWidget):
             self._trace_sketch()
         else:
             order = ", upstream first" if purpose == "river" else ""
-            if purpose == GAUGES:
-                text = "Click where the gauges are to be in the 2D view · " + self.GAUGE_HELP
+            if purpose in PLACES:
+                text = (
+                    f"Click where the {PLACES[purpose]}s are to be in the 2D view · "
+                    + self.GAUGE_HELP
+                )
             else:
                 called = self._tracing["called"]
                 text = f"Click the {called} point by point in the 2D view{order} · "
@@ -1815,7 +1833,8 @@ class Viewport3D(QWidget):
         if count and not trace.joined:
             x, y = (sampling.tidy(v) for v in trace.points[-1])
             self.statusMessage.emit(
-                f"{count} gauge{'s' if count != 1 else ''}, the last at x = {x:.10g} m, "
+                f"{count} {PLACES.get(self._tracing['purpose'], 'place')}"
+                f"{'s' if count != 1 else ''}, the last at x = {x:.10g} m, "
                 f"y = {y:.10g} m · " + self.GAUGE_HELP
             )
         elif count:

@@ -51,6 +51,7 @@ KINDS = {
     "section": ("Section", 2),
     "discharge": ("Discharge", 2),
     "balance": ("Water balance", 3),
+    "verticals": ("Profiles", 1),
 }
 #: a gauge table's line with the recipe it was made from
 RECIPE_MARK = "# recipe "
@@ -637,16 +638,22 @@ def _of_section(found: Sample, wet: float) -> None:
 
 # ======================================================================== kept
 def file_of(folder: Path, recipe: Recipe, solver: str) -> Path:
-    """Where gauges or a section are kept in a case folder."""
+    """Where gauges, a section or vertical profiles are kept in a case folder."""
     safe = re.sub(r"[^\w .()+-]", "_", recipe.name).strip(" .") or "Gauges"
-    table = recipe.kind != "section"
-    where = Path(folder) / (GAUGES if table else SECTIONS)
+    table = recipe.kind not in ("section", "verticals")
+    where = Path(folder) / _folder(recipe.kind)
     return where / f"{solver or 'REEF3D'}-{safe}{'.dat' if table else '.npz'}"
+
+
+def _folder(kind: str) -> str:
+    from lagoonviz.core.verticals import FOLDER
+
+    return {"section": SECTIONS, "verticals": FOLDER}.get(kind, GAUGES)
 
 
 def free_name(folder: Path, kind: str) -> str:
     """ "Gauges 1", "Section 2", ...: the first not taken in a case folder."""
-    where = Path(folder) / (SECTIONS if kind == "section" else GAUGES)
+    where = Path(folder) / _folder(kind)
     taken = {p.stem.partition("-")[2] for p in where.glob("*")} if where.is_dir() else set()
     word = KINDS[kind][0]
     return next(name for n in range(1, 10_000) if (name := f"{word} {n}") not in taken)

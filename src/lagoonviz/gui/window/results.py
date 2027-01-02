@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
 
-from lagoonviz.core import sampling
+from lagoonviz.core import sampling, verticals
 from lagoonviz.core.difference import OVER
 from lagoonviz.core.remote import is_remote
 from lagoonviz.core.session_parts.results import sources_of
@@ -38,6 +38,10 @@ class ResultsPart:
         """Draw a line in the 2D view from above; a flume is taken along its length."""
         self._place("section")
 
+    def place_verticals(self, *_args) -> None:
+        """Click places in the 2D view from above: the values from the bed to the surface."""
+        self._place("verticals")
+
     def draw_discharge(self, *_args) -> None:
         """Draw a line in the 2D view from above, for what flows through it; across a flume
         it is given."""
@@ -53,6 +57,8 @@ class ResultsPart:
             what = "a run to read from: open a case"
             if kind in sampling.FLOWS and self._sampling_case() is not None:
                 what = "the velocity and the depth of water in this case"
+            elif kind == "verticals":
+                what = "the 3D flow: open a case that wrote them (P 10 in ctrl.txt)"
             self.statusBar().showMessage(f"No outputs of {what}", 8000)
             return
         recipe = None
@@ -80,7 +86,8 @@ class ResultsPart:
             self._pick_places()
 
     def _extent(self, case: str):
-        offered = sampling.sources(self.session.data.case(case))
+        opened = self.session.data.case(case)
+        offered = sampling.sources(opened) or verticals.sources(opened)
         try:
             box = sampling.extent(offered[0]) if offered else None
             return self.session.data.origin(case).written_box(box) if box else None

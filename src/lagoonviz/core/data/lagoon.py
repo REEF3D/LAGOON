@@ -863,6 +863,14 @@ class StoreDataset(Dataset):
             parts.append(curtain(found, x, y, z, at, names, cut))
         return _joined(parts) if parts else self._no_cut(names)
 
+    def read_cuts(
+        self, index: int, cuts: list[tuple], variables: list[str] | None = None
+    ) -> list[SurfaceMesh]:
+        grid = self.output.grid in ("sigma", "cartesian") and not self.output.moving
+        if not grid or not all(upright(cut) for cut in cuts):
+            return super().read_cuts(index, cuts, variables)
+        return [self.read_cut(index, cut, variables) for cut in cuts]
+
     def _columns(self, t: int, block, name: str, j, i, levels: bool) -> np.ndarray:
         """A block's array in columns (``j``, ``i``, each (k, 4)): (levels, k, 4[, 3]), or
         (k, 4) of an array without levels; read tile by tile, those they stand in."""

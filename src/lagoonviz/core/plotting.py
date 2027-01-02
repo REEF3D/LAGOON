@@ -45,6 +45,8 @@ def tick_label(value: float, step: float) -> str:
     if magnitude >= 1e5 or magnitude < 1e-3:
         return f"{value:.3g}".replace("e+0", "e").replace("e-0", "e-").replace("e+", "e")
     decimals = max(0, -math.floor(math.log10(step) + 1e-9)) if step < 1 else 0
+    if abs(step * 10**decimals - round(step * 10**decimals)) > 1e-6:  # (steps of 0.25, 2.5)
+        decimals += 1
     return f"{value:.{decimals}f}"
 
 

@@ -26,6 +26,8 @@ def test_tick_labels():
     assert tick_label(150, 50) == "150"
     assert tick_label(0.25, 0.05) == "0.25"
     assert tick_label(2.5e6, 5e5) == "2.5e6"
+    assert [tick_label(v, 0.25) for v in (0.25, 0.5)] == ["0.25", "0.50"]
+    assert tick_label(7.5, 2.5) == "7.5" and tick_label(0.5, 0.5) == "0.5"
     assert tick_label(0, 1) == "0"
 
 

@@ -100,6 +100,47 @@ As in REEF3D's files, the elevation counts from the still water level, in CFD it
 height of the surface itself.
 
 
+## Vertical profiles after the run
+
+The velocity from the bed to the water's surface at places you click: *Profiles* in the view's
+bar, or *Add → Vertical profiles after the run…*. It needs a 3D output (`P 10` in `ctrl.txt`), so
+it works for CFD, NHFLOW and FNPF. Click the places in the 2D view from above as for gauges, choose
+what to read (the velocity, the pressure, the turbulent energy and the other variables there are),
+then *Read the outputs*. The values are taken at the grid's own levels; in CFD only in the water.
+
+The panel **Vertical profiles** has a plot for every place side by side, with the same axes, and
+writes the mean over the depth beside its name. In the 3D view the profiles stand at their places;
+*Size in 3D* makes them larger. In the properties:
+
+| | |
+| --- | --- |
+| Show | *Velocity along the flow* goes the way the water does at the place (under waves: to and fro); the velocity across the flow, upwards, in x or y; the speed; the other variables |
+| When | the time shown, or the mean of the outputs between *From* and *To* |
+| Heights | z, above the bed, or as a share of the depth |
+| Lowest and highest | the range of the values at each height between *From* and *To*, shaded |
+| Logarithmic law | u = u\*/κ · ln(h/z0), κ = 0.41, through the lower part (*Fitted up to*, a share of the depth), dotted, with the shear velocity u\* and the roughness height z0 |
+| Measured file | the height in the first column, counted as in *Heights*, then a column for each place: drawn as rings |
+| With | the same places in another run, dashed |
+| In one plot | all places together |
+
+*Save table…* writes what is shown as a CSV file, *File → Export figure…* makes a figure of it for a
+paper. The profiles are kept in the case's `LAGOON_Profiles` folder.
+
+**Means under waves.** Between trough and crest there is water only part of the time, and a mean
+over z there is that of the wet times. *Share of the depth* follows the water up and down and has
+no such gap.
+
+**The logarithmic law** needs at least three levels in the part it is fitted to. Where the water
+turns back near the bed, or the values do not follow the law (r² below 0.8), none is drawn. Few
+levels near the bed give an uncertain u\*: fit a second time with another *Fitted up to* and see
+whether it stays.
+
+```python
+pier = session.add_vertical_profiles([(5.0, 4.0), (7.5, 4.0)], when="mean over time", log_law=True)
+for place in session.data.vertical_curves(pier):
+    print(place.number, place.mean, place.fit)      # u* and z0
+```
+
 ## Discharge and water balance after the run
 
 *Discharge* in the view's bar (or *Add → Discharge through a line…*): click a line of two or

@@ -215,7 +215,7 @@ class OffscreenView:
                 )
                 self.scene.update_side_line(item_id, session.data.side_line(item_id, mesh, shown))
                 self.scene.update_box(item_id, session.data.volume_outline(item_id, mesh, shown))
-        profiles = set(session.data.profile_items())
+        profiles = set(session.data.line_items())
         for item_id in session.data.series_items() + sorted(profiles):
             data = session.data
             marks = (

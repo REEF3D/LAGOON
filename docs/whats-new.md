@@ -31,6 +31,8 @@ REEF3D's results; it now goes with a case from the first idea to the figure in t
   with trees and houses. Films play smoothly between the outputs.
 - **Slices at any angle and along a line** you draw: a river's cross-section, the way through a scour
   hole, with the flow in the cut and through it.
+- **Vertical profiles** of the velocity at places you click, at a time or as a mean, with the
+  logarithmic law, measurements and another run.
 - **Same view for another run**: the next run with the same items, colours, cuts and camera, in its
   place or beside it.
 - **Difference of two runs**, statistics of a run, gauges, sections and discharge lines placed after

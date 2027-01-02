@@ -53,7 +53,14 @@ CASE_KEYS = (
 #: how ranges of colours go over
 COLOURS = ("same", "own")
 #: properties that name a file
-FILES = {"series": ("measured",), "moving": ("motion", "shape_file"), "basemap": ("file",)}
+FILES = {
+    "series": ("measured",),
+    "vertical": ("measured",),
+    "moving": ("motion", "shape_file"),
+    "basemap": ("file",),
+}
+#: kinds of what is read at places after the run
+PLACED = ("series", "profile", "vertical")
 #: kinds that are not a view of one run, or not LAGOON's to take over
 LEFT = ("case", "gauge")
 #: a difference and a comparison belong to two certain runs
@@ -151,7 +158,7 @@ def _item_of(session: Session, item) -> dict[str, Any]:
         path = _file(data.case_folder(item.id), str(item.properties.get(key, "") or ""))
         if path is not None:
             found.setdefault("files", {})[key] = str(path)
-    recipe = session.sampling_recipe(item.id) if item.kind in ("series", "profile") else None
+    recipe = session.sampling_recipe(item.id) if item.kind in PLACED else None
     if recipe is not None:
         found["placed"] = json.loads(recipe.text())
     return found
@@ -169,9 +176,13 @@ def _of(session: Session, item) -> dict[str, str] | None:
     data, case = session.data, session.data.case(item.id)
     if case is None or item.kind in ("moving", *OF_TWO):
         return None
-    if item.kind in ("series", "profile"):
-        kept = case.series if item.kind == "series" else case.profiles
-        found = (data.series_file if item.kind == "series" else data.profile_set)(item.id)
+    if item.kind in PLACED:
+        kept, look = {
+            "series": (case.series, data.series_file),
+            "profile": (case.profiles, data.profile_set),
+            "vertical": (case.verticals, data.vertical_set),
+        }[item.kind]
+        found = look(item.id)
     else:
         kept = case.datasets
         if item.kind == "statistics":
@@ -340,6 +351,8 @@ class Fit:
             return self._placed(one, free)
         if kind in ("series", "profile"):
             return self._read_by_reef3d(one, free)
+        if kind == "vertical":  # (an item with nothing behind it)
+            return None
         if kind in FILES:  # a body moved by a file, a background map
             files = self._files(one)
             if files is None:
@@ -547,7 +560,7 @@ class Fit:
                 out[key] = text
             elif there and Path(there).exists():
                 out[key] = str(there)
-            elif one["kind"] == "series":
+            elif one["kind"] in PLACED:
                 out[key] = ""
             else:
                 if one.get("visible"):
@@ -589,6 +602,7 @@ class Fit:
                 if there is not None and _same_places(there, recipe):
                     own = {"source": item.properties["source"], "against": ""}
                     own |= {"measured": ""} if one["kind"] == "series" else {}
+                    own |= (self._files(one) or {}) if one["kind"] == "vertical" else {}
                     return self._set(one, item, own)
         if not one.get("visible"):
             return None
@@ -601,6 +615,7 @@ class Fit:
         props = self._valid(
             one["kind"], {k: v for k, v in one["properties"].items() if k not in drop}
         )
+        props |= (self._files(one) or {}) if one["kind"] == "vertical" else {}
         self.tasks.append(_Task(name, self.case_id, recipe=recipe, properties=props))
         return None
 

@@ -1185,6 +1185,19 @@ class DataManager:
         if provider == "profiles":
             case = self.case(item_id)
             return ["", *case.profiles] if case else [""]
+        if provider == "verticals":
+            case = self.case(item_id)
+            return ["", *case.verticals] if case else [""]
+        if provider == "vertical_values":
+            found = self.vertical_set(item_id)
+            return ["", *(found.shows() if found is not None else [])]
+        if provider == "other_verticals":
+            mine = self.case_item(item_id)
+            found = [""]
+            for item in self.scene:
+                case = self.case(item.id) if item.kind == "case" and item is not mine else None
+                found += [f"{item.id}/{k}" for k in case.verticals] if case is not None else []
+            return found
         if provider == "other_cases":
             mine = self.case_item(item_id)
             return ["", *[i.id for i in self.scene if i.kind == "case" and i is not mine]]
@@ -1267,6 +1280,17 @@ class DataManager:
             return [
                 ("first" if v == "" else case.profiles[v].label if case else v, v) for v in values
             ]
+        if provider == "verticals":
+            case = self.case(item_id)
+            return [
+                ("first" if v == "" else case.verticals[v].label if case else v, v) for v in values
+            ]
+        if provider == "vertical_values":
+            from lagoonviz.core.verticals import called
+
+            return [("automatic" if v == "" else called(v)[0], v) for v in values]
+        if provider == "other_verticals":
+            return [("nothing" if v == "" else self.other_vertical(v)[0], v) for v in values]
         if provider == "other_sections":
             return [("nothing" if v == "" else self._other_section(v)[0], v) for v in values]
         if provider == "section_values":
@@ -3761,6 +3785,8 @@ class DataManager:
         item = self.scene.get(item_id)
         if item.kind == "profile":
             return self._other_section(str(item.properties.get("against", "")))[0]
+        if item.kind == "vertical":
+            return self.other_vertical(str(item.properties.get("against", "")))[0]
         owner = self.placed_in(self.measured_path(item_id))
         return self.scene.get(owner).name if owner else "measured"
 
@@ -3792,6 +3818,8 @@ class DataManager:
         if item_id not in self.scene:
             return None
         item = self.scene.get(item_id)
+        if item.kind == "vertical":
+            return self._vertical_marks(item_id, palette)
         lines = self.profile_lines(item_id)
         if not lines:
             return None
@@ -3827,6 +3855,200 @@ class DataManager:
         visible = bool(
             item.visible
             and item.properties.get("profile_3d", True)
+            and (case_item is None or case_item.visible)
+        )
+        return GaugeMarks(
+            item_id,
+            names,
+            np.concatenate(segments).astype(np.float32),
+            np.zeros((0, 3), np.float32),
+            colors,
+            visible,
+        )
+
+    # ------------------------------------------------------------- vertical profiles
+    def line_items(self) -> list[str]:
+        """What is drawn as lines in the 3D view (:meth:`profile_marks`)."""
+        return self.profile_items() + self.vertical_items()
+
+    def vertical_items(self) -> list[str]:
+        return [item.id for item in self.scene if item.kind == "vertical"]
+
+    def vertical_set(self, item_id: str):
+        """The :class:`~lagoonviz.core.verticals.VerticalSet` an item shows; None: none."""
+        case = self.case(item_id)
+        if case is None or not case.verticals:
+            return None
+        source = str(self.scene.get(item_id).properties.get("source", ""))
+        if source in case.verticals:
+            return case.verticals[source]
+        return None if source else next(iter(case.verticals.values()))
+
+    def other_vertical(self, chosen: str) -> tuple[str, object | None]:
+        """(name, profiles) of another run ("case item/key"); ("", None): not there."""
+        case_id, _, key = chosen.partition("/")
+        case = self.case(case_id) if key and case_id in self.scene else None
+        found = case.verticals.get(key) if case is not None else None
+        if found is None:
+            return "", None
+        return f"{self.scene.get(case_id).name}: {found.name}", found
+
+    def vertical_curves(self, item_id: str, time: float | None = None) -> list:
+        """What an item shows (:class:`~lagoonviz.core.verticals.Curve`), a curve for each
+        place with water; ``time`` default the scene's."""
+        from lagoonviz.core.verticals import HEIGHTS, MEAN
+
+        found = self.vertical_set(item_id)
+        if found is None:
+            return []
+        props = self.scene.get(item_id).properties
+        shown = found.chosen(str(props.get("shows", "")))
+        time = self.scene.time if time is None else time
+        start, end = float(props.get("start", 0.0)), float(props.get("end", 0.0))
+        window = (start, end) if end > start else (start, float(found.times[-1]))
+        options = {
+            "time": None if props.get("when") == MEAN else float(time),
+            "window": window,
+            "counted": str(props.get("counted", HEIGHTS[0])),
+        }
+        fit = float(props.get("fit_to", 0.3)) if props.get("log_law", False) else 0.0
+        other = self.other_vertical(str(props.get("against", "")))[1]
+        if other is not None and shown not in other.shows():
+            other = None
+        try:
+            measured = self._measured_profiles(item_id)
+        except ValueError:
+            measured = []
+        curves = []
+        for place in range(len(found.points)):
+            one = found.curve(place, shown, band=bool(props.get("band")), fit=fit, **options)
+            if one is None:
+                continue
+            if other is not None and place < len(other.points):
+                theirs = other.curve(place, shown, **options)
+                one.other = None if theirs is None else (theirs.heights, theirs.values)
+            if place < len(measured):
+                one.measured = measured[place]
+            curves.append(one)
+        return curves
+
+    def vertical_frame(self, item_id: str, curves: list) -> tuple[float, float, float, float]:
+        """(lowest value, highest, lowest height, highest) of an item's plots: the same for its
+        places, and steady while a run is played."""
+        from lagoonviz.core.verticals import HEIGHTS, MEAN
+
+        found = self.vertical_set(item_id)
+        props = self.scene.get(item_id).properties
+        shown = found.chosen(str(props.get("shows", "")))
+        values, heights = [], []
+        pairs = [(c.heights, c.values) for c in curves]
+        pairs += [p for c in curves for p in (c.other, c.measured) if p is not None]
+        for h, v in pairs:
+            heights.append(h)
+            values.append(v)
+        values += [b for c in curves for b in (c.low, c.high) if b is not None]
+        if props.get("when") != MEAN:
+            values.append(np.array(found.extremes(shown)))
+            counted = str(props.get("counted", HEIGHTS[0]))
+            heights.append(np.array(found.range_of_heights(counted)))
+        if shown in ("along", "across", "speed", "u", "v", "w"):
+            values.append(np.zeros(1))
+        out = []
+        for every in (values, heights):
+            every = np.concatenate([np.ravel(v) for v in every] or [np.array([0.0, 1.0])])
+            every = every[np.isfinite(every)]
+            low, high = (float(every.min()), float(every.max())) if len(every) else (0.0, 1.0)
+            if high <= low:
+                low, high = low - 0.5, high + 0.5
+            out += [low, high]
+        pad = 0.05 * (out[1] - out[0])
+        return (out[0] - (pad if out[0] < 0 else 0), out[1] + pad, out[2], out[3])
+
+    def _measured_profiles(self, item_id: str) -> list[tuple[np.ndarray, np.ndarray]]:
+        """(heights, values) of each column of an item's measured file."""
+        table = self.measured_table(item_id)
+        return [] if table is None else [(table[0], v) for v in table[1].values()]
+
+    def vertical_value(self, item_id: str) -> tuple[str, str]:
+        """(name, unit) of what an item's profiles show."""
+        from lagoonviz.core.verticals import called
+
+        found = self.vertical_set(item_id)
+        shown = str(self.scene.get(item_id).properties.get("shows", ""))
+        return ("", "") if found is None else called(found.chosen(shown))
+
+    def vertical_table(self, item_id: str) -> tuple[list[str], np.ndarray]:
+        """(headings, rows) of what an item's profiles show now: a row per place and height."""
+        props = self.scene.get(item_id).properties
+        title, unit = self.vertical_value(item_id)
+        name = f"{title} [{unit}]" if unit else title
+        heads = ["place", "x [m]", "y [m]", "height above the bed [m]"]
+        counted = str(props.get("counted", "z"))
+        if counted != "above the bed":
+            heads.append("z [m]" if counted == "z" else counted)
+        heads.append(name)
+        band = bool(props.get("band", False))
+        heads += ["lowest", "highest"] if band else []
+        shift, rows = self.origin(item_id).shift, []
+        for curve in self.vertical_curves(item_id):
+            n = len(curve.heights)
+            x, y = np.asarray(curve.place) + shift
+            columns = [np.full(n, v) for v in (curve.number, x, y)] + [curve.above]
+            if counted != "above the bed":
+                columns.append(curve.heights)
+            columns.append(curve.values)
+            columns += [curve.low, curve.high] if band else []
+            rows.append(np.column_stack(columns))
+        return heads, np.concatenate(rows) if rows else np.zeros((0, len(heads)))
+
+    def _vertical_marks(self, item_id: str, palette: list[str] | None = None):
+        """Vertical profiles at their places in 3D: a staff from the bed to the surface and the
+        profile standing out from it, in the way of the flow."""
+        found = self.vertical_set(item_id)
+        if found is None:
+            return None
+        item, case_item = self.scene.get(item_id), self.case_item(item_id)
+        props = item.properties
+        shown = found.chosen(str(props.get("shows", "")))
+        ways = found.ways() if "velocity" in found.values else None
+        low, high = found.extremes(shown)
+        most = max(abs(low), abs(high)) or 1.0
+        depth = found.depth()
+        spread = float(np.hypot(*np.ptp(found.points, axis=0)))
+        level, exaggeration = self._water_reference(item_id)
+        reach = max(0.5 * float(depth) * exaggeration, 0.06 * spread)
+        reach *= float(props.get("size", 1.0)) / most
+        palette = list(palette or SERIES_PALETTES["light"])
+        segments, colors, names = [], [], []
+        for curve in self.vertical_curves(item_id):
+            fine = np.isfinite(curve.values)
+            z = curve.above + curve.bed
+            z = level + exaggeration * (z - level)
+            way = ways[curve.number - 1] if ways is not None else np.array([1.0, 0.0])
+            if shown == "across":
+                way = np.array([-way[1], way[0]])
+            elif shown in ("u", "v"):
+                way = np.array([1.0, 0.0] if shown == "u" else [0.0, 1.0])
+            foot = np.column_stack([np.tile(curve.place, (len(z), 1)), z])
+            tip = foot.copy()
+            tip[:, :2] += (curve.values * reach)[:, None] * way
+            every = max(len(z) // 20, 1)  # (the teeth of the comb: twenty at most)
+            teeth = np.flatnonzero(fine)[::every]
+            joined = np.flatnonzero(fine[:-1] & fine[1:])
+            made = [
+                np.stack([foot[:1], foot[-1:]], axis=1),
+                np.stack([tip[joined], tip[joined + 1]], axis=1),
+                np.stack([foot[teeth], tip[teeth]], axis=1),
+            ]
+            made = np.concatenate(made)
+            segments.append(made)
+            colors += [palette[(curve.number - 1) % len(palette)]] * len(made)
+            names.append(f"P{curve.number}")
+        if not segments:
+            return None
+        visible = bool(
+            item.visible
+            and props.get("profile_3d", True)
             and (case_item is None or case_item.visible)
         )
         return GaugeMarks(

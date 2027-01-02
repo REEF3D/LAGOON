@@ -795,6 +795,85 @@ KINDS: dict[str, KindSpec] = {
             ),
         },
     ),
+    "vertical": KindSpec(
+        "Vertical profiles",
+        {
+            "case": PropertySpec("", "Case", provider="cases", tip="Case item (empty: first case)"),
+            "source": PropertySpec(
+                "",
+                "Profiles from",
+                provider="verticals",
+                tip="Vertical profiles read from the 3D outputs of the case",
+            ),
+            "shows": PropertySpec(
+                "",
+                "Show",
+                provider="vertical_values",
+                tip="The velocity along the flow (the way the water goes at the place; under "
+                "waves: to and fro), a part of it, the pressure, ...",
+            ),
+            "when": PropertySpec(
+                "the time shown",
+                "When",
+                choices=("the time shown", "mean over time"),
+                tip="The profile of the output shown, or the mean of those between From and To",
+            ),
+            "start": PropertySpec(0.0, "From [s]", tip="Of the mean and of lowest and highest"),
+            "end": PropertySpec(0.0, "To [s]", tip="0: the end of the run"),
+            "counted": PropertySpec(
+                "z",
+                "Heights",
+                choices=("z", "above the bed", "share of the depth"),
+                tip="What the heights are counted from. Share of the depth (0 the bed, 1 the "
+                "surface) is best for a mean under waves, as the surface moves",
+            ),
+            "band": PropertySpec(
+                False,
+                "Lowest and highest",
+                tip="Behind the profile, between the lowest and the highest value at each height",
+            ),
+            "log_law": PropertySpec(
+                False,
+                "Logarithmic law",
+                tip="u = u*/κ · ln(h/z0) through the lower part of a velocity profile, with the "
+                "shear velocity u* and the roughness height z0 it gives",
+            ),
+            "fit_to": PropertySpec(
+                0.3,
+                "Fitted up to",
+                minimum=0.02,
+                maximum=1.0,
+                tip="The share of the depth above the bed the law is fitted to",
+            ),
+            "measured": PropertySpec(
+                "",
+                "Measured file",
+                file="Measured data (*.txt *.dat *.csv *.tsv);;All files (*)",
+                tip="Measured profiles: the height in the first column (counted as in Heights), "
+                "then a column for each place",
+            ),
+            "against": PropertySpec(
+                "",
+                "With",
+                provider="other_verticals",
+                tip="Vertical profiles of another run drawn dashed with these",
+            ),
+            "together": PropertySpec(
+                False, "In one plot", tip="All places in one plot instead of side by side"
+            ),
+            "profile_3d": PropertySpec(
+                True, "Profiles in 3D", tip="Draw the profiles at their places in the 3D view"
+            ),
+            "size": PropertySpec(
+                1.0,
+                "Size in 3D",
+                minimum=0.01,
+                maximum=100.0,
+                slider="log",
+                tip="How far the profiles reach out in the 3D view",
+            ),
+        },
+    ),
     "gauge": KindSpec(
         "Gauge",
         {

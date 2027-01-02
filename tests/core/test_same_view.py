@@ -251,11 +251,12 @@ def test_free_cuts_go_over_too(first, tmp_path, monkeypatch):
 def test_sections_and_statistics_are_read_again(first, tmp_path):
     first.add_section([(1.0, 1.0), (6.0, 1.0)], name="Along")
     first.add_gauges([(2.0, 2.0)], name="Mine")
+    first.add_vertical_profiles([(2.0, 2.0)], name="Up", counted="above the bed")
     first.add_statistics(variable="Hs")
     other = make_run(tmp_path / "run_2", frames=5, print_interval=0.5)
     done = len(first.stack.done)
     applied = first.show_run(str(other), compute=False)
-    assert set(applied.work.names()) == {"Along", "Mine", "Statistics"}
+    assert set(applied.work.names()) == {"Along", "Mine", "Up", "Statistics"}
     told = []
     applied.work.run(lambda fraction, text: told.append(fraction))
     applied.work.finish()
@@ -264,6 +265,10 @@ def test_sections_and_statistics_are_read_again(first, tmp_path):
     section, chart = one(first, "profile"), one(first, "statistics")
     assert first.sampling_recipe(section.id).points == [(1.0, 1.0), (6.0, 1.0)]
     assert first.sampling_file(section.id).is_relative_to(other)
+    upright = one(first, "vertical")
+    assert upright.properties["counted"] == "above the bed"
+    assert first.sampling_file(upright.id).is_relative_to(other)
+    assert len(first.data.vertical_curves(upright.id)) == 1
     assert first.data.load(chart.id) is not None and chart.properties["variable"] == "Hs"
     first.undo()
     assert [i.name for i in kinds(first, "case")] == ["run_1"]

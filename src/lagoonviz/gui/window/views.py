@@ -376,7 +376,7 @@ class ViewsPart:
         if self.plots_mode or self.full_screen:
             return
         item = self.session.scene.get(item_id)
-        name = {"series": "plots", "profile": "profiles"}.get(item.kind)
+        name = {"series": "plots", "profile": "profiles", "vertical": "verticals"}.get(item.kind)
         if name is None or not item.visible:
             return
         dock = self.docks[name]

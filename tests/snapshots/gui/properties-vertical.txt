@@ -1,0 +1,22 @@
+QWidget
+  label '' (hidden)
+  Name: text 'Vertical profiles'
+  Kind: label 'Vertical profiles'
+  Visible: checkbox '' on
+  Case: choice 'first case' of ['first case', 'run [case-1]']
+  Profiles from: choice 'first' of ['first']
+  When: choice 'the time shown' of ['the time shown', 'mean over time']
+  From [s]: number 0 in [-1e+09, 1e+09] decimals 3 (hidden)
+  To [s]: number 0 in [-1e+09, 1e+09] decimals 3 (hidden)
+  Heights: choice 'z' of ['z', 'above the bed', 'share of the depth']
+  Logarithmic law: checkbox '' off
+  Fitted up to: number 0.3 in [0.02, 1] decimals 3 (hidden)
+  Measured file: QWidget
+      text ''
+      button '…' tip='Choose the measured file'
+  In one plot: checkbox '' off
+  Profiles in 3D: checkbox '' on
+  Size in 3D: _LogSlider
+      slider in [0, 1000]
+      number 1 in [0.01, 100] decimals 3
+  label 'No vertical profiles: Add → Vertical profiles after the run…' (disabled)

@@ -37,6 +37,10 @@ line = session.add_section([(0.0, 0.5), (30.0, 0.5)])         # two or more poin
 x, times, depth = session.data.profile_set(line).table("depth")   # (times, places)
 session.update_sampling(line)                                 # the run has written more
 session.save_sampling(line, "section.csv")
+
+pier = session.add_vertical_profiles([(5.0, 4.0)])            # from the bed to the surface
+place = session.data.vertical_curves(pier)[0]
+print(place.heights, place.values, place.mean)
 ```
 
 What flows through a line, and the water balance of an area

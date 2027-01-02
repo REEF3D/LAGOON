@@ -393,18 +393,27 @@ class Dataset:
         """The section of a volume frame with a plane at any angle, or upright along a line
         (:mod:`~lagoonviz.core.data.cuts`); with a velocity also its parts along the cut and
         across it."""
+        return self.read_cuts(index, [cut], variables)[0]
+
+    def read_cuts(
+        self, index: int, cuts: list[tuple], variables: list[str] | None = None
+    ) -> list[SurfaceMesh]:
+        """Several of them (:meth:`read_cut`) with the volume read once."""
         if self.kind != "UnstructuredGrid":
             raise ValueError(f"{self.label}: only volumes can be sliced")
         arrays, layout = self._arrays(variables), self._cut_layout(index)
-        parts = []
-        for number, path in enumerate(self.frames[index].pieces):
+        pieces = self.frames[index].pieces
+        kept = self._free_cuts
+        kept.most = max(kept.most, 2 * len(cuts) * len(pieces))
+        parts: list[list[SurfaceMesh]] = [[] for _cut in cuts]
+        for number, path in enumerate(pieces):
             piece = self._piece(path, point_arrays=arrays, with_cells=False)
             _, connectivity, offsets, types = self._piece_cells(number, path, piece)
             key = (number, piece.points.shape[0], layout)
-            parts += self._free_cuts.cut(
-                cut, key, piece.points, connectivity, offsets, types, piece.point_data
-            )
-        return _joined(parts) if parts else self._no_cut(arrays)
+            cells = (piece.points, connectivity, offsets, types, piece.point_data)
+            for cut, made in zip(cuts, parts, strict=True):
+                made += kept.cut(cut, key, *cells)
+        return [_joined(made) if made else self._no_cut(arrays) for made in parts]
 
     def _no_cut(self, arrays) -> SurfaceMesh:
         """A cut that misses the volume."""

@@ -213,6 +213,12 @@ class BuildingPart:
             tip="Draw a line on the result: the surface, bed, depth and velocity along it at "
             "every time, and the waves over place and time",
         )
+        self.act_verticals = self._action(
+            "&Vertical profiles after the run...",
+            self.place_verticals,
+            tip="Click places on the result: the velocity from the bed to the surface there, at "
+            "a time or as a mean, with the logarithmic law and measurements",
+        )
         self.act_discharge = self._action(
             "Discharge &through a line...",
             self.draw_discharge,
@@ -492,8 +498,11 @@ class BuildingPart:
             if kind == "gauge":  # (a point of its own, with nothing read there)
                 add_menu.addAction(self.act_gauges)
                 add_menu.addAction(self.act_section)
+                add_menu.addAction(self.act_verticals)
                 add_menu.addAction(self.act_discharge)
                 add_menu.addAction(self.act_balance)
+                continue
+            if kind == "vertical":  # (there without an item: made by clicking places)
                 continue
             add_menu.addAction(action)
             if kind == "slice":

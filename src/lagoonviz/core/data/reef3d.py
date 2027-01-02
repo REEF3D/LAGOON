@@ -130,6 +130,8 @@ class Case:
     series: dict[str, SeriesFile] = field(default_factory=dict)
     #: free surface lines along lines (WSFLINE), by solver
     profiles: dict[str, ProfileSet] = field(default_factory=dict)
+    #: vertical profiles read after the run (:mod:`lagoonviz.core.verticals`)
+    verticals: dict = field(default_factory=dict)
     #: not run yet: only the input files (control.txt, ctrl.txt), their set-up is shown
     setup_only: bool = False
     #: the domain of each run (lower, upper corner; from the run log), by run
@@ -164,6 +166,10 @@ class Case:
             if own is None:
                 own = profiles.own_times = np.asarray(profiles.times, np.float64)
             profiles.times = own + offset
+        for found in self.verticals.values():
+            own = found.__dict__.setdefault("own_times", found.times)
+            found.times = own + offset
+            found._kept.clear()
 
     @property
     def solver(self) -> str:
@@ -200,6 +206,11 @@ class Case:
             if start <= p.written_span()[1] <= end
             or (p.folder.name == "LAGOON_Sections" and p.solver in drawn)
         ]
+
+    def main_verticals(self) -> list:
+        """Vertical profiles of the shown run's solver."""
+        solvers = {d.solver for d in self._shown_run()}
+        return [v for v in self.verticals.values() if not solvers or v.solver in solvers]
 
     def main_series(self, limit: int = 4) -> list[SeriesFile]:
         """Time series to plot when the case is opened: those of the shown run.
@@ -611,11 +622,15 @@ def open_case(path: str | Path, stores: bool = True) -> Case:
     from lagoonviz.core.sampling import find_sections
 
     profiles |= find_sections(case_dir)
+    from lagoonviz.core.verticals import find as find_verticals
+
+    verticals = find_verticals(case_dir)
     if alone:
         # a store opened on its own is its solver's run: not the gauges of other
         # solvers' runs in the same folder
         series = {k: f for k, f in series.items() if f.solver.upper() == alone}
         profiles = {k: f for k, f in profiles.items() if f.solver.upper() == alone}
+        verticals = {k: f for k, f in verticals.items() if f.solver.upper() == alone}
         if not stored and not series and not profiles:
             raise ValueError(
                 f"{path.name} holds no outputs yet. REEF3D adds an output to the store "
@@ -643,6 +658,7 @@ def open_case(path: str | Path, stores: bool = True) -> Case:
         ctrl_solver=read_ctrl_solver(case_dir),
         series=series,
         profiles=profiles,
+        verticals=verticals,
         setup_only=setup_only,
         domains=run_domains(case_dir, (d.run_id for d in datasets)),
         skipped=skipped,

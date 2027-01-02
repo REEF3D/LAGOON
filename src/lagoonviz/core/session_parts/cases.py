@@ -226,6 +226,8 @@ class CasesPart:
             children.append(
                 AddItem("profile", profiles.name, {"source": profiles.key}, visible=False)
             )
+        for found in case.main_verticals():
+            children.append(AddItem("vertical", found.name, {"source": found.key}, visible=False))
         children += self._background_for(case)
         return children
 

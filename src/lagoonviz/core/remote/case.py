@@ -199,6 +199,11 @@ class RemoteDataset(Dataset):
     def read_cut(self, index: int, cut: tuple, variables: list[str] | None = None) -> SurfaceMesh:
         return self._ask("read_cut", int(index), cut, variables)
 
+    def read_cuts(
+        self, index: int, cuts: list[tuple], variables: list[str] | None = None
+    ) -> list[SurfaceMesh]:
+        return [self.read_cut(index, cut, variables) for cut in cuts]
+
     def read_iso(self, index: int, variable: str, value: float, *args, **options) -> SurfaceMesh:
         return self._ask("read_iso", int(index), variable, float(value), *args, **options)
 

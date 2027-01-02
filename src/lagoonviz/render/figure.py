@@ -278,6 +278,79 @@ def profile_figure(session: Session, spec: FigureSpec | None = None, time: float
     return figure
 
 
+def vertical_figure(session: Session, spec: FigureSpec | None = None, time: float | None = None):
+    """Vertical profiles: a plot for each place side by side, or all of an item in one."""
+    from lagoonviz.core.verticals import MEAN
+
+    spec = spec or FigureSpec()
+    data = session.data
+    rows = []
+    for item_id in data.vertical_items():
+        item = session.scene.get(item_id)
+        curves = data.vertical_curves(item_id, time) if item.visible else []
+        if curves:
+            together = bool(item.properties.get("together", False))
+            rows.append((item_id, [curves] if together else [[c] for c in curves], curves))
+    if not rows:
+        raise ValueError("no vertical profiles to draw: add one to the scene")
+    with _context(spec):
+        figure = _figure(spec, 60.0 * len(rows) + 8.0)
+        for part, (item_id, boxes, curves) in zip(
+            np.atleast_1d(figure.subfigures(len(rows), 1)), rows, strict=True
+        ):
+            props = session.scene.get(item_id).properties
+            name, unit = data.vertical_value(item_id)
+            low, high, foot, top = data.vertical_frame(item_id, curves)
+            axes = part.subplots(1, len(boxes), sharey=True, squeeze=False)[0]
+            for ax, box in zip(axes, boxes, strict=True):
+                for curve in box:
+                    color = spec.palette[(curve.number - 1) % len(spec.palette)]
+                    _vertical_curve(ax, curve, color, label=len(box) > 1)
+                if low < 0 < high:
+                    ax.axvline(0.0, color="0.75", linewidth=0.6, zorder=0)
+                ax.set_xlim(low, high)
+                if len(box) > 1:
+                    ax.legend(loc="best")
+                elif len(boxes) > 1 or box[0].fit is not None:
+                    text, fit = f"P{box[0].number}", box[0].fit
+                    if fit is not None:
+                        text += f"\nu* {fit.shear:.3g} m/s\nz0 {1000 * fit.rough:.3g} mm"
+                    elif any(c.fit is not None for c in curves):
+                        text += "\n \n "
+                    ax.set_title(text, loc="left", fontsize="x-small")
+            pad = 0.02 * (top - foot)
+            axes[0].set_ylim(foot - pad, top + pad)
+            counted = str(props.get("counted", "z"))
+            axes[0].set_ylabel(counted if counted.startswith("share") else f"{counted} [m]")
+            under = f"{name} [{unit}]" if unit else name
+            signs = {
+                f"dashed: {data.compared_with(item_id)}": any(c.other is not None for c in curves),
+                "rings: measured": any(c.measured is not None for c in curves),
+                "dotted: logarithmic law": any(c.fit is not None for c in curves),
+            }
+            said = ", ".join(text for text, there in signs.items() if there)
+            part.supxlabel(f"{under}\n{said}" if said else under, fontsize="medium")
+            when = session.scene.time if time is None else time
+            text = "mean over time" if props.get("when") == MEAN else f"t = {when:.2f} s"
+            if spec.title or len(rows) > 1 or len(boxes) == 1:
+                title = spec.title or f"{session.scene.get(item_id).name}, {text}"
+                part.suptitle(title, fontsize="medium")
+    return figure
+
+
+def _vertical_curve(ax, curve, color: str, label: bool) -> None:
+    if curve.low is not None:
+        ax.fill_betweenx(curve.heights, curve.low, curve.high, color=color, alpha=0.18, lw=0)
+    ax.plot(curve.values, curve.heights, color=color, label=f"P{curve.number}" if label else None)
+    if curve.other is not None:
+        ax.plot(curve.other[1], curve.other[0], color=color, linestyle="--", linewidth=0.8)
+    if curve.measured is not None:
+        ax.plot(curve.measured[1], curve.measured[0], "o", color=color, mfc="none", markersize=3)
+    fitted = curve.fitted()
+    if fitted is not None:
+        ax.plot(fitted[1], fitted[0], color="0.25", linestyle=":", linewidth=1.0)
+
+
 # ======================================================================== spectra
 def spectrum_figure(
     session: Session,

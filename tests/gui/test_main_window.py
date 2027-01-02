@@ -28,6 +28,7 @@ def test_panels_exist(window):
         "properties",
         "plots",
         "profiles",
+        "verticals",
         "timeline",
         "console",
         "setup",

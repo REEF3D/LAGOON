@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from lagoonviz.core.data.manager import is_water
 from lagoonviz.core.kinds import ALONG_A_LINE, AT_AN_ANGLE, PropertySpec, kind_spec
 from lagoonviz.core.plotting import number_text, parse_number, partial_number, range_step
+from lagoonviz.core.verticals import MEAN
 from lagoonviz.gui.bridge import SessionBridge
 from lagoonviz.gui.panels.colour_button import ColourButton
 from lagoonviz.gui.panels.timeline import ClickSlider
@@ -178,6 +179,7 @@ class PropertiesPanel(QWidget):
         self._show_solid()
         self._show_white_water()
         self._show_cut()
+        self._show_profiles()
 
     def _add_info(self, form: QFormLayout) -> None:
         self.info = QLabel(self._data_info(self.item_id))
@@ -369,6 +371,38 @@ class PropertiesPanel(QWidget):
         if editor is not None and self.item_id in self.session.scene:
             self._form.setRowVisible(editor, is_water(self.session.scene.get(self.item_id)))
 
+    def _fits(self, item_id: str) -> str:
+        """What is wrong with the measured file, and the logarithmic law of the mean at each
+        place (that of a moment stands over its plot)."""
+        lines, props = [], self.session.scene.get(item_id).properties
+        try:
+            self.session.data.measured_table(item_id)
+        except ValueError as error:
+            lines.append(f"Measured: {error}")
+        if props.get("log_law") and props.get("when") == MEAN:
+            for curve in self.session.data.vertical_curves(item_id):
+                said = "no logarithmic profile there"
+                if curve.fit is not None:
+                    said = f"{curve.fit.text()}, r² = {curve.fit.right:.3f}"
+                lines.append(f"P{curve.number}: {said}")
+        return "".join(f"\n{line}" for line in lines)
+
+    def _show_profiles(self) -> None:
+        """Of vertical profiles the rows that go with what is chosen."""
+        if self.item_id not in self.session.scene:
+            return
+        item = self.session.scene.get(self.item_id)
+        if item.kind != "vertical":
+            return
+        props = item.properties
+        window = props.get("when") == MEAN or bool(props.get("band"))
+        for key, on in {
+            "start": window, "end": window, "fit_to": bool(props.get("log_law")),
+            "size": bool(props.get("profile_3d")),
+        }.items():  # fmt: skip
+            if key in self._rows:
+                self._form.setRowVisible(self._rows[key], on)
+
     def _show_cut(self) -> None:
         """Of a slice the rows that go with its normal: an axis and the place on it, an angle
         and a point, or a line."""
@@ -516,6 +550,11 @@ class PropertiesPanel(QWidget):
             if found is None:
                 return "No free surface lines: draw a section on the result, or P 52 in ctrl.txt"
             return found.label
+        if item.kind == "vertical":
+            found = data.vertical_set(item_id)
+            if found is None:
+                return "No vertical profiles: Add → Vertical profiles after the run…"
+            return f"{found.label}\nRead from {found.made_from}{self._fits(item_id)}"
         if item.kind == "series":
             found = data.series_file(item_id)
             table = data.series(item_id)
@@ -653,6 +692,7 @@ class PropertiesPanel(QWidget):
         self._show_solid()
         self._show_white_water()
         self._show_cut()
+        self._show_profiles()
 
     def _case_synced(self) -> bool | None:
         """Whether the item's case has one exaggeration for all items (None: no case)."""

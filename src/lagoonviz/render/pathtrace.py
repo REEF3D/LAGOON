@@ -1524,7 +1524,7 @@ def _frame_objects(
         if box is not None:
             out.lines(f"{item_id}#box", box.segments, OUTLINE_WIDTH, box.color)
     out.sea()
-    profiles = set(data.profile_items())
+    profiles = set(data.line_items())
     for item_id in data.series_items() + sorted(profiles):
         if not session.scene.get(item_id).visible:
             continue

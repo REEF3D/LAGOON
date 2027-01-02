@@ -30,11 +30,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from lagoonviz.core import discharge, sampling
+from lagoonviz.core import discharge, sampling, verticals
 from lagoonviz.core.session_parts.results import sources_of
 
 #: what the variables are called here (others: by their own name)
-NAMES = {"velocity": "velocity", "depth": "water depth", "Hs": "Hs", "pressure": "pressure"}
+NAMES = {"velocity": "velocity", "depth": "water depth", "Hs": "Hs", "pressure": "pressure",
+         "kin": "turbulent energy"}  # fmt: skip
 
 
 class SamplingDialog(QDialog):
@@ -49,12 +50,14 @@ class SamplingDialog(QDialog):
         self.kind = recipe.kind
         self.again = False
         gauges, self.flows = self.kind == "gauges", self.kind in sampling.FLOWS
+        upright = self.kind == "verticals"
         self.setObjectName("samplingDialog")
         titles = {
             "gauges": "Gauges after the run",
             "section": "Section after the run",
             "discharge": "Discharge through a line",
             "balance": "Water balance of an area",
+            "verticals": "Vertical profiles after the run",
         }
         self.setWindowTitle(titles[self.kind])
         self.setMinimumWidth(460)
@@ -125,12 +128,12 @@ class SamplingDialog(QDialog):
         if self.where.count() > 1:
             form.addRow("Measured", self.where)
         form.addRow("Read from", self.source)
-        form.addRow("Places" if gauges else "Corners", places)
+        form.addRow("Places" if gauges or upright else "Corners", places)
         if not self.flows:
-            form.addRow("Also", self.variables)
+            form.addRow("Values" if upright else "Also", self.variables)
         if self.kind == "discharge":
             form.addRow("Positive", self.positive)
-        if not gauges:
+        if not gauges and not upright:
             form.addRow("A point every", self.spacing)
         if self.other.count() > 1:
             form.addRow("Compare with", self.other)
@@ -231,13 +234,17 @@ class SamplingDialog(QDialog):
             box.deleteLater()
         self.boxes = {}
         if dataset is not None:
-            wanted = self._wanted
+            wanted, known = self._wanted, sampling.variables_of(dataset)
+            if self.kind == "verticals":
+                known = verticals.variables_of(dataset)
+                wanted = verticals.usual_variables(dataset) if wanted is None else wanted
             if wanted is None:
                 wanted = sampling.usual_variables(dataset, self.in_volume)
-            for k, name in enumerate(sampling.variables_of(dataset)):
+            for k, name in enumerate(known):
                 box = QCheckBox(NAMES.get(name, name))
                 box.setObjectName(f"sampling_{name}")
                 box.setChecked(name in wanted)
+                box.toggled.connect(lambda _on: self._tell())
                 self.boxes[name] = box
                 self.variables.addWidget(box, k // 3, k % 3)
         self._tell()
@@ -253,7 +260,10 @@ class SamplingDialog(QDialog):
             ok.setEnabled(False)
             return
         whole = self.kind == "balance" and not count
-        ok.setEnabled(dataset is not None and (whole or count >= sampling.KINDS[self.kind][1]))
+        enough = whole or count >= sampling.KINDS[self.kind][1]
+        if self.kind == "verticals":  # (the height itself is no value)
+            enough = enough and any(box.isChecked() for box in self.boxes.values())
+        ok.setEnabled(dataset is not None and enough)
         if dataset is None:
             self.note.setText("The case has no outputs to read from")
             return
@@ -262,7 +272,9 @@ class SamplingDialog(QDialog):
             self.note.setText(self._flow_note(dataset, times, whole))
             return
         text = f"{len(times)} outputs"
-        if len(times) > 1 and self.session.data.time_in_seconds():
+        if self.kind == "verticals":
+            text += ", each read from the bed to the surface at the grid's own levels"
+        elif len(times) > 1 and self.session.data.time_in_seconds():
             step = float(np.median(np.diff(times)))
             text += (
                 f", one every {step:.3g} s: good for waves of about {10 * step:.2g} s and "

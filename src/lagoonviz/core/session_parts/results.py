@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from lagoonviz.core import discharge, sampling
+from lagoonviz.core import discharge, sampling, verticals
 from lagoonviz.core.commands import AddItem, Batch, SetVisible
 from lagoonviz.core.data.series import PLACED, find_series
 from lagoonviz.core.difference import OVER
@@ -64,6 +64,26 @@ class ResultsPart:
         recipe = sampling.Recipe(
             "section", list(points), source, _names(variables), float(spacing), name
         )
+        return self._sampled(recipe, case, progress, also=also, **properties)
+
+    def add_vertical_profiles(
+        self,
+        points: Sequence[Sequence[float]],
+        source: str = "",
+        variables: Sequence[str] | None = None,
+        name: str = "",
+        case: str | None = None,
+        progress=None,
+        also: str | None = None,
+        **properties: Any,
+    ) -> str:
+        """Vertical profiles at places (x, y), read from the 3D outputs after the run: the
+        velocity (and ``variables``, default also pressure and turbulent energy) from the bed
+        to the surface at every output (:mod:`lagoonviz.core.verticals`). Kept in the case's
+        ``LAGOON_Profiles`` folder and added as an item, which is returned. ``also``: another
+        case item, read at the same places and drawn dashed with them. ``properties``: of the
+        item, as ``when="mean over time"``, ``counted="above the bed"``, ``log_law=True``."""
+        recipe = sampling.Recipe("verticals", list(points), source, _names(variables), name=name)
         return self._sampled(recipe, case, progress, also=also, **properties)
 
     # ------------------------------------------------------------- two runs
@@ -249,6 +269,8 @@ class ResultsPart:
             return found.path if found is not None and found.group == PLACED else None
         if kind == "profile":
             return getattr(self.data.profile_set(item_id), "file", None)
+        if kind == "vertical":
+            return getattr(self.data.vertical_set(item_id), "file", None)
         return None
 
     def sampling_other(self, item_id: str) -> str:
@@ -259,7 +281,9 @@ class ResultsPart:
         if self.scene.get(item_id).kind == "series":
             return self.data.placed_in(self.data.measured_path(item_id))
         with_ = str(self.scene.get(item_id).properties.get("against", ""))
-        return with_.partition("/")[0] if self.data._other_section(with_)[1] is not None else ""
+        vertical = self.scene.get(item_id).kind == "vertical"
+        find = self.data.other_vertical if vertical else self.data._other_section
+        return with_.partition("/")[0] if find(with_)[1] is not None else ""
 
     def update_sampling(self, item_id: str, progress=None) -> str:
         """Read placed gauges or a section again (more outputs since)."""
@@ -269,7 +293,8 @@ class ResultsPart:
 
     def save_sampling(self, item_id: str, path: str | Path) -> Path:
         """Placed gauges as a CSV table (a row per time), or a section's shown values (a
-        row per place along it, with x and y, a column per time)."""
+        row per place along it, with x and y, a column per time), or vertical profiles as they
+        are shown (a row per place and height)."""
         import numpy as np
 
         if self.sampling_file(item_id) is None:
@@ -280,6 +305,8 @@ class ResultsPart:
             units = table.units
             heads = ["time [s]", *(f"{n} [{units[n]}]" if n in units else n for n in table.names)]
             rows = np.column_stack([table.time, *(table.columns[n] for n in table.names)])
+        elif self.scene.get(item_id).kind == "vertical":
+            heads, rows = self.data.vertical_table(item_id)
         else:
             found = self.data.profile_set(item_id)
             shown = str(self.scene.get(item_id).properties.get("shows", "")) or found.usual()
@@ -298,7 +325,9 @@ class ResultsPart:
         if path is None:
             raise ValueError("REEF3D's own output is not deleted")
         case = self.data.case(item_id)
-        found = case.series if self.scene.get(item_id).kind == "series" else case.profiles
+        found = {"series": case.series, "vertical": case.verticals}.get(
+            self.scene.get(item_id).kind, case.profiles
+        )
         self.remove_item(item_id)
         path.unlink(missing_ok=True)
         for key in [k for k, v in found.items() if path in (getattr(v, a, 0) for a in _FILE)]:
@@ -343,7 +372,8 @@ class ResultsPart:
         elif recipe.kind in sampling.FLOWS:
             raise ValueError("the case has no outputs with the velocity and the depth of water")
         else:
-            what = "a volume" if recipe.in_volume else "a free surface"
+            volume = recipe.in_volume or recipe.kind == "verticals"
+            what = "a volume (P 10 in ctrl.txt)" if volume else "a free surface"
             raise ValueError(f"the case has no outputs of {what} to read from")
         if not recipe.name:
             recipe.name = sampling.free_name(opened.path, recipe.kind)
@@ -357,7 +387,8 @@ class ResultsPart:
             same = [d for d in alike if d.key == source.key] or alike
             if not same:
                 raise ValueError(f"{self.scene.get(also).name} has no outputs to read from")
-            have = sampling.variables_of(same[0])
+            of = verticals if recipe.kind == "verticals" else sampling
+            have = of.variables_of(same[0])
             names = recipe.variables
             twin = replace(
                 recipe,
@@ -439,6 +470,12 @@ class _SamplingJob:
             )
             self.path = discharge.write(self.recipe, found, Path(self.case.path))
             self.notes = [discharge.summary(found), *found.notes]
+        elif self.recipe.kind == "verticals":
+            found = verticals.sample(
+                self.source, self.times, self.recipe, progress, self.where, self.wet
+            )
+            self.path = verticals.write(self.recipe, found, Path(self.case.path))
+            self.notes = found.notes
         else:
             found = sampling.sample(
                 self.source,
@@ -453,13 +490,21 @@ class _SamplingJob:
             self.path = sampling.write(self.recipe, found, Path(self.case.path))
             self.notes = found.notes
 
+    @property
+    def gauges(self) -> bool:
+        """Kept as a table over time (a section and profiles: in files of their own)."""
+        return self.recipe.kind not in ("section", "verticals")
+
     def _known(self) -> str:
         """The files of the case looked at again; the key of the one written."""
         case, path = self.case, self.path
         if self.old is not None and self.old != path:
             self.old.unlink(missing_ok=True)  # renamed
-        gauges = self.recipe.kind != "section"
-        if gauges:
+        gauges = self.gauges
+        if self.recipe.kind == "verticals":
+            kept, fresh = case.verticals, verticals.find(Path(case.path))
+            kept.clear()
+        elif gauges:
             kept, fresh = case.series, find_series(Path(case.path), only=PLACED)
             for key in [k for k, v in kept.items() if v.group == PLACED]:
                 del kept[key]
@@ -475,7 +520,7 @@ class _SamplingJob:
 
     def finish(self) -> str:
         """The files looked at again, and the item that shows them."""
-        session, path, gauges = self.session, self.path, self.recipe.kind != "section"
+        session, path, gauges = self.session, self.path, self.gauges
         key, beside = self._known(), {}
         if self.other is not None:
             theirs = self.other._known()
@@ -490,7 +535,8 @@ class _SamplingJob:
             props = {"source": key, **beside, **self.properties}
             if sum(i.kind == "case" for i in session.scene) > 1:
                 props["case"] = self.case_id
-            kind = "series" if gauges else "profile"
+            kind = "vertical" if self.recipe.kind == "verticals" else "profile"
+            kind = "series" if gauges else kind
             return session.add_item(kind, name=self.recipe.name, **props)
         shown = session.scene.get(item)
         if shown.properties.get("source") != key:
@@ -508,6 +554,8 @@ def sources_of(case, recipe) -> list:
     """The outputs of a case that a recipe can be read from, the best first."""
     if recipe.kind in sampling.FLOWS:
         return discharge.sources(case)
+    if recipe.kind == "verticals":
+        return verticals.sources(case)
     return sampling.sources(case, recipe.in_volume)
 
 

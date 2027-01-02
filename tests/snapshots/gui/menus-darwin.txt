@@ -29,6 +29,7 @@ File
   Export to map or GIS...
   Export image...  [Ctrl+Shift+I]
   Export animation...  [Ctrl+Shift+E]
+  One-click film...
   Save screenshot...  [F12]
   ----
   Quit
@@ -53,9 +54,11 @@ Add
   Free surface line
   Gauges after the run...
   Section after the run...
+  Vertical profiles after the run...
   Discharge through a line...
   Water balance of an area...
   Bodies
+  Moving body from a file
   AMR blocks
   Mooring lines
   Nets
@@ -84,11 +87,12 @@ View
   [x] Scene
   [x] Properties
   [x] Set-up
-  [x] Plots
+  [ ] Plots
   [x] Timeline
-  [x] Python console
-  [x] Free surface lines
-  [x] Run monitor
+  [ ] Python console
+  [ ] Free surface lines
+  [ ] Vertical profiles
+  [ ] Run monitor
   Wave analysis...
   Theme >
     [x] Light
@@ -134,6 +138,7 @@ View
   Previous frame  [Ctrl+Left]
   Next frame  [Ctrl+Right]
   Fit range to this frame  [Ctrl+F]
+  Go with a body >
   Camera path >
     Add camera keyframe  [Ctrl+K]
     Remove camera keyframe (disabled)

@@ -99,8 +99,8 @@ def figure_code(
     style: str = "studio",
 ) -> str:
     """File → Export figure. ``content`` as the dialog ("series", "spectra",
-    "validation", "profiles", "view", "setup"); ``settings`` the dialog's (style, sizes,
-    fonts, time window ``start``/``end``, ``measured``, ``measured_column``);
+    "validation", "profiles", "verticals", "view", "setup"); ``settings`` the dialog's (style,
+    sizes, fonts, time window ``start``/``end``, ``measured``, ``measured_column``);
     ``items`` the plotted time-series items, ``window`` the plots' time range,
     ``line`` (item, column) of the validated line, ``camera``, ``plan`` and
     ``style`` the 3D view's."""
@@ -153,6 +153,9 @@ def figure_code(
     elif content == "profiles":
         imports[0] = "from lagoonviz.render.figure import FigureSpec, profile_figure, save_figure"
         body.append("figure = profile_figure(session, spec)")
+    elif content == "verticals":
+        imports[0] = "from lagoonviz.render.figure import FigureSpec, save_figure, vertical_figure"
+        body.append("figure = vertical_figure(session, spec)")
     elif content == "view":
         imports[0] = "from lagoonviz.render.figure import FigureSpec, save_figure, view_figure"
         body.append(f"figure = view_figure(session, spec, style={style!r})")
