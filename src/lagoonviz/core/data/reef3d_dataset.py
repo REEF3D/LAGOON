@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from lagoonviz.core.calculator import add_fields
+from lagoonviz.core.data.cuts import PARTS, CellCuts
 from lagoonviz.core.data.membranes import Collar, collars_of, find_membrane_dat, with_collars
 from lagoonviz.core.data.mesh import (
     CutPlan,
@@ -69,6 +70,7 @@ class Dataset:
         self._cells: dict[int, tuple] = {}  # piece number -> cells, for slices
         self._column_plans: dict[tuple, object] = {}  # piece sizes -> ColumnPlan (streamlines)
         self._cuts: dict[tuple, CutPlan] = {}  # vertical slices: cut plans per piece
+        self._free_cuts = CellCuts()  # those at any angle and along lines
         #: set for output left over from an earlier run in the same folder
         self.earlier_run = False
         #: from the run log (REEF3D_Case), when there is one: the run that wrote these
@@ -386,6 +388,35 @@ class Dataset:
                     self._cuts[key] = plan
             parts.append(plan.apply(piece.points, piece.point_data))
         return _joined(parts)
+
+    def read_cut(self, index: int, cut: tuple, variables: list[str] | None = None) -> SurfaceMesh:
+        """The section of a volume frame with a plane at any angle, or upright along a line
+        (:mod:`~lagoonviz.core.data.cuts`); with a velocity also its parts along the cut and
+        across it."""
+        if self.kind != "UnstructuredGrid":
+            raise ValueError(f"{self.label}: only volumes can be sliced")
+        arrays, layout = self._arrays(variables), self._cut_layout(index)
+        parts = []
+        for number, path in enumerate(self.frames[index].pieces):
+            piece = self._piece(path, point_arrays=arrays, with_cells=False)
+            _, connectivity, offsets, types = self._piece_cells(number, path, piece)
+            key = (number, piece.points.shape[0], layout)
+            parts += self._free_cuts.cut(
+                cut, key, piece.points, connectivity, offsets, types, piece.point_data
+            )
+        return _joined(parts) if parts else self._no_cut(arrays)
+
+    def _no_cut(self, arrays) -> SurfaceMesh:
+        """A cut that misses the volume."""
+        arrays = self.components if arrays is None else arrays
+        names = {n: (0, 3) if self.components.get(n) == 3 else (0,) for n in arrays}
+        empty = {n: np.zeros(shape, np.float32) for n, shape in names.items()}
+        if "velocity" in empty:
+            empty |= {n: np.zeros(0, np.float32) for n in PARTS}
+        nothing = np.zeros((0, 2), np.uint32)
+        return SurfaceMesh(
+            np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint32), empty, outlines=nothing
+        ).with_normals()
 
     def _cuts_together(self, cuts: list[tuple]) -> list[tuple]:
         """The pieces an iso-surface is cut from (:meth:`_iso_piece`), those that

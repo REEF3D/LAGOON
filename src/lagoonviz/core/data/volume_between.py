@@ -865,6 +865,11 @@ class CartesianBetween(_Stand):
     def read_slice(self, index: int, axis: int, position: float, variables=None) -> SurfaceMesh:
         return self._with_values(self.of.read_slice(self.index, axis, position, variables))
 
+    def read_cut(self, index: int, cut: tuple, variables=None) -> SurfaceMesh:
+        from lagoonviz.core.data.cuts import with_parts
+
+        return with_parts(cut, self._with_values(self.of.read_cut(self.index, cut, variables)))
+
     def _with_values(self, mesh: SurfaceMesh) -> SurfaceMesh:
         names = [n for n in mesh.point_data if n in self.components and n != "level"]
         if not names or not mesh.n_points:

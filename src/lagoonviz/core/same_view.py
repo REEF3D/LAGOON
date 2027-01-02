@@ -37,7 +37,8 @@ from lagoonviz.core.commands import (
     SetProperties,
     SetVisible,
 )
-from lagoonviz.core.kinds import KINDS, validate
+from lagoonviz.core.data import cuts
+from lagoonviz.core.kinds import AT_AN_ANGLE, KINDS, validate
 from lagoonviz.core.scene import MODE_KINDS
 
 if TYPE_CHECKING:
@@ -498,9 +499,12 @@ class Fit:
         props = one["properties"]
         axis = "xyz".find(str(props.get(axis_key, "y")))
         try:
-            low, high = (float(c[axis]) for c in dataset.bounds(0))
+            box = [[float(v) for v in corner] for corner in dataset.bounds(0)]
         except (KeyError, OSError, ValueError):
             return {}
+        if axis < 0:
+            return self._free_cut(one, box)
+        low, high = box[0][axis], box[1][axis]
         was = float(props.get(place, 0.0))
         if self.moved.stays and low <= was <= high:
             return {}
@@ -508,6 +512,26 @@ class Fit:
         if one.get("visible") and now != was:
             self.notes.append(f"{one.get('name')}: cuts at {'xyz'[axis]} = {now:g} m here")
         return {place: now}
+
+    def _free_cut(self, one: dict, box) -> dict:
+        """Where a slice at an angle or along a line cuts this run."""
+        if self.moved.stays:
+            return {}
+
+        def along(place: float, axis: int) -> float:
+            return round(self.moved.along(place, axis, box[0][axis], box[1][axis]), 6)
+
+        props = one["properties"]
+        if one.get("visible"):
+            self.notes.append(f"{one.get('name')}: moved to the same share of this run")
+        if props.get("normal") == AT_AN_ANGLE:
+            keys = [f"through_{a}" for a in "xyz"]
+            return {k: along(float(props.get(k, 0.0)), n) for n, k in enumerate(keys)}
+        try:
+            points = cuts.read_line(str(props.get("line", "")))
+        except ValueError:
+            return {}
+        return {"line": cuts.write_line([(along(x, 0), along(y, 1)) for x, y in points])}
 
     def _files(self, one: dict) -> dict | None:
         """The files of an item: in this case's folder if they are there, else where they

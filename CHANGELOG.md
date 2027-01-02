@@ -5,6 +5,12 @@
 - Fixed: the refinement lines of an AMR surface were not complete (Alexander, SFLOW's Thacker bowl):
   a patch's outline broke off wherever a finer patch touched its border. Outlines and grid lines now
   go wherever any grid shows the water at their place; over dry land they are still left out.
+- **Slices along a line and at an angle** (*Add → Slice along a line…*, *Slice at an angle*, or a
+  slice's *Normal*): an upright cut along a line drawn on the result (a river's cross-section, the
+  way through a scour hole), or a plane in any direction, turned and leaning. Coloured by the
+  *velocity along* the cut or *velocity across* it, with grid lines, arrows, contour lines and flow
+  textures as any slice. An upright one reads only the columns beside it from a LAGOON store (0.1 s
+  for 12 million points). Scripts: `session.add_slice_along`, `add_slice_at_an_angle`.
 - **Same view for another run** (*View → Same view for another run…*, Ctrl/Cmd+Shift+V): another run
   with the items, colours, cuts, camera and light of the one shown, in its place or beside it, as
   one undo step. The runs in the same folder are in a list. Colour ranges are the same in both

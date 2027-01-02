@@ -525,6 +525,14 @@ CUTS = {
     "slice y": ("slice", {"normal": "y", "position": 1.7, "variable": "velocity"}),
     "slice x": ("slice", {"normal": "x", "position": 3.2, "variable": "velocity.x"}),
     "slice z": ("slice", {"normal": "z", "position": 1.1, "variable": "pressure"}),
+    "slice along a line": (
+        "slice",
+        {"normal": "along a line", "line": "1 1; 4 3; 7 1", "variable": "velocity across"},
+    ),
+    "slice at an angle": (
+        "slice",
+        {"normal": "at an angle", "direction": 30.0, "lean": 20.0, "through_x": 3.0},
+    ),
     "the water of a slice": ("slice", {"normal": "y", "position": 2.0, "water_only": True}),
     "free surface": ("iso_surface", {"iso_by": "phi", "iso_value": 0.0, "variable": "velocity"}),
     "with grid lines": ("iso_surface", {"iso_by": "phi", "iso_value": 0.1, "grid_lines": "dark"}),

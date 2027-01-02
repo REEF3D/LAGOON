@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,8 @@ from lagoonviz.core.commands import (
     SetProperty,
     SetVisible,
 )
-from lagoonviz.core.kinds import KINDS
+from lagoonviz.core.data import cuts
+from lagoonviz.core.kinds import ALONG_A_LINE, AT_AN_ANGLE, FREE_CUTS, KINDS
 from lagoonviz.core.session_parts.common import _StatisticsJob, log
 
 
@@ -34,6 +36,10 @@ def variables_fitted(kind: str, properties: dict, dataset, calculated=()) -> dic
         made = [*made, *BED_ARRAYS]
     names = set(dataset.variables()) | set(made) | {"none"}
     fields = {n.partition(".")[0] for n in names}
+    if kind == "slice" and properties.get("normal") in FREE_CUTS and "velocity" in names:
+        made = [*made, *cuts.PARTS]  # (its parts along the cut and across it)
+        names |= set(cuts.PARTS)
+        fields |= set(cuts.PARTS)
     vectors = [n for n, c in dataset.components.items() if c == 3]
     scalars = [n for n in [*dataset.variables(), *made] if n != "none"]
     fitted: dict[str, Any] = {}
@@ -234,6 +240,39 @@ class ItemsPart:
         properties = {**self._slice_within(properties), **properties}
         return self.add_item("slice", normal=normal, position=position, **properties)
 
+    def add_slice_along(self, points, name: str | None = None, **properties: Any) -> str:
+        """Add a slice that stands upright along a line of two or more points (x, y), like a
+        curtain (a river's cross-section, along a scour hole, round a pier). Coloured by the
+        velocity along it or through it with ``variable="velocity along"`` and ``"velocity
+        across"`` (to the left of the line's way). Other properties as for :meth:`add_slice`."""
+        line = cuts.write_line(cuts.line(points)[1])
+        properties = self._volume_case(properties)
+        properties = {**self._slice_within(properties), **properties}
+        return self.add_item(
+            "slice", name or "Slice along a line", normal=ALONG_A_LINE, line=line, **properties
+        )
+
+    def add_slice_at_an_angle(
+        self,
+        direction: float = 0.0,
+        lean: float = 0.0,
+        through: Sequence[float] | None = None,
+        **properties: Any,
+    ) -> str:
+        """Add a slice in any direction: it runs along ``direction`` [deg, seen from above, 0
+        along x, 90 along y] and leans ``lean`` [deg] from upright, through a point (x, y, z;
+        default the middle of the volume)."""
+        properties = self._volume_case(properties)
+        if through is None:
+            centre = self.data.domain_center("slice", properties) or (0.0, 0.0, 0.0)
+            through = [round(v, 6) for v in centre]
+        properties = {**self._slice_within(properties), **properties}
+        place = {f"through_{a}": float(v) for a, v in zip("xyz", through, strict=True)}
+        place |= {"direction": float(direction), "lean": float(lean)}
+        return self.add_item(
+            "slice", "Slice at an angle", normal=AT_AN_ANGLE, **place, **properties
+        )
+
     def _slice_within(self, properties: dict[str, Any]) -> dict[str, Any]:
         """Where a new slice is shown, unless asked (Kelley: a CFD section only in the
         water): within the case's iso-volume, if one is shown (the water, a field's
@@ -364,6 +403,11 @@ class ItemsPart:
                     SetProperties(self.scene, item_id, {**moved, **self._fitted(item_id, moved)})
                 )
                 return
+        if key == "normal" and self.scene.get(item_id).kind == "slice":
+            turned = self._slice_turned(item_id, str(value))
+            if len(turned) > 1:
+                self.stack.execute(SetProperties(self.scene, item_id, turned))
+                return
         compared = ("source", "reference", "reference_source", "over", "start", "end")
         if key in ("dataset", "case") or (
             key in compared and self.scene.get(item_id).kind == "difference"
@@ -390,6 +434,43 @@ class ItemsPart:
             return {}
         return variables_fitted(item.kind, item.properties, dataset, self.data.calculated(item_id))
 
+    def _slice_turned(self, item_id: str, normal: str) -> dict[str, Any]:
+        """A slice turned to another axis, an angle or a line: where it was as far as that
+        goes, through the middle of the volume else; and its variables that go with a free
+        cut alone."""
+        item = self.scene.get(item_id)
+        props, turned = item.properties, {"normal": normal}
+        was = str(props.get("normal", "y"))
+        dataset = self.data.dataset(item_id)
+        if normal == was or normal not in ("x", "y", "z", *FREE_CUTS) or dataset is None:
+            return turned
+        low, high = dataset.bounds(0)
+        middle = [round(float(a + b) / 2, 6) for a, b in zip(low, high, strict=True)]
+        position = float(props.get("position", 0.0))
+        place = dict(zip("xyz", middle, strict=True))
+        if was in place:
+            place[was] = position
+        elif was == AT_AN_ANGLE:
+            place = {a: float(props.get(f"through_{a}", 0.0)) for a in "xyz"}
+        if normal in place:
+            turned["position"] = place[normal]
+        elif normal == AT_AN_ANGLE:
+            turned |= {f"through_{a}": v for a, v in place.items()} | {"position": 0.0}
+            if was in "xyz":  # as it stood
+                turned |= {"direction": 90.0 if was == "x" else 0.0}
+                turned |= {"lean": 90.0 if was == "z" else 0.0}
+        elif not str(props.get("line", "")).strip():  # straight through the volume
+            x, y = place["x"], place["y"]
+            ends = [(float(low[0]), y), (float(high[0]), y)]
+            if was == "x":
+                ends = [(x, float(low[1])), (x, float(high[1]))]
+            turned["line"] = cuts.write_line(ends)
+        after = {**props, **turned}
+        names = {k: v for k, v in after.items() if str(v) in cuts.PARTS}
+        if names and normal not in FREE_CUTS:
+            turned |= variables_fitted("slice", after, dataset, self.data.calculated(item_id))
+        return turned
+
     def _cut_moved_to_case(self, item_id: str, case_id: str) -> dict[str, Any] | None:
         """A slice (or streamlines' seed plane) put on another case: its new properties,
         through the middle of that case's volume when its plane would miss it; None
@@ -402,8 +483,17 @@ class ItemsPart:
         axis_key, position_key = (
             ("normal", "position") if item.kind == "slice" else ("seed_normal", "seed_position")
         )
-        axis = "xyz".index(str(item.properties.get(axis_key, "y")))
         low, high = dataset.bounds(0)
+        normal = str(item.properties.get(axis_key, "y"))
+        if normal in FREE_CUTS:
+            there = [float(item.properties.get(f"through_{a}", 0.0)) for a in "xyz"]
+            inside = all(a <= v <= b for a, v, b in zip(low, there, high, strict=True))
+            moved = {"case": case_id, "dataset": ""}
+            if normal == AT_AN_ANGLE and not inside:
+                middle = (round(float(a + b) / 2, 6) for a, b in zip(low, high, strict=True))
+                moved |= {f"through_{a}": v for a, v in zip("xyz", middle, strict=True)}
+            return moved
+        axis = "xyz".index(normal)
         position = float(item.properties.get(position_key, 0.0))
         if low[axis] <= position <= high[axis]:
             return {"case": case_id, "dataset": ""}

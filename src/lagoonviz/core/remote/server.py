@@ -55,6 +55,7 @@ METHODS = frozenset(
         "smallest_cell_height",
         # volumes, cut here
         "read_slice",
+        "read_cut",
         "read_iso",
         "read_iso_volume",
         "read_streamlines",

@@ -26,6 +26,7 @@ from lagoon_format.series import Table
 from lagoon_format.store import Output, Store, is_store, sigma_heights
 
 from lagoonviz.core.data import origin
+from lagoonviz.core.data.cuts import curtain, posts, upright
 from lagoonviz.core.data.mesh import (
     SurfaceMesh,
     grid_normals,
@@ -183,6 +184,8 @@ class StoreDataset(Dataset):
         #: where an iso-surface crossed each block in the frame read last (_crossing):
         #: (block, variable, value, top) -> (first level, end level, levels)
         self._bands: dict[tuple, tuple[int, int, int]] = {}
+        #: where upright cuts go through the blocks' columns, by block and cut
+        self._posts: dict[tuple, object] = {}
         #: surface variables the same in every output (a still water depth): read once
         self._fixed: dict = {}
         frames = self._frames()
@@ -825,6 +828,71 @@ class StoreDataset(Dataset):
         if not parts:
             return super().read_slice(index, axis, position, variables)
         return _joined(parts)
+
+    def read_cut(self, index: int, cut: tuple, variables: list[str] | None = None) -> SurfaceMesh:
+        """An upright cut along a line or in any direction read straight from the store: only
+        the tiles of the columns beside it (the whole volume was read for every frame). A
+        plane that leans cuts the hexahedra."""
+        output = self.output
+        if output.moving or output.grid not in ("sigma", "cartesian") or not upright(cut):
+            return super().read_cut(index, cut, variables)
+        names = self._arrays(variables)
+        names = list(self.components) if names is None else names
+        parts = []
+        for block in output.blocks:
+            (i0, j0), (i1, j1) = block.start, block.stop
+            x, y = output.plan(i0, i1, j0, j1)
+            key = (block.number, cut)
+            if key not in self._posts:
+                while len(self._posts) > max(64, 4 * len(output.blocks)):
+                    self._posts.pop(next(iter(self._posts)), None)
+                self._posts[key] = posts(x, y, cut)
+            found = self._posts[key]
+            if found is None:
+                continue
+
+            def at(name: str, levels: bool = True, block=block, found=found) -> np.ndarray:
+                return found.mix(self._columns(index, block, name, found.j, found.i, levels))
+
+            if output.grid == "cartesian":
+                z = output.z[block.k0 : block.k0 + block.nz].astype(np.float32)
+                z = np.repeat(z[:, None], len(found.j), axis=1)
+            else:
+                offset = at("z_offset") if output.has("z_offset", block.number) else None
+                z = sigma_heights(at("z_bed", False), at("z_surface", False), output.sigma, offset)
+            parts.append(curtain(found, x, y, z, at, names, cut))
+        return _joined(parts) if parts else self._no_cut(names)
+
+    def _columns(self, t: int, block, name: str, j, i, levels: bool) -> np.ndarray:
+        """A block's array in columns (``j``, ``i``, each (k, 4)): (levels, k, 4[, 3]), or
+        (k, 4) of an array without levels; read tile by tile, those they stand in."""
+        array = self.output.array(block, name)
+        inner = array.inner or array.chunks
+        high, wide = inner[2:4] if levels else inner[1:3]
+        rows, columns = np.asarray(j), np.asarray(i)
+        tiles, which = np.unique(
+            (rows // high) * (block.size[0] + 1) + columns // wide, return_inverse=True
+        )
+        which = which.reshape(rows.shape)
+        out = None
+        for n in range(len(tiles)):
+            here = which == n
+            j0, i0 = int(rows[here].min()), int(columns[here].min())
+            window = (
+                slice(j0, int(rows[here].max()) + 1),
+                slice(i0, int(columns[here].max()) + 1),
+            )
+            values = np.asarray(array[(t, slice(None), *window) if levels else (t, *window)])
+            if out is None:
+                head = values.shape[:1] if levels else ()
+                tail = values.shape[3:] if levels else values.shape[2:]
+                out = np.empty((*head, *rows.shape, *tail), np.float64)
+            picked = (rows[here] - j0, columns[here] - i0)
+            if levels:
+                out[:, here] = values[:, picked[0], picked[1]]
+            else:
+                out[here] = values[picked]
+        return out
 
     def _slice_level(self, t: int, position: float, names: list[str]) -> SurfaceMesh | None:
         """A horizontal slice of a Cartesian grid (CFD) read straight from the store:

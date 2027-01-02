@@ -45,6 +45,8 @@ Add
   Volume
   Time series
   Slice >
+  Slice along a line...
+  Slice at an angle
   Iso-surface >
   Iso-volume >
   Streamlines >

@@ -30,7 +30,7 @@ otherwise.
 | Statistics | a map of an output over a time window: max, min, mean, time of the maximum, Hs, arrival and duration of the water, maximum inundation ([Statistics over time](#statistics-over-time)) |
 | Difference | one run minus another: water level, depth, velocity, bed, highest values ([Difference of two runs](#difference-of-two-runs)) |
 | Volume | the outside of the volume output; *Outline* draws the edges of its box (dark or white), also while the volume is switched off (then nothing of it is read); *Outside* off draws the outline alone |
-| Slice | the volume cut by an x, y or z plane |
+| Slice | the volume cut by an x, y or z plane, at any angle, or upright along a line |
 | Iso-surface | where a variable of the volume has a given value (*Grid lines*: where it crosses the cells); on the free surface or the bed, the line where it has it |
 | Sea state | SEASTATE's map of the sea state: Hs, periods, direction, with arrows where the waves go ([Opening runs](runs.md)) |
 | Iso-volume | the part of the volume where a variable lies in a range (the water of a CFD run: phi from 0 up); on the free surface or the bed, the part of the surface in the range |
@@ -362,6 +362,27 @@ the stones is real. On CFD's free surface it also leaves out a sheet lying on a
 solid's top and joined to no other water (within the interface band over it):
 REEF3D keeps the level set in a solid's cells, and a deck that waves went over has
 the water of an earlier wave in it, its zero in the deck or a cell above it.
+
+**Slices along a line.** *Add → Slice along a line…* (also in the menu of the toolbar's *Slice*): click
+two or more points on the result seen from above, ++enter++ ends the line. The slice stands upright along
+it like a curtain: a river's cross-section, the way through a scour hole, round a pier. *Draw…* beside
+*Line* in the properties takes the line up again, to drag, add or remove points; its coordinates can be
+typed or pasted too (`x y; x y; ...`, or a row each).
+
+**Slices at an angle.** *Add → Slice at an angle* cuts through the middle of the volume. *Direction* turns
+it as seen from above (0° along x, 90° along y), *Lean* tips it from upright (90°: flat), *Through x, y, z*
+is a point it goes through and *Position* moves it square to itself. *Normal* turns any slice into one of
+these and back.
+
+Both have two more variables to colour by. **Velocity along** is the flow in the slice, in the way the line
+was drawn. **Velocity across** is the flow through it, positive to the left of that way, as for
+[discharges](plots.md#discharge-and-water-balance-after-the-run). From a LAGOON store an upright slice reads
+only the columns beside its line, so it is quick in large runs too; one that leans reads the whole volume.
+
+```python
+session.add_slice_along([(7.5, 0.3), (7.5, 7.7)], variable="velocity across")
+session.add_slice_at_an_angle(direction=30, lean=45, through=(6, 4, -0.5))
+```
 
 *Add → Iso-surface* draws where a variable
 has a *Value*. *Add → Iso-volume* (and its button in the toolbar) draws the part of

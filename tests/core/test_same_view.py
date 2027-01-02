@@ -233,6 +233,21 @@ def test_a_larger_run_elsewhere(first, tmp_path, monkeypatch):
     assert any("camera" in n for n in applied.notes)
 
 
+def test_free_cuts_go_over_too(first, tmp_path, monkeypatch):
+    first.add_slice_along([(1.0, 1.0), (6.0, 3.0)], variable="velocity across")
+    first.add_slice_at_an_angle(30.0, 20.0, through=(2.0, 1.0, 1.0))
+    first.show_run(str(make_run(tmp_path / "run_2", frames=5, print_interval=0.5)))
+    found = {i.properties["normal"]: i.properties for i in kinds(first, "slice")}
+    assert found["along a line"]["line"] == "1 1; 6 3"
+    assert found["along a line"]["variable"] == "velocity across"
+    assert found["at an angle"]["through_x"] == 2.0
+    monkeypatch.setattr(reef3d_fixtures, "DX", 3.0)
+    first.show_run(str(make_run(tmp_path / "large", frames=5, print_interval=0.5)))
+    found = {i.properties["normal"]: i.properties for i in kinds(first, "slice")}
+    assert found["along a line"]["line"] == "3 3; 18 9"
+    assert found["at an angle"]["through_x"] == pytest.approx(6.0)
+
+
 def test_sections_and_statistics_are_read_again(first, tmp_path):
     first.add_section([(1.0, 1.0), (6.0, 1.0)], name="Along")
     first.add_gauges([(2.0, 2.0)], name="Mine")

@@ -191,6 +191,17 @@ class BuildingPart:
             )
             for kind, spec in KINDS.items()
         }
+        self.act_slice_line = self._action(
+            "Slice along a &line...",
+            self.draw_slice,
+            tip="Draw a line on the result seen from above: an upright cut along it, such as a "
+            "river's cross-section or the way through a scour hole",
+        )
+        self.act_slice_angle = self._action(
+            "Slice at an &angle",
+            self.add_slice_at_an_angle,
+            tip="A cut in any direction, turned and leaning as set in Properties",
+        )
         self.act_gauges = self._action(
             "&Gauges after the run...",
             self.place_gauges,
@@ -485,6 +496,9 @@ class BuildingPart:
                 add_menu.addAction(self.act_balance)
                 continue
             add_menu.addAction(action)
+            if kind == "slice":
+                add_menu.addAction(self.act_slice_line)
+                add_menu.addAction(self.act_slice_angle)
 
         view_menu = bar.addMenu("&View")
         view_menu.addAction(self.act_mode_setup)
@@ -658,7 +672,7 @@ class BuildingPart:
         selected = self.scene_tree.selected_id()
         if selected and selected in self.session.scene:
             item = self.session.scene.get(selected)
-            if item.kind == "slice":
+            if item.kind == "slice" and item.properties["normal"] in ("x", "y", "z"):
                 return {
                     "seed_normal": item.properties["normal"],
                     "seed_position": item.properties["position"],

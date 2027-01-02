@@ -5,8 +5,20 @@ QWidget
   Visible: checkbox '' on
   Case: choice 'first case' of ['first case', 'run [case-1]']
   Dataset: choice 'automatic (NHFLOW volume)' of ['automatic (NHFLOW volume)', 'NHFLOW volume [nhflow_volume]']
-  Normal: choice 'y' of ['x', 'y', 'z']
+  Normal: choice 'y' of ['x', 'y', 'z', 'at an angle', 'along a line']
   Position [m]: number 0 in [-1e+09, 1e+09] decimals 3
+  Direction [°]: _LinearSlider (hidden)
+      slider in [0, 360]
+      number 0 in [-180, 180] decimals 3
+  Lean [°]: _LinearSlider (hidden)
+      slider in [0, 180]
+      number 0 in [-90, 90] decimals 3
+  Through x [m]: number 0 in [-1e+09, 1e+09] decimals 3 (hidden)
+  Through y [m]: number 0 in [-1e+09, 1e+09] decimals 3 (hidden)
+  Through z [m]: number 0 in [-1e+09, 1e+09] decimals 3 (hidden)
+  Line: QWidget (hidden)
+      text ''
+      button 'Draw…' tip='Draw the line on the result seen from above, or drag its points'
   Colour by: choice 'velocity' of ['Solid colour', 'velocity', 'velocity.x', 'velocity.y', 'velocity.z', 'pressure']
   Colour: button 'automatic (#9aa7b4)' tip="The solid colour (Colour by: Solid colour); automatic: the material's or the kind's own (a bed sand, the water blue)" (hidden)
   Colour map: choice 'reef3d' of ['reef3d', 'ocean', 'tension', 'lagoon_blue', 'balance', 'viridis', 'rainbow', 'turbo', 'sand', 'seabed', 'greys', 'white']

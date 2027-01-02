@@ -27,7 +27,7 @@ import numpy as np
 from lagoonviz.core.calculator import add_fields, needed, parse_quietly, usable
 from lagoonviz.core.colormaps import SERIES_PALETTES, plain_color
 from lagoonviz.core.contours import contour_levels, contour_segments
-from lagoonviz.core.data import origin
+from lagoonviz.core.data import cuts, origin
 from lagoonviz.core.data.background import Backgrounds
 from lagoonviz.core.data.divemesh_grid import (
     PREVIEW,
@@ -49,7 +49,7 @@ from lagoonviz.core.data.setup import (
     has_inputs,
     read_setup,
 )
-from lagoonviz.core.kinds import kind_spec
+from lagoonviz.core.kinds import ALONG_A_LINE, AT_AN_ANGLE, FREE_CUTS, kind_spec
 from lagoonviz.core.remote import case_key, is_remote
 from lagoonviz.core.scene import MODE_KINDS, SETUP_KINDS, Scene, SceneItem
 from lagoonviz.core.vectors import arrow_segments, split_vectors, spread_points, vector_choices
@@ -1162,6 +1162,8 @@ class DataManager:
         own = list(dataset.variables())
         if self.scene.get(item_id).kind == "bathymetry":  # made where the output has none
             own += [name for name in sorted(BED_ARRAYS) if name not in own]
+        if "velocity" in own and self.is_free_cut(self.scene.get(item_id)):
+            own[own.index("velocity") :] = [*own[own.index("velocity") :], *cuts.PARTS]
         return ["none", *own, *variable_names(fields)]
 
     def choices(self, item_id: str, provider: str) -> list[str]:
@@ -1528,6 +1530,8 @@ class DataManager:
                 arrays.add(line.partition(".")[0])
             if item.properties.get("water_only", False):
                 arrays.add("phi")  # CFD: the water alone (phi >= 0)
+            if arrays & set(cuts.PARTS):
+                arrays.add("velocity")  # (its parts along the cut and across it)
         if item.kind == "bathymetry":
             arrays.add("depth")  # still water depth: the level for vertical exaggeration
         if int(item.properties.get("trail_outputs", 0) or 0) > 0:
@@ -1552,8 +1556,10 @@ class DataManager:
         arrays = tuple(a for a in own if a in dataset.components)
         extra: tuple = ()
         if item.kind == "slice":
-            axis = AXES.get(str(item.properties.get("normal", "y")), 1)
-            extra = ("slice", axis, float(item.properties.get("position", 0.0)))
+            cut = self.slice_cut(item)
+            if cut is None:
+                return None  # along a line that is not drawn yet
+            extra = ("slice", *cut)
             if self._water_only(item, dataset):
                 extra = (*extra, True)
             if within is not None:  # inside an iso-volume: (variable, from, to)
@@ -1638,6 +1644,23 @@ class DataManager:
             self._made_bed_level(item, dataset),
             self.widening(item_id, time) or (),
         )
+
+    @staticmethod
+    def slice_cut(item: SceneItem) -> tuple | None:
+        """What a slice cuts: (the axis' number, the position on it), or for one at an angle
+        or along a line (its :mod:`cut <lagoonviz.core.data.cuts>`, 0); None: no line."""
+        props = item.properties
+        normal, position = str(props.get("normal", "y")), float(props.get("position", 0.0))
+        if normal == AT_AN_ANGLE:
+            point = [float(props.get(f"through_{a}", 0.0)) for a in "xyz"]
+            turned = float(props.get("direction", 0.0)), float(props.get("lean", 0.0))
+            return cuts.plane(point, *turned, position), 0.0
+        if normal == ALONG_A_LINE:
+            try:
+                return cuts.line(cuts.read_line(str(props.get("line", "")))), 0.0
+            except ValueError:
+                return None
+        return AXES.get(normal, 1), position
 
     def calculated(self, item_id: str) -> list:
         """The calculated fields of an item's case (its *Calculated fields*,
@@ -1955,6 +1978,11 @@ class DataManager:
         high = float(volume.properties.get("iso_max", 1.0))
         return (variable, min(low, high), max(low, high))
 
+    @staticmethod
+    def is_free_cut(item: SceneItem) -> bool:
+        """A slice at an angle or along a line: it has the velocity along it and across."""
+        return item.kind == "slice" and item.properties.get("normal") in FREE_CUTS
+
     def slices_within(self, item_id: str) -> list[str]:
         """The slices shown within an iso-volume (they follow its changes)."""
         return [
@@ -2016,7 +2044,10 @@ class DataManager:
         # read as it is (not kept: what is made of it is), without the solids in it
         # (in the model's place, before a mirror image), then with its image
         plain = replace(key, mirror=(), clip=(), widen=(), bed_level=None)
-        if key.widen and key.extra and key.extra[0] == "slice" and int(key.extra[1]) == 1:
+        if key.widen and key.extra and key.extra[0] == "slice" and cuts.is_cut(key.extra[1]):
+            at = cuts.stretched(key.extra[1], *key.widen[:4])
+            plain = replace(plain, extra=("slice", at, *key.extra[2:]))
+        elif key.widen and key.extra and key.extra[0] == "slice" and int(key.extra[1]) == 1:
             # a cut across y of a widened 2D case: where it lies in the case's own y
             low, high, to_low, to_high = key.widen
             at = low + (float(key.extra[2]) - to_low) * (high - low) / (to_high - to_low)
@@ -2189,7 +2220,11 @@ class DataManager:
             return mesh or getattr(dataset, method)(key.index, *args, **options)
 
         if key.extra and key.extra[0] == "slice":
-            mesh = cut("read_slice", key.extra[1], key.extra[2], list(key.arrays), apart=False)
+            arrays = list(key.arrays)
+            if cuts.is_cut(key.extra[1]):
+                mesh = cut("read_cut", key.extra[1], arrays, apart=False)
+            else:
+                mesh = cut("read_slice", key.extra[1], key.extra[2], arrays, apart=False)
             if mesh and len(key.extra) > 3 and key.extra[3] and "phi" in mesh.point_data:
                 # CFD: the water alone, cut at the level set's zero (phi >= 0)
                 from lagoonviz.core.data.mesh import clip_surface
@@ -2420,7 +2455,10 @@ class DataManager:
         if np.shape(flow)[0] != shown.positions.shape[0] or not shown.triangles.size:
             return None
         axes = lic.plane_axes(item.kind, props.get("normal"))
-        if axes is None:
+        free = self.slice_cut(item)[0] if self.is_free_cut(item) and mesh.n_points else None
+        if free is not None:
+            axes = (0, 2)  # (as it is seen from its front, below)
+        if axes is None or (free is not None and self.mirror_plane(item_id) is not None):
             return None
         flat = self.scene.flat
         if flat and 2 in axes:
@@ -2454,9 +2492,16 @@ class DataManager:
         vectors[:, 2] *= exaggeration
         positions = np.asarray(shown.positions, np.float64)
         extent = float(max(np.ptp(positions, axis=0).max(), 1e-9)) if len(positions) else 1.0
+        places = positions
+        if free is not None:
+            plain = np.array(flow, dtype=np.float64)
+            places, vectors = (
+                np.stack([v[:, 0], 0.0 * v[:, 0], exaggeration * v[:, 1]], axis=1)
+                for v in cuts.seen(free, mesh.points, plain)
+            )
         made = lic.make(
             item_id,
-            positions,
+            places,
             shown.triangles,
             vectors,
             axes,
@@ -2471,6 +2516,9 @@ class DataManager:
         normal = 3 - axes[0] - axes[1]
         lift = np.zeros(3, np.float32)
         lift[normal] = (2e-3 if normal == 2 else 1e-3) * extent
+        if free is not None:
+            made.positions = np.asarray(shown.positions, np.float32)
+            lift = 1e-3 * extent * np.asarray(shown.normals, np.float32)
         if normal == 2:  # over the surface (lifted as arrows are)
             made.positions = made.positions + lift
         else:  # a slice: on both sides of its plane, seen from either

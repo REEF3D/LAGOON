@@ -155,6 +155,7 @@ class ResultsPart:
     def _sampling_wanted(self, what: str, item_id: str) -> None:
         """A button of the Properties: edit, update, save, delete."""
         {
+            "draw": self.draw_slice_again,
             "edit": self.edit_sampling,
             "update": lambda item: self.read_sampling(item=item),
             "save": self.save_sampling,
@@ -162,6 +163,75 @@ class ResultsPart:
             "compute": lambda item: self.compute_difference(item, again=True),
             "numbers": self.save_difference,
         }[what](item_id)
+
+    # ------------------------------------------------------------- slices along a line
+    def draw_slice(self, *_args) -> None:
+        """Add → Slice along a line: clicked on the result seen from above."""
+        given = {**self._target_case(), **self._target_dataset("slice")}
+        case = given.get("case") or self.session.data.volume_case()
+        if case is None:
+            self.statusBar().showMessage(
+                "No 3D output to cut: open a case that wrote one (P 10 in ctrl.txt)", 8000
+            )
+            return
+        self._draw_cut({"case": case, "item": "", "given": given})
+
+    def draw_slice_again(self, item_id: str) -> None:
+        """A slice's line taken up again: its points dragged, added, removed."""
+        from lagoonviz.core.data import cuts
+
+        props = self.session.scene.get(item_id).properties
+        case = self.session.data.case_item(item_id).id
+        shift = self.session.data.origin(case).written
+        try:
+            points = [shift(*p) for p in cuts.read_line(str(props["line"]))]
+        except ValueError:
+            points = []
+        self._draw_cut({"case": case, "item": item_id}, points or None)
+
+    def _draw_cut(self, wanted: dict, points=None) -> None:
+        if self.plots_mode or self.run_mode:
+            self.set_mode("results")
+        side = getattr(self.viewport, "two_d_side", "top")
+        self._cut_drawn = wanted | {"back": (self.viewport.two_d, side)}
+        self.viewport.start_line_drawing(wanted["case"], "slice", points)
+
+    def _cut_picked(self, purpose: str, points) -> None:
+        wanted, self._cut_drawn = self._cut_drawn, None
+        if wanted is None or purpose != "slice":
+            self._cut_drawn = wanted
+            return
+        two_d, side = wanted["back"]
+        if not two_d or side != "top":
+            self.viewport.set_2d(two_d, side if two_d else None)
+        if not points:
+            return
+        place = self.session.data.origin(wanted["case"]).points
+        line = [(sampling.tidy(x), sampling.tidy(y)) for x, y in place([p[:2] for p in points])]
+        try:
+            if wanted["item"] in self.session.scene:
+                from lagoonviz.core.data import cuts
+
+                text = cuts.write_line(cuts.line(line)[1])
+                self.session.set_property(wanted["item"], "line", text)
+                return
+            item = self.session.add_slice_along(line, **wanted["given"])
+        except ValueError as error:
+            self.statusBar().showMessage(f"No slice: {error}", 8000)
+            return
+        self.scene_tree.select(item)
+        self.statusBar().showMessage(
+            "Colour by velocity along or velocity across shows the flow in the cut and through it",
+            12000,
+        )
+
+    def add_slice_at_an_angle(self, *_args) -> None:
+        """Add → Slice at an angle: through the middle, to be turned in Properties."""
+        given = {**self._target_case(), **self._target_dataset("slice")}
+        if not given.get("case") and self.session.data.volume_case() is None:
+            self.statusBar().showMessage("No 3D output to cut in the open cases", 8000)
+            return
+        self.scene_tree.select(self.session.add_slice_at_an_angle(45.0, **given))
 
     # ------------------------------------------------------------- two runs
     def compare_runs(self, *_args) -> None:

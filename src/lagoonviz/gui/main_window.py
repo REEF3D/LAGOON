@@ -182,6 +182,8 @@ class MainWindow(
         self.viewport.lineDrawn.connect(river.line_drawn)
         # gauges and sections placed after the run
         self._sampling = None
+        self._cut_drawn = None  # the slice whose line is being drawn
+        self.viewport.lineDrawn.connect(self._cut_picked)
         self.viewport.samplingWanted.connect(self._place)
         self.viewport.lineDrawn.connect(self._places_picked)
         self.viewport.probeOverTime.connect(self.probe_over_time)

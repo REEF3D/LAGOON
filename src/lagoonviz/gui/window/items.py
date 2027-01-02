@@ -100,6 +100,9 @@ class ItemsPart:
         auto = menu.addAction("Automatic")
         auto.setStatusTip("The data of the selected item, else the case's own")
         auto.triggered.connect(lambda _=False, k=kind: self.add_item(k))
+        if kind == "slice":
+            menu.addAction(self.act_slice_line)
+            menu.addAction(self.act_slice_angle)
         choices = self.session.data.addable(kind)
         several = sum(i.kind == "case" for i in self.session.scene) > 1
         if choices:

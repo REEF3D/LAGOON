@@ -1757,7 +1757,9 @@ class Viewport3D(QWidget):
                 joined=purpose != GAUGES,
                 closed=purpose in ("balance", PLANTS, OUTLINE),
             ),
-            "called": {"discharge": "line", "balance": "area"}.get(purpose, purpose),
+            "called": {"discharge": "line", "balance": "area", "slice": "line"}.get(
+                purpose, purpose
+            ),
             "press": None,
             "grab": None,
         }

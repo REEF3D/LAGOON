@@ -50,6 +50,10 @@ BASEMAP_ALIASES = {"Sentinel-2 2017 (satellite)": "Sentinel-2 (satellite)"}
 BASEMAP_PLACEMENTS = ("below the model", "at the still water level")
 
 
+#: a slice that is not square to an axis (its "normal")
+AT_AN_ANGLE, ALONG_A_LINE = FREE_CUTS = ("at an angle", "along a line")
+
+
 @dataclass(frozen=True)
 class PropertySpec:
     default: Any
@@ -593,8 +597,44 @@ KINDS: dict[str, KindSpec] = {
         "Slice",
         {
             **_data_source("volume"),
-            "normal": PropertySpec("y", "Normal", choices=("x", "y", "z")),
-            "position": PropertySpec(0.0, "Position [m]", tip="Where the plane cuts the axis"),
+            "normal": PropertySpec(
+                "y",
+                "Normal",
+                choices=("x", "y", "z", *FREE_CUTS),
+                tip="Square to an axis; at an angle: a plane through a point, turned and "
+                "leaning; along a line: upright along a line drawn from above (Draw…), like a "
+                "curtain",
+            ),
+            "position": PropertySpec(
+                0.0,
+                "Position [m]",
+                tip="Where the plane cuts the axis; at an angle: how far it is moved square to "
+                "itself, off the point it goes through",
+            ),
+            "direction": PropertySpec(
+                0.0,
+                "Direction [°]",
+                minimum=-180.0,
+                maximum=180.0,
+                slider="linear",
+                tip="Where the cut runs, seen from above: 0 along x, 90 along y",
+            ),
+            "lean": PropertySpec(
+                0.0,
+                "Lean [°]",
+                minimum=-90.0,
+                maximum=90.0,
+                slider="linear",
+                tip="How far the cut leans from upright (90: flat)",
+            ),
+            "through_x": PropertySpec(0.0, "Through x [m]", tip="A point the cut goes through"),
+            "through_y": PropertySpec(0.0, "Through y [m]", tip="A point the cut goes through"),
+            "through_z": PropertySpec(0.0, "Through z [m]", tip="A point the cut goes through"),
+            "line": PropertySpec(
+                "",
+                "Line",
+                tip="The points of the line, seen from above: x y; x y; ... [m]",
+            ),
             **_colouring("velocity", "reef3d"),
             "water_only": PropertySpec(
                 False,

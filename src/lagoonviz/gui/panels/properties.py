@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from lagoonviz.core.data.manager import is_water
-from lagoonviz.core.kinds import PropertySpec, kind_spec
+from lagoonviz.core.kinds import ALONG_A_LINE, AT_AN_ANGLE, PropertySpec, kind_spec
 from lagoonviz.core.plotting import number_text, parse_number, partial_number, range_step
 from lagoonviz.gui.bridge import SessionBridge
 from lagoonviz.gui.panels.colour_button import ColourButton
@@ -79,6 +79,7 @@ class PropertiesPanel(QWidget):
     def show_item(self, item_id: str) -> None:
         self.item_id = item_id if item_id in self.session.scene else ""
         self.editors = {}
+        self._rows: dict[str, QWidget] = {}
         self.fit_button = None
         self.sync_button: QToolButton | None = None
         body = QWidget()
@@ -125,7 +126,9 @@ class PropertiesPanel(QWidget):
             if prop.tip:
                 editor.setToolTip(prop.tip)
             self.editors[key] = editor
-            form.addRow(prop.label, self._with_file_button(key, prop, editor))
+            row = self._with_file_button(key, prop, editor)
+            self._rows[key] = row
+            form.addRow(prop.label, row)
             if key == "vmax" and "auto_range" in spec.properties:
                 # directly under the range it sets
                 fit = QPushButton("Fit range to this frame")
@@ -174,6 +177,7 @@ class PropertiesPanel(QWidget):
         self._show_synced()
         self._show_solid()
         self._show_white_water()
+        self._show_cut()
 
     def _add_info(self, form: QFormLayout) -> None:
         self.info = QLabel(self._data_info(self.item_id))
@@ -244,6 +248,12 @@ class PropertiesPanel(QWidget):
                 both.released.connect(self.session.stack.end_merge)
                 spin.editingFinished.connect(self.session.stack.end_merge)
                 return both
+            if prop.slider == "linear" and None not in (prop.minimum, prop.maximum):
+                both = _LinearSlider(spin, prop.minimum, prop.maximum)
+                both.valueChanged.connect(lambda v: self._set(key, v, merge=True))
+                both.released.connect(self.session.stack.end_merge)
+                spin.editingFinished.connect(self.session.stack.end_merge)
+                return both
             if key in ("vmin", "vmax"):
                 # significant digits, not three decimals: k (1e-6), epsilon (1e-10)
                 # and the eddy viscosity of a free surface must not show as 0.000
@@ -263,13 +273,19 @@ class PropertiesPanel(QWidget):
         return line
 
     def _with_file_button(self, key: str, prop: PropertySpec, editor: QWidget) -> QWidget:
-        """A file property: its text and "…" to choose the file."""
-        if not prop.file or not isinstance(editor, QLineEdit):
+        """A file property: its text and "…" to choose the file; a slice's line: its points
+        and "Draw…"."""
+        drawn = key == "line" and self.session.scene.get(self.item_id).kind == "slice"
+        if not (prop.file or drawn) or not isinstance(editor, QLineEdit):
             return editor
         button = QToolButton()
-        button.setText("…")
-        button.setToolTip(f"Choose the {prop.label.lower()}")
-        button.clicked.connect(lambda: self._choose_file(key, prop))
+        button.setText("Draw…" if drawn else "…")
+        if drawn:
+            button.setToolTip("Draw the line on the result seen from above, or drag its points")
+            button.clicked.connect(lambda: self.samplingWanted.emit("draw", self.item_id))
+        else:
+            button.setToolTip(f"Choose the {prop.label.lower()}")
+            button.clicked.connect(lambda: self._choose_file(key, prop))
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -352,6 +368,23 @@ class PropertiesPanel(QWidget):
         editor = self.editors.get("foam")
         if editor is not None and self.item_id in self.session.scene:
             self._form.setRowVisible(editor, is_water(self.session.scene.get(self.item_id)))
+
+    def _show_cut(self) -> None:
+        """Of a slice the rows that go with its normal: an axis and the place on it, an angle
+        and a point, or a line."""
+        if self.item_id not in self.session.scene:
+            return
+        item = self.session.scene.get(self.item_id)
+        if item.kind != "slice":
+            return
+        normal = item.properties.get("normal")
+        angle = ("direction", "lean", "through_x", "through_y", "through_z")
+        for key in ("position", *angle, "line"):
+            row = self._rows.get(key)
+            if row is not None:
+                on = key in angle if normal == AT_AN_ANGLE else False
+                on = key == "line" if normal == ALONG_A_LINE else on or key == "position"
+                self._form.setRowVisible(row, on)
 
     def _set_bound(self, key: str, value: float) -> None:
         """Range min or max typed: with the automatic range on, it is switched off and
@@ -619,6 +652,7 @@ class PropertiesPanel(QWidget):
         self._show_synced()
         self._show_solid()
         self._show_white_water()
+        self._show_cut()
 
     def _case_synced(self) -> bool | None:
         """Whether the item's case has one exaggeration for all items (None: no case)."""
@@ -887,6 +921,25 @@ class _LogSlider(QWidget):
     def _typed(self, value: float) -> None:
         self._place(value)
         self.valueChanged.emit(value)
+
+
+class _LinearSlider(_LogSlider):
+    """A slider on an even scale with the spin box beside it, for angles: whole degrees while
+    it is dragged, any number typed."""
+
+    def __init__(self, spin: _SpinBox, minimum: float, maximum: float) -> None:
+        super().__init__(spin, 1.0, 10.0)
+        self._low, self._high = float(minimum), float(maximum)
+        self.slider.blockSignals(True)
+        self.slider.setRange(0, round(self._high - self._low))
+        self.slider.blockSignals(False)
+        self._place(spin.value())
+
+    def to_value(self, position: int) -> float:
+        return self._low + position
+
+    def to_position(self, value: float) -> int:
+        return round(min(max(value, self._low), self._high) - self._low)
 
 
 def kind_spec_tip(session, item_id: str, key: str) -> str:
