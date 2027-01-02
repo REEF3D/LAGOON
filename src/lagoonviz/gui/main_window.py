@@ -278,6 +278,7 @@ class MainWindow(
         self._keep_plot()
         self.run_page.timer.stop()
         self.run_page.wait(5.0)  # (a run being started is written down first)
+        self.run_page.results_view.stop()
         if self.full_screen:
             # closed in the full screen viewer: keep the window as it was before it,
             # panels and toolbar included, for the next start

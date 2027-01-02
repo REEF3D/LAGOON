@@ -78,7 +78,8 @@ session.new_case_from_scenario("channel_weir", "~/runs/weir", discharge=0.2, hei
 ```
 
 A value that does not count with the others (the layers in CFD, the peak enhancement of
-a Pierson-Moskowitz spectrum) is not asked.
+a Pierson-Moskowitz spectrum) is not asked. Any of the values can vary in a campaign
+(*Campaign…*, [Runs](runs.md)): a river's bed, a breakwater's crest, the seed of a sea.
 
 ## A CFD box in FNPF waves
 
@@ -103,6 +104,8 @@ whole length, and a CFD (or NHFLOW) box takes them from it where the detail is n
 | Waves driven at the sides | for a box narrower than the FNPF domain: zones along its sides with FNPF's waves |
 | Way back | FNPF follows the CFD inside the box: what a structure reflects goes on into FNPF |
 | Box starts at | the box starts at that time of FNPF, with the waves that are there |
+
+Campaigns are of single cases; they do not vary a coupled one yet.
 
 A coupled case made by hand works the same: a folder with one case folder per model, at least
 one with `B 92 62` and the others FNPF. The order for REEF3D (`I 246`) is that of its `run.sh`;

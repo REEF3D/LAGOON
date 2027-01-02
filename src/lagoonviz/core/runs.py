@@ -317,7 +317,7 @@ class Job:
     time: float | None = None
     progress: float | None = None
     machine: str = "This Mac"
-    #: the folder of the set of runs it belongs to (core.run_sets; "": none)
+    #: the folder of the campaign it belongs to (core.run_sets; "": none)
     campaign: str = ""
     #: the post-processing: "" (none), "waiting", "running", "done" or "failed"
     post: str = ""
@@ -397,6 +397,9 @@ class RunQueue:
     lock file beside it. Another window's changes are taken in place: a :class:`Job` got
     from the queue stays that run's."""
 
+    #: who works with the queue here, for the campaigns only one program lets go on
+    program = "LAGOON"
+
     def __init__(
         self,
         store: str | Path | None = None,
@@ -416,10 +419,16 @@ class RunQueue:
         self.keep_checkpoints = True
         self._awake: subprocess.Popen | None = None
         self._looked: dict[str, float] = {}
+        #: the campaigns that look for a goal: how many runs the last step added (0: it
+        #: has ended); taken out by who has told of it
+        self.goals: dict[str, int] = {}
+        self._no_goal: set[str] = set()  # campaigns without one, or whose has ended
         #: how many cores the runs may take together (None: the Mac's usual_cores)
         self.core_limit: int | None = None
         #: campaigns (their folders) of which no run is started, and why
         self.held: dict[str, str] = {}
+        #: of those, the ones that only the program which holds them lets go on
+        self.held_by: dict[str, str] = {}
         self._released: dict[str, float] = {}  # when one was last let go on
         #: why no waiting run starts, in words ("" when nothing is wrong)
         self.blocked = ""
@@ -542,6 +551,7 @@ class RunQueue:
         campaigns = data.get("campaigns")
         campaigns = campaigns if isinstance(campaigns, dict) else {}
         self.held = {f: str(c["held"]) for f, c in campaigns.items() if c.get("held")}
+        self.held_by = {f: str(campaigns[f]["by"]) for f in self.held if campaigns[f].get("by")}
         self._released = {f: float(c.get("released") or 0.0) for f, c in campaigns.items()}
         post = data.get("post") if isinstance(data.get("post"), dict) else {}
         self.post_after = bool(post.get("after", False))
@@ -564,7 +574,13 @@ class RunQueue:
 
     def _write(self) -> None:
         campaigns = dict.fromkeys(j.campaign for j in self.jobs if j.campaign)
+        # (one that another program holds stays so when its runs are taken out and come back)
+        self.held_by = {f: by for f, by in self.held_by.items() if f in self.held}
+        for folder in self.held_by:
+            if Path(folder).is_dir():
+                campaigns.setdefault(folder)
         self.held = {f: why for f, why in self.held.items() if f in campaigns}
+        self.held_by = {f: by for f, by in self.held_by.items() if f in campaigns}
         data = {
             "version": 2,
             "paused": self.paused,
@@ -573,6 +589,7 @@ class RunQueue:
             "cores": self.core_limit,
             "campaigns": {
                 f: {"held": self.held.get(f, ""), "released": self._released.get(f, 0.0)}
+                | ({"by": self.held_by[f]} if f in self.held_by else {})
                 for f in campaigns
                 if f in self.held or f in self._released
             },
@@ -885,6 +902,61 @@ class RunQueue:
             self._awake.wait(timeout=5)
             self._awake = None
 
+    # --------------------------------------------------------------- goals
+    def _follow_goals(self) -> None:
+        """The next runs of the campaigns that look for a goal (core.goal), once the ones
+        there are have ended."""
+        if self.paused:
+            return
+        for folder, jobs in self.campaigns().items():
+            if folder in self.held or folder in self._no_goal:
+                continue
+            if any(j.state in ("waiting", "running") for j in jobs):
+                continue
+            from lagoonviz.core.goal import GOAL, Goal, advance
+
+            if not (Path(folder) / GOAL).is_file():
+                self._no_goal.add(folder)
+                continue
+            with self._alone_in(Path(folder)) as alone:
+                if not alone:  # another window does it
+                    continue
+                with self._locked(write=False):  # or has just done it
+                    jobs = self.campaigns().get(folder, [])
+                    if folder in self.held or any(j.state in ("waiting", "running") for j in jobs):
+                        continue
+                goal = Goal.load(folder)
+                if goal is None or goal.ended:
+                    self._no_goal.add(folder)
+                    continue
+                try:
+                    new = advance(folder)
+                    added = self.add_many(new, folder)
+                    if added and all(j.steady for j in jobs):  # as those before them
+                        self.until_steady(*added, tolerance=jobs[0].steady)
+                except Exception as error:  # noqa: BLE001 - said on the campaign's card
+                    log.exception("the goal of %s", folder)
+                    self.hold_campaign(folder, f"its goal cannot go on: {error}")
+                    continue
+                self.goals[folder] = len(new)
+
+    @contextmanager
+    def _alone_in(self, folder: Path):
+        """Whether no other window works in a campaign's folder now, held meanwhile."""
+        try:
+            handle = open(folder / ".lagoon.lock", "a")  # noqa: SIM115 - closed below
+        except OSError:
+            yield False
+            return
+        try:
+            if fcntl is not None:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield True
+        except BlockingIOError:
+            yield False
+        finally:
+            handle.close()
+
     # --------------------------------------------------------------- settled runs
     def until_steady(self, *jobs: Job, tolerance: float = 2.0) -> None:
         """End these runs once their gauges and forces change by less than ``tolerance``
@@ -967,6 +1039,7 @@ class RunQueue:
                         job.post, job.post_message = "waiting", ""
             self.posted = self._step_posts(commands, posts)
         self._look_whether_settled()
+        self._follow_goals()
         changed += self._start_waiting()
         self._stay_awake()
         return changed
@@ -1043,15 +1116,34 @@ class RunQueue:
         return not busy or processes <= self.cores - busy
 
     # --------------------------------------------------------------- campaigns
-    def hold_campaign(self, folder: str, why: str = "paused") -> None:
-        """Start no more runs of a campaign (the running ones go on)."""
+    def hold_campaign(self, folder: str, why: str = "paused", by: str = "") -> None:
+        """Start no more runs of a campaign (the running ones go on). ``by``: the program
+        that alone may let it go on, as one in which its runs wait for an approval."""
         with self._locked():
+            if self.kept_by(folder):
+                return  # as the other program has it
             self.held[folder] = why
+            self.held_by.pop(folder, None)
+            if by:
+                self.held_by[folder] = by
+
+    def kept_by(self, folder: str) -> str:
+        """The other program that alone lets a held campaign go on ("": none)."""
+        by = self.held_by.get(folder, "")
+        return "" if by == self.program else by
 
     def release_campaign(self, folder: str) -> None:
-        """A held campaign goes on; the failures so far no longer count."""
+        """A held campaign goes on; the failures so far no longer count. ValueError when
+        another program holds it."""
         with self._locked():
+            if self.kept_by(folder):
+                raise ValueError(
+                    f"{Path(folder).name} is held by {self.kept_by(folder)}: {self.held[folder]}. "
+                    "It goes on from there"
+                )
+            self._no_goal.discard(folder)
             self.held.pop(folder, None)
+            self.held_by.pop(folder, None)
             self._released[folder] = time.time()
 
     def _hold_failing(self, job: Job) -> None:

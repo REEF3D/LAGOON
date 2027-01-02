@@ -11,9 +11,10 @@ iterations, the run monitor's warnings, the end of its output; *Stop*, *Retry*,
 *Remove*, *Show folder* and *Open in Results*. Above: *Add case…*, *Add the open
 cases*, *Pause queue* and *Programs…* (REEF3D, DIVEMesh and mpirun, found or chosen
 once). Waiting cards are dragged up and down to change the order; a right click on a
-card has its actions. On the left each set of runs that belong together (a validation, or
-runs made by another program) with how far it is; a click shows its runs only, and for a
-validation *Results* what came out of them.
+card has its actions. *New campaign…* makes many runs from a case and a table of
+parameters (``gui.campaign_dialog``); on the left each campaign with how far it is, a
+click shows its runs only, and *Results* what came out of them
+(``gui.campaign_results``).
 
 *Post-processing…* says what is made of a run when it is done: wave spectra,
 reflection, spurious waves, pictures at given times (``lagoonviz.core.nwt``); *Post-
@@ -66,6 +67,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from lagoonviz.core.goal import progress_text
+from lagoonviz.core.goal import write as write_goal
 from lagoonviz.core.nwt import POST_FOLDER
 from lagoonviz.core.run_monitor import duration
 from lagoonviz.core.runs import (
@@ -77,6 +80,7 @@ from lagoonviz.core.runs import (
     run_folder_of,
 )
 from lagoonviz.core.validation import is_suite, make_suite
+from lagoonviz.gui.campaign_results import ResultsView
 from lagoonviz.gui.panels.run_monitor import Sparkline
 from lagoonviz.gui.post_results import FloodResults, PostResults
 from lagoonviz.gui.schedule_dialog import ScheduleDialog, WhenDialog, when_words
@@ -399,7 +403,9 @@ class RunCard(QFrame):
             later = (
                 f"not before {when_words(job.not_before)}" if job.not_before > time.time() else ""
             )
-            self.note.setText("its set is paused" if held else later or job.message or "waiting")
+            self.note.setText(
+                "its campaign is paused" if held else later or job.message or "waiting"
+            )
         colour = STATE_COLOURS.get(job.state, COLORS["dim"])
         border = (
             COLORS["accent"]
@@ -526,8 +532,11 @@ class CampaignCard(QFrame):
     def contextMenuEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         self.menuRequested.emit(self.folder, event.globalPos())
 
-    def show_runs(self, jobs: list[Job], cores: int, selected: bool, held: str = "") -> None:
-        """``held``: why none of its runs is started ("": they are)."""
+    def show_runs(
+        self, jobs: list[Job], cores: int, selected: bool, held: str = "", by: str = ""
+    ) -> None:
+        """``held``: why none of its runs is started ("": they are); ``by``: the other
+        program that alone lets it go on."""
         done = [j for j in jobs if j.state == "done"]
         running = [j for j in jobs if j.state == "running"]
         look = sum(j.state in ("failed", "stopped") for j in jobs)
@@ -546,12 +555,16 @@ class CampaignCard(QFrame):
         if held:
             colour = COLORS["dim"] if held in ("paused", "opened") else STATE_COLOURS["failed"]
             why = "paused" if held in ("paused", "opened") else f"held: {held}"
+            why = f"held by {by}: {held}" if by else why
             text += f"<br><span style='color:{colour}'>{html.escape(why)}</span>"
         self.note.setText(text)
         self.pause.setText("Go on" if held else "Pause")
         self.pause.setVisible(bool(held) or any(j.state == "waiting" for j in jobs))
+        self.pause.setEnabled(not by)
         self.pause.setToolTip(
-            "Start its waiting runs"
+            f"{by} holds it: it goes on from there"
+            if by
+            else "Start its waiting runs"
             if held
             else "Start no more of its runs (the running ones go on)"
         )
@@ -599,6 +612,9 @@ class RunPage(QWidget):
         self.add_open_button = QPushButton("Add the open cases")
         self.add_open_button.setToolTip("Add the cases open in LAGOON that are not in the queue")
         self.add_open_button.clicked.connect(self.add_open)
+        self.campaign_button = QPushButton("New campaign…")
+        self.campaign_button.setToolTip("Many runs from one case and a table of parameters")
+        self.campaign_button.clicked.connect(lambda: self.new_campaign())
         self.schedule_button = QPushButton("Schedule…")
         self.schedule_button.setToolTip("Start runs at a set time, or only at night")
         self.schedule_button.clicked.connect(self.schedule_dialog)
@@ -617,10 +633,10 @@ class RunPage(QWidget):
             "folder of them, to post-process and compare (they are not run)"
         )
         self.add_results_button.clicked.connect(self._add_results_dialog)
-        self.open_campaign_button = QPushButton("Open a set…")
+        self.open_campaign_button = QPushButton("Open a campaign…")
         self.open_campaign_button.setToolTip(
-            "The folder of a set of runs (a validation, or cases another program made) "
-            "into the queue, with the runs it still lacks"
+            "A campaign's folder (also a validation's, or runs another program made) into "
+            "the queue, with the runs it still lacks"
         )
         self.open_campaign_button.clicked.connect(self._open_campaign)
         self.post_settings_button = QPushButton("Post-processing…")
@@ -652,6 +668,7 @@ class RunPage(QWidget):
             self.add_button,
             self.add_open_button,
             self.add_results_button,
+            self.campaign_button,
             self.open_campaign_button,
             self.validation_button,
         ):
@@ -669,11 +686,11 @@ class RunPage(QWidget):
         left = QVBoxLayout(machines)
         left.addWidget(QLabel("<b>MACHINE</b>"))
         left.addWidget(self.machine_card)
-        # the sets of runs: only there when there is one
+        # the campaigns: only there when there is one
         self.sets_box = QWidget()
         sets = QVBoxLayout(self.sets_box)
         sets.setContentsMargins(0, 10, 0, 0)
-        sets.addWidget(QLabel("<b>SETS OF RUNS</b>"))
+        sets.addWidget(QLabel("<b>CAMPAIGNS</b>"))
         self.campaigns_holder = QWidget()
         self.campaigns_list = QVBoxLayout(self.campaigns_holder)
         self.campaigns_list.setContentsMargins(0, 0, 0, 0)
@@ -685,7 +702,7 @@ class RunPage(QWidget):
         campaigns.setWidget(self.campaigns_holder)
         sets.addWidget(campaigns, 1)
         left.addWidget(self.sets_box, 1)
-        left.addStretch(0)  # (without sets, the machine stays at the top)
+        left.addStretch(0)  # (without campaigns, the machine stays at the top)
         # (as wide as what is in it needs, which a fixed width overruled)
         need = machines.layout().minimumSize().width()
         machines.setMinimumWidth(max(225, need))
@@ -698,7 +715,7 @@ class RunPage(QWidget):
         self.clear_button = QPushButton("Clear")
         self.clear_button.setFlat(True)
         self.clear_button.setToolTip(
-            "The finished runs shown out of the queue; their folders stay. A set that "
+            "The finished runs shown out of the queue; their folders stay. A campaign that "
             "goes on keeps its finished ones"
         )
         self.clear_button.clicked.connect(
@@ -712,7 +729,8 @@ class RunPage(QWidget):
             lanes_layout.addWidget(lane, 1)
         self.empty = QLabel(
             "No runs yet. *Add case…* takes a case folder, *Add the open cases* the cases "
-            "open in LAGOON; in the set-up, *Ready to run?* › *Run REEF3D* adds its case."
+            "open in LAGOON, *New campaign…* makes many runs from one case; in the set-up, "
+            "*Ready to run?* › *Run REEF3D* adds its case."
         )
         self.empty.setWordWrap(True)
         self.empty.setTextFormat(Qt.MarkdownText)
@@ -732,7 +750,7 @@ class RunPage(QWidget):
         # a campaign's runs in their columns, or its results
         self.runs_button, self.results_button = QPushButton("Runs"), QPushButton("Results")
         self.results_button.setObjectName("campaignResults")
-        self.results_button.setToolTip("A row per case, held against theory and measurements")
+        self.results_button.setToolTip("A row per run with its numbers, and a plot of them")
         for button, results in ((self.runs_button, False), (self.results_button, True)):
             button.setCheckable(True)
             button.clicked.connect(lambda _c=False, on=results: self.show_results(on))
@@ -762,8 +780,12 @@ class RunPage(QWidget):
         self.notice.setVisible(False)
         middle_layout.addWidget(self.notice)
         middle_layout.addWidget(self.empty)
+        self.results_view = ResultsView()
+        self.results_view.runChosen.connect(self._result_chosen)
+        self.results_view.openRequested.connect(self.openRequested)
         self.middle = QStackedWidget()
         self.middle.addWidget(lanes)
+        self.middle.addWidget(self.results_view)
         self.validation_view = ValidationView()
         self.validation_view.own = str(self.settings.value(OWN_CASES, "") or "")
         self.validation_view.runChosen.connect(self._result_chosen)
@@ -976,6 +998,47 @@ class RunPage(QWidget):
         if folder:
             self.add_results(folder)
 
+    # --------------------------------------------------------------- campaigns
+    def new_campaign(self, case: str | Path | None = None, grids: bool = False):
+        """The dialog of a new campaign, then its runs made and queued; ``grids``: with
+        the table of a grid study."""
+        from lagoonviz.gui.campaign_dialog import CampaignDialog
+
+        unsaved = self.save_open()
+        if unsaved and self.ask(
+            f"{', '.join(unsaved)}: edited and not saved. A campaign starts from the files.",
+            "Save",
+        ):
+            self.save_open(True)
+        if case and run_folder_of(case) != Path(case).expanduser().resolve():
+            QMessageBox.information(
+                self,
+                "New campaign",
+                f"{Path(case).name} is a model of a coupled run: campaigns are of single cases.",
+            )
+            return
+        cases = [str(case)] if case else []
+        cases += self.open_cases()
+        cases += [j.case for j in self.queue.jobs if not j.campaign]
+        cases = [str(Path(c).expanduser().resolve()) for c in dict.fromkeys(cases)]
+        cases = [
+            c
+            for c in dict.fromkeys(cases)
+            if (Path(c) / "ctrl.txt").is_file() and str(run_folder_of(c)) == c
+        ]
+        dialog = CampaignDialog(cases, self.queue.cores, self, self._most())
+        if grids:
+            dialog.grid_study()
+        self._campaign_dialog(dialog)
+
+    def _most(self) -> int:
+        return self.queue.machine.cores
+
+    def _campaign_dialog(self, dialog) -> None:
+        if dialog.exec() == QDialog.Accepted:
+            self.create_campaign(dialog.campaign, dialog.goal)
+        dialog.deleteLater()
+
     # --------------------------------------------------------------- validation
     def new_validation(self, chosen: list[tuple[str, str]] | None = None) -> None:
         """The dialog of the validation library, then its cases made and queued;
@@ -1014,10 +1077,22 @@ class RunPage(QWidget):
         self.settings.setValue(VALIDATIONS, str(Path(folder).parent))
         self.new_validation(cases)
 
-    def _open_campaign(self) -> None:
-        folder = QFileDialog.getExistingDirectory(
-            self, "The folder of a set of runs", str(Path.home())
+    def add_runs(self, folder: str) -> None:
+        """The dialog that adds runs to a campaign that is there."""
+        from lagoonviz.core.campaigns import Campaign
+        from lagoonviz.gui.campaign_dialog import CampaignDialog
+
+        try:
+            campaign = Campaign.open(folder)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Runs cannot be added", str(error))
+            return
+        self._campaign_dialog(
+            CampaignDialog((), self.queue.cores, self, self._most(), campaign=campaign)
         )
+
+    def _open_campaign(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "A campaign's folder", str(Path.home()))
         if folder:
             self.open_campaign(folder)
 
@@ -1040,6 +1115,30 @@ class RunPage(QWidget):
         else:
             self._change(lambda: self.queue.hold_campaign(folder))
 
+    def create_campaign(self, campaign, goal=None) -> None:
+        """Make a campaign's case folders and queue them (a thread, with its progress);
+        ``goal``: what it looks for (core.goal), the queue adds the runs it needs."""
+        from lagoonviz.gui.jobs import run_job
+
+        def work(progress):
+            folders = campaign.create(progress)
+            if goal is not None:
+                write_goal(campaign.folder, goal)
+            return self.queue.add_many(folders, campaign.folder)
+
+        def finish(jobs) -> None:
+            self.show_campaign(str(campaign.folder.resolve()))
+            self.message.emit(f"{campaign.name}: {len(jobs)} runs in the queue")
+            self.step()
+
+        run_job(
+            self.window(),
+            "Making the campaign's runs",
+            work,
+            finish,
+            lambda text: QMessageBox.warning(self, "The campaign was not made", text),
+        )
+
     def show_campaign(self, folder: str) -> None:
         """Only the runs of a campaign in the columns ("": all)."""
         self.campaign = folder
@@ -1049,12 +1148,18 @@ class RunPage(QWidget):
 
     @property
     def results_shown(self) -> bool:
-        return self.middle.currentWidget() is self.validation_view
+        return self.middle.currentWidget() in (self.results_view, self.validation_view)
+
+    @property
+    def _results(self):
+        """The view of the shown campaign's results: a validation has one of its own."""
+        there = self.campaign and is_suite(self.campaign)
+        return self.validation_view if there else self.results_view
 
     def show_results(self, on: bool = True) -> None:
-        """The results of the validation that is shown, or its runs in their columns."""
-        on = bool(on and self.campaign and is_suite(self.campaign))
-        view = self.validation_view
+        """The results of the campaign that is shown, or its runs in their columns."""
+        on = bool(on and self.campaign)
+        view = self._results
         if on:
             self.middle.setCurrentWidget(view)
             view.show_campaign(self.campaign)
@@ -1111,7 +1216,8 @@ class RunPage(QWidget):
         done = [j for j in jobs if j.state == "done" and j.post not in ("waiting", "running")]
         menu = QMenu(self)
         for text, there, act in (
-            ("Results", is_suite(folder), lambda: self._campaign_results(folder)),
+            ("Results", True, lambda: self._campaign_results(folder)),
+            ("Add runs…", not is_suite(folder), lambda: self.add_runs(folder)),
             (
                 "Post-process its finished runs",
                 done,
@@ -1119,14 +1225,14 @@ class RunPage(QWidget):
             ),
             ("Run its next runs first", waiting, lambda: self._each(self._first, waiting[::-1])),
             ("Run again what needs a look", look, lambda: self._again(folder, look)),
-            ("Stop the set", running, lambda: self._stop_all(folder, running)),
+            ("Stop the campaign", running, lambda: self._stop_all(folder, running)),
             (
                 "Take the waiting ones out",
                 waiting,
                 lambda: self._each(self.queue.remove, waiting),
             ),
             (
-                "Take the set out of the queue",
+                "Take the campaign out of the queue",
                 jobs and not running,
                 lambda: self._each(self.queue.remove, jobs),
             ),
@@ -1320,11 +1426,17 @@ class RunPage(QWidget):
                 ended = True
             elif runs and not any(j.state in ("waiting", "running") for j in runs):
                 look = sum(j.state != "done" for j in runs)
-                self.message.emit(f"Finished: {name}, {len(runs) - look} of {len(runs)} done")
+                self.message.emit(
+                    f"Campaign finished: {name}, {len(runs) - look} of {len(runs)} done"
+                )
+                ended = True
+        for folder in list(self.queue.goals):
+            if not self.queue.goals.pop(folder, 0):  # it has ended: what was found
+                self.message.emit(f"{Path(folder).name}: {progress_text(folder)}")
                 ended = True
         if self.results_shown and any(j.campaign == self.campaign for j in changed):
-            self.validation_view.update_runs()
-        if ended:  # (the Dock icon jumps when LAGOON is not in front; once a set)
+            self._results.update_runs()
+        if ended:  # (the Dock icon jumps when LAGOON is not in front; once a campaign)
             QApplication.alert(self.window())
         self._problem = problem
         if self.isVisible() or changed or posted:
@@ -1418,7 +1530,8 @@ class RunPage(QWidget):
                 self._campaign_cards[folder] = card
                 self.campaigns_list.insertWidget(index, card)
             held = self.queue.held.get(folder, "")
-            card.show_runs(jobs, self.queue.cores, folder == self.campaign, held)
+            by = self.queue.kept_by(folder)
+            card.show_runs(jobs, self.queue.cores, folder == self.campaign, held, by)
         self.sets_box.setVisible(bool(campaigns))
         self.all_button.setVisible(bool(self.campaign))
         self._refresh_tanks()
@@ -1433,11 +1546,7 @@ class RunPage(QWidget):
         posted = bool(self.tanks.results or self.floods.results)
         for button, on, there in (
             (self.runs_button, not other, bool(self.campaign or posted)),
-            (
-                self.results_button,
-                self.results_shown,
-                bool(self.campaign) and is_suite(self.campaign),
-            ),
+            (self.results_button, self.results_shown, bool(self.campaign)),
             (self.tanks_button, self.tanks_shown, bool(self.tanks.results)),
             (self.floods_button, self.floods_shown, bool(self.floods.results)),
         ):
@@ -1513,7 +1622,7 @@ class RunPage(QWidget):
         text = {
             "waiting": "Waiting: "
             + (
-                "its set is paused (Go on)"
+                "its campaign is paused (Go on)"
                 if job.campaign in self.queue.held
                 else f"not before {when_words(job.not_before)}"
                 if job.not_before > time.time()

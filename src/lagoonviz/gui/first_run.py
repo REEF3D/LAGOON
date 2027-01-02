@@ -207,7 +207,8 @@ class FirstRun(QToolBar):
             made = f"The figure is {_short(Path(self.figure))}. " if self.figure else ""
             self._say(
                 f"{made}That was all of it: set-up, run, results. Next, change a value in the "
-                "set-up and run again, or begin another case with File › New case from a scenario.",
+                "set-up and run again, begin another case with File › New case from a scenario, "
+                "or run several at once with Campaign… in the Run mode.",
                 "Close",
                 "To the set-up",
             )

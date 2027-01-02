@@ -181,3 +181,11 @@ def test_a_coupled_run_is_one_job(flume, tmp_path):
     assert log.count("grid-000001.dat") == 2
     again = RunQueue.load(tmp_path / "runs.json")
     assert again.jobs[0].model == "cfd"
+
+
+def test_no_campaign_of_a_model_of_a_coupled_run(flume, tmp_path):
+    from lagoonviz.core.campaigns import Campaign
+
+    folder = CouplingSpec(flume).write(tmp_path / "coupled")
+    with pytest.raises(ValueError, match="coupled run"):
+        Campaign(folder / "cfd")

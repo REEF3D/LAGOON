@@ -2,7 +2,7 @@
 # Architect: Hans Bihs
 """What the scenarios ask, in words (no Qt): each value's label, unit, range, help and
 the letter it goes by. For the dialog of File › New case from a scenario and for the
-parameters other programs vary."""
+parameters of a campaign (``lagoonviz.core.campaigns``)."""
 
 from __future__ import annotations
 

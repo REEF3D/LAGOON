@@ -13,12 +13,21 @@
   that variable, and was not drawn.
 - Fixed: *Compare side by side*: an item whose data was still being read when a view was given to the
   other case was drawn in both views.
-- **The Run mode runs cases; it does not make them.** Many runs from a table of parameters, which
-  earlier states of this version could make, are left to scripts and other programs. The folder of
-  such runs comes into the queue with *Open a set…*. For scripts: what the numbers of one run need
-  is in `lagoonviz.core.run_numbers`, what reads a set of runs in `lagoonviz.core.run_sets`.
-- Run mode: *Sets of runs* is only there when there is one; *Open a set…* is beside the other
-  buttons that add runs.
+- Campaigns that look for a goal, and the numbers a goal offers: the **transmission counts over the wave
+  that arrives**, separated from what the structure sends back by three gauges or more in front of it,
+  no longer over the wave height of the input. Where much is reflected less arrives than the input
+  says, and the structure looked better than it is. Cases without a scenario have it too when they have
+  three gauges in front of a body or a solid box. Searches made before keep their formula: make them
+  again.
+- A wave height that varies in a campaign without a scenario is that of each run in the formulas of a
+  goal; it was that of the first case.
+- A campaign can be held by another program that works with the same queue (`hold_campaign(..., by=)`):
+  *Go on* is then left to that program, also when the campaign is taken out of the queue and opened again.
+- Run mode: *Campaigns* is only there when there is one; *Open a campaign…* is beside the other buttons
+  that add runs. A script or another program can make a campaign's folder too.
+- Grid studies of a 2D case with a `coral.txt` say that its masses and springs do not follow the cells.
+- For scripts: what the numbers of one run need is in `lagoonviz.core.run_numbers`, what reads the folder
+  of a campaign in `lagoonviz.core.run_sets`.
 - **Wave basin**, a third look with natural water beside *Sea* and *Harbour* (*View → Viewport
   look*): the run as a model in a hydraulics laboratory. Clear turquoise water over a painted
   floor, seen as the waves bend it, with their net of light; a hall whose windows and lamps are
@@ -305,8 +314,9 @@ The first release on PyPI. Its main points on a page: `docs/whats-new.md`.
 - *Post-processing…* and `lagoon-post` work out the discharge through lines, water balances and the
   land that was flooded, for every run: the lines are drawn in one run and taken for all
   (`--lines CASE`), the whole domain is balanced with `--balance`.
-- One table over the runs, *Discharge and flood* in the Run mode or `--table`: highest discharge and
-  volume of each line, flooded area, the greatest depth and highest speed on it.
+- One table over the runs, *Discharge and flood* in the Run mode or `--table`: what the campaign varied,
+  highest discharge and volume of each line, flooded area, the greatest depth and highest speed on
+  it. In a campaign's *Results* these can be plotted.
 - Figures for each run: the discharges, the balance, the flooded land over time, a map of its greatest
   depth; with *GIS maps* or `--gis` the maps of the whole run too.
 - The case report has a part *Discharge and flood*.
@@ -454,8 +464,8 @@ The first release on PyPI. Its main points on a page: `docs/whats-new.md`.
   along and across it at every time, and the lowest and highest over the run.
 - *Plot: over time* shows a line at all times in one picture, place against time: how fast waves
   run and what is reflected. Also for REEF3D's own free surface lines.
-- Placed gauges are kept in the format of REEF3D's wave gauges, so wave analysis, measured data
-  and figures take them. Scripts: `session.add_gauges`, `session.add_section`.
+- Placed gauges are kept in the format of REEF3D's wave gauges, so wave analysis, measured data,
+  figures and campaigns take them. Scripts: `session.add_gauges`, `session.add_section`.
 - Fixed: a free surface written at an interval of its own (P 182) was shown at wrong times when
   the run left no run log.
 
@@ -677,6 +687,12 @@ LAGOON reads it there:
   one `mpirun`. Its progress and gauge are those of the CFD.
 - Opening the folder of a coupled run opens all its models.
 
+### Campaigns that look for a goal
+
+- *Goal…* in the campaign dialog: say what is looked for, such as the lowest crest that lets
+  less than a tenth of the wave through, or the period of the largest heave. LAGOON chooses the
+  runs one after another and says what it has found.
+
 ### A smarter queue
 
 - *Schedule…* starts runs at a set time or only at night; *Not before…* does it for one run.
@@ -695,8 +711,11 @@ LAGOON reads it there:
 
 - Three more scenarios: a decay test of a floating box, a moored floating box in waves, and
   the scour around a pier.
-- The numbers of a run (`lagoonviz.core.run_numbers`) know a floating body's motions:
-  amplitudes, and of a decay test the natural period and the damping ratio.
+- A campaign's results know a floating body's motions: amplitudes, and of a decay test the
+  natural period and the damping ratio. (The heave was meant to be among the numbers a table
+  starts with, but never came.)
+- *Suggested* in the campaign dialog: the response curve of a floating box, the transmission
+  of a breakwater over its crest height, and others.
 
 ### Validation library
 
@@ -704,6 +723,13 @@ LAGOON reads it there:
   says how far REEF3D is from it, with the curves on each other.
 - Two validations beside each other show what a change of REEF3D has moved.
 - Cases of one's own with measured data are read from a folder.
+
+### Grid studies
+
+- *Grid study…* runs a case on three grids or more. Its results give the observed order of
+  convergence, the value without grid error and the uncertainty of the finest grid.
+- The cell size of the whole grid (`dx`) can vary in any campaign, also of cases without a
+  scenario.
 
 ### Fixed
 
@@ -726,7 +752,7 @@ LAGOON reads it there:
 
 - *File → New case from a scenario…* has ten more: irregular waves, a solitary wave, waves on
   a beach, on a pile and on a breakwater, a channel with a pier, a weir or a groyne, a river
-  reach and a dam break, each with the solvers that suit it.
+  reach and a dam break, each with the solvers that suit it. All can vary in campaigns.
 - The dialog only asks the values that count with the others.
 
 ### Mesh refinement in the set-up
@@ -812,6 +838,8 @@ LAGOON reads it there:
   at a low priority, ended after an hour.
 - `lagoon-post --new` does only what is new since the last time, `--jobs` several cases at
   once; one case that fails does not stop the others.
+- Campaign results: the reflection comes from the same analysis; new numbers are Kr's
+  spread, the free second harmonic, the free long waves and the height lost.
 
 ### Smooth films and playing, between the outputs
 
@@ -832,24 +860,41 @@ LAGOON reads it there:
 - White water no longer stops when outputs lie minutes apart (it is carried back from the
   output after, and was carried by a negative reach), and none of it is cut off in between.
 
-### Wave analysis and LAGOON's own theme
+### The results of a campaign
 
+- *Results* on the Run page: a row per run with its parameters and the numbers chosen
+  (wave heights, reflection, forces, run-up, motions, any statistic of any time series),
+  filled as the runs finish, and a plot of them against the parameters
+  (`lagoonviz.core.campaign_results`). Formulas, Excel, CSV and figures.
 - **Wave analysis, Reflection: wrong coefficients for regular waves and short records.**
   With gauges some wavelengths apart and a few periods, Kr came out anywhere between 0.5
   and more than 1 for waves without any reflection. Such records are refused now, and
   *Regular waves, period* takes the reflection at the period (`waves.regular_reflection`).
+- Runs that vary B 93, B 91 or W 10 are named H, T, L, Q.
 - Buttons that are switched on or cannot be used look so in LAGOON's own theme.
 
-### Sets of runs
+### Campaigns: many runs from one case
 
-- Runs that belong together, those of a validation say, have a card in the Run mode with how
-  far they are; a click shows these runs alone.
-- A set whose last three runs failed is held instead of trying all the others; each set can be
-  paused and go on by itself, and be stopped as a whole. *Open a set…* brings its folder back
-  into the queue with the runs it still lacks.
+- *New campaign…* in the Run mode (*Campaign…* in *Ready to run?*): a case and a table of
+  parameters make the runs, a folder each, and queue them (`lagoonviz.core.campaigns`).
+- Parameters of the scenario a case was made from (wave height, period, depth, discharge,
+  resolution, solver …) set each run up anew: the grid, zones, gauges and simulated time
+  follow; what was changed by hand is kept. Or any number of ctrl.txt and control.txt.
+- The table: all combinations of values and ranges, typed, pasted from Excel, or from a
+  CSV or Excel file. Every run goes through the input check before it is made.
+- The Run mode shows how far each campaign is, and its runs alone.
 - New cases from a scenario keep it in a comment line of ctrl.txt.
+- A campaign whose last three runs failed is held instead of trying all the others; each
+  campaign can be paused and go on by itself, and be stopped as a whole.
+- *Add runs…* to a campaign later: it keeps its own copy of the case (`000_case`). *Open…*
+  brings a campaign's folder back into the queue with the runs it still lacks.
+- The folders are made aside and moved in place: a full disk, a cancelled or killed
+  LAGOON leaves no half made campaign. The disk's room is looked at first.
+- In the dialog: runs with more processes than the Mac has cores are said; Delete empties
+  cells instead of deleting runs; closing asks before a table is lost; *Elsewhere…* for
+  another disk; tables with a title line, and Excel's UTF-16 and Windows CSV files, are read.
 - A queue of hundreds of waiting runs no longer keeps a core busy while a program is
-  missing. The Dock icon jumps once for a set, not for each of its runs.
+  missing. The Dock icon jumps once for a campaign, not for each of its runs.
 
 ### The Run mode, hardened
 

@@ -10,6 +10,7 @@ import math
 import numpy as np
 import pytest
 
+from lagoonviz.core.campaigns import Campaign, parameters
 from lagoonviz.core.data.controlfile import Catalog, ControlFile
 from lagoonviz.core.data.setup import read_setup
 from lagoonviz.core.input_check import check_case
@@ -193,6 +194,63 @@ def test_a_river(tmp_path):
         assert river.bed(x, y) == pytest.approx(0.001 * (400.0 - x), abs=1e-6)
     assert read_setup(folder).bed_raster() is not None
     assert any("floods" in t for _, t in river.with_values(discharge=300.0).findings())
+
+
+def vary(campaign, values):
+    for label in values:
+        campaign.add_column(label)
+    campaign.combine(values)
+
+
+def test_campaigns_of_them(tmp_path):
+    folder = WavesOnBreakwater().write(tmp_path / "mound")
+    keys = {p.label: p for p in parameters(folder)}
+    assert "Porosity" in keys and "Crest above the water" in keys
+    campaign = Campaign(folder, "mounds")
+    vary(campaign, {"Crest above the water": "-0.1, 0.1", "Stone size d50": "0.03, 0.06"})
+    assert not campaign.problems() and not campaign.check(3).errors
+    runs = campaign.create()
+    assert len(runs) == 4
+    first = ControlFile.read(runs[0] / "ctrl.txt")
+    assert first.values("B 201")[1] == 0.03 and first.values("B 210")[5] == pytest.approx(0.4)
+
+    sea = IrregularWaves().write(tmp_path / "sea")
+    spectrum = next(p for p in parameters(sea) if p.label == "Spectrum")
+    assert spectrum.kind == "choice" and spectrum.options == ("JONSWAP", "PM")
+    campaign = Campaign(sea, "seas")
+    vary(campaign, {"Spectrum": "JONSWAP, PM", "Seed": "1, 2"})
+    runs = campaign.create()
+    assert [ControlFile.read(r / "ctrl.txt").int("B 85") for r in runs] == [2, 2, 1, 1]
+
+
+def test_a_campaign_of_rivers_makes_each_its_bed(tmp_path):
+    river = RiverReach(length=200.0, bend=100.0, swing=10.0, width=10.0, discharge=10.0)
+    folder = river.write(tmp_path / "river")
+    campaign = Campaign(folder, "falls")
+    vary(campaign, {"Fall of the valley": "0.0005, 0.002"})
+    runs = campaign.create()
+    tops = [np.loadtxt(run / "geo.dat")[:, 2].max() for run in runs]
+    assert tops[1] - tops[0] == pytest.approx(0.0015 * 200, rel=0.05)
+    # a bed of one's own stays in every run
+    own = (folder / "geo.dat").read_text().replace("\n", " \n", 1)
+    (folder / "geo.dat").write_text(own)
+    campaign = Campaign(folder, "own")
+    vary(campaign, {"Discharge": "10, 20"})
+    assert all((run / "geo.dat").read_text() == own for run in campaign.create())
+
+
+def test_what_a_scenario_suggests_makes_a_campaign(tmp_path):
+    for name, kind in SCENARIOS.items():
+        for solver in kind.solvers:
+            made = kind(solver=solver)
+            for number, (title, values) in enumerate(made.suggested()):
+                folder = made.write(tmp_path / f"{name}_{solver}_{number}")
+                campaign = Campaign(folder)
+                for parameter in values:
+                    campaign.add_column(parameter)
+                assert title and campaign.combine(values) >= 3
+                assert not campaign.problems()
+                assert not campaign.check(0).errors, (name, solver, campaign.check(0).errors)
 
 
 def test_floating_boxes():
